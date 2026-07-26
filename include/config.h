@@ -1,0 +1,62 @@
+/*
+ * gHost_Shell — Genel Konfigürasyon
+ * config.h
+ */
+
+#ifndef CONFIG_H
+#define CONFIG_H
+
+/* Versiyon */
+#define GHOST_VERSION_MAJOR  1
+#define GHOST_VERSION_MINOR  0
+#define GHOST_VERSION_PATCH  0
+#define GHOST_VERSION_STRING "1.0.0"
+#define GHOST_PROJECT_NAME   "gHost_Shell"
+
+/* Ağ Ayarları */
+#define DEFAULT_PORT     4444
+#define DEFAULT_HOST     "127.0.0.1"
+#define LISTEN_BACKLOG   1
+
+/* Buffer Boyutları */
+#define BUFFER_SIZE      4096
+#define CMD_OUTPUT_SIZE  65536
+#define MAX_PATH_LEN     512
+
+/* Timeout (saniye) */
+#define RECV_TIMEOUT_SEC    30
+#define SEND_TIMEOUT_SEC    10
+#define HEARTBEAT_INTERVAL  30
+
+/* Özellik Flag'leri — ileride 1 yapılacak */
+#define ENABLE_CRYPTO       0
+#define ENABLE_FILETRANSFER 0
+#define ENABLE_PERSISTENCE  0
+#define ENABLE_COMMANDS     0
+#define ENABLE_STEALTH      0
+
+/* Log Seviyeleri */
+#define LOG_LEVEL_ERROR   0
+#define LOG_LEVEL_WARN    1
+#define LOG_LEVEL_INFO    2
+#define LOG_LEVEL_DEBUG   3
+
+#define CURRENT_LOG_LEVEL LOG_LEVEL_DEBUG
+
+#define LOG_ERROR(fmt, ...) \
+    do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_ERROR) \
+        fprintf(stderr, "[ERROR] " fmt "\n", ##__VA_ARGS__); } while(0)
+
+#define LOG_WARN(fmt, ...) \
+    do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_WARN) \
+        fprintf(stderr, "[WARN]  " fmt "\n", ##__VA_ARGS__); } while(0)
+
+#define LOG_INFO(fmt, ...) \
+    do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_INFO) \
+        fprintf(stdout, "[INFO]  " fmt "\n", ##__VA_ARGS__); } while(0)
+
+#define LOG_DEBUG(fmt, ...) \
+    do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_DEBUG) \
+        fprintf(stdout, "[DEBUG] " fmt "\n", ##__VA_ARGS__); } while(0)
+
+#endif /* CONFIG_H */

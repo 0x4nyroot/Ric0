@@ -1,0 +1,31 @@
+# Derlenmiş dosyalar
+*.o
+*.out
+*.exe
+*.bin
+server
+client
+
+# Build dizini
+build/
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS dosyaları
+.DS_Store
+Thumbs.db
+
+# Docker geçici
+docker/tmp/
+
+# Test çıktıları
+loot/
+
+# Debug
+*.dSYM/
+core

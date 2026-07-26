@@ -1,0 +1,200 @@
+/*
+ * gHost_Shell — Ağ İşlemleri Implementasyonu
+ * network.c
+ */
+
+#include "../../include/network.h"
+
+/* TCP socket oluştur + SO_REUSEADDR ayarla */
+sock_t net_create_socket(void)
+{
+    sock_t sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock == INVALID_SOCKET) {
+        LOG_ERROR("Socket oluşturulamadı (hata: %d)", platform_get_error());
+        return INVALID_SOCKET;
+    }
+
+    /* Port'u hemen tekrar kullanabilmek için */
+    int opt = 1;
+    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt, sizeof(opt));
+
+    LOG_DEBUG("Socket oluşturuldu (fd: %d)", (int)sock);
+    return sock;
+}
+
+/* recv/send timeout ayarla */
+net_status_t net_set_timeout(sock_t sock, int recv_sec, int send_sec)
+{
+#ifdef _WIN32
+    /* Windows'ta timeout milisaniye cinsinden DWORD */
+    DWORD recv_ms = recv_sec * 1000;
+    DWORD send_ms = send_sec * 1000;
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&recv_ms, sizeof(recv_ms));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char *)&send_ms, sizeof(send_ms));
+#else
+    /* Linux/macOS'ta timeval yapısı */
+    struct timeval recv_tv = { .tv_sec = recv_sec, .tv_usec = 0 };
+    struct timeval send_tv = { .tv_sec = send_sec, .tv_usec = 0 };
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &recv_tv, sizeof(recv_tv));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &send_tv, sizeof(send_tv));
+#endif
+    return NET_SUCCESS;
+}
+
+/* Server: porta bağlan + dinlemeye başla */
+net_status_t net_bind_and_listen(sock_t sock, uint16_t port)
+{
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family      = AF_INET;          /* IPv4 */
+    addr.sin_addr.s_addr = htonl(INADDR_ANY); /* tüm arayüzlerden dinle */
+    addr.sin_port        = htons(port);       /* port (network byte order) */
+
+    if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) == SOCKET_ERROR) {
+        LOG_ERROR("Bind hatası port %d (hata: %d)", port, platform_get_error());
+        return NET_ERR_BIND;
+    }
+
+    if (listen(sock, LISTEN_BACKLOG) == SOCKET_ERROR) {
+        LOG_ERROR("Listen hatası (hata: %d)", platform_get_error());
+        return NET_ERR_LISTEN;
+    }
+
+    LOG_INFO("Port %d dinleniyor...", port);
+    return NET_SUCCESS;
+}
+
+/* Server: gelen bağlantıyı kabul et (blocking) */
+net_status_t net_accept_connection(sock_t server_sock, net_conn_t *conn)
+{
+    struct sockaddr_in client_addr;
+    socklen_t addr_len = sizeof(client_addr);
+
+    sock_t client_sock = accept(server_sock, (struct sockaddr *)&client_addr, &addr_len);
+    if (client_sock == INVALID_SOCKET) {
+        LOG_ERROR("Accept hatası (hata: %d)", platform_get_error());
+        return NET_ERR_ACCEPT;
+    }
+
+    /* Bağlantı bilgilerini doldur */
+    conn->socket_fd = client_sock;
+    conn->remote_port = ntohs(client_addr.sin_port);
+    inet_ntop(AF_INET, &client_addr.sin_addr, conn->remote_ip, sizeof(conn->remote_ip));
+    conn->is_connected = 1;
+
+    LOG_INFO("Bağlantı geldi: %s:%d", conn->remote_ip, conn->remote_port);
+    return NET_SUCCESS;
+}
+
+/* Client: sunucuya bağlan */
+net_status_t net_connect(net_conn_t *conn, const char *host, uint16_t port)
+{
+    sock_t sock = net_create_socket();
+    if (sock == INVALID_SOCKET) return NET_ERR_SOCKET;
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port   = htons(port);
+
+    /* IP string'ini binary'ye çevir */
+    if (inet_pton(AF_INET, host, &addr.sin_addr) <= 0) {
+        LOG_ERROR("Geçersiz IP: %s", host);
+        CLOSE_SOCKET(sock);
+        return NET_ERR_RESOLVE;
+    }
+
+    if (connect(sock, (struct sockaddr *)&addr, sizeof(addr)) == SOCKET_ERROR) {
+        LOG_ERROR("Bağlantı hatası %s:%d (hata: %d)", host, port, platform_get_error());
+        CLOSE_SOCKET(sock);
+        return NET_ERR_CONNECT;
+    }
+
+    conn->socket_fd = sock;
+    conn->remote_port = port;
+    strncpy(conn->remote_ip, host, sizeof(conn->remote_ip) - 1);
+    conn->is_connected = 1;
+
+    LOG_INFO("Bağlandı: %s:%d", host, port);
+    return NET_SUCCESS;
+}
+
+/* Tüm veriyi gönder — eksik kalırsa döngüde devam et */
+net_status_t net_send_all(sock_t sock, const void *data, size_t data_len)
+{
+    const uint8_t *ptr = (const uint8_t *)data;
+    size_t remaining = data_len;
+
+    while (remaining > 0) {
+        int sent = send(sock, (const char *)ptr, remaining, 0);
+        if (sent <= 0) {
+            LOG_ERROR("Send hatası (hata: %d)", platform_get_error());
+            return NET_ERR_SEND;
+        }
+        ptr       += sent;
+        remaining -= sent;
+    }
+    return NET_SUCCESS;
+}
+
+/* Beklenen miktarda veriyi al — eksik kalırsa döngüde devam et */
+net_status_t net_recv_all(sock_t sock, void *buffer, size_t expected_len)
+{
+    uint8_t *ptr = (uint8_t *)buffer;
+    size_t remaining = expected_len;
+
+    while (remaining > 0) {
+        int received = recv(sock, (char *)ptr, remaining, 0);
+        if (received < 0) {
+            LOG_ERROR("Recv hatası (hata: %d)", platform_get_error());
+            return NET_ERR_RECV;
+        }
+        if (received == 0) {
+            /* Karşı taraf bağlantıyı kapattı */
+            return NET_ERR_CLOSED;
+        }
+        ptr       += received;
+        remaining -= received;
+    }
+    return NET_SUCCESS;
+}
+
+/* Mesaj gönder: önce 4 byte uzunluk, sonra mesaj */
+net_status_t net_send_message(sock_t sock, const void *message, uint32_t msg_len)
+{
+    /* Uzunluğu network byte order'a çevir (big-endian) */
+    uint32_t net_len = htonl(msg_len);
+
+    net_status_t status = net_send_all(sock, &net_len, sizeof(net_len));
+    if (status != NET_SUCCESS) return status;
+
+    return net_send_all(sock, message, msg_len);
+}
+
+/* Mesaj al: önce 4 byte uzunluk oku, sonra o kadar veri al */
+net_status_t net_recv_message(sock_t sock, void *buffer, size_t buf_size, uint32_t *out_len)
+{
+    uint32_t net_len;
+    net_status_t status = net_recv_all(sock, &net_len, sizeof(net_len));
+    if (status != NET_SUCCESS) return status;
+
+    uint32_t msg_len = ntohl(net_len);
+
+    if (msg_len > buf_size) {
+        LOG_ERROR("Mesaj çok büyük: %u > %zu", msg_len, buf_size);
+        return NET_ERR_RECV;
+    }
+
+    *out_len = msg_len;
+    return net_recv_all(sock, buffer, msg_len);
+}
+
+/* Bağlantıyı kapat */
+void net_close_connection(net_conn_t *conn)
+{
+    if (conn && conn->is_connected) {
+        CLOSE_SOCKET(conn->socket_fd);
+        conn->is_connected = 0;
+        LOG_INFO("Bağlantı kapatıldı: %s:%d", conn->remote_ip, conn->remote_port);
+    }
+}
