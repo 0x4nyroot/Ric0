@@ -1,5 +1,5 @@
 /*
- * gHost_Shell — Genel Konfigürasyon
+ * Genel Konfigürasyon
  * config.h
  */
 
@@ -7,11 +7,10 @@
 #define CONFIG_H
 
 /* Versiyon */
-#define GHOST_VERSION_MAJOR  1
-#define GHOST_VERSION_MINOR  0
-#define GHOST_VERSION_PATCH  0
-#define GHOST_VERSION_STRING "1.0.0"
-#define GHOST_PROJECT_NAME   "gHost_Shell"
+#define VERSION_MAJOR  1
+#define VERSION_MINOR  0
+#define VERSION_PATCH  0
+#define VERSION_STRING "1.0.0"
 
 /* Ağ Ayarları */
 #define DEFAULT_PORT     4444

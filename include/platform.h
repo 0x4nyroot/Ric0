@@ -1,9 +1,8 @@
 /*
- * gHost_Shell — Platform Soyutlama Katmanı
+ * Platform Soyutlama Katmanı
  * platform.h
  *
  * Linux, macOS ve Windows farkını gizler.
- * Aynı kod her platformda çalışır.
  */
 
 #ifndef PLATFORM_H
@@ -14,15 +13,12 @@
 #include <string.h>
 
 #ifdef _WIN32
-    /* Windows */
     #include <winsock2.h>
     #include <ws2tcpip.h>
     #pragma comment(lib, "ws2_32.lib")
     typedef SOCKET sock_t;
     #define CLOSE_SOCKET(s) closesocket(s)
-
 #else
-    /* Linux & macOS */
     #include <sys/socket.h>
     #include <netinet/in.h>
     #include <arpa/inet.h>

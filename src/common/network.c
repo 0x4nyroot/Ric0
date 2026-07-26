@@ -1,5 +1,5 @@
 /*
- * gHost_Shell — Ağ İşlemleri Implementasyonu
+ * Ağ İşlemleri Implementasyonu
  * network.c
  */
 
@@ -54,7 +54,7 @@ net_status_t net_bind_and_listen(sock_t sock, uint16_t port)
         LOG_ERROR("Bind hatası port %d (hata: %d)", port, platform_get_error());
         return NET_ERR_BIND;
     }
-
+    
     if (listen(sock, LISTEN_BACKLOG) == SOCKET_ERROR) {
         LOG_ERROR("Listen hatası (hata: %d)", platform_get_error());
         return NET_ERR_LISTEN;

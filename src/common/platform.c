@@ -1,5 +1,5 @@
 /*
- * gHost_Shell — Platform Implementasyonu
+ * Platform Implementasyonu
  * platform.c
  */
 
