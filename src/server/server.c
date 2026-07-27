@@ -72,7 +72,6 @@ int start_server(uint16_t port)
             printf("%s\n", out_buffer); // Çıktıyı ekrana bas
         }
     }
-
     /* 5. Temizlik (Döngüden çıkınca bağlantıları kapat) */
     LOG_INFO("Server kapatiliyor...");
     net_close_connection(&client_conn);
