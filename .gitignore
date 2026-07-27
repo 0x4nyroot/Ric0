@@ -3,8 +3,8 @@
 *.out
 *.exe
 *.bin
-server
-client
+/server
+/client
 
 # Build dizini
 build/
