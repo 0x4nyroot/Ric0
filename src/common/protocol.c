@@ -49,3 +49,67 @@ return 0;
 
 }
 
+int rshell_deserialize(const uint8_t *buffer, size_t buf_len,rshell_header_t *out_header, uint8_t **out_payload){
+    if (!buffer || !out_header || !out_payload || buf_len < sizeof(rshell_header_t))
+        return -1;
+
+
+    const uint8_t *ptr = buffer;
+    // magic
+    uint16_t magic;
+    memcpy(magic,ptr,2); magic = ntohs(magic);ptr+=2;
+    if (magic != RSHELL_MAGIC) return -2;
+    // version
+    uint16_t version;
+    memcpy(&version, ptr, 2); version = ntohs(version); ptr += 2;
+    if (version != PROTOCOL_VERSION) return -3;
+
+    // Type
+    uint16_t type;
+    memcpy(&type, ptr, 2); type = ntohs(type); ptr += 2;
+
+    // Length
+    uint32_t length;
+    memcpy(&length, ptr, 4); length = ntohl(length); ptr += 4;
+   //sequence
+   uint32_t sequence;
+   memcpy(&sequence,ptr,4); sequence = ntohl(sequence);ptr+=4;
+   //crc32 (alınan)
+   uint32_t recv_crc;
+   memcpy(&recv_crc, ptr, 4); recv_crc = ntohl(recv_crc); ptr += 4;
+   
+   // Toplam paket boyutunu kontrol et
+    size_t total_pkt_size = sizeof(rshell_header_t) + length;
+    if (buf_len < total_pkt_size) return -4;
+// CRC doğrulaması: checksum alanını sıfırlayarak geçici kopya oluştur
+uint8_t *temp_buf = malloc(total_pkt_size);
+    if (!temp_buf) return -5;
+    memcpy(temp_buf, buffer, total_pkt_size);
+    // Checksum offset'i 14 (yukarıda hesapladık)
+    memset(temp_buf + 14, 0, 4);
+    uint32_t calc_crc = calculate_crc32(temp_buf, total_pkt_size);
+    free(temp_buf); 
+
+    if (calc_crc != recv_crc) return -6;
+
+    // Header'ı doldur
+    out_header->magic = magic;
+    out_header->version = version;
+    out_header->type = type;
+    out_header->length = length;
+    out_header->sequence = sequence;
+    out_header->crc32 = recv_crc;
+
+   // Payload'ı ayır ve kopyala
+    if (length > 0) {
+        *out_payload = malloc(length);
+        if (!*out_payload) return -7;
+        memcpy(*out_payload, ptr, length); // ptr şimdi payload başında
+    } else {
+        *out_payload = NULL;
+    }
+
+    return 0;
+
+    
+}
