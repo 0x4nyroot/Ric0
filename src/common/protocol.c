@@ -42,8 +42,8 @@ int rshell_serialize(const rshell_header_t *header,const uint8_t *payload,uint8_
 // Yani checksum 14. bayttan itibaren (0-index: 14,15,16,17)
 
 uint32_t crc = calculate_crc32(out_buf, total_len);
-uint32_t crc_be_final =htnol(crc);
-memcpy(outbuf +14,&crc_be_final,4);
+uint32_t crc_be_final =htonl(crc);
+memcpy(out_buf +14,&crc_be_final,4);
 
 return 0;
 
@@ -57,7 +57,7 @@ int rshell_deserialize(const uint8_t *buffer, size_t buf_len,rshell_header_t *ou
     const uint8_t *ptr = buffer;
     // magic
     uint16_t magic;
-    memcpy(magic,ptr,2); magic = ntohs(magic);ptr+=2;
+    memcpy(&magic,ptr,2); magic = ntohs(magic);ptr+=2;
     if (magic != RSHELL_MAGIC) return -2;
     // version
     uint16_t version;
