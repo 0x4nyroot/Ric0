@@ -19,16 +19,27 @@ typedef struct {
 
 }crypto_ctx_t;
 
-
+//openssl kütüphanelerini başlatır
 int crypto_init(void);
-  
-
+//openssl deki kütüphaneleri temizler
 void crypto_cleanup(void);
 
+//şifreleme
 int crypto_aes_encrypt(const uint8_t *key,const uint8_t *plaintext, size_t plain_len,uint8_t *ciphertext,size_t *cipher_len);
-
-
+//deşifreleme
 int crypto_aes_decrypt(const uint8_t *key,const uint8_t *ciphertext, size_t cipher_len,uint8_t *plaintext,size_t *plain_len); 
+
+/* RSA Fonksiyonları */
+//rsa key üretir
+int crypto_generate_rsa_keypair(crypto_ctx_t *ctx);
+//rsa public key üretir
+int crypto_generate_rsa_public_key(const crypto_ctx_t *ctx, uint8_t *out_buf, size_t *out_len);
+//rsa public key import eder
+int crypto_import_public_key(const uint8_t *der_buf, size_t der_len, void **out_key);
+//rsa encrypt eder
+int crypto_rsa_encrypt(void *pub_key, const uint8_t *data, size_t data_len, uint8_t *encrypted, size_t *enc_len);
+//rsa decrypt eder
+int crypto_rsa_decrypt(void *priv_key, const uint8_t *encrypted, size_t enc_len, uint8_t *decrypted, size_t *dec_len);
 
 
 #endif
