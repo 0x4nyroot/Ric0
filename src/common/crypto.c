@@ -34,8 +34,6 @@ int crypto_aes_encrypt(const uint8_t *key,const uint8_t *plaintext, size_t plain
 
 }
 
-
-
 int crypto_aes_decrypt(const uint8_t *key,const uint8_t *ciphertext,size_t cipher_len,uint8_t *plaintext,size_t *plain_len){
 
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
