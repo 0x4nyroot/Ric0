@@ -5,12 +5,14 @@
 
 
 int crypto_init(void){
-
+    OpenSSL_add_all_algorithms();
+return 0;
 }
 
 
 void crypto_cleanup(void){
-    
+        EVP_cleanup();
+
 } 
 
 int crypto_aes_encrypt(const uint8_t *key,const uint8_t *plaintext, size_t plain_len,uint8_t *ciphertext,size_t *cipher_len){
@@ -29,5 +31,26 @@ int crypto_aes_encrypt(const uint8_t *key,const uint8_t *plaintext, size_t plain
    *cipher_len = 16 + len + final_len;
    EVP_CIPHER_CTX_free(ctx);
    return 0; 
+
+}
+
+
+
+int crypto_aes_decrypt(const uint8_t *key,const uint8_t *ciphertext,size_t cipher_len,uint8_t *plaintext,size_t *plain_len){
+
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+
+    uint8_t iv[AES_IV_SIZE];  
+    int len;
+    int final_len;       
+
+    
+    memcpy(iv,ciphertext,16);
+    EVP_DecryptInit_ex(ctx,EVP_aes_256_cbc(),NULL,key,iv);
+    EVP_DecryptUpdate(ctx,plaintext,&len,ciphertext+16,cipher_len-16);
+    EVP_DecryptFinal_ex(ctx,plaintext + len,&final_len);
+    *plain_len = len + final_len;
+    EVP_CIPHER_CTX_free(ctx);
+    return 0;
 
 }
