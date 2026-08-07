@@ -16,6 +16,7 @@ void crypto_cleanup(void){
 
 } 
 
+// AES encryption
 int crypto_aes_encrypt(const uint8_t *key,const uint8_t *plaintext, size_t plain_len,uint8_t *ciphertext,size_t *cipher_len){
 
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
@@ -35,6 +36,7 @@ int crypto_aes_encrypt(const uint8_t *key,const uint8_t *plaintext, size_t plain
 
 }
 
+// AES decryption
 int crypto_aes_decrypt(const uint8_t *key,const uint8_t *ciphertext,size_t cipher_len,uint8_t *plaintext,size_t *plain_len){
 
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
@@ -53,6 +55,8 @@ int crypto_aes_decrypt(const uint8_t *key,const uint8_t *ciphertext,size_t ciphe
     return 0;
 
 }
+
+// RSA key produce and save to ctx
 int crypto_generate_rsa_keypair(crypto_ctx_t *ctx){
 
  EVP_PKEY *pkey = NULL;
@@ -64,7 +68,7 @@ int crypto_generate_rsa_keypair(crypto_ctx_t *ctx){
  ctx->key_pair = pkey;
  return 0;
 }
-
+//rsa private key to DER format
 int crypto_generate_rsa_public_key(const crypto_ctx_t *ctx, uint8_t *out_buf, size_t *out_len) {
   if(ctx == NULL || ctx->key_pair ==NULL){
     return -1;
@@ -78,4 +82,23 @@ int crypto_generate_rsa_public_key(const crypto_ctx_t *ctx, uint8_t *out_buf, si
 
   *out_len =len;
   return 0;
+}
+ // rsa public key convert to evp_pkey struct
+int crypto_import_public_key(const uint8_t *der_buf, size_t der_len, void **out_key) {
+  
+  if(der_buf == NULL || out_key == NULL || der_len == 0){
+   
+    return -1;
+  } 
+  const uint8_t *temp_ptr = der_buf;
+  EVP_PKEY *pkey = d2i_PUBKEY(NULL,&temp_ptr,der_len);
+  
+  if(pkey == NULL){   
+    return -1;
+  }
+  else{
+    *out_key = pkey;
+  }
+  return 0;
+
 }
