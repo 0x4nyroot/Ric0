@@ -53,9 +53,6 @@ int crypto_aes_decrypt(const uint8_t *key,const uint8_t *ciphertext,size_t ciphe
     return 0;
 
 }
-
-
-
 int crypto_generate_rsa_keypair(crypto_ctx_t *ctx){
 
  EVP_PKEY *pkey = NULL;
@@ -66,4 +63,19 @@ int crypto_generate_rsa_keypair(crypto_ctx_t *ctx){
  EVP_PKEY_CTX_free(kctx);
  ctx->key_pair = pkey;
  return 0;
+}
+
+int crypto_generate_rsa_public_key(const crypto_ctx_t *ctx, uint8_t *out_buf, size_t *out_len) {
+  if(ctx == NULL || ctx->key_pair ==NULL){
+    return -1;
+  }
+  uint8_t *temp_ptr = out_buf;
+
+  int len = i2d_PUBKEY(ctx->key_pair, &temp_ptr);
+  if(len < 0){
+    return -1;
+  }
+
+  *out_len =len;
+  return 0;
 }
