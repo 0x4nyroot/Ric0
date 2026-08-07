@@ -130,4 +130,28 @@ int crypto_rsa_encrypt(void *pub_key, const uint8_t *data, size_t data_len, uint
     return 0;
 }
 
-
+//rsa decrypt public key ile şifrelenmiş mesajı private key ile deşifre eder
+int crypto_rsa_decrypt(void *priv_key, const uint8_t *encrypted, size_t enc_len, uint8_t *decrypted, size_t *dec_len) {
+    
+       if(priv_key == NULL || encrypted == NULL || dec_len == NULL || decrypted == NULL) {
+        return -1;
+    }
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new((EVP_PKEY *)priv_key, NULL);
+    if(ctx ==NULL){
+        return -1;
+    }
+    if(EVP_PKEY_decrypt_init(ctx)<= 0){
+        EVP_PKEY_CTX_free(ctx);
+        return -1;
+    }
+    if(EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) <= 0){
+        EVP_PKEY_CTX_free(ctx);
+        return -1;
+    }
+    if(EVP_PKEY_decrypt(ctx, decrypted, dec_len, encrypted, enc_len) <= 0){
+        EVP_PKEY_CTX_free(ctx);
+        return -1;
+    }
+    EVP_PKEY_CTX_free(ctx);
+    return 0;
+}
