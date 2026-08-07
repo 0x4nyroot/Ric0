@@ -1,6 +1,7 @@
 #include "../../include/crypto.h"
 #include <openssl/evp.h>
 #include <openssl/rand.h>
+#include <openssl/rsa.h>
 #include <string.h>
 
 
@@ -51,4 +52,18 @@ int crypto_aes_decrypt(const uint8_t *key,const uint8_t *ciphertext,size_t ciphe
     EVP_CIPHER_CTX_free(ctx);
     return 0;
 
+}
+
+
+
+int crypto_generate_rsa_keypair(crypto_ctx_t *ctx){
+
+ EVP_PKEY *pkey = NULL;
+ EVP_PKEY_CTX *kctx =EVP_PKEY_CTX_new_id(EVP_PKEY_RSA,NULL);   
+ EVP_PKEY_keygen_init(kctx);
+ EVP_PKEY_CTX_set_rsa_keygen_bits(kctx,RSA_KEY_LEN);
+ EVP_PKEY_keygen(kctx,&pkey);
+ EVP_PKEY_CTX_free(kctx);
+ ctx->key_pair = pkey;
+ return 0;
 }
