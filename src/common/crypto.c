@@ -2,6 +2,7 @@
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <openssl/rsa.h>
+#include <openssl/x509.h>
 #include <string.h>
 
 
@@ -102,3 +103,31 @@ int crypto_import_public_key(const uint8_t *der_buf, size_t der_len, void **out_
   return 0;
 
 }
+ //rsa encrypt
+int crypto_rsa_encrypt(void *pub_key, const uint8_t *data, size_t data_len, uint8_t *encrypted, size_t *enc_len) {
+    if(pub_key == NULL || data == NULL || enc_len == NULL || encrypted == NULL){
+        return -1;
+    } 
+    EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new((EVP_PKEY *)pub_key, NULL);
+    if(ctx == NULL){
+       return -1; 
+    }
+    if (EVP_PKEY_encrypt_init(ctx) <= 0) {
+    EVP_PKEY_CTX_free(ctx);
+    return -1;
+    }
+    if(EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING) <= 0){
+     EVP_PKEY_CTX_free(ctx);
+     return -1;  
+    }
+    if(EVP_PKEY_encrypt(ctx, encrypted, enc_len, data, data_len) <= 0) {
+        EVP_PKEY_CTX_free(ctx);
+        return -1;
+    }
+
+    
+    EVP_PKEY_CTX_free(ctx);
+    return 0;
+}
+
+
