@@ -154,4 +154,39 @@ int crypto_rsa_decrypt(void *priv_key, const uint8_t *encrypted, size_t enc_len,
     }
     EVP_PKEY_CTX_free(ctx);
     return 0;
+
+
+}
+// dosya hash üretme sha256 ile dosyayı okuyup hashini hesaplar...
+int crypto_hash_file(const char *filepath, uint8_t *out_hash) {
+   FILE *fp = fopen(filepath,"rb");
+   if(fp == NULL){
+    return -1;
+   }
+
+   EVP_MD_CTX *mdctx = EVP_MD_CTX_new();
+
+   if(mdctx == NULL){
+    fclose(fp);
+    return -1;  
+   }
+
+   EVP_DigestInit_ex(mdctx,EVP_sha256(),NULL);
+   uint8_t buffer[4096];
+   size_t bytes_read;
+   
+   while((bytes_read = fread(buffer,1,sizeof(buffer),fp)) > 0){
+
+     EVP_DigestUpdate(mdctx, buffer, bytes_read);
+   }
+
+   unsigned int md_len;
+   EVP_DigestFinal_ex(mdctx, out_hash, &md_len);
+
+   EVP_MD_CTX_free(mdctx);
+   fclose(fp);
+
+   return 0;
+   
+
 }
