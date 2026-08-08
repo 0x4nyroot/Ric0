@@ -33,14 +33,14 @@ Yalnızca kendi kontrol ettiğimiz sistemlerde ve izole Docker ortamında test e
 - [ ] Basit Makefile hazırlanacak (server ve client ayrı target)
 
 ### Aşama 2 — Özel Protokol Tasarımı
-- [ ] Paket yapısı tanımlanacak (`ghost_packet_t`)
+- [x] Paket yapısı tanımlanacak (`ghost_packet_t`)
   - Magic bytes (`0xGH`) — paket tanımlayıcı
   - Versiyon numarası
   - Paket tipi (enum)
   - Payload uzunluğu
   - Sequence ID (sıra numarası)
   - CRC32 checksum
-- [ ] Paket tipleri tanımlanacak
+- [x] Paket tipleri tanımlanacak
   - `PKT_HANDSHAKE` — el sıkışma
   - `PKT_KEY_EXCHANGE` — anahtar değişimi
   - `PKT_CMD_EXEC` — komut çalıştır
@@ -50,20 +50,20 @@ Yalnızca kendi kontrol ettiğimiz sistemlerde ve izole Docker ortamında test e
   - `PKT_FILE_CHUNK` — dosya parçası
   - `PKT_HEARTBEAT` — canlılık kontrolü
   - `PKT_DISCONNECT` — bağlantı kes
-- [ ] Serialize / Deserialize fonksiyonları yazılacak
-- [ ] CRC32 hesaplama ve doğrulama implementasyonu
+- [x] Serialize / Deserialize fonksiyonları yazılacak
+- [x] CRC32 hesaplama ve doğrulama implementasyonu
 
 ### Aşama 3 — AES-256 Şifreleme & Anahtar Değişimi
-- [ ] OpenSSL (`libssl-dev`) entegrasyonu
-- [ ] AES-256-CBC şifreleme/çözme fonksiyonları
+- [x] OpenSSL (`libssl-dev`) entegrasyonu
+- [x] AES-256-CBC şifreleme/çözme fonksiyonları
   - PKCS7 padding
   - IV (Initialization Vector) üretimi
-- [ ] RSA anahtar çifti üretimi (key exchange için)
-- [ ] Anahtar değişim akışı
+- [x] RSA anahtar çifti üretimi (key exchange için)
+- [x] Anahtar değişim akışı
   - Server → RSA public key gönderir
   - Client → AES anahtarını RSA ile şifreleyip gönderir
   - Bundan sonra tüm trafik AES-256 ile şifreli
-- [ ] Şifreleme unit testleri (`tests/test_crypto.c`)
+- [x] Şifreleme unit testleri (`tests/test_crypto.c`)
 
 ### Aşama 4 — Dosya Transfer Sistemi
 - [ ] Chunk tabanlı dosya gönderme (8KB parçalar)

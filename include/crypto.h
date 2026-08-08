@@ -41,5 +41,10 @@ int crypto_rsa_encrypt(void *pub_key, const uint8_t *data, size_t data_len, uint
 //rsa decrypt eder
 int crypto_rsa_decrypt(void *priv_key, const uint8_t *encrypted, size_t enc_len, uint8_t *decrypted, size_t *dec_len);
 
+// Dosyanın SHA-256 hash'ini hesaplar (Çıktı 32 byte'lık bir dizi olmalıdır)
+int crypto_hash_file(const char *filepath, uint8_t *out_hash);
+
+
+
 
 #endif
