@@ -42,6 +42,21 @@ typedef struct {
 } rshell_header_t;
 #pragma pack(pop)
 
+// dosya aktarım yapısı
+#pragma pack (push,1)
+
+typedef struct {
+   char filename[256];
+   uint32_t file_size;
+   uint32_t chunk_offset;
+   uint32_t chunk_size;
+   uint8_t is_last;
+   uint8_t data[8192]; 
+}rshell_file_chunk_t;
+
+#pragma pack(pop)
+
+
 /* === Serialize / Deserialize === */
 
 /*
