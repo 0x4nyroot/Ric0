@@ -198,3 +198,38 @@ void net_close_connection(net_conn_t *conn)
         LOG_INFO("Bağlantı kapatıldı: %s:%d", conn->remote_ip, conn->remote_port);
     }
 }
+
+int net_send_file(int sockfd,const char *filepath){
+
+    FILE *fp =fopen(filepath,"rb");
+    if(fp == NULL){
+        return -1;
+    }
+    fseek(fp,0,SEEK_END);
+    uint32_t total_size = ftell(fp);
+    rewind(fp);
+    
+    rshell_file_chunk_t chunk;
+    memset(&chunk,0,sizeof(chunk));
+    strncpy(chunk.filename, filepath, sizeof(chunk.filename) - 1);
+    chunk.file_size = total_size;
+    
+    uint32_t offset =0;
+    size_t bytes_read;
+
+    while((bytes_read = fread(chunk.data, 1,8192,fp)) > 0 ){
+        chunk.chunk_size = bytes_read;
+        chunk.chunk_offset = offset;
+        chunk.is_last = (offset + bytes_read >= total_size) ? 1 : 0;
+        
+        /* Paketi Karşı Tarafa Gönder */
+        if (net_send_message(sockfd, &chunk, sizeof(chunk)) != NET_SUCCESS) {
+            fclose(fp);
+            return -1; /* Gönderim hatası */
+        }
+        
+        offset += bytes_read;
+    }
+    fclose(fp);
+    return 0;
+}
