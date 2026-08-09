@@ -47,4 +47,6 @@ net_status_t net_recv_message(sock_t sock, void *buffer, size_t buf_size, uint32
 
 void net_close_connection(net_conn_t *conn);
 
+int net_send_file(int sockfd, const char *filepath);
+
 #endif /* NETWORK_H */

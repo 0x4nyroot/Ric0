@@ -1,8 +1,8 @@
 CC = gcc
 CFLAGS = -Wall -Wextra -Iinclude -g
-LDFLAGS = -lz
+LDFLAGS = -lz -lcrypto
 
-COMMON_SRC = src/common/platform.c src/common/network.c src/common/protocol.c
+COMMON_SRC = src/common/platform.c src/common/network.c src/common/protocol.c src/common/crypto.c
 SERVER_SRC = src/main_server.c src/server/server.c $(COMMON_SRC)
 CLIENT_SRC = src/main_client.c src/client/client.c $(COMMON_SRC)
 
@@ -14,13 +14,17 @@ server: $(SERVER_SRC)
 client: $(CLIENT_SRC)
 	$(CC) $(CFLAGS) -o client $(CLIENT_SRC) $(LDFLAGS)
 
-test: test_protocol
+test: test_protocol test_crypto
 	./tests/test_protocol
+	./tests/test_crypto
 
 test_protocol: tests/test_protocol.c src/common/protocol.c
-	$(CC) $(CFLAGS) -o tests/test_protocol tests/test_protocol.c src/common/protocol.c $(LDFLAGS)
+	$(CC) $(CFLAGS) -o tests/test_protocol tests/test_protocol.c src/common/protocol.c -lz
+
+test_crypto: tests/test_crypto.c src/common/crypto.c
+	$(CC) $(CFLAGS) -o tests/test_crypto tests/test_crypto.c src/common/crypto.c $(LDFLAGS)
 
 clean:
-	rm -f server client tests/test_protocol *.o
+	rm -f server client tests/test_protocol tests/test_crypto *.o
 
-.PHONY: all clean server client test test_protocol
+.PHONY: all clean server client test test_protocol test_crypto
