@@ -264,6 +264,18 @@ int net_recv_file(int sockfd, const char *save_path) {
     }
 
     fclose(fp);
-    return 0;
+
+   uint8_t file_hash[32];
+   if (crypto_hash_file(save_path, file_hash) == 0) {
+       // 32 byte hash = 64 karakter string + 1 null terminator
+       char hash_str[65] = {0};
+       for (int i = 0; i < 32; i++) {
+           sprintf(hash_str + (i * 2), "%02x", file_hash[i]);
+       }
+       LOG_INFO("Dosya alindi. SHA-256 Hash: %s", hash_str);
+   } else {
+       LOG_ERROR("Hash hesaplanamadi!");
+   }
+   return 0;
 }
 
