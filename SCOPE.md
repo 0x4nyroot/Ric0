@@ -66,10 +66,10 @@ Yalnızca kendi kontrol ettiğimiz sistemlerde ve izole Docker ortamında test e
 - [x] Şifreleme unit testleri (`tests/test_crypto.c`)
 
 ### Aşama 4 — Dosya Transfer Sistemi
-- [ ] Chunk tabanlı dosya gönderme (8KB parçalar)
-- [ ] Chunk tabanlı dosya alma ve birleştirme
+- [x] Chunk tabanlı dosya gönderme (8KB parçalar)
+- [x] Chunk tabanlı dosya alma ve birleştirme
 - [ ] Her chunk için CRC32 doğrulama
-- [ ] Toplam dosya için SHA-256 hash doğrulama
+- [x] Toplam dosya için SHA-256 hash doğrulama
 - [ ] Upload komutu (`upload <local_path> <remote_path>`)
 - [ ] Download komutu (`download <remote_path> <local_path>`)
 - [ ] Transfer ilerleme takibi (yüzde gösterimi)
@@ -106,6 +106,7 @@ Yalnızca kendi kontrol ettiğimiz sistemlerde ve izole Docker ortamında test e
 - [ ] Timing jitter (komutlar arası rastgele bekleme)
 - [ ] HTTP header wrapping (trafiği HTTP gibi göster)
 - [ ] Bellek içi çalıştırma konsepti (`memfd_create` — Linux)
+- [ ] **NOT:** Dosya transferi (Aşama 4) sırasında test amaçlı eklenen `LOG_INFO` (SHA-256 ekran çıktıları) komutları, gizliliği korumak için final sürümde istemci (client) tarafında kapatılacak/silinecektir. Hash sadece paket içinde sunucuya iletilecektir.
 
 ### Docker Test Ortamı
 - [ ] `Dockerfile.server` — server container imajı
