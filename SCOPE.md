@@ -106,7 +106,12 @@ Yalnızca kendi kontrol ettiğimiz sistemlerde ve izole Docker ortamında test e
 - [ ] Timing jitter (komutlar arası rastgele bekleme)
 - [ ] HTTP header wrapping (trafiği HTTP gibi göster)
 - [ ] Bellek içi çalıştırma konsepti (`memfd_create` — Linux)
-- [ ] **NOT:** Dosya transferi (Aşama 4) sırasında test amaçlı eklenen `LOG_INFO` (SHA-256 ekran çıktıları) komutları, gizliliği korumak için final sürümde istemci (client) tarafında kapatılacak/silinecektir. Hash sadece paket içinde sunucuya iletilecektir.
+
+- [ ] **Geçici ve Uyandırıcı Öğelerin Temizlenmesi (OPSEC Cleanup - Final Sürüm Öncesi):**
+  - [ ] Tüm `LOG_INFO`, `LOG_DEBUG`, `LOG_ERROR` makrolarının istemci (implant) tarafında derleme bayraklarıyla tamamen kapatılması (Sessiz mod).
+  - [ ] Dosya transferi (Aşama 4) sırasındaki SHA-256 ekran çıktıları ve "Yüzde kaç indi" gibi konsol yazılarının gizlenmesi.
+  - [ ] Bağlantı kurulduğunda, koptuğunda veya yeniden bağlandığında (Aşama 5) konsola basılan tüm durum mesajlarının istemciden silinmesi.
+  - [ ] Final derleme aşamasında Makefile içine `strip` komutu eklenerek binary içindeki tüm gereksiz fonksiyon isimleri ve debug sembollerinin silinmesi.
 
 ### Docker Test Ortamı
 - [ ] `Dockerfile.server` — server container imajı
