@@ -4,6 +4,8 @@
  */
 
 #include "../../include/network.h"
+#include "../../include/crypto.h"
+#include "protocol.h"
 
 /* TCP socket oluştur + SO_REUSEADDR ayarla */
 sock_t net_create_socket(void)
@@ -233,3 +235,35 @@ int net_send_file(int sockfd,const char *filepath){
     fclose(fp);
     return 0;
 }
+
+int net_recv_file(int sockfd, const char *save_path) {
+    FILE *fp = fopen(save_path, "wb"); // Dosyayı yazma modunda aç
+    if (fp == NULL) {
+        return -1; // Dosya oluşturulamadı
+    }
+
+    rshell_file_chunk_t chunk;
+    uint32_t received_len;
+
+    while (1) {
+        // Ağı dinle ve paketi bekle
+        if (net_recv_message(sockfd, &chunk, sizeof(chunk), &received_len) != NET_SUCCESS) {
+            fclose(fp);
+            return -1; // Bağlantı koptu veya okuma hatası
+        }
+
+        // Gelen parçayı dosyaya yaz
+        if (chunk.chunk_size > 0) {
+            fwrite(chunk.data, 1, chunk.chunk_size, fp);
+        }
+
+        // Eğer bu son parçaysa döngüyü bitir
+        if (chunk.is_last == 1) {
+            break;
+        }
+    }
+
+    fclose(fp);
+    return 0;
+}
+
