@@ -148,13 +148,40 @@ int crypto_rsa_decrypt(void *priv_key, const uint8_t *encrypted, size_t enc_len,
         EVP_PKEY_CTX_free(ctx);
         return -1;
     }
-    if(EVP_PKEY_decrypt(ctx, decrypted, dec_len, encrypted, enc_len) <= 0){
+
+    /* 1. Adım: Gerekli çıktı buffer boyutunu öğren (NULL ile çağır) */
+    size_t needed_len = 0;
+    if(EVP_PKEY_decrypt(ctx, NULL, &needed_len, encrypted, enc_len) <= 0){
         EVP_PKEY_CTX_free(ctx);
         return -1;
     }
+
+    /* 2. Adım: Geçici buffer ayır ve asıl decrypt'i yap */
+    uint8_t *temp_buf = malloc(needed_len);
+    if(!temp_buf){
+        EVP_PKEY_CTX_free(ctx);
+        return -1;
+    }
+
+    size_t actual_len = needed_len;
+    if(EVP_PKEY_decrypt(ctx, temp_buf, &actual_len, encrypted, enc_len) <= 0){
+        free(temp_buf);
+        EVP_PKEY_CTX_free(ctx);
+        return -1;
+    }
+
+    /* 3. Adım: Sonucu caller'ın buffer'ına kopyala */
+    if(actual_len > *dec_len){
+        free(temp_buf);
+        EVP_PKEY_CTX_free(ctx);
+        return -1;
+    }
+
+    memcpy(decrypted, temp_buf, actual_len);
+    *dec_len = actual_len;
+    free(temp_buf);
     EVP_PKEY_CTX_free(ctx);
     return 0;
-
 
 }
 // dosya hash üretme sha256 ile dosyayı okuyup hashini hesaplar...
