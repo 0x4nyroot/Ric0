@@ -13,6 +13,23 @@ static int perform_key_exchange(sock_t sockfd, crypto_ctx_t *crypto)
     if (net_recv_message(sockfd,pubkey_buf,sizeof(pubkey_buf), &pubkey_len) != NET_SUCCESS){
         return -1;
     }
+    void *server_pubkey = NULL;
+    if (crypto_import_public_key(pubkey_buf, pubkey_len, &server_pubkey) != 0) {
+        return -1;
+    }
+     RAND_bytes(crypto->aes_key, AES_KEY_LEN);
+    uint8_t encrypted_key[512];
+    size_t enc_len = sizeof(encrypted_key);
+
+    if(crypto_rsa_encrypt(server_pubkey,crypto->aes_key,AES_KEY_LEN,encrypted_key,&enc_len)!= 0){
+       return -1; 
+    }
+
+     if (net_send_message(sockfd, encrypted_key, (uint32_t)enc_len) != NET_SUCCESS) {
+        return -1;
+    }
+    crypto->key_exchanged = 1;
+    return 0;
 }
 
 
@@ -25,7 +42,15 @@ int start_client(const char *host, uint16_t port)
     if(sttus!= NET_SUCCESS){
         printf("Error:server bağlanılamadı %d\n", sttus);
         return -1;
+
     
+    }
+     crypto_init();
+    crypto_ctx_t crypto;
+    memset(&crypto, 0, sizeof(crypto));
+    if (perform_key_exchange(conn.socket_fd, &crypto) != 0) {
+        net_close_connection(&conn);
+        return -1;
     }
 
 
