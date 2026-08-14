@@ -5,6 +5,17 @@
 #include <openssl/rand.h>               // RAND_bytes — random AES key üretmek için
 
 
+static int perform_key_exchange(sock_t sockfd, crypto_ctx_t *crypto)
+{
+    uint8_t pubkey_buf[2048];
+    uint32_t pubkey_len;
+
+    if (net_recv_message(sockfd,pubkey_buf,sizeof(pubkey_buf), &pubkey_len) != NET_SUCCESS){
+        return -1;
+    }
+}
+
+
 int start_client(const char *host, uint16_t port)
 {
     /* 1. Server'a bağlan */
