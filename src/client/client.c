@@ -1,6 +1,9 @@
 #include "../../include/network.h"
 #include <stdio.h>
 #include <string.h>
+#include "../../include/crypto.h"       // AES/RSA fonksiyonlarımız
+#include <openssl/rand.h>               // RAND_bytes — random AES key üretmek için
+
 
 int start_client(const char *host, uint16_t port)
 {
