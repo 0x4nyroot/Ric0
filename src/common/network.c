@@ -233,8 +233,23 @@ int net_send_file(int sockfd,const char *filepath){
         }
         
         offset += bytes_read;
+
+        LOG_INFO("Transfer: %%%u", (offset * 100) / total_size);
     }
     fclose(fp);
+
+
+    uint8_t file_hash[32];
+    if(crypto_hash_file(filepath,file_hash) == 0){
+        if(net_send_message(sockfd, file_hash,sizeof(file_hash))!= NET_SUCCESS){
+            return -1;
+        }
+         LOG_INFO("Dosya gonderildi. Hash karsiya iletildi.");
+    }
+    else {
+        LOG_ERROR("Gonderilen dosyanin hash'i hesaplanamadi!");
+        return -1;
+    }
     return 0;
 }
 
@@ -257,7 +272,9 @@ int net_recv_file(int sockfd, const char *save_path) {
         uint32_t calculated_crc = crc32(0L,chunk.data,chunk.chunk_size);
         if(calculated_crc != chunk.crc32){
             LOG_ERROR("Fail");
+            fclose(fp);
             return -1;
+            
         }
 
 
@@ -266,6 +283,9 @@ int net_recv_file(int sockfd, const char *save_path) {
             fwrite(chunk.data, 1, chunk.chunk_size, fp);
         }
 
+        LOG_INFO("Download: %%%u", ((chunk.chunk_offset + chunk.chunk_size) * 100) / chunk.file_size);
+
+
         // Eğer bu son parçaysa döngüyü bitir
         if (chunk.is_last == 1) {
             break;
@@ -273,6 +293,14 @@ int net_recv_file(int sockfd, const char *save_path) {
     }
 
     fclose(fp);
+   /* Göndericiden gelen SHA-256 hash'i al */
+      uint8_t sender_hash[32];
+    uint32_t hash_len;
+    if (net_recv_message(sockfd, sender_hash, sizeof(sender_hash), &hash_len) != NET_SUCCESS) {
+        LOG_ERROR("Gondericiden hash alinamadi!");
+        return -1;
+    }
+
 
    uint8_t file_hash[32];
    if (crypto_hash_file(save_path, file_hash) == 0) {
@@ -282,6 +310,14 @@ int net_recv_file(int sockfd, const char *save_path) {
            sprintf(hash_str + (i * 2), "%02x", file_hash[i]);
        }
        LOG_INFO("Dosya alindi. SHA-256 Hash: %s", hash_str);
+
+       /* Kendi hesapladığımız ile gelen hash'i karşılaştır */
+        if (memcmp(file_hash, sender_hash, 32) == 0) {
+            LOG_INFO("Dogrulama Basarili! Dosya saglam.");
+        } else {
+            LOG_ERROR("Dosya bozulmus olabilir.");
+            return -1;
+        }
    } else {
        LOG_ERROR("Hash hesaplanamadi!");
    }
