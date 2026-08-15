@@ -50,8 +50,10 @@ typedef struct {
    uint32_t file_size;
    uint32_t chunk_offset;
    uint32_t chunk_size;
+   uint32_t crc32;   
    uint8_t is_last;
    uint8_t data[8192]; 
+
 }rshell_file_chunk_t;
 
 #pragma pack(pop)

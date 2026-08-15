@@ -6,6 +6,7 @@
 #include "../../include/network.h"
 #include "../../include/crypto.h"
 #include "protocol.h"
+#include <zlib.h>
 
 /* TCP socket oluştur + SO_REUSEADDR ayarla */
 sock_t net_create_socket(void)
@@ -223,7 +224,8 @@ int net_send_file(int sockfd,const char *filepath){
         chunk.chunk_size = bytes_read;
         chunk.chunk_offset = offset;
         chunk.is_last = (offset + bytes_read >= total_size) ? 1 : 0;
-        
+         
+       chunk.crc32 = crc32(0L,chunk.data,bytes_read);
         /* Paketi Karşı Tarafa Gönder */
         if (net_send_message(sockfd, &chunk, sizeof(chunk)) != NET_SUCCESS) {
             fclose(fp);
@@ -251,6 +253,13 @@ int net_recv_file(int sockfd, const char *save_path) {
             fclose(fp);
             return -1; // Bağlantı koptu veya okuma hatası
         }
+
+        uint32_t calculated_crc = crc32(0L,chunk.data,chunk.chunk_size);
+        if(calculated_crc != chunk.crc32){
+            LOG_ERROR("Fail");
+            return -1;
+        }
+
 
         // Gelen parçayı dosyaya yaz
         if (chunk.chunk_size > 0) {
