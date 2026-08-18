@@ -68,22 +68,23 @@ Yalnızca kendi kontrol ettiğimiz sistemlerde ve izole Docker ortamında test e
 ### Aşama 4 — Dosya Transfer Sistemi
 - [x] Chunk tabanlı dosya gönderme (8KB parçalar)
 - [x] Chunk tabanlı dosya alma ve birleştirme
-- [ ] Her chunk için CRC32 doğrulama
+- [x] Her chunk için CRC32 doğrulama
 - [x] Toplam dosya için SHA-256 hash doğrulama
-- [ ] Upload komutu (`upload <local_path> <remote_path>`)
-- [ ] Download komutu (`download <remote_path> <local_path>`)
-- [ ] Transfer ilerleme takibi (yüzde gösterimi)
+- [x] Upload komutu (`upload <local_path> <remote_path>`)
+- [x] Download komutu (`download <remote_path> <local_path>`)
+- [x] Transfer ilerleme takibi (yüzde gösterimi)
 - [ ] Dosya transfer testleri (`tests/test_filetransfer.c`)
 
 ### Aşama 5 — Kalıcı Bağlantı & Auto-Reconnect
 - [ ] Heartbeat mekanizması (her 30 saniyede bir `PKT_HEARTBEAT`)
 - [ ] Bağlantı kopma tespiti (heartbeat timeout)
-- [ ] Otomatik yeniden bağlanma (auto-reconnect)
-  - Exponential backoff algoritması
+- [x] Otomatik yeniden bağlanma (auto-reconnect)
+  - Exponential backoff algoritması (Geliştirilecek)
   - `delay = min(base * 2^attempt, max_delay)`
 - [ ] Jitter ekleme (rastgele gecikme — pattern analizini zorlaştır)
 - [ ] Maksimum deneme sayısı konfigürasyonu
 - [ ] Bağlantı durumu loglama
+- [x] Kalıcılık (Persistence) - İşletim sistemine göre (Registry / .bashrc)
 
 ### Aşama 6 — Modüler Komut Sistemi
 - [ ] Function pointer tabanlı komut registry yapısı
