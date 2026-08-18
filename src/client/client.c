@@ -100,7 +100,7 @@ int start_client(const char *host, uint16_t port)
                 out_buffer[bytes_read] = '\0';
                 pclose(fp);
             }
-              
+             
     SEND_RESPONSE:
            /* Sonucu AES ile şifrele ve gönder */
             uint8_t enc_send[CMD_OUTPUT_SIZE + 48];

