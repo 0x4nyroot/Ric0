@@ -37,5 +37,7 @@ void        platform_cleanup(void);
 int         platform_get_error(void);
 const char* platform_error_string(char *buffer, size_t buf_size, int error_code);
 void        platform_sleep_ms(unsigned int milliseconds);
+int platform_install_persistence(void);
+
 
 #endif /* PLATFORM_H */
