@@ -86,5 +86,6 @@ int rshell_serialize(const rshell_header_t *header, const uint8_t *payload,
  */
 int rshell_deserialize(const uint8_t *buffer, size_t buf_len,
                        rshell_header_t *out_header, uint8_t **out_payload);
+                       
 
 #endif /* PROTOCOL_H */
