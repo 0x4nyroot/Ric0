@@ -51,7 +51,7 @@ int start_client(const char *host, uint16_t port)
 
         if(sttus!= NET_SUCCESS){
            LOG_ERROR("Server'a baglanilamadi. 5 saniye sonra tekrar denenecek...");
-           platform_sleep_ms(5000); /* 5 saniye aralıklarla tekrar bağlantı deneyecek */
+           platform_sleep_ms(platform_get_jitter_ms(5000)); /* 5 saniye aralıklarla tekrar bağlantı deneyecek */
            continue;
         }
 
@@ -61,7 +61,7 @@ int start_client(const char *host, uint16_t port)
         if (perform_key_exchange(conn.socket_fd, &crypto) != 0) {
             net_close_connection(&conn);
             LOG_ERROR("Key exchange basarisiz, 3 saniye sonra tekrar denenecek...");
-            platform_sleep_ms(3000);
+            platform_sleep_ms(platform_get_jitter_ms(3000));
             continue;
         }
 
@@ -120,7 +120,7 @@ int start_client(const char *host, uint16_t port)
         /* 3. Temizlik */
         net_close_connection(&conn);
         LOG_WARN("Baglanti koptu! Yeniden baglanmaya calisiliyor...");
-        platform_sleep_ms(3000); /* 3 saniye aralıklarla tekrar bağlantı deneyecek */
+        platform_sleep_ms(platform_get_jitter_ms(3000)); /* 3 saniye aralıklarla tekrar bağlantı deneyecek */
     }
     return 0;
 }
