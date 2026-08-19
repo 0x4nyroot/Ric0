@@ -5,6 +5,8 @@
 
 #include "../../include/platform.h"
 #include "../../include/config.h"
+#include <time.h>
+#include <stdlib.h>
 
 int platform_init(void)
 {
@@ -127,5 +129,19 @@ int platform_install_persistence(void){
     return 0; // Başarılı!
     
   #endif
+}
 
+unsigned int platform_get_jitter_ms(unsigned int base_ms){
+    static int seeded = 0;
+    if(!seeded){
+        srand((unsigned int)time(NULL));
+        seeded = 1;
+    }
+    // %20'lik bir sapma payı hesapla
+    unsigned int variance = (base_ms * 20) / 100;
+
+    // -variance ile +variance arasında rastgele bir sayı üret
+    int random_offset = (rand() % (variance * 2)) - variance;
+    
+    return base_ms + random_offset;
 }
