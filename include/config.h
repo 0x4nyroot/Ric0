@@ -33,6 +33,8 @@
 #define ENABLE_PERSISTENCE  0
 #define ENABLE_COMMANDS     0
 #define ENABLE_STEALTH      0
+#define MAX_RECONNECT_ATTEMPTS  0     /* 0 = sınırsız deneme */
+#define HEARTBEAT_TIMEOUT_SEC   10    /* Heartbeat cevabını bekleme süresi */
 
 /* Log Seviyeleri */
 #define LOG_LEVEL_ERROR   0

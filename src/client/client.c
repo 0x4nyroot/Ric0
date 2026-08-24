@@ -136,7 +136,24 @@ int start_client(const char *host, uint16_t port)
     }
     return 0;
 
-
-
+    static int send_heartbeat(sock_t ,sockfd, const uint8_t *aes_key ){
+        /* "HEARTBEAT" metnini AES ile şifrele ve gönder */
+        const char *hb_msg = "HEARTBEAT";
+        uint8_t enc_hb[128];
+        size_t enc_len;
+        if(crypto_aes_encrypt(aes_key,(const uint8_t *)hb_msg ,strlen(hb_msg) + 1, enc_hb, &enc_len) != 0) {
+        return -1;
+    }
+    if (net_send_message(sockfd, enc_hb, (uint32_t)enc_len) != NET_SUCCESS) {
+        return -1;
+    }
+    
+    /* Server'dan heartbeat cevabını bekle */
+    uint8_t enc_resp[128];
+    uint32_t resp_len; 
+    if (net_recv_message(sockfd, enc_resp, sizeof(enc_resp), &resp_len) != NET_SUCCESS) {
+        return -1;  /* Cevap gelmedi = bağlantı kopmuş */
+    }
+    return 0;  /* Canlı! */
 
 }
