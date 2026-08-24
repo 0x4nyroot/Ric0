@@ -76,14 +76,14 @@ Yalnızca kendi kontrol ettiğimiz sistemlerde ve izole Docker ortamında test e
 - [ ] Dosya transfer testleri (`tests/test_filetransfer.c`)
 
 ### Aşama 5 — Kalıcı Bağlantı & Auto-Reconnect
-- [ ] Heartbeat mekanizması (her 30 saniyede bir `PKT_HEARTBEAT`)
-- [ ] Bağlantı kopma tespiti (heartbeat timeout)
+- [x] Heartbeat mekanizması (select() + HEARTBEAT_INTERVAL timeout)
+- [x] Bağlantı kopma tespiti (heartbeat timeout → break → reconnect)
 - [x] Otomatik yeniden bağlanma (auto-reconnect)
-  - Exponential backoff algoritması (Geliştirilecek)
+  - Exponential backoff algoritması (`delay *= 2`, max 300s)
   - `delay = min(base * 2^attempt, max_delay)`
-- [ ] Jitter ekleme (rastgele gecikme — pattern analizini zorlaştır)
-- [ ] Maksimum deneme sayısı konfigürasyonu
-- [ ] Bağlantı durumu loglama
+- [x] Jitter ekleme (`platform_get_jitter_ms()` — %20 sapma)
+- [x] Maksimum deneme sayısı konfigürasyonu (`MAX_RECONNECT_ATTEMPTS`)
+- [x] Bağlantı durumu loglama (deneme sayısı, bekleme süresi, oturum durumu)
 - [x] Kalıcılık (Persistence) - İşletim sistemine göre (Registry / .bashrc)
 
 ### Aşama 6 — Modüler Komut Sistemi
