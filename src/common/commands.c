@@ -32,3 +32,40 @@ int cmd_register(const char *name, const char *desc, cmd_handler_t handler){
    }
    return -1;  /* Hata: Dizi dolu (MAX_COMMANDS asildi) */
 }
+
+
+int cmd_execute(const char *input, char *output, size_t output_size){
+    if(input == NULL || output == NULL) return -1;
+
+    char cmd_name[64] = {0};
+    const char *args = "" ;
+
+    /* İlk boşluğu bul, örn: "shell ls -la" */
+    const char *space_pos = strchr(input,' ');
+
+    if(space_pos != NULL){
+         /* Boşluk var, demek ki argüman var */
+       size_t name_len = space_pos - input;
+        if (name_len >= sizeof(cmd_name)) {
+            name_len = sizeof(cmd_name) - 1;
+        }
+         strncpy(cmd_name, input, name_len);
+        args = space_pos + 1; /* Boşluktan sonrası argümanlar */
+    }else {
+        /* Boşluk yok, demek ki sadece komut adı var (örn: "sysinfo") */
+        strncpy(cmd_name, input, sizeof(cmd_name) - 1);
+    }
+    /* Komutu dizide ara */
+    for (int i = 0; i < MAX_COMMANDS; i++) {
+        if (registered_commands[i].name != NULL) {
+            /* Eğer isimler eşleşiyorsa fonksiyonu çalıştır */
+            if (strcmp(registered_commands[i].name, cmd_name) == 0) {
+                return registered_commands[i].handler(args, output, output_size);
+            }
+        }
+    }
+    /* Döngü bitti ama komut bulunamadıysa: */
+    snprintf(output, output_size, "Hata: Bilinmeyen komut '%s'", cmd_name);
+    return -1;
+}
+
