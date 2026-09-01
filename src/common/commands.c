@@ -113,3 +113,24 @@ static int cmd_exit(const char *args,char *output, size_t output_size){
          return 0;
 
 }
+
+static int cmd_shell(const char *args, char *output, size_t output_size) {
+
+    if (args == NULL || strlen(args) == 0) {
+        snprintf(output, output_size, "Usage: shell <command>");
+        return -1;
+    }
+
+    FILE *fp =popen(args"r");
+    if (!fp){
+        snprintf(output, output_size, "Komut calistirilamadi: %s", args);
+        return -1;
+
+    }
+    size_t bytes_read =fread(output , 1, output_size -1, fp);
+    output[bytes_read] = '\0';
+    pclose(fp);
+    return 0;
+
+
+}
