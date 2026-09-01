@@ -69,3 +69,23 @@ int cmd_execute(const char *input, char *output, size_t output_size){
     return -1;
 }
 
+static int cmd_help(const char *args, char *output, size_t output_size){
+    
+    (void)args;
+
+    int offset = 0;
+    offset += snprintf(output + offset, output_size -offset ,"Commands :\n");
+
+    for (int i =0;i<MAX_COMMANDS;i++){
+        if (registered_commands[i].name != NULL){
+            offset += snprintf(output +offset,output_size-offset,
+            "%-12s %s\n ",
+            registered_commands[i].name,
+            registered_commands[i].description
+               );
+
+        }
+    }
+    return 0;
+
+}
