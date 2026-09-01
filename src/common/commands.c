@@ -89,3 +89,27 @@ static int cmd_help(const char *args, char *output, size_t output_size){
     return 0;
 
 }
+
+
+static int cmd_exit(const char *args,char *output, size_t output_size){
+    (void)args
+     char hostname[256] = {0};
+     gethostname(hostname,sizeof(hostname);
+
+    snprintf(output, output_size," SYSİNFO : \n"
+        "Hostname : %s\n"
+        "Kullanici: %s\n"
+        "Sistem   : %s\n",
+        hostname,
+        getenv("USER") ? getenv("USER") : "Unknown"
+        #ifdef _WIN32
+            "Windows"
+            #else
+            "Linux/POSIX"
+            #endif
+        
+        
+        );
+         return 0;
+
+}
