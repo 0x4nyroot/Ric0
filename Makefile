@@ -2,7 +2,7 @@ CC = gcc
 CFLAGS = -Wall -Wextra -Iinclude -g
 LDFLAGS = -lz -lcrypto
 
-COMMON_SRC = src/common/platform.c src/common/network.c src/common/protocol.c src/common/crypto.c
+COMMON_SRC = src/common/platform.c src/common/network.c src/common/protocol.c src/common/crypto.c src/common/commands.c
 SERVER_SRC = src/main_server.c src/server/server.c $(COMMON_SRC)
 CLIENT_SRC = src/main_client.c src/client/client.c $(COMMON_SRC)
 

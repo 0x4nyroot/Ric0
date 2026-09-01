@@ -87,19 +87,20 @@ Yalnızca kendi kontrol ettiğimiz sistemlerde ve izole Docker ortamında test e
 - [x] Kalıcılık (Persistence) - İşletim sistemine göre (Registry / .bashrc)
 
 ### Aşama 6 — Modüler Komut Sistemi
-- [ ] Function pointer tabanlı komut registry yapısı
-- [ ] Komut kayıt mekanizması (`cmd_register()`)
-- [ ] Komut çalıştırma dispatcher'ı (`cmd_execute()`)
+- [x] Function pointer tabanlı komut registry yapısı
+- [x] Komut kayıt mekanizması (`cmd_register()`)
+- [x] Komut çalıştırma dispatcher'ı (`cmd_execute()`)
 - [ ] Built-in komutlar:
-  - `sysinfo` — işletim sistemi, hostname, kullanıcı bilgisi
-  - `proclist` — çalışan process listesi
-  - `netstat` — ağ bağlantıları
-  - `download` — dosya indir
-  - `upload` — dosya yükle
-  - `shell <cmd>` — raw shell komutu çalıştır
-  - `help` — komut listesi
-  - `exit` — bağlantıyı kapat
+  - [x] `sysinfo` — işletim sistemi, hostname, kullanıcı bilgisi
+  - [ ] `proclist` — çalışan process listesi
+  - [ ] `netstat` — ağ bağlantıları
+  - [ ] `download` — dosya indir
+  - [ ] `upload` — dosya yükle
+  - [x] `shell <cmd>` — raw shell komutu çalıştır
+  - [x] `help` — komut listesi
+  - [ ] `exit` — bağlantıyı kapat
 - [ ] Yeni komut ekleme kolaylığı (tek fonksiyon + register çağrısı)
+- [ ] `client.c` entegrasyonu (eski if-else → cmd_execute)
 
 ### Aşama 7 — Anti-Detection & Stealth
 - [ ] Process isim maskeleme (`prctl(PR_SET_NAME)` — Linux)
