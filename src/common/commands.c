@@ -26,6 +26,8 @@ static int cmd_help(const char *args, char *output, size_t output_size) {
     }
     return 0;
 }
+ 
+// sistem bilgisi kontrolü 
 
 static int cmd_sysinfo(const char *args, char *output, size_t output_size) {
     (void)args;
@@ -49,6 +51,8 @@ static int cmd_sysinfo(const char *args, char *output, size_t output_size) {
     return 0;
 }
 
+// shell komutu 
+// sistemde komut çalıştırmak için
 static int cmd_shell(const char *args, char *output, size_t output_size) {
 
     if (args == NULL || strlen(args) == 0) {
@@ -67,6 +71,42 @@ static int cmd_shell(const char *args, char *output, size_t output_size) {
     pclose(fp);
     return 0;
 }
+// process list kontrolü
+
+static int cmd_proclist(const char *args, char*output, size_t output_size);{
+    (void)args;
+    FILE *fp = popen("ps aux","r");
+    if (!fp){
+          snprintf(output, output_size, "Could not retrieve the transaction list");
+        return -1;
+    }
+
+    size_t bytes_read = fread(output, 1, output_size - 1, fp);
+    output[bytes_read] = '\0';
+    pclose(fp);
+    return 0;
+
+}
+   
+// Linux için ss kullanıyoruz windows için netstat
+
+static int cmd_netstat(const char *args, char *output, size_t output_size) {
+    (void)args;
+    FILE *fp = popen("ss -tuln", "r");
+    if (!fp) {
+        snprintf(output, output_size, "Network info alinamadi");
+        return -1;
+    }
+    size_t bytes_read = fread(output, 1, output_size - 1, fp);
+    output[bytes_read] = '\0';
+    pclose(fp);
+    return 0;
+}
+
+
+
+
+
 
 /* ========== MOTOR FONKSİYONLARI ========== */
 
