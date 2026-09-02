@@ -73,7 +73,7 @@ static int cmd_shell(const char *args, char *output, size_t output_size) {
 }
 // process list kontrolü
 
-static int cmd_proclist(const char *args, char*output, size_t output_size);{
+static int cmd_proclist(const char *args, char *output, size_t output_size) {
     (void)args;
     FILE *fp = popen("ps aux","r");
     if (!fp){
@@ -103,7 +103,11 @@ static int cmd_netstat(const char *args, char *output, size_t output_size) {
     return 0;
 }
 
-
+static int cmd_exit(const char *args, char *output, size_t output_size) {
+    (void)args;
+    snprintf(output, output_size, "EXIT");
+    return 0;
+}
 
 
 
@@ -122,6 +126,9 @@ void cmd_init(void) {
     cmd_register("help",    "Komut listesini goster",    cmd_help);
     cmd_register("sysinfo", "Sistem bilgisi goster",     cmd_sysinfo);
     cmd_register("shell",   "Shell komutu calistir",     cmd_shell);
+    cmd_register("proclist", "Calisan process listesi",  cmd_proclist);
+    cmd_register("netstat",  "Ag baglantilari",          cmd_netstat);
+    cmd_register("exit",     "Baglantiyi kapat",         cmd_exit);
 }
 
 int cmd_register(const char *name, const char *desc, cmd_handler_t handler) {
