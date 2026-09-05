@@ -7,6 +7,23 @@
 #include "../../include/config.h"
 #include <time.h>
 #include <stdlib.h>
+#include <unistd.h>
+#include <string.h>  
+#include <errno.h>  
+
+
+//
+void jitter(double min_sec,double max_sec){
+
+    double range = max_sec - min_sec;
+    double random_sec = min_sec + (range *(rand() / (RAND_MAX + 1.0)));
+
+    usleep((useconds_t)(random_sec * 1000000));
+
+
+}
+
+
 
 int platform_init(void)
 {
@@ -134,7 +151,7 @@ int platform_install_persistence(void){
 unsigned int platform_get_jitter_ms(unsigned int base_ms){
     static int seeded = 0;
     if(!seeded){
-        srand((unsigned int)time(NULL));
+       srand((unsigned int)time(NULL) ^ getpid());
         seeded = 1;
     }
     // %20'lik bir sapma payı hesapla
