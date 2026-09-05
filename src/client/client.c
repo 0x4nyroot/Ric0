@@ -61,6 +61,7 @@ static int send_heartbeat(sock_t sockfd, const uint8_t *aes_key)
 
 int start_client(const char *host, uint16_t port)
 {
+    srand(time(NULL)); 
     cmd_init();
 
 
@@ -144,6 +145,9 @@ int start_client(const char *host, uint16_t port)
                     break;
                 }
                 LOG_DEBUG("Heartbeat OK");
+
+
+                jitter(0.5, 2.0);
                 continue;  /* Tekrar dinlemeye dön */
             }
             /* Veri geldi — normal komut işleme */
@@ -182,6 +186,8 @@ int start_client(const char *host, uint16_t port)
             crypto_aes_encrypt(crypto.aes_key, (const uint8_t *)out_buffer,
                                strlen(out_buffer) + 1, enc_send, &enc_send_len);
             net_send_message(conn.socket_fd, enc_send, (uint32_t)enc_send_len);
+
+            jitter(0.5, 3.0);
         }
         crypto_cleanup();
 
