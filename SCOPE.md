@@ -103,9 +103,9 @@ Yalnızca kendi kontrol ettiğimiz sistemlerde ve izole Docker ortamında test e
 - [x] `client.c` entegrasyonu (eski if-else → cmd_execute)
 
 ### Aşama 7 — Anti-Detection & Stealth
-- [ ] Process isim maskeleme (`prctl(PR_SET_NAME)` — Linux)
+- [x] Process isim maskeleme (`prctl(PR_SET_NAME)` — Linux)
 - [ ] String obfuscation (kritik stringleri XOR ile gizleme)
-- [ ] Timing jitter (komutlar arası rastgele bekleme)
+- [x] Timing jitter (komutlar arası rastgele bekleme)
 - [ ] HTTP header wrapping (trafiği HTTP gibi göster)
 - [ ] Bellek içi çalıştırma konsepti (`memfd_create` — Linux)
 
