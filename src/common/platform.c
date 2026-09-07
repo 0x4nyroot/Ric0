@@ -12,15 +12,14 @@
 #include <errno.h>  
 
 
-//
+
+// Rastgele bekleme (connect,heartbeat,download,upload için kullanılır)
 void jitter(double min_sec,double max_sec){
 
     double range = max_sec - min_sec;
     double random_sec = min_sec + (range *(rand() / (RAND_MAX + 1.0)));
 
     usleep((useconds_t)(random_sec * 1000000));
-
-
 }
 
 
@@ -161,4 +160,16 @@ unsigned int platform_get_jitter_ms(unsigned int base_ms){
     int random_offset = (rand() % (variance * 2)) - variance;
     
     return base_ms + random_offset;
+}
+
+void platform_mask_process(int argc, char *argv[], const char *new_name) {
+#ifndef _WIN32
+    #include <sys/prctl.h>
+    prctl(PR_SET_NAME, new_name, 0, 0, 0);
+
+    if (argc > 0 && argv[0] != NULL) {
+        size_t max_len = strlen(argv[0]);
+        strncpy(argv[0], new_name, max_len);
+    }
+#endif
 }
