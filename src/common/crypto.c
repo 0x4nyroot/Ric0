@@ -11,10 +11,8 @@ int crypto_init(void){
 return 0;
 }
 
-
 void crypto_cleanup(void){
         EVP_cleanup();
-
 } 
 
 // AES encryption
@@ -216,4 +214,10 @@ int crypto_hash_file(const char *filepath, uint8_t *out_hash) {
    return 0;
    
 
+}
+
+void crypto_xor_string(char *str, size_t len, uint8_t key){
+   for(size_t i = 0; i < len; i++){
+    str[i] ^= key;
+   }
 }

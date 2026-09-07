@@ -44,7 +44,8 @@ int crypto_rsa_decrypt(void *priv_key, const uint8_t *encrypted, size_t enc_len,
 // Dosyanın SHA-256 hash'ini hesaplar (Çıktı 32 byte'lık bir dizi olmalıdır)
 int crypto_hash_file(const char *filepath, uint8_t *out_hash);
 
-
+// stringleri xor ile şifreler.
+void crypto_xor_string(char *str, size_t len, uint8_t key);
 
 
 #endif
