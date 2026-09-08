@@ -166,12 +166,22 @@ net_status_t net_recv_all(sock_t sock, void *buffer, size_t expected_len)
 net_status_t net_send_message(sock_t sock, const void *message, uint32_t msg_len)
 {
     /* Uzunluğu network byte order'a çevir (big-endian) */
-    uint32_t net_len = htonl(msg_len);
+    char http_header[256];
+    // 2. snprintf kullanarak HTTP başlığını oluştur ve uzunluğunu al.
 
-    net_status_t status = net_send_all(sock, &net_len, sizeof(net_len));
+    int header_len = snprintf(http_header, sizeof(http_header), 
+    "POST / HTTP/1.1\r\n"
+                              "Host: 127.0.0.1\r\n"
+                              "Content-Length: %u\r\n\r\n", msg_len
+    );
+     // 3. Oluşturduğumuz HTTP başlığını (http_header) karşı tarafa yolla.
+
+    net_status_t status = net_send_all(sock, http_header, header_len);
     if (status != NET_SUCCESS) return status;
 
-    return net_send_all(sock, message, msg_len);
+     // 4. Eğer buraya kadar geldiysek, şimdi asıl mesajı yolla.
+     return net_send_all(sock, message, msg_len);
+    
 }
 
 /* Mesaj al: önce 4 byte uzunluk oku, sonra o kadar veri al */
