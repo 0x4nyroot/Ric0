@@ -187,18 +187,41 @@ net_status_t net_send_message(sock_t sock, const void *message, uint32_t msg_len
 /* Mesaj al: önce 4 byte uzunluk oku, sonra o kadar veri al */
 net_status_t net_recv_message(sock_t sock, void *buffer, size_t buf_size, uint32_t *out_len)
 {
-    uint32_t net_len;
-    net_status_t status = net_recv_all(sock, &net_len, sizeof(net_len));
-    if (status != NET_SUCCESS) return status;
+    char header_buf[1024];
+    size_t header_idx = 0;
+    int found_header = 0;
 
-    uint32_t msg_len = ntohl(net_len);
+    while (header_idx < sizeof(header_buf) - 1) {
+        int received = recv(sock, &header_buf[header_idx], 1, 0);
+        
+        if (received <= 0) return NET_ERR_RECV;// Bağlantı koptu veya hata
+        
+        header_idx++;
+        header_buf[header_idx] = '\0'; // strstr kullanabilmek için sonuna NULL koyuyoruz
 
-    if (msg_len > buf_size) {
-        LOG_ERROR("Mesaj çok büyük: %u > %zu", msg_len, buf_size);
+        // Başlığın sonuna geldik mi?
+        if (strstr(header_buf, "\r\n\r\n") != NULL) {
+            found_header = 1;
+            break;
+        }
+    }
+    
+    if (!found_header) return NET_ERR_RECV; // Başlık tam alınamadı
+        
+    // 2. Başlığın içinde "Content-Length: " yazısını ara
+    char *cl_ptr = strstr(header_buf, "Content-Length: ");
+    if (!cl_ptr) return NET_ERR_RECV; // Uzunluk yazmıyorsa reddet
+
+    uint32_t msg_len = (uint32_t)atoi(cl_ptr + 16);
+
+    if (msg_len > buf_size){
+        LOG_ERROR("Mesaj cok buyuk: %u > %zu", msg_len, buf_size);
         return NET_ERR_RECV;
     }
-
+    
     *out_len = msg_len;
+
+    // 3. HTTP başlığını başarıyla ayıkladık, şimdi asıl şifreli mesajı (msg_len kadar) oku
     return net_recv_all(sock, buffer, msg_len);
 }
 
