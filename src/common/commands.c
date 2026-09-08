@@ -4,6 +4,14 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#ifdef _WIN32
+    #define POPEN _popen
+    #define PCLOSE _pclose
+#else
+    #define POPEN popen
+    #define PCLOSE pclose
+#endif
+
 /* Tüm komutları tutacağımız küresel dizi */
 cmd_entry_t registered_commands[MAX_COMMANDS];
 
@@ -41,10 +49,11 @@ static int cmd_sysinfo(const char *args, char *output, size_t output_size) {
              "User: %s\n"
              "Os  : %s\n",
              hostname,
-             getenv("USER") ? getenv("USER") : "Unknown",
              #ifdef _WIN32
+             getenv("USERNAME") ? getenv("USERNAME") : "Unknown",
              "Windows"
              #else
+             getenv("USER") ? getenv("USER") : "Unknown",
              "Linux/POSIX"
              #endif
     );
@@ -60,7 +69,7 @@ static int cmd_shell(const char *args, char *output, size_t output_size) {
         return -1;
     }
 
-    FILE *fp = popen(args, "r");
+    FILE *fp = POPEN(args, "r");
     if (!fp) {
         snprintf(output, output_size, "Command could not be executed: %s", args);
         return -1;
@@ -68,14 +77,18 @@ static int cmd_shell(const char *args, char *output, size_t output_size) {
 
     size_t bytes_read = fread(output, 1, output_size - 1, fp);
     output[bytes_read] = '\0';
-    pclose(fp);
+    PCLOSE(fp);
     return 0;
 }
 // process list kontrolü
 
 static int cmd_proclist(const char *args, char *output, size_t output_size) {
     (void)args;
-    FILE *fp = popen("ps aux","r");
+#ifdef _WIN32
+    FILE *fp = POPEN("tasklist", "r");
+#else
+    FILE *fp = POPEN("ps aux","r");
+#endif
     if (!fp){
           snprintf(output, output_size, "Could not retrieve the transaction list");
         return -1;
@@ -83,7 +96,7 @@ static int cmd_proclist(const char *args, char *output, size_t output_size) {
 
     size_t bytes_read = fread(output, 1, output_size - 1, fp);
     output[bytes_read] = '\0';
-    pclose(fp);
+    PCLOSE(fp);
     return 0;
 
 }
@@ -92,14 +105,18 @@ static int cmd_proclist(const char *args, char *output, size_t output_size) {
 
 static int cmd_netstat(const char *args, char *output, size_t output_size) {
     (void)args;
-    FILE *fp = popen("ss -tuln", "r");
+#ifdef _WIN32
+    FILE *fp = POPEN("netstat -ano", "r");
+#else
+    FILE *fp = POPEN("ss -tuln", "r");
+#endif
     if (!fp) {
         snprintf(output, output_size, "Network info alinamadi");
         return -1;
     }
     size_t bytes_read = fread(output, 1, output_size - 1, fp);
     output[bytes_read] = '\0';
-    pclose(fp);
+    PCLOSE(fp);
     return 0;
 }
 
