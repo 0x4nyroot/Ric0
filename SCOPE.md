@@ -104,16 +104,16 @@ Yalnızca kendi kontrol ettiğimiz sistemlerde ve izole Docker ortamında test e
 
 ### Aşama 7 — Anti-Detection & Stealth
 - [x] Process isim maskeleme (`prctl(PR_SET_NAME)` — Linux)
-- [ ] String obfuscation (kritik stringleri XOR ile gizleme)
+- [x] String obfuscation (kritik stringleri XOR ile gizleme)
 - [x] Timing jitter (komutlar arası rastgele bekleme)
-- [ ] HTTP header wrapping (trafiği HTTP gibi göster)
+- [x] HTTP header wrapping (trafiği HTTP gibi göster)
 - [ ] Bellek içi çalıştırma konsepti (`memfd_create` — Linux)
 
-- [ ] **Geçici ve Uyandırıcı Öğelerin Temizlenmesi (OPSEC Cleanup - Final Sürüm Öncesi):**
-  - [ ] Tüm `LOG_INFO`, `LOG_DEBUG`, `LOG_ERROR` makrolarının istemci (implant) tarafında derleme bayraklarıyla tamamen kapatılması (Sessiz mod).
-  - [ ] Dosya transferi (Aşama 4) sırasındaki SHA-256 ekran çıktıları ve "Yüzde kaç indi" gibi konsol yazılarının gizlenmesi.
-  - [ ] Bağlantı kurulduğunda, koptuğunda veya yeniden bağlandığında (Aşama 5) konsola basılan tüm durum mesajlarının istemciden silinmesi.
-  - [ ] Final derleme aşamasında Makefile içine `strip` komutu eklenerek binary içindeki tüm gereksiz fonksiyon isimleri ve debug sembollerinin silinmesi.
+- [x] **Geçici ve Uyandırıcı Öğelerin Temizlenmesi (OPSEC Cleanup - Final Sürüm Öncesi):**
+  - [x] Tüm `LOG_INFO`, `LOG_DEBUG`, `LOG_ERROR` makrolarının istemci (implant) tarafında derleme bayraklarıyla tamamen kapatılması (Sessiz mod).
+  - [x] Dosya transferi (Aşama 4) sırasındaki SHA-256 ekran çıktıları ve "Yüzde kaç indi" gibi konsol yazılarının gizlenmesi.
+  - [x] Bağlantı kurulduğunda, koptuğunda veya yeniden bağlandığında (Aşama 5) konsola basılan tüm durum mesajlarının istemciden silinmesi.
+  - [x] Final derleme aşamasında Makefile içine `strip` komutu eklenerek binary içindeki tüm gereksiz fonksiyon isimleri ve debug sembollerinin silinmesi.
 
 ### Docker Test Ortamı
 - [ ] `Dockerfile.server` — server container imajı

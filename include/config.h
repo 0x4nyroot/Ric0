@@ -44,20 +44,27 @@
 
 #define CURRENT_LOG_LEVEL LOG_LEVEL_DEBUG
 
-#define LOG_ERROR(fmt, ...) \
-    do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_ERROR) \
-        fprintf(stderr, "[ERROR] " fmt "\n", ##__VA_ARGS__); } while(0)
+#ifdef SILENT_MODE
+    #define LOG_ERROR(fmt, ...) do {} while(0)
+    #define LOG_WARN(fmt, ...)  do {} while(0)
+    #define LOG_INFO(fmt, ...)  do {} while(0)
+    #define LOG_DEBUG(fmt, ...) do {} while(0)
+#else
+    #define LOG_ERROR(fmt, ...) \
+        do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_ERROR) \
+            fprintf(stderr, "[ERROR] " fmt "\n", ##__VA_ARGS__); } while(0)
 
-#define LOG_WARN(fmt, ...) \
-    do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_WARN) \
-        fprintf(stderr, "[WARN]  " fmt "\n", ##__VA_ARGS__); } while(0)
+    #define LOG_WARN(fmt, ...) \
+        do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_WARN) \
+            fprintf(stderr, "[WARN]  " fmt "\n", ##__VA_ARGS__); } while(0)
 
-#define LOG_INFO(fmt, ...) \
-    do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_INFO) \
-        fprintf(stdout, "[INFO]  " fmt "\n", ##__VA_ARGS__); } while(0)
+    #define LOG_INFO(fmt, ...) \
+        do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_INFO) \
+            fprintf(stdout, "[INFO]  " fmt "\n", ##__VA_ARGS__); } while(0)
 
-#define LOG_DEBUG(fmt, ...) \
-    do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_DEBUG) \
-        fprintf(stdout, "[DEBUG] " fmt "\n", ##__VA_ARGS__); } while(0)
+    #define LOG_DEBUG(fmt, ...) \
+        do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_DEBUG) \
+            fprintf(stdout, "[DEBUG] " fmt "\n", ##__VA_ARGS__); } while(0)
+#endif
 
 #endif /* CONFIG_H */

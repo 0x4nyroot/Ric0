@@ -12,7 +12,8 @@ server: $(SERVER_SRC)
 	$(CC) $(CFLAGS) -o server $(SERVER_SRC) $(LDFLAGS)
 
 client: $(CLIENT_SRC)
-	$(CC) $(CFLAGS) -o client $(CLIENT_SRC) $(LDFLAGS)
+	$(CC) $(CFLAGS) -DSILENT_MODE -o client $(CLIENT_SRC) $(LDFLAGS)
+	strip client
 
 test: test_protocol test_crypto
 	./tests/test_protocol
