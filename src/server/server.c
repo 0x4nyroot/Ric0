@@ -1,4 +1,5 @@
 #include "../../include/network.h"
+#include "../../include/crypto.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -6,6 +7,47 @@
  * Bu fonksiyon server'ı başlatacak.
  * Şimdilik sadece socket oluşturmayı ve dinlemeyi yapacağız.
  */
+
+ static int server_key_exchange(sock_t sockfd, crypto_ctx_t *crypto)
+{
+    /* 1. RSA anahtar çifti üret (public + private) */
+    void *privkey = NULL;
+    uint8_t pubkey_buf[2048];
+    size_t pubkey_len = sizeof(pubkey_buf);
+
+
+    if (crypto_generate_rsa_keypair(&privkey,pubkey_buf,(uint32_t)pubkey_len)!=NET_SUCCESS){
+        return -1;
+    }
+    
+    /* 2. Üretilen public key'i client'a yolla */
+    
+    if (net_send_message(sockfd, pubkey_buf, (uint32_t)pubkey_len)!= NET_SUCCESS) {
+        return -1;
+    } 
+     /* 3. Client'ın RSA ile şifrelediği AES anahtarını al */
+    uint8_t enc_aes_key[512];
+    uint32_t enc_key_len;
+    if (net_recv_message(sockfd, enc_aes_key, sizeof(enc_aes_key), &enc_key_len) != NET_SUCCESS) {
+        return -1;
+    }
+
+    /* 4. Şifreli AES anahtarını RSA private key ile çöz */
+
+    size_t  dec_len = AES_KEY_LEN;
+    if (crypto_rsa_decrypt(privkey,enc_aes_key,enc_key_len,crypto->aes_key,&dec_len) !=0){
+        return -1;
+    }
+    crypto->key_exchanged = 1;
+    LOG_INFO("Anahtar degisimi basarili! AES oturumu basladi.");
+    return 0;
+    
+}
+
+
+
+
+
 int start_server(uint16_t port)
 {
     /* 1. Socket'i oluştur (Bu senin kapın) */
