@@ -1,0 +1,31 @@
+version: '3.8'
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    networks:
+      ghost_net:
+        ipv4_address: 172.20.0.10
+    volumes:
+      - ./loot:/loot  # Yüklenen/indirilen dosyalar burada toplanacak
+    tty: true       # Terminalin açık kalması için
+    stdin_open: true
+
+  client:
+    build:
+      context: .
+      dockerfile: Dockerfile.client
+    depends_on:
+      - server
+    networks:
+      ghost_net:
+        ipv4_address: 172.20.0.20
+
+networks:
+  ghost_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24
