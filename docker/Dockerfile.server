@@ -1,0 +1,18 @@
+FROM debian:bookworm-slim
+
+# Gerekli bağımlılıkları kur
+RUN apt-get update && apt-get install -y \
+    gcc make libssl-dev zlib1g-dev file \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY . .
+
+# Server'ı derle
+RUN make clean && make server
+
+# Yüklenen dosyalar için klasör
+RUN mkdir -p /loot
+
+# Başlat
+CMD ["./server"]
