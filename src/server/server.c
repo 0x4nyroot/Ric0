@@ -79,12 +79,24 @@ int start_server(uint16_t port)
         return -1;
     }
 
-    /* 4. Ana İletişim Döngüsü */
+   /* 4. Şifreleme motorunu başlat ve anahtar değişimi yap */
+    crypto_init();
+    crypto_ctx_t crypto;
+    memset(&crypto, 0, sizeof(crypto));
+    if (server_key_exchange(client_conn.socket_fd, &crypto) != 0) {
+        LOG_ERROR("Anahtar degisimi basarisiz!");
+        net_close_connection(&client_conn);
+        CLOSE_SOCKET(server_sock);
+        return -1;
+    }
+    LOG_INFO("Client baglandi ve sifreleme oturumu kuruldu!");
+    /* 5. Ana İletişim Döngüsü */
     char cmd_buffer[BUFFER_SIZE];
     char out_buffer[CMD_OUTPUT_SIZE];
-    uint32_t recv_len;
 
     while (1) {
+
+
         // Ekrana havalı bir prompt bas
         printf("\033[1;31mgHost> \033[0m"); 
         fflush(stdout);
@@ -102,18 +114,51 @@ int start_server(uint16_t port)
         }
 
         // Komutu client'a yolla
-        net_send_message(client_conn.socket_fd, cmd_buffer, strlen(cmd_buffer) + 1);
+
+        uint8_t enc_cmd[BUFFER_SIZE + 48];
+        size_t enc_cmd_len;
+
+         if (crypto_aes_encrypt(crypto.aes_key, (const uint8_t *)cmd_buffer,
+                               strlen(cmd_buffer) + 1, enc_cmd, &enc_cmd_len) != 0) {
+            LOG_ERROR("Komut sifrelenemedi!");
+            continue;
+        }
+
+        net_send_message(client_conn.socket_fd, enc_cmd, (uint32_t)enc_cmd_len);
         
-        // Client'ın gönderdiği çıktıyı al
-        sttus = net_recv_message(client_conn.socket_fd, out_buffer, sizeof(out_buffer), &recv_len);
-        if(sttus != NET_SUCCESS) {
-            break; // Bağlantı koptu veya hata oldu, çık
+        /* Client'tan şifreli cevabı al ve AES ile çöz */
+
+        uint8_t enc_resp[CMD_OUTPUT_SIZE + 48];
+        uint32_t resp_len;
+
+       if (net_recv_message(client_conn.socket_fd, enc_resp, sizeof(enc_resp), &resp_len) != NET_SUCCESS) {
+            LOG_WARN("Baglanti koptu!");
+            break;
         }
-        else {
-            printf("%s\n", out_buffer); // Çıktıyı ekrana bas
+
+        size_t plain_len;
+        if (crypto_aes_decrypt(crypto.aes_key, enc_resp, resp_len,
+                               (uint8_t *)out_buffer, &plain_len) != 0) {
+            LOG_ERROR("Cevap cozulemedi!");
+            break;
         }
+
+
+          /* Heartbeat cevabı mı yoksa gerçek komut çıktısı mı kontrol et */
+        if (strcmp(out_buffer, "HEARTBEAT") == 0) {
+            /* Heartbeat geldi, sessizce cevap ver */
+            uint8_t enc_hb[128];
+            size_t enc_hb_len;
+            crypto_aes_encrypt(crypto.aes_key, (const uint8_t *)"OK", 3, enc_hb, &enc_hb_len);
+            net_send_message(client_conn.socket_fd, enc_hb, (uint32_t)enc_hb_len);
+            continue;
+        }
+
+        printf("%s\n", out_buffer);
     }
-    /* 5. Temizlik (Döngüden çıkınca bağlantıları kapat) */
+
+    /* 6. Temizlik */
+    crypto_cleanup();
     LOG_INFO("Server kapatiliyor...");
     net_close_connection(&client_conn);
     CLOSE_SOCKET(server_sock);
