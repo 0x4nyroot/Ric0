@@ -1,31 +1,16 @@
-# Derlenmiş dosyalar
+# Derlenmiş İkilikler
+server
+client
+
+# Nesne Dosyaları (Object Files)
 *.o
-*.out
-*.exe
-*.bin
-/server
-/client
 
-# Build dizini
-build/
+# Test Dosyaları
+tests/test_protocol
+tests/test_crypto
 
-# Editor / IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# OS dosyaları
-.DS_Store
-Thumbs.db
-
-# Docker geçici
-docker/tmp/
-
-# Test çıktıları
+# Loot Klasörü (Testlerde inen dosyalar burada kalır)
 loot/
 
-# Debug
-*.dSYM/
-core
+# VSCode vb.
+.vscode/
