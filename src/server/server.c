@@ -136,36 +136,41 @@ int start_server(uint16_t port)
         }
         
         /* Client'tan şifreli cevabı al ve AES ile çöz */
+        /* Heartbeat'leri atla, asıl komut cevabını bekle */
+        while (1) {
+            uint8_t enc_resp[CMD_OUTPUT_SIZE + 48];
+            uint32_t resp_len;
 
-        uint8_t enc_resp[CMD_OUTPUT_SIZE + 48];
-        uint32_t resp_len;
+            if (net_recv_message(client_conn.socket_fd, enc_resp, sizeof(enc_resp), &resp_len) != NET_SUCCESS) {
+                LOG_WARN("Baglanti koptu!");
+                goto CLEANUP;
+            }
 
-       if (net_recv_message(client_conn.socket_fd, enc_resp, sizeof(enc_resp), &resp_len) != NET_SUCCESS) {
-            LOG_WARN("Baglanti koptu!");
+            size_t plain_len;
+            if (crypto_aes_decrypt(crypto.aes_key, enc_resp, resp_len,
+                                   (uint8_t *)out_buffer, &plain_len) != 0) {
+                LOG_ERROR("Cevap cozulemedi!");
+                goto CLEANUP;
+            }
+
+            /* Heartbeat mi yoksa gerçek cevap mı? */
+            if (strcmp(out_buffer, "HEARTBEAT") == 0) {
+                /* Heartbeat geldi, sessizce cevap ver ve tekrar dinle */
+                uint8_t enc_hb[128];
+                size_t enc_hb_len;
+                crypto_aes_encrypt(crypto.aes_key, (const uint8_t *)"OK", 3, enc_hb, &enc_hb_len);
+                net_send_message(client_conn.socket_fd, enc_hb, (uint32_t)enc_hb_len);
+                continue; /* Tekrar oku, asıl cevabı bekle */
+            }
+
+            /* Gerçek cevap geldi, döngüden çık */
             break;
-        }
-
-        size_t plain_len;
-        if (crypto_aes_decrypt(crypto.aes_key, enc_resp, resp_len,
-                               (uint8_t *)out_buffer, &plain_len) != 0) {
-            LOG_ERROR("Cevap cozulemedi!");
-            break;
-        }
-
-
-          /* Heartbeat cevabı mı yoksa gerçek komut çıktısı mı kontrol et */
-        if (strcmp(out_buffer, "HEARTBEAT") == 0) {
-            /* Heartbeat geldi, sessizce cevap ver */
-            uint8_t enc_hb[128];
-            size_t enc_hb_len;
-            crypto_aes_encrypt(crypto.aes_key, (const uint8_t *)"OK", 3, enc_hb, &enc_hb_len);
-            net_send_message(client_conn.socket_fd, enc_hb, (uint32_t)enc_hb_len);
-            continue;
         }
 
         printf("%s\n", out_buffer);
     }
 
+CLEANUP:
     /* 6. Temizlik */
     crypto_cleanup();
     LOG_INFO("Server kapatiliyor...");
