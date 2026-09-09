@@ -126,6 +126,15 @@ int start_server(uint16_t port)
 
         net_send_message(client_conn.socket_fd, enc_cmd, (uint32_t)enc_cmd_len);
         
+        /* EĞER KOMUT UPLOAD/DOWNLOAD İSE DOSYAYI GÖNDER/AL */
+        if (strncmp(cmd_buffer, "upload ", 7) == 0) {
+            char *filename = cmd_buffer + 7;
+            net_send_file(client_conn.socket_fd, filename);
+        } else if (strncmp(cmd_buffer, "download ", 9) == 0) {
+            char *filename = cmd_buffer + 9;
+            net_recv_file(client_conn.socket_fd, filename);
+        }
+        
         /* Client'tan şifreli cevabı al ve AES ile çöz */
 
         uint8_t enc_resp[CMD_OUTPUT_SIZE + 48];
