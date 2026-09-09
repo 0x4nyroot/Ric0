@@ -1,0 +1,14 @@
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y \
+    gcc make libssl-dev zlib1g-dev procps iproute2 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY . .
+
+# Client'ı "Sessiz Mod"da derle
+RUN make clean && make client
+
+# Server'a bağlan (IP: 172.20.0.10, Port: 4444)
+CMD ["./client", "172.20.0.10", "4444"]
