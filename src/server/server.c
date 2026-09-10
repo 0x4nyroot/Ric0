@@ -98,7 +98,7 @@ int start_server(uint16_t port)
 
 
         // Ekrana havalı bir prompt bas
-        printf("\033[1;31mgHost> \033[0m"); 
+        printf("\033[1;31mRic00> \033[0m"); 
         fflush(stdout);
 
         // Kullanıcıdan komut al

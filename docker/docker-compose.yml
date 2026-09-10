@@ -1,12 +1,10 @@
-version: '3.8'
-
 services:
   server:
     build:
-      context: .
-      dockerfile: Dockerfile.server
+      context: ..
+      dockerfile: docker/Dockerfile.server
     networks:
-      ghost_net:
+      rric00_net:
         ipv4_address: 172.20.0.10
     volumes:
       - ./loot:/loot  # Yüklenen/indirilen dosyalar burada toplanacak
@@ -15,16 +13,16 @@ services:
 
   client:
     build:
-      context: .
-      dockerfile: Dockerfile.client
+      context: ..
+      dockerfile: docker/Dockerfile.client
     depends_on:
       - server
     networks:
-      ghost_net:
+      rric00_net:
         ipv4_address: 172.20.0.20
 
 networks:
-  ghost_net:
+  rric00_net:
     driver: bridge
     ipam:
       config:
