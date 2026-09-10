@@ -1,4 +1,4 @@
-# 🐚 gHost_Shell — Proje Kapsam Dokümanı
+# 🐚 Rric00 — Proje Kapsam Dokümanı
 
 > **Proje:** Gelişmiş Ters Kabuk (Advanced Reverse Shell)  
 > **Dil:** C  
