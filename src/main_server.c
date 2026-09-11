@@ -17,7 +17,7 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    LOG_INFO("v%s baslatiliyor... (Port: %d)", VERSION_STRING, port);
+    LOG_INFO("v%s is starting... (Port: %d)", VERSION_STRING, port);
 
     start_server(port);
 

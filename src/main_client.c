@@ -28,7 +28,7 @@ int main(int argc, char *argv[])
     crypto_xor_string(mask_name, sizeof(mask_name), 0xAA);
     platform_mask_process(argc, argv, mask_name);
 
-    LOG_INFO("v%s baslatiliyor... (Hedef: %s:%d)", VERSION_STRING, host, port);
+    LOG_INFO("v%s is starting... (Target: %s:%d)", VERSION_STRING, host, port);
 
     start_client(host, port);
 
