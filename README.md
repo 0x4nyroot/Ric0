@@ -1,4 +1,4 @@
-# 🐚 Rric00 C2
+#  Rric00 C2
 
 > **Project:** Advanced Reverse Shell & Command and Control (C2) Framework  
 > **Language:** C  
