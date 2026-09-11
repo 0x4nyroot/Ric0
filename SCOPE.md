@@ -133,56 +133,6 @@ Yalnızca kendi kontrol ettiğimiz sistemlerde ve izole Docker ortamında test e
 
 ---
 
-## ⏳ ŞİMDİLİK YAPILMAYACAK — İLERİDE EKLENEBİLİR
-
-> **Not:** Aşağıdaki özellikler mevcut 7 aşamalı planda **yok** ama proje ilerledikçe
-> veya generator entegrasyonu sırasında **eklenebilir**. Öncelik seviyelerine göre sıralı.
-
-### 🟢 Yüksek Öncelik — Büyük İhtimalle Eklenecek
-| Özellik | Açıklama | Ne Zaman Eklenebilir |
-|---------|----------|---------------------|
-| DNS/ICMP tunneling | TCP dışı kanallar üzerinden iletişim | Aşama 7 sonrası veya generator'de |
-| Screenshot yakalama | Hedef ekranın görüntüsünü al | Aşama 6'da komut olarak |
-| Keylogger modülü | Tuş vuruşlarını kaydet | Aşama 6'da komut olarak |
-| Anti-VM/sandbox detection | Sanal makine tespiti ve kaçınma | Aşama 7'ye ek olarak |
-| C2 framework genişletme | Multi-session, multi-client yönetimi | Generator entegrasyonunda |
-| Windows servis desteği | Registry, servis olarak çalışma | Platform desteği genişletilince |
-
-### 🟡 Orta Öncelik — İhtiyaca Göre Eklenebilir
-| Özellik | Açıklama | Ne Zaman Eklenebilir |
-|---------|----------|---------------------|
-| GUI arayüz | Server için görsel kontrol paneli | Proje tamamlandıktan sonra |
-| Web dashboard | Tarayıcı üzerinden session yönetimi | Generator'e entegre edilirken |
-| Polymorphic kod | Her derleme farklı binary üretir | Generator'de template sistemiyle |
-| Domain fronting | CDN arkasına gizlenme | İleri seviye ağ modülü olarak |
-| CI/CD pipeline | Otomatik build & test | Proje olgunlaştığında |
-| Veritabanı desteği | Session/log kalıcı saklama | Multi-client C2 olursa |
-
-### 🔴 Düşük Öncelik — Belki İleride
-| Özellik | Açıklama | Ne Zaman Eklenebilir |
-|---------|----------|---------------------|
-| Android/iOS desteği | Mobil platform implant | Tamamen ayrı proje olarak |
-| Embedded sistemler | ARM/MIPS cross-compile | Cross-compile altyapısı kurulunca |
-| Gerçek rootkit | Kernel module, syscall hooking | Çok ileri seviye — ayrı proje |
-| Exploit entegrasyonu | CVE exploitation, priv-esc | Etik sınırlar dahilinde, ayrı proje |
-| Webcam/mikrofon | Medya yakalama | Platform-specific, karmaşık |
-| Cloud deployment | Gerçek sunucuya deploy | Gerekirse, güvenli ortamda |
-
----
-
-## 🔗 Sonraki Adım: Generator Entegrasyonu
-
-Bu proje tamamlandıktan sonra **ayrı bir proje** olarak generator'e entegre edilecek:
-
-- [ ] Bu proje template/kaynak kod olarak kullanılacak
-- [ ] Generator, kullanıcı seçimlerine göre (platform, özellikler, IP/port) kod üretecek
-- [ ] `#define` flag'leri ile özellik toggle sistemi
-- [ ] Cross-compile desteği (generator tarafında)
-
-> **Not:** Generator entegrasyonu bu projenin kapsamında **DEĞİLDİR**.  
-> Önce bu proje tamamlanacak, sonra ayrı proje olarak entegrasyon yapılacak.
-
----
 
 ## 📦 Gerekli Araçlar
 

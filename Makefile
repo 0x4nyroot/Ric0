@@ -28,4 +28,10 @@ test_crypto: tests/test_crypto.c src/common/crypto.c
 clean:
 	rm -f server client tests/test_protocol tests/test_crypto *.o
 
-.PHONY: all clean server client test test_protocol test_crypto
+docker-up:
+	docker-compose -f docker/docker-compose.yml up --build -d
+
+docker-down:
+	docker-compose -f docker/docker-compose.yml down
+
+.PHONY: all clean server client test test_protocol test_crypto docker-up docker-down
