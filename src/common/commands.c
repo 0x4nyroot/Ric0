@@ -44,7 +44,7 @@ static int cmd_sysinfo(const char *args, char *output, size_t output_size) {
     gethostname(hostname, sizeof(hostname));
 
     snprintf(output, output_size,
-             "SYSİNFO :\n"
+             "SYSINFO :\n"
              "Hostname : %s\n"
              "User: %s\n"
              "Os  : %s\n",
@@ -111,7 +111,7 @@ static int cmd_netstat(const char *args, char *output, size_t output_size) {
     FILE *fp = POPEN("ss -tuln", "r");
 #endif
     if (!fp) {
-        snprintf(output, output_size, "Network info alinamadi");
+        snprintf(output, output_size, "Could not retrieve network info");
         return -1;
     }
     size_t bytes_read = fread(output, 1, output_size - 1, fp);
@@ -140,12 +140,12 @@ void cmd_init(void) {
     }
 
     /* Komutları kaydet — döngünün DIŞINDA, bir kere çalışır */
-    cmd_register("help",    "Komut listesini goster",    cmd_help);
-    cmd_register("sysinfo", "Sistem bilgisi goster",     cmd_sysinfo);
-    cmd_register("shell",   "Shell komutu calistir",     cmd_shell);
-    cmd_register("proclist", "Calisan process listesi",  cmd_proclist);
-    cmd_register("netstat",  "Ag baglantilari",          cmd_netstat);
-    cmd_register("exit",     "Baglantiyi kapat",         cmd_exit);
+    cmd_register("help",     "Show command list",        cmd_help);
+    cmd_register("sysinfo",  "Show system info",         cmd_sysinfo);
+    cmd_register("shell",    "Execute shell command",    cmd_shell);
+    cmd_register("proclist", "List running processes",   cmd_proclist);
+    cmd_register("netstat",  "Show network connections", cmd_netstat);
+    cmd_register("exit",     "Close connection",         cmd_exit);
 }
 
 int cmd_register(const char *name, const char *desc, cmd_handler_t handler) {
@@ -199,6 +199,6 @@ int cmd_execute(const char *input, char *output, size_t output_size) {
     }
 
     /* Döngü bitti ama komut bulunamadıysa: */
-    snprintf(output, output_size, "Hata: Bilinmeyen komut '%s'", cmd_name);
+    snprintf(output, output_size, "Error: Unknown command '%s'", cmd_name);
     return -1;
 }

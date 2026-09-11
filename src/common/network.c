@@ -13,7 +13,7 @@ sock_t net_create_socket(void)
 {
     sock_t sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock == INVALID_SOCKET) {
-        LOG_ERROR("Socket oluşturulamadı (hata: %d)", platform_get_error());
+        LOG_ERROR("Failed to create socket (error: %d)", platform_get_error());
         return INVALID_SOCKET;
     }
 
@@ -21,7 +21,7 @@ sock_t net_create_socket(void)
     int opt = 1;
     setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt, sizeof(opt));
 
-    LOG_DEBUG("Socket oluşturuldu (fd: %d)", (int)sock);
+    LOG_DEBUG("Socket created (fd: %d)", (int)sock);
     return sock;
 }
 
@@ -54,16 +54,16 @@ net_status_t net_bind_and_listen(sock_t sock, uint16_t port)
     addr.sin_port        = htons(port);       /* port (network byte order) */
 
     if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) == SOCKET_ERROR) {
-        LOG_ERROR("Bind hatası port %d (hata: %d)", port, platform_get_error());
+        LOG_ERROR("Bind error on port %d (error: %d)", port, platform_get_error());
         return NET_ERR_BIND;
     }
     
     if (listen(sock, LISTEN_BACKLOG) == SOCKET_ERROR) {
-        LOG_ERROR("Listen hatası (hata: %d)", platform_get_error());
+        LOG_ERROR("Listen error (error: %d)", platform_get_error());
         return NET_ERR_LISTEN;
     }
 
-    LOG_INFO("Port %d dinleniyor...", port);
+    LOG_INFO("Listening on port %d...", port);
     return NET_SUCCESS;
 }
 
@@ -75,7 +75,7 @@ net_status_t net_accept_connection(sock_t server_sock, net_conn_t *conn)
 
     sock_t client_sock = accept(server_sock, (struct sockaddr *)&client_addr, &addr_len);
     if (client_sock == INVALID_SOCKET) {
-        LOG_ERROR("Accept hatası (hata: %d)", platform_get_error());
+        LOG_ERROR("Accept error (error: %d)", platform_get_error());
         return NET_ERR_ACCEPT;
     }
 
@@ -85,7 +85,7 @@ net_status_t net_accept_connection(sock_t server_sock, net_conn_t *conn)
     inet_ntop(AF_INET, &client_addr.sin_addr, conn->remote_ip, sizeof(conn->remote_ip));
     conn->is_connected = 1;
 
-    LOG_INFO("Bağlantı geldi: %s:%d", conn->remote_ip, conn->remote_port);
+    LOG_INFO("Connection established from: %s:%d", conn->remote_ip, conn->remote_port);
     return NET_SUCCESS;
 }
 
@@ -102,13 +102,13 @@ net_status_t net_connect(net_conn_t *conn, const char *host, uint16_t port)
 
     /* IP string'ini binary'ye çevir */
     if (inet_pton(AF_INET, host, &addr.sin_addr) <= 0) {
-        LOG_ERROR("Geçersiz IP: %s", host);
+        LOG_ERROR("Invalid IP: %s", host);
         CLOSE_SOCKET(sock);
         return NET_ERR_RESOLVE;
     }
 
     if (connect(sock, (struct sockaddr *)&addr, sizeof(addr)) == SOCKET_ERROR) {
-        LOG_ERROR("Bağlantı hatası %s:%d (hata: %d)", host, port, platform_get_error());
+        LOG_ERROR("Connection failed to %s:%d (error: %d)", host, port, platform_get_error());
         CLOSE_SOCKET(sock);
         return NET_ERR_CONNECT;
     }
@@ -118,7 +118,7 @@ net_status_t net_connect(net_conn_t *conn, const char *host, uint16_t port)
     strncpy(conn->remote_ip, host, sizeof(conn->remote_ip) - 1);
     conn->is_connected = 1;
 
-    LOG_INFO("Bağlandı: %s:%d", host, port);
+    LOG_INFO("Connected to: %s:%d", host, port);
     return NET_SUCCESS;
 }
 
@@ -131,7 +131,7 @@ net_status_t net_send_all(sock_t sock, const void *data, size_t data_len)
     while (remaining > 0) {
         int sent = send(sock, (const char *)ptr, remaining, 0);
         if (sent <= 0) {
-            LOG_ERROR("Send hatası (hata: %d)", platform_get_error());
+            LOG_ERROR("Send error (error: %d)", platform_get_error());
             return NET_ERR_SEND;
         }
         ptr       += sent;
@@ -149,7 +149,7 @@ net_status_t net_recv_all(sock_t sock, void *buffer, size_t expected_len)
     while (remaining > 0) {
         int received = recv(sock, (char *)ptr, remaining, 0);
         if (received < 0) {
-            LOG_ERROR("Recv hatası (hata: %d)", platform_get_error());
+            LOG_ERROR("Recv error (error: %d)", platform_get_error());
             return NET_ERR_RECV;
         }
         if (received == 0) {
@@ -215,7 +215,7 @@ net_status_t net_recv_message(sock_t sock, void *buffer, size_t buf_size, uint32
     uint32_t msg_len = (uint32_t)atoi(cl_ptr + 16);
 
     if (msg_len > buf_size){
-        LOG_ERROR("Mesaj cok buyuk: %u > %zu", msg_len, buf_size);
+        LOG_ERROR("Message too large: %u > %zu", msg_len, buf_size);
         return NET_ERR_RECV;
     }
     
@@ -231,7 +231,7 @@ void net_close_connection(net_conn_t *conn)
     if (conn && conn->is_connected) {
         CLOSE_SOCKET(conn->socket_fd);
         conn->is_connected = 0;
-        LOG_INFO("Bağlantı kapatıldı: %s:%d", conn->remote_ip, conn->remote_port);
+        LOG_INFO("Connection closed: %s:%d", conn->remote_ip, conn->remote_port);
     }
 }
 
@@ -277,10 +277,10 @@ int net_send_file(int sockfd,const char *filepath){
         if(net_send_message(sockfd, file_hash,sizeof(file_hash))!= NET_SUCCESS){
             return -1;
         }
-         LOG_INFO("Dosya gonderildi. Hash karsiya iletildi.");
+         LOG_INFO("File sent. Hash transmitted to remote.");
     }
     else {
-        LOG_ERROR("Gonderilen dosyanin hash'i hesaplanamadi!");
+        LOG_ERROR("Could not calculate hash of the sent file!");
         return -1;
     }
     return 0;
@@ -304,7 +304,7 @@ int net_recv_file(int sockfd, const char *save_path) {
 
         uint32_t calculated_crc = crc32(0L,chunk.data,chunk.chunk_size);
         if(calculated_crc != chunk.crc32){
-            LOG_ERROR("Fail");
+            LOG_ERROR("Failed checksum");
             fclose(fp);
             return -1;
             
@@ -330,7 +330,7 @@ int net_recv_file(int sockfd, const char *save_path) {
       uint8_t sender_hash[32];
     uint32_t hash_len;
     if (net_recv_message(sockfd, sender_hash, sizeof(sender_hash), &hash_len) != NET_SUCCESS) {
-        LOG_ERROR("Gondericiden hash alinamadi!");
+        LOG_ERROR("Could not receive hash from sender!");
         return -1;
     }
 
@@ -342,17 +342,17 @@ int net_recv_file(int sockfd, const char *save_path) {
        for (int i = 0; i < 32; i++) {
            sprintf(hash_str + (i * 2), "%02x", file_hash[i]);
        }
-       LOG_INFO("Dosya alindi. SHA-256 Hash: %s", hash_str);
+       LOG_INFO("File received. SHA-256 Hash: %s", hash_str);
 
        /* Kendi hesapladığımız ile gelen hash'i karşılaştır */
         if (memcmp(file_hash, sender_hash, 32) == 0) {
-            LOG_INFO("Dogrulama Basarili! Dosya saglam.");
+            LOG_INFO("Verification successful! File is intact.");
         } else {
-            LOG_ERROR("Dosya bozulmus olabilir.");
+            LOG_ERROR("File might be corrupted.");
             return -1;
         }
    } else {
-       LOG_ERROR("Hash hesaplanamadi!");
+       LOG_ERROR("Could not calculate hash!");
    }
    return 0;
 }
