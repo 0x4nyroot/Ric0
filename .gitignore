@@ -1,6 +1,7 @@
 # Derlenmiş İkilikler
-server
-client
+/server
+/client
+/bin/
 
 # Nesne Dosyaları (Object Files)
 *.o

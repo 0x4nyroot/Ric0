@@ -42,7 +42,7 @@
     }
 
     crypto->key_exchanged = 1;
-    LOG_INFO("Anahtar degisimi basarili! AES oturumu basladi.");
+    LOG_INFO("Key exchange successful! AES session started.");
     return 0;
 }
 
@@ -54,7 +54,7 @@ int start_server(uint16_t port)
     server_sock = net_create_socket();
 
     if (server_sock == INVALID_SOCKET) {
-        printf("Hata: Socket olusturulamadi!\n");
+        printf("Error: Socket could not be created!\n");
         return -1;
     }
 
@@ -62,7 +62,7 @@ int start_server(uint16_t port)
     net_status_t sttus;
     sttus = net_bind_and_listen(server_sock, port);
     if(sttus != NET_SUCCESS) {
-        printf("Hata: Baglanti dinlenemiyor!\n");
+        printf("Error: Cannot listen on port!\n");
         CLOSE_SOCKET(server_sock);
         return -1;
     }
@@ -74,7 +74,7 @@ int start_server(uint16_t port)
     
     // GÖREV 6: ÇÖZÜM
     if(sttus != NET_SUCCESS) {
-        printf("Hata: Baglanti kabul edilemedi!\n");
+        printf("Error: Connection could not be accepted!\n");
         CLOSE_SOCKET(server_sock);
         return -1;
     }
@@ -84,12 +84,12 @@ int start_server(uint16_t port)
     crypto_ctx_t crypto;
     memset(&crypto, 0, sizeof(crypto));
     if (server_key_exchange(client_conn.socket_fd, &crypto) != 0) {
-        LOG_ERROR("Anahtar degisimi basarisiz!");
+        LOG_ERROR("Key exchange failed!");
         net_close_connection(&client_conn);
         CLOSE_SOCKET(server_sock);
         return -1;
     }
-    LOG_INFO("Client baglandi ve sifreleme oturumu kuruldu!");
+    LOG_INFO("Client connected and encryption session established!");
     /* 5. Ana İletişim Döngüsü */
     char cmd_buffer[BUFFER_SIZE];
     char out_buffer[CMD_OUTPUT_SIZE];
@@ -98,7 +98,7 @@ int start_server(uint16_t port)
 
 
         // Ekrana havalı bir prompt bas
-        printf("\033[1;31mRic00> \033[0m"); 
+        printf("\033[1;31mRric00> \033[0m"); 
         fflush(stdout);
 
         // Kullanıcıdan komut al
@@ -120,7 +120,7 @@ int start_server(uint16_t port)
 
          if (crypto_aes_encrypt(crypto.aes_key, (const uint8_t *)cmd_buffer,
                                strlen(cmd_buffer) + 1, enc_cmd, &enc_cmd_len) != 0) {
-            LOG_ERROR("Komut sifrelenemedi!");
+            LOG_ERROR("Command could not be encrypted!");
             continue;
         }
 
@@ -142,14 +142,14 @@ int start_server(uint16_t port)
             uint32_t resp_len;
 
             if (net_recv_message(client_conn.socket_fd, enc_resp, sizeof(enc_resp), &resp_len) != NET_SUCCESS) {
-                LOG_WARN("Baglanti koptu!");
+                LOG_WARN("Connection lost!");
                 goto CLEANUP;
             }
 
             size_t plain_len;
             if (crypto_aes_decrypt(crypto.aes_key, enc_resp, resp_len,
                                    (uint8_t *)out_buffer, &plain_len) != 0) {
-                LOG_ERROR("Cevap cozulemedi!");
+                LOG_ERROR("Response could not be decrypted!");
                 goto CLEANUP;
             }
 
@@ -173,7 +173,7 @@ int start_server(uint16_t port)
 CLEANUP:
     /* 6. Temizlik */
     crypto_cleanup();
-    LOG_INFO("Server kapatiliyor...");
+    LOG_INFO("Server shutting down...");
     net_close_connection(&client_conn);
     CLOSE_SOCKET(server_sock);
     return 0;
