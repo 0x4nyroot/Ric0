@@ -176,3 +176,266 @@ Aşama 7 (Anti-Detection)
     ▼
 ✅ Proje Tamamlandı → Generator Entegrasyonu (ayrı proje)
 ```
+
+---
+
+## 🔴 V2 — ADIM 1: Multi-Threading & Session Yönetimi (rric00-core v2)
+
+> **Hedef:** Sunucuyu single-threaded yapıdan çoklu bağlantı destekleyen, her istemciye özel thread atayan ve operatör tarafından oturumlar arası kolayca geçiş yapılabilen bir mimariye yükseltmek.
+>
+> **Bağımlılıklar:** v1 tamamlanmış olmalı (Aşama 1-7 ✅)
+
+---
+
+### V2-1.1 — Thread Pool & Çok İş Parçacıklı Altyapı
+
+Mevcut `start_server()` fonksiyonu (server.c) tek bir `net_accept_connection()` çağrısı ile sadece 1 istemci kabul ediyor. Bu adımda sunucu, sürekli dinleyen bir ana thread ve her yeni bağlantıyı ayrı bir worker thread'e devreden bir yapıya geçecek.
+
+**Yeni Dosyalar:**
+- [x] `include/thread_pool.h` — Thread pool veri yapıları ve API tanımları
+- [x] `src/server/thread_pool.c` — Thread pool implementasyonu
+
+**Görevler:**
+
+- [x] **V2-1.1.1** `thread_pool_t` struct tanımla
+  - `pthread_t *threads` — worker thread dizisi
+  - `task_queue` — görev kuyruğu (yeni bağlantıları sıraya almak için)
+  - `pthread_mutex_t queue_lock` — kuyruk erişimi için mutex
+  - `pthread_cond_t queue_cond` — kuyruğa yeni iş geldiğinde sinyal
+  - `int thread_count` — aktif thread sayısı
+  - `int shutdown` — pool kapatma flag'i
+
+- [x] **V2-1.1.2** Thread pool API fonksiyonlarını yaz
+  - `thread_pool_create(int max_threads)` → pool oluştur
+  - `thread_pool_submit(pool, task_func, arg)` → kuyruğa görev ekle
+  - `thread_pool_destroy(pool)` → pool'u düzgün kapat (tüm thread'leri join et)
+
+- [x] **V2-1.1.3** Worker thread fonksiyonunu yaz (`worker_routine`)
+  - Kuyruktan görev al (condition variable ile bekle)
+  - Görevi çalıştır (her görev = bir client session handler)
+  - Thread bitince tekrar kuyruğa dön (havuzdan çıkma)
+
+- [x] **V2-1.1.4** `config.h`'a yeni sabitler ekle
+  - `MAX_CLIENTS` — eş zamanlı maksimum istemci sayısı (varsayılan: 64)
+  - `THREAD_POOL_SIZE` — thread havuzu büyüklüğü (varsayılan: 16)
+  - `LISTEN_BACKLOG` değerini 1'den `MAX_CLIENTS`'a güncelle
+
+- [ ] **V2-1.1.5** `start_server()` fonksiyonunu refactor et (server.c)
+  - Eski: tek `accept()` → tek istemci → komut döngüsü
+  - Yeni: `while(1)` içinde `accept()` → yeni bağlantıyı thread pool'a submit et
+  - Ana thread sadece listen + accept yapacak, komut işlemlerini thread'lere devredecek
+
+- [ ] **V2-1.1.6** `client_session_handler(void *arg)` fonksiyonunu yaz
+  - Parametre: `session_t *session` (aşağıda tanımlanacak)
+  - İçerik: key exchange → komut bekleme döngüsü (mevcut server.c while(1) bloğu buraya taşınacak)
+  - Thread sonlandığında session state'i güncelle ve socket'i kapat
+
+- [ ] **V2-1.1.7** Makefile'a `-lpthread` flag'ini ekle
+  - `LDFLAGS` satırına `-lpthread` ekle
+
+---
+
+### V2-1.2 — Session (Oturum) Yönetim Sistemi
+
+Her bağlanan istemciye benzersiz bir Session ID atanacak. Operatör, oturumlar arasında geçiş yapabilecek, listeleyebilecek, öldürebilecek ve toplu komut gönderebilecek.
+
+**Yeni Dosyalar:**
+- [ ] `include/session.h` — Session veri yapıları ve API tanımları
+- [ ] `src/server/session.c` — Session yönetim implementasyonu
+
+**Görevler:**
+
+- [ ] **V2-1.2.1** `session_t` struct tanımla
+  ```text
+  typedef struct {
+      int              id;              // Benzersiz session ID (1, 2, 3...)
+      sock_t           socket_fd;       // İstemcinin socket descriptor'ı
+      char             remote_ip[64];   // Bağlantı IP adresi
+      uint16_t         remote_port;     // Bağlantı portu
+      char             hostname[128];   // İstemcinin hostname bilgisi
+      char             os_info[64];     // İstemcinin OS bilgisi (Linux/Windows)
+      char             username[64];    // İstemcinin kullanıcı adı
+      crypto_ctx_t     crypto;          // Bu session'a özel AES/RSA context
+      pthread_t        thread_id;       // Bu session'ı yöneten thread
+      session_status_t status;          // ACTIVE, IDLE, DEAD
+      time_t           connected_at;    // Bağlantı zamanı
+      time_t           last_activity;   // Son aktivite zamanı
+  } session_t;
+  ```
+
+- [ ] **V2-1.2.2** `session_status_t` enum tanımla
+  - `SESSION_ACTIVE` — operatör bu session ile etkileşimde
+  - `SESSION_IDLE` — bağlı ama şu an kullanılmıyor
+  - `SESSION_DEAD` — bağlantı kopmuş / kapatılmış
+
+- [ ] **V2-1.2.3** Global session listesi yönetim yapısı
+  - `session_manager_t` struct: session dizisi + sayaç + mutex
+  - `pthread_mutex_t sessions_lock` — session listesine erişim için mutex
+  - `int next_session_id` — auto-increment ID sayacı
+
+- [ ] **V2-1.2.4** Session CRUD API fonksiyonlarını yaz
+  - `session_manager_init()` → manager'ı başlat
+  - `session_create(net_conn_t *conn)` → yeni session oluştur, ID ata, listeye ekle
+  - `session_remove(int id)` → session'ı listeden çıkar, socket'i kapat
+  - `session_find(int id)` → ID ile session bul (pointer döndür)
+  - `session_get_all(session_t **list, int *count)` → tüm session'ları al
+  - `session_update_status(int id, session_status_t status)` → durum güncelle
+  - `session_manager_cleanup()` → tüm session'ları kapat ve belleği temizle
+
+- [ ] **V2-1.2.5** Session oluşturma akışını `client_session_handler()`'a entegre et
+  - `accept()` sonrası → `session_create()` çağır
+  - Key exchange başarılı → session status = `SESSION_IDLE`
+  - Handshake sırasında istemciden `hostname`, `os_info`, `username` bilgilerini al
+  - Bağlantı koptuğunda → session status = `SESSION_DEAD`
+
+- [ ] **V2-1.2.6** İstemciden (client) sistem bilgisi alma mekanizması
+  - Key exchange sonrası istemci otomatik olarak sysinfo gönderecek
+  - Server tarafında bu bilgiyi parse edip session struct'ına yazacak
+  - Client tarafında `client.c`'ye minimal ekleme: bağlantı sonrası otomatik sysinfo paketi
+
+---
+
+### V2-1.3 — Operatör Konsol Arayüzü (Lobby + Session Komutları)
+
+Mevcut sunucu, doğrudan komut döngüsüne giriyor. V2'de operatör önce bir "lobby" ekranına düşecek, buradan oturumları yönetecek ve bir session seçtikten sonra o session'a komut gönderebilecek.
+
+**Değişecek Dosyalar:**
+- [ ] `src/server/server.c` — Ana akışın yeniden yapılandırılması
+- [ ] `src/common/commands.c` — Yeni server-side komutların eklenmesi (opsiyonel, ayrı tutulabilir)
+
+**Yeni Dosyalar:**
+- [ ] `src/server/console.c` — Operatör konsol döngüsü
+- [ ] `src/server/console.h` — Konsol API tanımları
+
+**Görevler:**
+
+- [ ] **V2-1.3.1** Lobby (Ana Menü) komut döngüsünü yaz
+  - Prompt: `Rric00 > `
+  - Bu döngüde operatör henüz hiçbir session'a bağlı değildir
+  - Kullanılabilir komutlar: `sessions`, `use <id>`, `kill <id>`, `broadcast <cmd>`, `help`, `exit`
+
+- [ ] **V2-1.3.2** `sessions` komutu implementasyonu
+  - Tüm aktif session'ları tablo formatında listele
+  - Sütunlar: ID, Hostname, IP, OS, Username, Status, Connected At
+  - Renkli çıktı (ANSI escape codes)
+  ```text
+  Rric00 > sessions
+
+   ID   Hostname       IP              OS         User        Status    Connected
+   --   --------       --              --         ----        ------    ---------
+   1    PC-Ahmet       192.168.1.15    Linux      root        Active    2m ago
+   2    PC-Mehmet      10.0.0.5        Windows    admin       Idle      15m ago
+   3    SRV-DB01       172.16.0.10     Linux      postgres    Idle      1h ago
+  ```
+
+- [ ] **V2-1.3.3** `use <id>` komutu implementasyonu
+  - Belirtilen session'a geçiş yap
+  - Prompt değişsin: `Rric00 [PC-Mehmet] > `
+  - Bu modda girilen komutlar seçili session'ın thread'ine iletilecek
+  - `background` veya `bg` komutu ile lobby'e geri dön
+
+- [ ] **V2-1.3.4** `kill <id>` komutu implementasyonu
+  - Belirtilen session'ı sonlandır
+  - Socket'i kapat, thread'i temizle, session status = DEAD
+  - Kullanıcıya onay iste: `[?] Session #2 sonlandırılsın mı? (y/n)`
+
+- [ ] **V2-1.3.5** `broadcast <cmd>` komutu implementasyonu
+  - Tüm ACTIVE/IDLE session'lara aynı komutu gönder
+  - Her session'dan gelen cevabı sırayla ekrana bas
+  ```text
+  Rric00 > broadcast whoami
+
+  [Session #1 - PC-Ahmet] root
+  [Session #2 - PC-Mehmet] mehmet\admin
+  [Session #3 - SRV-DB01] postgres
+  ```
+
+- [ ] **V2-1.3.6** Session'a komut iletme mekanizması (Inter-Thread Communication)
+  - Operatör lobby'den `use <id>` ile session seçtiğinde:
+  - Komutlar operatör thread'inden → session thread'ine güvenli şekilde iletilmeli
+  - Yöntem: Her session'a bir `cmd_queue` (komut kuyruğu) ekle
+    - `pthread_mutex_t cmd_lock` + `pthread_cond_t cmd_ready`
+    - Operatör komutu kuyruğa yazar, session thread'i okur ve çalıştırır
+  - Cevaplar session thread'inden → operatör thread'ine geri iletilmeli
+    - `response_queue` veya basit bir `char response_buffer[]` + flag
+
+---
+
+### V2-1.4 — Thread Safety & Senkronizasyon
+
+Tüm paylaşımlı verilerin thread-safe olmasını garanti etmek.
+
+**Görevler:**
+
+- [ ] **V2-1.4.1** Kritik bölgeleri tanımla ve mutex'le koru
+  - Session listesi erişimi → `sessions_lock`
+  - Her session'ın komut kuyruğu → `cmd_lock`
+  - Log çıktıları (fprintf) → `log_lock` (opsiyonel, ya da thread-safe log makroları)
+
+- [ ] **V2-1.4.2** Race condition ve deadlock kontrolleri
+  - Mutex sıralaması kuralı belirle (her zaman aynı sırada lock al)
+  - Timeout'lu lock denemesi (`pthread_mutex_timedlock`)
+  - Thread sonlanma koşullarında mutex'lerin düzgün serbest bırakılması
+
+- [ ] **V2-1.4.3** Graceful shutdown mekanizması
+  - `SIGINT` (Ctrl+C) handler'ı ekle
+  - Tüm session thread'lerini düzgünce kapat
+  - Thread pool'u destroy et
+  - Tüm socket'leri kapat
+  - Bellek sızıntısı olmaması için cleanup sırası belirle
+
+---
+
+### V2-1.5 — Testler & Doğrulama
+
+- [ ] **V2-1.5.1** Çoklu bağlantı testi
+  - 3+ istemciyi aynı anda bağla, her birinin ayrı session aldığını doğrula
+  - `sessions` komutu ile listelendiğini kontrol et
+
+- [ ] **V2-1.5.2** Session geçiş testi
+  - `use <id>` ile session'lar arası geçiş yap
+  - Her session'a farklı komut gönder, doğru cevap geldiğini doğrula
+
+- [ ] **V2-1.5.3** Session kill testi
+  - `kill <id>` ile session sonlandır
+  - Listeden düştüğünü, socket'in kapandığını doğrula
+
+- [ ] **V2-1.5.4** Broadcast testi
+  - `broadcast whoami` ile tüm session'lara komut gönder
+  - Her birinden farklı cevap geldiğini doğrula
+
+- [ ] **V2-1.5.5** Stres testi
+  - Aynı anda `MAX_CLIENTS` kadar bağlantı denemesi
+  - Thread pool'un doğru çalıştığını kontrol et
+  - Bellek sızıntısı kontrolü (valgrind ile)
+
+---
+
+### 📁 V2 Adım 1 Sonrası Dosya Yapısı (Hedef)
+
+```text
+rric00-core/
+├── include/
+│   ├── config.h          ← MAX_CLIENTS, THREAD_POOL_SIZE eklendi
+│   ├── platform.h        ← (değişiklik yok)
+│   ├── network.h         ← (değişiklik yok)
+│   ├── crypto.h          ← (değişiklik yok)
+│   ├── commands.h        ← (değişiklik yok)
+│   ├── session.h         ← ✨ YENİ — Session struct & API
+│   └── thread_pool.h     ← ✨ YENİ — Thread pool struct & API
+├── src/
+│   ├── server/
+│   │   ├── server.c      ← 🔄 REFACTOR — accept loop + thread pool entegrasyonu
+│   │   ├── server.h      ← 🔄 GÜNCELLE
+│   │   ├── session.c     ← ✨ YENİ — Session CRUD implementasyonu
+│   │   ├── thread_pool.c ← ✨ YENİ — Thread pool implementasyonu
+│   │   ├── console.c     ← ✨ YENİ — Operatör lobby & komut arayüzü
+│   │   └── console.h     ← ✨ YENİ — Konsol API
+│   ├── client/
+│   │   ├── client.c      ← 🔄 MİNİMAL — Bağlantı sonrası sysinfo gönderimi
+│   │   └── client.h
+│   ├── common/           ← (değişiklik yok)
+│   └── main_server.c     ← (minimal değişiklik)
+├── Makefile              ← 🔄 -lpthread, yeni .c dosyaları eklendi
+└── ...
+```
