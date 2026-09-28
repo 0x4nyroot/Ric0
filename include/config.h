@@ -7,15 +7,19 @@
 #define CONFIG_H
 
 /* Versiyon */
-#define VERSION_MAJOR  1
+#define VERSION_MAJOR  2
 #define VERSION_MINOR  0
 #define VERSION_PATCH  0
-#define VERSION_STRING "1.0.0"
+#define VERSION_STRING "2.0.0"
+
+/* V2 — Multi-Threading Ayarları */
+#define MAX_CLIENTS      64    /* Eş zamanlı maksimum istemci sayısı */
+#define THREAD_POOL_SIZE 16    /* Worker thread havuzu büyüklüğü     */
 
 /* Ağ Ayarları */
 #define DEFAULT_PORT     4444
 #define DEFAULT_HOST     "127.0.0.1"
-#define LISTEN_BACKLOG   1
+#define LISTEN_BACKLOG   MAX_CLIENTS
 
 /* Buffer Boyutları */
 #define BUFFER_SIZE      4096
@@ -45,10 +49,10 @@
 #define CURRENT_LOG_LEVEL LOG_LEVEL_DEBUG
 
 #ifdef SILENT_MODE
-    #define LOG_ERROR(fmt, ...) do {} while(0)
-    #define LOG_WARN(fmt, ...)  do {} while(0)
-    #define LOG_INFO(fmt, ...)  do {} while(0)
-    #define LOG_DEBUG(fmt, ...) do {} while(0)
+    #define LOG_ERROR(fmt, ...) do {} while(0)    //sessiz mod aktifse log yazma
+    #define LOG_WARN(fmt, ...)  do {} while(0)    //sessiz mod aktifse log yazma
+    #define LOG_INFO(fmt, ...)  do {} while(0)    //sessiz mod aktifse log yazma
+    #define LOG_DEBUG(fmt, ...) do {} while(0)    //sessiz mod aktifse log yazma
 #else
     #define LOG_ERROR(fmt, ...) \
         do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_ERROR) \
