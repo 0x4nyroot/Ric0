@@ -115,3 +115,26 @@ void session_remove(int id) {
     
     pthread_mutex_unlock(&mgr.lock);
 }
+
+
+/*
+ * Sunucu kapatılırken herkesi dışarı atıp dükkanı kapatır.
+ */
+void session_manager_cleanup(void) {
+    pthread_mutex_lock(&mgr.lock);
+    
+    for (int i = 0; i < mgr.max_session; i++) {
+        if (mgr.sessions[i] != NULL) {
+            CLOSE_SOCKET(mgr.sessions[i]->socket_fd);
+            free(mgr.sessions[i]);
+            mgr.sessions[i] = NULL;
+        }
+    }
+    mgr.session_count = 0;
+    
+    free(mgr.sessions);
+    pthread_mutex_unlock(&mgr.lock);
+    
+    pthread_mutex_destroy(&mgr.lock);
+    LOG_INFO("Session manager cleaned up.");
+}
