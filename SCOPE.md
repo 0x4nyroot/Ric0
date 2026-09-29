@@ -230,7 +230,7 @@ Mevcut `start_server()` fonksiyonu (server.c) tek bir `net_accept_connection()` 
   - İçerik: key exchange → komut bekleme döngüsü (mevcut server.c while(1) bloğu buraya taşınacak)
   - Thread sonlandığında session state'i güncelle ve socket'i kapat
 
-- [ ] **V2-1.1.7** Makefile'a `-lpthread` flag'ini ekle
+- [x] **V2-1.1.7** Makefile'a `-lpthread` flag'ini ekle
   - `LDFLAGS` satırına `-lpthread` ekle
 
 ---
@@ -240,12 +240,12 @@ Mevcut `start_server()` fonksiyonu (server.c) tek bir `net_accept_connection()` 
 Her bağlanan istemciye benzersiz bir Session ID atanacak. Operatör, oturumlar arasında geçiş yapabilecek, listeleyebilecek, öldürebilecek ve toplu komut gönderebilecek.
 
 **Yeni Dosyalar:**
-- [ ] `include/session.h` — Session veri yapıları ve API tanımları
-- [ ] `src/server/session.c` — Session yönetim implementasyonu
+- [x] `include/session.h` — Session veri yapıları ve API tanımları
+- [x] `src/server/session.c` — Session yönetim implementasyonu
 
 **Görevler:**
 
-- [ ] **V2-1.2.1** `session_t` struct tanımla
+- [x] **V2-1.2.1** `session_t` struct tanımla
   ```text
   typedef struct {
       int              id;              // Benzersiz session ID (1, 2, 3...)
@@ -263,12 +263,12 @@ Her bağlanan istemciye benzersiz bir Session ID atanacak. Operatör, oturumlar 
   } session_t;
   ```
 
-- [ ] **V2-1.2.2** `session_status_t` enum tanımla
+- [x] **V2-1.2.2** `session_status_t` enum tanımla
   - `SESSION_ACTIVE` — operatör bu session ile etkileşimde
   - `SESSION_IDLE` — bağlı ama şu an kullanılmıyor
   - `SESSION_DEAD` — bağlantı kopmuş / kapatılmış
 
-- [ ] **V2-1.2.3** Global session listesi yönetim yapısı
+- [x] **V2-1.2.3** Global session listesi yönetim yapısı
   - `session_manager_t` struct: session dizisi + sayaç + mutex
   - `pthread_mutex_t sessions_lock` — session listesine erişim için mutex
   - `int next_session_id` — auto-increment ID sayacı
