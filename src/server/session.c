@@ -27,3 +27,51 @@ void session_manager_init(int max_clients) {
     pthread_mutex_init(&mgr.lock, NULL);
     LOG_INFO("Session manager initialized (Max capacity: %d)", max_clients);
 }
+
+/* 
+ * Yeni bir client bağlandığında bu fonksiyon çalışır.
+ * Boş bir yer bulur, ID atar ve yeni session'ı listeye ekler.
+ */
+
+session_t *session_create(net_conn_t *conn) {
+    pthread_mutex_lock(&mgr.lock);  // Listeye dokunmadan önce kapıyı kilitle
+
+    // Kapasite dolmuş mu kontrol et
+    if (mgr.session_count >= mgr.max_session) {
+        LOG_WARN("Cannot create session: Max capacity reached!");
+        pthread_mutex_unlock(&mgr.lock);
+        return NULL;
+    }
+    
+    session_t *new_session = (session_t *)calloc(1, sizeof(session_t));
+    if (!new_session) {
+        pthread_mutex_unlock(&mgr.lock);
+        return NULL;
+    }
+
+    // Bilgileri doldur
+    new_session->id = mgr.next_id++;
+    new_session->socket_fd = conn->socket_fd;
+    strncpy(new_session->remote_ip, conn->remote_ip, sizeof(new_session->remote_ip) - 1);
+    new_session->remote_port = conn->remote_port;
+    new_session->status = SESSION_IDLE; // İlk bağlantıda beklemede
+    new_session->connected_at = time(NULL);
+    new_session->last_activity = time(NULL);
+
+    // Dizideki ilk boş slota yerleştir
+    for (int i = 0; i < mgr.max_session; i++) {
+        if (mgr.sessions[i] == NULL) {
+            mgr.sessions[i] = new_session;
+            mgr.session_count++;
+            break;
+        }
+    }
+    
+    pthread_mutex_unlock(&mgr.lock); // İşim bitti, kilidi aç
+    LOG_INFO("Session #%d created for IP: %s", new_session->id, new_session->remote_ip);
+    return new_session;
+}
+
+/*
+ * ID'sini bildiğimiz bir session'ı listeden bulup getirir.
+ */
