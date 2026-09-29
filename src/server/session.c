@@ -75,3 +75,19 @@ session_t *session_create(net_conn_t *conn) {
 /*
  * ID'sini bildiğimiz bir session'ı listeden bulup getirir.
  */
+
+session_t *session_find(int id) {
+    pthread_mutex_lock(&mgr.lock);
+    session_t *found = NULL; 
+
+
+    // Tüm listede dön
+     for (int i = 0; i < mgr.max_session; i++) {
+        if (mgr.sessions[i] != NULL && mgr.sessions[i]->id == id) {
+            found = mgr.sessions[i];
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mgr.lock);
+    return found;
+}
