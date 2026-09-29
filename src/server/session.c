@@ -91,3 +91,27 @@ session_t *session_find(int id) {
     pthread_mutex_unlock(&mgr.lock);
     return found;
 }
+
+/*
+ * Bağlantı kopunca veya biz atınca session'ı temizler.
+ */
+void session_remove(int id) {
+    pthread_mutex_lock(&mgr.lock);
+    
+     for (int i = 0; i < mgr.max_session; i++) {
+        if (mgr.sessions[i] != NULL && mgr.sessions[i]->id == id) {
+            session_t *sess = mgr.sessions[i];
+            
+            // Soketi kapat
+            CLOSE_SOCKET(sess->socket_fd);
+            // İleride şifreleme vb. anahtarları da burada temizleyeceğiz (crypto_cleanup)
+            free(sess);
+            mgr.sessions[i] = NULL;
+            mgr.session_count--;
+            LOG_INFO("Session #%d removed.", id);
+            break;
+        }
+    }
+    
+    pthread_mutex_unlock(&mgr.lock);
+}
