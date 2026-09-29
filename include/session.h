@@ -30,6 +30,20 @@ typedef struct{
 }session_t;
 
 
+typedef struct{
+    session_t **sessions;    // Session'ları tutacağımız dinamik dizi 
+    int session_count;     //Aktif session sayısı
+    int max_session;       // Maksimum kapasite (config.h'daki MAX_CLIENTS)
+    int next_id;          // Yeni bağlanana verilecek otomatik ID
+    pthread_mutex_t lock;    //Bu listeye erişimi güvenli yapacak kilit (mutex)
+}session_manager_t;
 
+// API Fonksiyon Tanımları
+
+void session_manager_init(int max_clients);    // Global session yöneticisini başlatır
+session_t *session_create(net_conn_t *conn);   //Yeni session oluşturur
+void session_remove(int id);                 // Session'ı listeden siler (socket'i kapatır)
+session_t *session_find(int id);             // Session'ı ID'sine göre bulur
+void session_manager_cleanup(void);           // Tüm session'ları temizler
 
 #endif
