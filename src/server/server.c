@@ -49,12 +49,10 @@
     return 0;
 }
 
+static void client_session_handler(void *arg) {
+    session_t *session = (session_t *)arg;
 
-int start_server(uint16_t port)
-{
-    /* 1. Socket'i oluştur (Bu senin kapın) */
-    sock_t server_sock;
-    server_sock = net_create_socket();
+    crypto_init();
 
     if (server_sock == INVALID_SOCKET) {
         printf("Error: Socket could not be created!\n");
