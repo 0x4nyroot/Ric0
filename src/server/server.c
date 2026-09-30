@@ -54,10 +54,15 @@ static void client_session_handler(void *arg) {
 
     crypto_init();
 
-    if (server_sock == INVALID_SOCKET) {
-        printf("Error: Socket could not be created!\n");
-        return -1;
+    if (server_key_exchange(session->socket_fd, &session->crypto) != 0) {
+
+        LOG_ERROR("Key exchange failed for Session #%d", session->id);
+        session_remove(session->id); // Hata varsa oturumu sil ve çık
+        return;
+    
     }
+    session->status = SESSION_IDLE;      // oturum durumunu idle olarak ayarla
+    LOG_INFO("Session #%d is now IDLE and ready.", session->id);
 
     /* 2. Socket'i porta bağla ve dinlemeye başla */
     net_status_t sttus;
