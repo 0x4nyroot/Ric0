@@ -131,29 +131,12 @@ int start_server(uint16_t port)
                 // Eğer kapasite doluysa, adamın yüzüne kapıyı kapat
                 CLOSE_SOCKET(client_conn.socket_fd);
             }
-
-            /* Heartbeat mi yoksa gerçek cevap mı? */
-            if (strcmp(out_buffer, "HEARTBEAT") == 0) {
-                /* Heartbeat geldi, sessizce cevap ver ve tekrar dinle */
-                uint8_t enc_hb[128];
-                size_t enc_hb_len;
-                crypto_aes_encrypt(crypto.aes_key, (const uint8_t *)"OK", 3, enc_hb, &enc_hb_len);
-                net_send_message(client_conn.socket_fd, enc_hb, (uint32_t)enc_hb_len);
-                continue; /* Tekrar oku, asıl cevabı bekle */
-            }
-
-            /* Gerçek cevap geldi, döngüden çık */
-            break;
         }
-
-        printf("%s\n", out_buffer);
     }
 
-CLEANUP:
-    /* 6. Temizlik */
-    crypto_cleanup();
-    LOG_INFO("Server shutting down...");
-    net_close_connection(&client_conn);
+    // Bu kısımlara şu anlık ulaşılamaz (graceful shutdown eklediğimizde lazım olacak)
+    thread_pool_destroy(pool);
+    session_manager_cleanup();
     CLOSE_SOCKET(server_sock);
     return 0;
 }
