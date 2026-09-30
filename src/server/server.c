@@ -1,3 +1,6 @@
+#include "../../include/thread_pool.h"
+#include "../../include/session.h"
+#include "../../include/config.h"
 #include "../../include/network.h"
 #include "../../include/crypto.h"
 #include <stdio.h>
