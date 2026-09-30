@@ -9,6 +9,7 @@
 # Test Dosyaları
 tests/test_protocol
 tests/test_crypto
+tests/test_session
 
 # Loot Klasörü (Testlerde inen dosyalar burada kalır)
 loot/
