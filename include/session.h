@@ -41,9 +41,32 @@ typedef struct{
 // API Fonksiyon Tanımları
 
 void session_manager_init(int max_clients);    // Global session yöneticisini başlatır
-session_t *session_create(net_conn_t *conn);   //Yeni session oluşturur
+session_t *session_create(net_conn_t *conn);   // Yeni session oluşturur, ID atar ve listeye ekler
 void session_remove(int id);                 // Session'ı listeden siler (socket'i kapatır)
 session_t *session_find(int id);             // Session'ı ID'sine göre bulur
-void session_manager_cleanup(void);           // Tüm session'ları temizler
+
+/*
+ * session_get_all:
+ *   Sistemde halihazırda kayıtlı olan aktif oturumların (session) bir listesini
+ *   çağırıcıya (caller) kopyalayarak iletir. Operatör konsolunda (Lobby) tüm
+ *   bağlı istemcileri listelerken (sessions komutu) kullanılır.
+ *
+ *   @param list   En az max_session kapasiteli session_t* dizisi işaretçisi
+ *   @param count  Döndürülen toplam aktif session adedinin yazılacağı int adresi
+ *   @return       0: Başarılı, -1: Hatalı parametre (NULL pointer)
+ */
+int session_get_all(session_t **list, int *count);
+
+/*
+ * session_update_status:
+ *   Belirtilen ID'ye sahip oturumun çalışma durumunu (DEAD, IDLE, ACTIVE) günceller.
+ *   Aynı zamanda oturumun last_activity (son işlem/etkileşim) zamanını time(NULL) ile yeniler.
+ *
+ *   @param id      Güncellenmek istenen oturumun benzersiz ID'si
+ *   @param status  Atanacak yeni durum (session_status_t)
+ */
+void session_update_status(int id, session_status_t status);
+
+void session_manager_cleanup(void);           // Tüm session'ları kapatır ve belleği temizler
 
 #endif
