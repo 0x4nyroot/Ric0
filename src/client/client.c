@@ -2,6 +2,7 @@
 #include "../../include/commands.h"
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>                     // gethostname() POSIX fonksiyonu için
 #include "../../include/crypto.h"       // AES/RSA fonksiyonlarımız
 #include <openssl/rand.h>               // RAND_bytes — random AES key üretmek için
 
@@ -114,6 +115,49 @@ int start_client(const char *host, uint16_t port)
             LOG_ERROR("Key exchange basarisiz, 3 saniye sonra tekrar denenecek...");
             platform_sleep_ms(platform_get_jitter_ms(3000));
             continue;
+        }
+
+        /* 
+         * ── V2-1.2.6: Otomatik Sistem Bilgisi (Sysinfo) İletimi ──
+         * 
+         * Bilgisayar Mühendisliği Notu (Security & Protocol Handshake):
+         * Anahtar değişimi (Key Exchange) tamamlandığı anda istemci ve sunucu
+         * ortak bir AES-256 simetrik anahtara sahip olur.
+         * Ağ üzerinden istemcinin kimliğini (hostname, kullanıcı adı, işletim sistemi)
+         * açık metin (plaintext) göndermek pasif dinleyicilere (sniffer/Wireshark)
+         * doğrudan istihbarat sağlar.
+         * Bu yüzden sysinfo paketi AES ile şifrelenerek 'net_send_message' üzerinden iletilir.
+         * Format: "hostname|os_info|username\0"
+         */
+        {
+            char sysinfo_buf[256];
+            char hostname[128] = {0};
+            gethostname(hostname, sizeof(hostname));
+
+            const char *username =
+            #ifdef _WIN32
+                getenv("USERNAME") ? getenv("USERNAME") : "Unknown";
+            #else
+                getenv("USER") ? getenv("USER") : "Unknown";
+            #endif
+
+            const char *os_info =
+            #ifdef _WIN32
+                "Windows";
+            #else
+                "Linux";
+            #endif
+
+            snprintf(sysinfo_buf, sizeof(sysinfo_buf), "%s|%s|%s",
+                     hostname, os_info, username);
+
+            /* Hazırlanan sistem bilgisini AES-256 ile şifrele */
+            uint8_t enc_sysinfo[512];
+            size_t enc_len = 0;
+            if (crypto_aes_encrypt(crypto.aes_key, (const uint8_t *)sysinfo_buf,
+                                   strlen(sysinfo_buf) + 1, enc_sysinfo, &enc_len) == 0) {
+                net_send_message(conn.socket_fd, enc_sysinfo, (uint32_t)enc_len);
+            }
         }
 
         /* Baglanti basarili oldu, bekleme surelerini sifirla */
