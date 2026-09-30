@@ -115,8 +115,6 @@ void session_remove(int id) {
     
     pthread_mutex_unlock(&mgr.lock);
 }
-
-
 /*
  * Sunucu kapatılırken herkesi dışarı atıp dükkanı kapatır.
  */

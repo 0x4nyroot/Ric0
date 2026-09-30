@@ -220,12 +220,12 @@ Mevcut `start_server()` fonksiyonu (server.c) tek bir `net_accept_connection()` 
   - `THREAD_POOL_SIZE` — thread havuzu büyüklüğü (varsayılan: 16)
   - `LISTEN_BACKLOG` değerini 1'den `MAX_CLIENTS`'a güncelle
 
-- [ ] **V2-1.1.5** `start_server()` fonksiyonunu refactor et (server.c)
+- [x] **V2-1.1.5** `start_server()` fonksiyonunu refactor et (server.c)
   - Eski: tek `accept()` → tek istemci → komut döngüsü
   - Yeni: `while(1)` içinde `accept()` → yeni bağlantıyı thread pool'a submit et
   - Ana thread sadece listen + accept yapacak, komut işlemlerini thread'lere devredecek
 
-- [ ] **V2-1.1.6** `client_session_handler(void *arg)` fonksiyonunu yaz
+- [x] **V2-1.1.6** `client_session_handler(void *arg)` fonksiyonunu yaz
   - Parametre: `session_t *session` (aşağıda tanımlanacak)
   - İçerik: key exchange → komut bekleme döngüsü (mevcut server.c while(1) bloğu buraya taşınacak)
   - Thread sonlandığında session state'i güncelle ve socket'i kapat
