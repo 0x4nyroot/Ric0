@@ -151,6 +151,35 @@ int session_get_all(session_t **list, int *count) {
 }
 
 /*
+ * session_update_status:
+ * 
+ * Bilgisayar Mühendisliği Notu (State Machine & Deadlock Prevention):
+ * İstemci bağlantısının yaşam döngüsünde durumlar (SESSION_IDLE, SESSION_ACTIVE,
+ * SESSION_DEAD) son derece kritiktir.
+ * 
+ * Neden session_find() çağrılmadı da döngü içinde arandı?
+ * 'session_find()' fonksiyonu kendi içinde 'pthread_mutex_lock(&mgr.lock)' çağırır.
+ * Eğer biz burada önce lock alıp sonra session_find() çağırsaydık ya da
+ * recursive olmayan standart bir POSIX mutex ile iç içe kilit alsaydık DEADLOCK
+ * (ölümcül kilitlenme) meydana gelirdi. Bu sebeple aynı kilit altında tek döngüde
+ * oturum bulunur, status ve last_activity zaman damgası atomik olarak güncellenir.
+ */
+void session_update_status(int id, session_status_t status) {
+    pthread_mutex_lock(&mgr.lock);
+
+    for (int i = 0; i < mgr.max_session; i++) {
+        if (mgr.sessions[i] != NULL && mgr.sessions[i]->id == id) {
+            mgr.sessions[i]->status = status;
+            mgr.sessions[i]->last_activity = time(NULL);
+            LOG_DEBUG("Session #%d status updated to %d (activity refreshed)", id, (int)status);
+            break;
+        }
+    }
+
+    pthread_mutex_unlock(&mgr.lock);
+}
+
+/*
  * Sunucu kapatılırken herkesi dışarı atıp dükkanı kapatır.
  */
 void session_manager_cleanup(void) {
