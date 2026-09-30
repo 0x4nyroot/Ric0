@@ -87,15 +87,15 @@ static void client_session_handler(void *arg) {
     session_remove(session->id);
 }
 
-    /* 3. Gelen bağlantıyı kabul et (Birisi bağlanana kadar program burada bekler) */
-    net_conn_t client_conn;
-    // GÖREV 5: ÇÖZÜM
-    sttus = net_accept_connection(server_sock, &client_conn);
+int start_server(uint16_t port)
+{
+    // 1. Session Manager'ı başlat
+    session_manager_init(MAX_CLIENTS);
     
-    // GÖREV 6: ÇÖZÜM
-    if(sttus != NET_SUCCESS) {
-        printf("Error: Connection could not be accepted!\n");
-        CLOSE_SOCKET(server_sock);
+    // 2. Thread Pool'u başlat
+    thread_pool_t *pool = thread_pool_create(THREAD_POOL_SIZE);
+    if (!pool) {
+        LOG_ERROR("Failed to create thread pool!");
         return -1;
     }
 
