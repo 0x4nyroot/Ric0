@@ -55,11 +55,15 @@ static void client_session_handler(void *arg) {
     crypto_init();
 
     if (server_key_exchange(session->socket_fd, &session->crypto) != 0) {
-
         LOG_ERROR("Key exchange failed for Session #%d", session->id);
-        session_remove(session->id); // Hata varsa oturumu sil ve çık
+        /*
+         * Durum Makinesi (State Transition):
+         * Anahtar değişimi başarısız olursa istemciyle güvenli kanal kurulamaz.
+         * Durum SESSION_DEAD yapılır ve oturum bellekten çıkarılır.
+         */
+        session_update_status(session->id, SESSION_DEAD);
+        session_remove(session->id); // Hata durumunda oturumu güvenle sonlandır
         return;
-    
     }
     session_update_status(session->id, SESSION_IDLE); // Oturum durumunu IDLE yap ve zaman damgasını güncelle
     LOG_INFO("Session #%d is now IDLE. Waiting for sysinfo payload...", session->id);
@@ -142,7 +146,17 @@ static void client_session_handler(void *arg) {
         // İleride gelen cevapları operatörün ekranına (konsola) yönlendireceğiz.
     }
     
-    // Bağlantı koparsa veya döngü biterse temizlik yap
+    /*
+     * ── Oturum Sonlandırma & Temizlik ──
+     *
+     * Bilgisayar Mühendisliği Notu (Lifecycle Cleanups):
+     * İstemci soketi kapattığında veya ağ koptuğunda:
+     * 1. Oturum durumu DEAD olarak işaretlenir (konsol/gözlemci thread'leri için).
+     * 2. Bu thread'e ait OpenSSL yapıları serbest bırakılır (crypto_cleanup).
+     * 3. 'session_remove()' çağrılarak soket kapatılır (CLOSE_SOCKET) ve session_t
+     *    yapısı free edilerek bellek sızıntısı (memory leak) önlenir.
+     */
+    session_update_status(session->id, SESSION_DEAD);
     crypto_cleanup();
     session_remove(session->id);
 }
