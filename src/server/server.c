@@ -61,8 +61,68 @@ static void client_session_handler(void *arg) {
         return;
     
     }
-    session->status = SESSION_IDLE;      // oturum durumunu idle olarak ayarla
-    LOG_INFO("Session #%d is now IDLE and ready.", session->id);
+    session_update_status(session->id, SESSION_IDLE); // Oturum durumunu IDLE yap ve zaman damgasını güncelle
+    LOG_INFO("Session #%d is now IDLE. Waiting for sysinfo payload...", session->id);
+
+    /*
+     * ── V2-1.2.6: İstemciden Sistem Bilgisi (Sysinfo) Alma & Ayrıştırma ──
+     *
+     * Bilgisayar Mühendisliği Notu (Re-entrancy & Thread Safety):
+     * Çok iş parçacıklı (multi-threaded) C programlamasında standart 'strtok()'
+     * fonksiyonu dahili statik işaretçi (static pointer) kullandığı için ASLA thread-safe
+     * değildir. Bir thread token ayırırken diğer thread onun verisini ezebilir.
+     * Bu sebeple re-entrant ve thread-safe olan 'strtok_r()' kullanılır.
+     *
+     * Güvenlik:
+     * - AES-256 ile şifreli paket alınır ve çözülür.
+     * - strncpy ile hedef tampon boyutları (buffer sizes) sıkı şekilde sınırlanır
+     *   (Buffer Overflow koruması).
+     */
+    {
+        uint8_t enc_sysinfo[512];
+        uint32_t enc_len = 0;
+
+        if (net_recv_message(session->socket_fd, enc_sysinfo, sizeof(enc_sysinfo), &enc_len) == NET_SUCCESS) {
+            char sysinfo_plain[512];
+            size_t plain_len = 0;
+
+            if (crypto_aes_decrypt(session->crypto.aes_key, enc_sysinfo, enc_len,
+                                   (uint8_t *)sysinfo_plain, &plain_len) == 0) {
+                // Buffer sonunu null-terminate et
+                if (plain_len < sizeof(sysinfo_plain)) {
+                    sysinfo_plain[plain_len] = '\0';
+                } else {
+                    sysinfo_plain[sizeof(sysinfo_plain) - 1] = '\0';
+                }
+
+                char *saveptr = NULL;
+                char *token = strtok_r(sysinfo_plain, "|", &saveptr);
+                if (token) {
+                    strncpy(session->hostname, token, sizeof(session->hostname) - 1);
+                    session->hostname[sizeof(session->hostname) - 1] = '\0';
+                }
+
+                token = strtok_r(NULL, "|", &saveptr);
+                if (token) {
+                    strncpy(session->os_info, token, sizeof(session->os_info) - 1);
+                    session->os_info[sizeof(session->os_info) - 1] = '\0';
+                }
+
+                token = strtok_r(NULL, "|", &saveptr);
+                if (token) {
+                    strncpy(session->username, token, sizeof(session->username) - 1);
+                    session->username[sizeof(session->username) - 1] = '\0';
+                }
+
+                LOG_INFO("Session #%d sysinfo registered: Host=[%s] OS=[%s] User=[%s]",
+                         session->id, session->hostname, session->os_info, session->username);
+            } else {
+                LOG_WARN("Session #%d: Sysinfo AES decryption failed!", session->id);
+            }
+        } else {
+            LOG_WARN("Session #%d: Could not receive sysinfo payload!", session->id);
+        }
+    }
 
     /* 2. Bekleme Döngüsü 
      * İleride (V2-1.3) buraya bir komut kuyruğu (cmd_queue) ekleyeceğiz.
