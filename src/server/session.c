@@ -115,6 +115,41 @@ void session_remove(int id) {
     
     pthread_mutex_unlock(&mgr.lock);
 }
+
+/*
+ * session_get_all:
+ * 
+ * Bilgisayar Mühendisliği Notu (Concurrency & Thread-Safety):
+ * Birden fazla worker thread eşzamanlı olarak yeni istemciler kabul ederken
+ * ya da kopan bağlantıları temizlerken, global 'mgr' yapısındaki 'sessions' dizisi
+ * race condition (yarış durumu) tehlikesi altındadır.
+ * 
+ * Bu yüzden diziyi okumadan önce mutlaka 'mgr.lock' mutex'i kilitlenir.
+ * Dizi içindeki NULL olmayan aktif oturum işaretçileri, çağırıcının sağladığı
+ * 'list' dizisine kopyalanır ve toplam adet '*count' değişkenine yazılır.
+ * Fonksiyon doğrudan iç dizinin adresini dönmek yerine işaretçileri kopyalayarak
+ * hem kapsüllemeyi (encapsulation) korur hem de çağırıcının bellek yönetimi
+ * sorumluluğunu açık ve temiz tutar.
+ */
+int session_get_all(session_t **list, int *count) {
+    if (!list || !count) {
+        return -1;
+    }
+
+    pthread_mutex_lock(&mgr.lock);
+
+    int idx = 0;
+    for (int i = 0; i < mgr.max_session; i++) {
+        if (mgr.sessions[i] != NULL) {
+            list[idx++] = mgr.sessions[i];
+        }
+    }
+    *count = idx;
+
+    pthread_mutex_unlock(&mgr.lock);
+    return 0;
+}
+
 /*
  * Sunucu kapatılırken herkesi dışarı atıp dükkanı kapatır.
  */
