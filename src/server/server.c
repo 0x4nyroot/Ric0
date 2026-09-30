@@ -112,39 +112,24 @@ int start_server(uint16_t port)
         return -1;
     }
 
-         if (crypto_aes_encrypt(crypto.aes_key, (const uint8_t *)cmd_buffer,
-                               strlen(cmd_buffer) + 1, enc_cmd, &enc_cmd_len) != 0) {
-            LOG_ERROR("Command could not be encrypted!");
-            continue;
-        }
+    LOG_INFO("Server is listening on port %d... Waiting for clients.", port);
 
-        net_send_message(client_conn.socket_fd, enc_cmd, (uint32_t)enc_cmd_len);
+    /* 4. Ana Kabul Döngüsü (Karşılama Görevlisi) */
+    while (1) {
+        net_conn_t client_conn;
         
-        /* EĞER KOMUT UPLOAD/DOWNLOAD İSE DOSYAYI GÖNDER/AL */
-        if (strncmp(cmd_buffer, "upload ", 7) == 0) {
-            char *filename = cmd_buffer + 7;
-            net_send_file(client_conn.socket_fd, filename);
-        } else if (strncmp(cmd_buffer, "download ", 9) == 0) {
-            char *filename = cmd_buffer + 9;
-            net_recv_file(client_conn.socket_fd, filename);
-        }
-        
-        /* Client'tan şifreli cevabı al ve AES ile çöz */
-        /* Heartbeat'leri atla, asıl komut cevabını bekle */
-        while (1) {
-            uint8_t enc_resp[CMD_OUTPUT_SIZE + 48];
-            uint32_t resp_len;
-
-            if (net_recv_message(client_conn.socket_fd, enc_resp, sizeof(enc_resp), &resp_len) != NET_SUCCESS) {
-                LOG_WARN("Connection lost!");
-                goto CLEANUP;
-            }
-
-            size_t plain_len;
-            if (crypto_aes_decrypt(crypto.aes_key, enc_resp, resp_len,
-                                   (uint8_t *)out_buffer, &plain_len) != 0) {
-                LOG_ERROR("Response could not be decrypted!");
-                goto CLEANUP;
+        // Yeni birisi bağlanana kadar burada bekler
+        if (net_accept_connection(server_sock, &client_conn) == NET_SUCCESS) {
+            
+            // Bağlantı başarılı! Hemen yeni bir session (oturum) aç
+            session_t *new_sess = session_create(&client_conn);
+            
+            if (new_sess != NULL) {
+                // Oturumu Thread Pool'a fırlat. Artık onunla bir Worker ilgilenecek.
+                thread_pool_submit(pool, client_session_handler, (void *)new_sess);
+            } else {
+                // Eğer kapasite doluysa, adamın yüzüne kapıyı kapat
+                CLOSE_SOCKET(client_conn.socket_fd);
             }
 
             /* Heartbeat mi yoksa gerçek cevap mı? */
