@@ -99,44 +99,18 @@ int start_server(uint16_t port)
         return -1;
     }
 
-   /* 4. Şifreleme motorunu başlat ve anahtar değişimi yap */
-    crypto_init();
-    crypto_ctx_t crypto;
-    memset(&crypto, 0, sizeof(crypto));
-    if (server_key_exchange(client_conn.socket_fd, &crypto) != 0) {
-        LOG_ERROR("Key exchange failed!");
-        net_close_connection(&client_conn);
+    // 3. Ana Soketi oluştur ve dinlemeye başla
+    sock_t server_sock = net_create_socket();
+    if (server_sock == INVALID_SOCKET) {
+        LOG_ERROR("Socket could not be created!");
+        return -1;
+    }
+
+    if (net_bind_and_listen(server_sock, port) != NET_SUCCESS) {
+        LOG_ERROR("Cannot listen on port %d!", port);
         CLOSE_SOCKET(server_sock);
         return -1;
     }
-    LOG_INFO("Client connected and encryption session established!");
-    /* 5. Ana İletişim Döngüsü */
-    char cmd_buffer[BUFFER_SIZE];
-    char out_buffer[CMD_OUTPUT_SIZE];
-
-    while (1) {
-
-
-        // Ekrana havalı bir prompt bas
-        printf("\033[1;31mRric00> \033[0m"); 
-        fflush(stdout);
-
-        // Kullanıcıdan komut al
-        fgets(cmd_buffer, sizeof(cmd_buffer), stdin);
-        cmd_buffer[strcspn(cmd_buffer, "\n")] = 0; // sondaki \n'i sil
-
-        // Komut boşsa (sadece entera basıldıysa) başa dön
-        if (strlen(cmd_buffer) == 0) continue;
-
-        // Kullanıcı exit yazdıysa döngüden çık
-        if (strcmp(cmd_buffer, "exit") == 0) {
-            break; 
-        }
-
-        // Komutu client'a yolla
-
-        uint8_t enc_cmd[BUFFER_SIZE + 48];
-        size_t enc_cmd_len;
 
          if (crypto_aes_encrypt(crypto.aes_key, (const uint8_t *)cmd_buffer,
                                strlen(cmd_buffer) + 1, enc_cmd, &enc_cmd_len) != 0) {
