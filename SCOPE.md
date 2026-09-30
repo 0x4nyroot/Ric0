@@ -273,7 +273,7 @@ Her bağlanan istemciye benzersiz bir Session ID atanacak. Operatör, oturumlar 
   - `pthread_mutex_t sessions_lock` — session listesine erişim için mutex
   - `int next_session_id` — auto-increment ID sayacı
 
-- [ ] **V2-1.2.4** Session CRUD API fonksiyonlarını yaz
+- [x] **V2-1.2.4** Session CRUD API fonksiyonlarını yaz
   - `session_manager_init()` → manager'ı başlat
   - `session_create(net_conn_t *conn)` → yeni session oluştur, ID ata, listeye ekle
   - `session_remove(int id)` → session'ı listeden çıkar, socket'i kapat
@@ -282,13 +282,13 @@ Her bağlanan istemciye benzersiz bir Session ID atanacak. Operatör, oturumlar 
   - `session_update_status(int id, session_status_t status)` → durum güncelle
   - `session_manager_cleanup()` → tüm session'ları kapat ve belleği temizle
 
-- [ ] **V2-1.2.5** Session oluşturma akışını `client_session_handler()`'a entegre et
+- [x] **V2-1.2.5** Session oluşturma akışını `client_session_handler()`'a entegre et
   - `accept()` sonrası → `session_create()` çağır
   - Key exchange başarılı → session status = `SESSION_IDLE`
   - Handshake sırasında istemciden `hostname`, `os_info`, `username` bilgilerini al
   - Bağlantı koptuğunda → session status = `SESSION_DEAD`
 
-- [ ] **V2-1.2.6** İstemciden (client) sistem bilgisi alma mekanizması
+- [x] **V2-1.2.6** İstemciden (client) sistem bilgisi alma mekanizması
   - Key exchange sonrası istemci otomatik olarak sysinfo gönderecek
   - Server tarafında bu bilgiyi parse edip session struct'ına yazacak
   - Client tarafında `client.c`'ye minimal ekleme: bağlantı sonrası otomatik sysinfo paketi
