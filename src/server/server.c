@@ -64,14 +64,28 @@ static void client_session_handler(void *arg) {
     session->status = SESSION_IDLE;      // oturum durumunu idle olarak ayarla
     LOG_INFO("Session #%d is now IDLE and ready.", session->id);
 
-    /* 2. Socket'i porta bağla ve dinlemeye başla */
-    net_status_t sttus;
-    sttus = net_bind_and_listen(server_sock, port);
-    if(sttus != NET_SUCCESS) {
-        printf("Error: Cannot listen on port!\n");
-        CLOSE_SOCKET(server_sock);
-        return -1;
+    /* 2. Bekleme Döngüsü 
+     * İleride (V2-1.3) buraya bir komut kuyruğu (cmd_queue) ekleyeceğiz.
+     * Şimdilik sadece bağlantıyı ayakta tutmak için istemciden gelenleri dinliyoruz.
+     */
+    char buf[1024];
+    uint32_t len;
+
+    while (1) {
+        // İstemciden bir şey gelirse (örneğin heartbeat veya cevap)
+        if (net_recv_message(session->socket_fd, buf, sizeof(buf), &len) != NET_SUCCESS) {
+            LOG_WARN("Session #%d disconnected.", session->id);
+            break;
+        }
+        
+        // Şimdilik gelenleri sadece loglayıp geçiyoruz 
+        // İleride gelen cevapları operatörün ekranına (konsola) yönlendireceğiz.
     }
+    
+    // Bağlantı koparsa veya döngü biterse temizlik yap
+    crypto_cleanup();
+    session_remove(session->id);
+}
 
     /* 3. Gelen bağlantıyı kabul et (Birisi bağlanana kadar program burada bekler) */
     net_conn_t client_conn;
