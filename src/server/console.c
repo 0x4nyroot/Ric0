@@ -51,12 +51,81 @@ static void console_cmd_help(void)
     printf("  " CLR_YELLOW "%-18s" CLR_RESET " %s\n\n", "exit", "Shutdown server and disconnect all clients");
 }
 
-/* 
- * Diğer komut implementasyonları sonraki modüllerde bağlanacaktır.
+/*
+ * V2-1.3.2: sessions komutu implementasyonu.
+ * Sistemdeki tüm aktif ve kayıtlı oturumları tablo formatında listeler.
  */
 static void console_cmd_sessions(void)
 {
-    printf(CLR_YELLOW "[*]" CLR_RESET " sessions command placeholder\n");
+    session_t *list[MAX_CLIENTS];
+    int count = 0;
+
+    if (session_get_all(list, &count) != 0 || count == 0) {
+        printf("\n" CLR_YELLOW "[*]" CLR_RESET " No active sessions registered.\n\n");
+        return;
+    }
+
+    printf("\n");
+    printf(CLR_CYAN " %-4s %-14s %-16s %-10s %-12s %-9s %-10s\n" CLR_RESET,
+           "ID", "Hostname", "IP", "OS", "User", "Status", "Connected");
+    printf(CLR_GRAY " %-4s %-14s %-16s %-10s %-12s %-9s %-10s\n" CLR_RESET,
+           "--", "--------", "--", "--", "----", "------", "---------");
+
+    time_t now = time(NULL);
+
+    for (int i = 0; i < count; i++) {
+        session_t *s = list[i];
+        if (!s) continue;
+
+        /* Bağlantı süresi biçimlendirme */
+        int elapsed = (int)difftime(now, s->connected_at);
+        char conn_str[32];
+        if (elapsed < 0) {
+            snprintf(conn_str, sizeof(conn_str), "just now");
+        } else if (elapsed < 60) {
+            snprintf(conn_str, sizeof(conn_str), "%ds ago", elapsed);
+        } else if (elapsed < 3600) {
+            snprintf(conn_str, sizeof(conn_str), "%dm ago", elapsed / 60);
+        } else if (elapsed < 86400) {
+            snprintf(conn_str, sizeof(conn_str), "%dh ago", elapsed / 3600);
+        } else {
+            snprintf(conn_str, sizeof(conn_str), "%dd ago", elapsed / 86400);
+        }
+
+        /* Status renklendirme */
+        const char *status_str;
+        const char *status_clr;
+        switch (s->status) {
+            case SESSION_ACTIVE:
+                status_str = "Active";
+                status_clr = CLR_GREEN;
+                break;
+            case SESSION_IDLE:
+                status_str = "Idle";
+                status_clr = CLR_YELLOW;
+                break;
+            case SESSION_DEAD:
+            default:
+                status_str = "Dead";
+                status_clr = CLR_RED;
+                break;
+        }
+
+        const char *host = (s->hostname[0] != '\0') ? s->hostname : "Unknown";
+        const char *os   = (s->os_info[0] != '\0') ? s->os_info : "Unknown";
+        const char *user = (s->username[0] != '\0') ? s->username : "Unknown";
+
+        printf(" %-4d %-14.14s %-16.16s %-10.10s %-12.12s %s%-9s" CLR_RESET " %-10s\n",
+               s->id,
+               host,
+               s->remote_ip,
+               os,
+               user,
+               status_clr,
+               status_str,
+               conn_str);
+    }
+    printf("\n");
 }
 
 static void console_cmd_use(int id)
