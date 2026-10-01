@@ -308,6 +308,20 @@ static void *listener_thread(void *arg)
     listener_ctx_t *ctx = (listener_ctx_t *)arg;
 
     while (ctx->running) {
+        fd_set read_fds;
+        FD_ZERO(&read_fds);
+        FD_SET(ctx->server_sock, &read_fds);
+
+        struct timeval tv;
+        tv.tv_sec = 0;
+        tv.tv_usec = 200000; /* 200 ms responsive polling timeout */
+
+        int ready = select(ctx->server_sock + 1, &read_fds, NULL, NULL, &tv);
+        if (ready <= 0) {
+            /* Zaman aşımı veya sinyal: ctx->running durumunu kontrol et */
+            continue;
+        }
+
         net_conn_t client_conn;
 
         if (net_accept_connection(ctx->server_sock, &client_conn) == NET_SUCCESS) {
@@ -382,6 +396,7 @@ int start_server(uint16_t port)
     CLOSE_SOCKET(server_sock); /* Bloklanan accept() çağrısını serbest bırak */
     pthread_join(listener_tid, NULL);
 
+    session_manager_stop_all();
     thread_pool_destroy(pool);
     session_manager_cleanup();
     LOG_INFO("Server shutdown completed cleanly.");

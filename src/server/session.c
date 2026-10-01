@@ -190,6 +190,33 @@ void session_update_status(int id, session_status_t status) {
 }
 
 /*
+ * session_manager_stop_all:
+ *   Sunucu kapanırken tüm aktif oturumları SESSION_DEAD durumuna getirir,
+ *   soketlerini kapatır ve bekleyen worker thread'leri uyandırmak için
+ *   cmd_ready ve resp_done condition variable'larına broadcast sinyali gönderir.
+ */
+void session_manager_stop_all(void) {
+    pthread_mutex_lock(&mgr.lock);
+    for (int i = 0; i < mgr.max_session; i++) {
+        if (mgr.sessions[i] != NULL) {
+            mgr.sessions[i]->status = SESSION_DEAD;
+            CLOSE_SOCKET(mgr.sessions[i]->socket_fd);
+
+            pthread_mutex_lock(&mgr.sessions[i]->cmd_lock);
+            mgr.sessions[i]->cmd_pending = 1;
+            strncpy(mgr.sessions[i]->cmd_buffer, "__KILL__", sizeof(mgr.sessions[i]->cmd_buffer) - 1);
+            pthread_cond_broadcast(&mgr.sessions[i]->cmd_ready);
+            pthread_mutex_unlock(&mgr.sessions[i]->cmd_lock);
+
+            pthread_mutex_lock(&mgr.sessions[i]->resp_lock);
+            pthread_cond_broadcast(&mgr.sessions[i]->resp_done);
+            pthread_mutex_unlock(&mgr.sessions[i]->resp_lock);
+        }
+    }
+    pthread_mutex_unlock(&mgr.lock);
+}
+
+/*
  * Sunucu kapatılırken herkesi dışarı atıp dükkanı kapatır.
  */
 void session_manager_cleanup(void) {

@@ -78,6 +78,7 @@ int session_get_all(session_t **list, int *count);
  */
 void session_update_status(int id, session_status_t status);
 
+void session_manager_stop_all(void);          // Tüm session'lara dur sinyali gönderir ve soketleri kapatır
 void session_manager_cleanup(void);           // Tüm session'ları kapatır ve belleği temizler
 
 #endif
