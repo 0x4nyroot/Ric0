@@ -140,6 +140,59 @@ int main(void)
     TEST_PASS("session_manager_cleanup: Tüm oturumlar temizlendi ve mutex yok edildi");
     passed++;
 
+    /* 9. Test: V2-1.3.6 Komut Kuyruğu ve Cevap Senkronizasyonu (IPC Primitives) */
+    session_manager_init(2);
+    net_conn_t dummy_conn_ipc;
+    memset(&dummy_conn_ipc, 0, sizeof(dummy_conn_ipc));
+    dummy_conn_ipc.socket_fd = 200;
+    strncpy(dummy_conn_ipc.remote_ip, "192.168.1.99", sizeof(dummy_conn_ipc.remote_ip) - 1);
+    dummy_conn_ipc.remote_port = 12345;
+
+    session_t *s_ipc = session_create(&dummy_conn_ipc);
+    if (s_ipc != NULL && s_ipc->cmd_pending == 0 && s_ipc->response_ready == 0) {
+        // Operatör simülasyonu: komut yaz
+        pthread_mutex_lock(&s_ipc->cmd_lock);
+        strncpy(s_ipc->cmd_buffer, "whoami", sizeof(s_ipc->cmd_buffer) - 1);
+        s_ipc->cmd_pending = 1;
+        pthread_cond_signal(&s_ipc->cmd_ready);
+        pthread_mutex_unlock(&s_ipc->cmd_lock);
+
+        // Worker simülasyonu: komutu oku ve cevabı yaz
+        pthread_mutex_lock(&s_ipc->cmd_lock);
+        int received_pending = s_ipc->cmd_pending;
+        char received_cmd[64] = {0};
+        strncpy(received_cmd, s_ipc->cmd_buffer, sizeof(received_cmd) - 1);
+        s_ipc->cmd_pending = 0;
+        pthread_mutex_unlock(&s_ipc->cmd_lock);
+
+        pthread_mutex_lock(&s_ipc->resp_lock);
+        snprintf(s_ipc->response_buffer, sizeof(s_ipc->response_buffer), "root");
+        s_ipc->response_ready = 1;
+        pthread_cond_signal(&s_ipc->resp_done);
+        pthread_mutex_unlock(&s_ipc->resp_lock);
+
+        // Operatör simülasyonu: cevabı kontrol et
+        pthread_mutex_lock(&s_ipc->resp_lock);
+        int resp_ready = s_ipc->response_ready;
+        char received_resp[64] = {0};
+        strncpy(received_resp, s_ipc->response_buffer, sizeof(received_resp) - 1);
+        s_ipc->response_ready = 0;
+        pthread_mutex_unlock(&s_ipc->resp_lock);
+
+        if (received_pending == 1 && strcmp(received_cmd, "whoami") == 0 &&
+            resp_ready == 1 && strcmp(received_resp, "root") == 0) {
+            TEST_PASS("session_ipc: cmd_queue ve response_buffer senkronizasyonu hatasız çalıştı");
+            passed++;
+        } else {
+            TEST_FAIL("session_ipc", "IPC verileri uyuşmuyor veya senkronizasyon bayrakları hatalı");
+            failed++;
+        }
+    } else {
+        TEST_FAIL("session_ipc", "IPC oturumu oluşturulamadı veya başlangıç bayrakları sıfır değil");
+        failed++;
+    }
+    session_manager_cleanup();
+
     printf("─────────────────────────────────────────────\n");
     printf("Sonuç: %d başarılı, %d hatalı\n\n", passed, failed);
 
