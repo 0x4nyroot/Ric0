@@ -129,22 +129,157 @@ static void client_session_handler(void *arg) {
         }
     }
 
-    /* 2. Bekleme Döngüsü 
-     * İleride (V2-1.3) buraya bir komut kuyruğu (cmd_queue) ekleyeceğiz.
-     * Şimdilik sadece bağlantıyı ayakta tutmak için istemciden gelenleri dinliyoruz.
+    /* 
+     * ── 2. V2-1.3.6: Komut Kuyruğu ve IPC Döngüsü ──
+     *
+     * Operatör konsolundan cmd_queue üzerinden komut bekler (cmd_ready),
+     * komutu AES-256 ile şifreleyip istemciye iletir, istemciden dönen
+     * çıktıyı çözerek response_buffer'a yazar ve konsol thread'ine (resp_done)
+     * sinyal verir. Komut yokken select() ile soketin canlılığını ve
+     * istemcinin heartbeat sinyallerini denetler.
      */
-    char buf[1024];
-    uint32_t len;
-
     while (1) {
-        // İstemciden bir şey gelirse (örneğin heartbeat veya cevap)
-        if (net_recv_message(session->socket_fd, buf, sizeof(buf), &len) != NET_SUCCESS) {
-            LOG_WARN("Session #%d disconnected.", session->id);
+        if (session->status == SESSION_DEAD) {
             break;
         }
-        
-        // Şimdilik gelenleri sadece loglayıp geçiyoruz 
-        // İleride gelen cevapları operatörün ekranına (konsola) yönlendireceğiz.
+
+        /* 1. Komut kuyruğunda bekleyen komut var mı kontrol et / cond_timedwait */
+        pthread_mutex_lock(&session->cmd_lock);
+        while (!session->cmd_pending && session->status != SESSION_DEAD) {
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_nsec += 300000000L; /* 300 ms */
+            if (ts.tv_nsec >= 1000000000L) {
+                ts.tv_sec += 1;
+                ts.tv_nsec -= 1000000000L;
+            }
+            int rc = pthread_cond_timedwait(&session->cmd_ready, &session->cmd_lock, &ts);
+            if (rc != 0) {
+                /* Zaman aşımı: döngüden çıkıp soketi kontrol et */
+                break;
+            }
+        }
+
+        if (session->status == SESSION_DEAD) {
+            pthread_mutex_unlock(&session->cmd_lock);
+            break;
+        }
+
+        char current_cmd[4096] = {0};
+        int has_cmd = 0;
+
+        if (session->cmd_pending) {
+            strncpy(current_cmd, session->cmd_buffer, sizeof(current_cmd) - 1);
+            session->cmd_pending = 0;
+            has_cmd = 1;
+        }
+        pthread_mutex_unlock(&session->cmd_lock);
+
+        /* Eğer kill sentinel komutu geldiyse worker döngüsünden çık */
+        if (has_cmd && strcmp(current_cmd, "__KILL__") == 0) {
+            LOG_INFO("Session #%d received kill sentinel.", session->id);
+            break;
+        }
+
+        /* 2. Operatör komutunu istemciye gönder ve cevabı bekle */
+        if (has_cmd) {
+            uint8_t enc_cmd[sizeof(current_cmd) + 48];
+            size_t enc_len = 0;
+
+            if (crypto_aes_encrypt(session->crypto.aes_key, (const uint8_t *)current_cmd,
+                                   strlen(current_cmd) + 1, enc_cmd, &enc_len) != 0 ||
+                net_send_message(session->socket_fd, enc_cmd, (uint32_t)enc_len) != NET_SUCCESS) {
+
+                pthread_mutex_lock(&session->resp_lock);
+                snprintf(session->response_buffer, sizeof(session->response_buffer),
+                         "[ERROR] Failed to send command to session #%d.", session->id);
+                session->response_ready = 1;
+                pthread_cond_signal(&session->resp_done);
+                pthread_mutex_unlock(&session->resp_lock);
+                break;
+            }
+
+            /* İstemciden cevabı al */
+            uint8_t enc_resp[CMD_OUTPUT_SIZE + 48];
+            uint32_t resp_len = 0;
+
+            if (net_recv_message(session->socket_fd, enc_resp, sizeof(enc_resp), &resp_len) != NET_SUCCESS) {
+                pthread_mutex_lock(&session->resp_lock);
+                snprintf(session->response_buffer, sizeof(session->response_buffer),
+                         "[ERROR] Connection lost while waiting for response from session #%d.", session->id);
+                session->response_ready = 1;
+                pthread_cond_signal(&session->resp_done);
+                pthread_mutex_unlock(&session->resp_lock);
+                break;
+            }
+
+            /* Cevabı AES ile çöz */
+            char plain_resp[CMD_OUTPUT_SIZE];
+            size_t plain_len = 0;
+            if (crypto_aes_decrypt(session->crypto.aes_key, enc_resp, resp_len,
+                                   (uint8_t *)plain_resp, &plain_len) != 0) {
+                pthread_mutex_lock(&session->resp_lock);
+                snprintf(session->response_buffer, sizeof(session->response_buffer),
+                         "[ERROR] Decryption failure on response from session #%d.", session->id);
+                session->response_ready = 1;
+                pthread_cond_signal(&session->resp_done);
+                pthread_mutex_unlock(&session->resp_lock);
+                continue;
+            }
+
+            if (plain_len < sizeof(plain_resp)) {
+                plain_resp[plain_len] = '\0';
+            } else {
+                plain_resp[sizeof(plain_resp) - 1] = '\0';
+            }
+
+            /* Cevabı operatöre ilet */
+            pthread_mutex_lock(&session->resp_lock);
+            strncpy(session->response_buffer, plain_resp, sizeof(session->response_buffer) - 1);
+            session->response_buffer[sizeof(session->response_buffer) - 1] = '\0';
+            session->response_ready = 1;
+            pthread_cond_signal(&session->resp_done);
+            pthread_mutex_unlock(&session->resp_lock);
+
+            session->last_activity = time(NULL);
+            continue;
+        }
+
+        /* 3. Komut yokken sokette gelen veriyi (Heartbeat/Disconnect) kontrol et */
+        fd_set read_fds;
+        struct timeval tv;
+        FD_ZERO(&read_fds);
+        FD_SET(session->socket_fd, &read_fds);
+        tv.tv_sec = 0;
+        tv.tv_usec = 10000; /* 10 ms */
+
+        int ready = select(session->socket_fd + 1, &read_fds, NULL, NULL, &tv);
+        if (ready > 0) {
+            uint8_t incoming[512];
+            uint32_t in_len = 0;
+
+            if (net_recv_message(session->socket_fd, incoming, sizeof(incoming), &in_len) != NET_SUCCESS) {
+                LOG_WARN("Session #%d disconnected.", session->id);
+                break;
+            }
+
+            /* AES ile çöz ve heartbeat kontrolü yap */
+            char dec_msg[256];
+            size_t dec_len = 0;
+            if (crypto_aes_decrypt(session->crypto.aes_key, incoming, in_len,
+                                   (uint8_t *)dec_msg, &dec_len) == 0) {
+                dec_msg[dec_len < sizeof(dec_msg) ? dec_len : sizeof(dec_msg) - 1] = '\0';
+                if (strcmp(dec_msg, "HEARTBEAT") == 0) {
+                    uint8_t enc_hb_resp[128];
+                    size_t hb_resp_len = 0;
+                    if (crypto_aes_encrypt(session->crypto.aes_key, (const uint8_t *)"HEARTBEAT_ACK",
+                                           strlen("HEARTBEAT_ACK") + 1, enc_hb_resp, &hb_resp_len) == 0) {
+                        net_send_message(session->socket_fd, enc_hb_resp, (uint32_t)hb_resp_len);
+                    }
+                    session->last_activity = time(NULL);
+                }
+            }
+        }
     }
     
     /*
