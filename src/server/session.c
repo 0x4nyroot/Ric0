@@ -57,6 +57,12 @@ session_t *session_create(net_conn_t *conn) {
     new_session->status = SESSION_IDLE; // İlk bağlantıda beklemede
     new_session->connected_at = time(NULL);
     new_session->last_activity = time(NULL);
+    new_session->cmd_pending = 0;
+    new_session->response_ready = 0;
+    pthread_mutex_init(&new_session->cmd_lock, NULL);
+    pthread_cond_init(&new_session->cmd_ready, NULL);
+    pthread_mutex_init(&new_session->resp_lock, NULL);
+    pthread_cond_init(&new_session->resp_done, NULL);
 
     // Dizideki ilk boş slota yerleştir
     for (int i = 0; i < mgr.max_session; i++) {
@@ -105,6 +111,10 @@ void session_remove(int id) {
             // Soketi kapat
             CLOSE_SOCKET(sess->socket_fd);
             // İleride şifreleme vb. anahtarları da burada temizleyeceğiz (crypto_cleanup)
+            pthread_mutex_destroy(&sess->cmd_lock);
+            pthread_cond_destroy(&sess->cmd_ready);
+            pthread_mutex_destroy(&sess->resp_lock);
+            pthread_cond_destroy(&sess->resp_done);
             free(sess);
             mgr.sessions[i] = NULL;
             mgr.session_count--;
@@ -188,6 +198,10 @@ void session_manager_cleanup(void) {
     for (int i = 0; i < mgr.max_session; i++) {
         if (mgr.sessions[i] != NULL) {
             CLOSE_SOCKET(mgr.sessions[i]->socket_fd);
+            pthread_mutex_destroy(&mgr.sessions[i]->cmd_lock);
+            pthread_cond_destroy(&mgr.sessions[i]->cmd_ready);
+            pthread_mutex_destroy(&mgr.sessions[i]->resp_lock);
+            pthread_cond_destroy(&mgr.sessions[i]->resp_done);
             free(mgr.sessions[i]);
             mgr.sessions[i] = NULL;
         }
