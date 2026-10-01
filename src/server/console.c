@@ -260,10 +260,55 @@ static void console_cmd_use(int id)
     console_session_interact(sess);
 }
 
+/*
+ * V2-1.3.4: kill <id> komutu implementasyonu.
+ * Operatörden onay alarak belirtilen oturumu ve soketi sonlandırır.
+ */
 static void console_cmd_kill(int id)
 {
-    (void)id;
-    printf(CLR_YELLOW "[*]" CLR_RESET " kill command placeholder\n");
+    session_t *sess = session_find(id);
+    if (!sess) {
+        printf(CLR_RED "[!]" CLR_RESET " Session #%d not found.\n", id);
+        return;
+    }
+
+    if (sess->status == SESSION_DEAD) {
+        printf(CLR_YELLOW "[*]" CLR_RESET " Session #%d is already DEAD.\n", id);
+        return;
+    }
+
+    const char *target_name = (sess->hostname[0] != '\0') ? sess->hostname : sess->remote_ip;
+    printf(CLR_YELLOW "[?]" CLR_RESET " Session #%d (%s) sonlandırılsın mı? (y/n): ", id, target_name);
+    fflush(stdout);
+
+    char confirm[16];
+    if (fgets(confirm, sizeof(confirm), stdin) == NULL) {
+        printf("\n");
+        return;
+    }
+
+    confirm[strcspn(confirm, "\r\n")] = '\0';
+    if (confirm[0] == 'y' || confirm[0] == 'Y') {
+        session_update_status(id, SESSION_DEAD);
+        CLOSE_SOCKET(sess->socket_fd);
+
+        /* Bekleyen worker thread'i uyandırmak için kill sentinel sinyali gönder */
+        pthread_mutex_lock(&sess->cmd_lock);
+        sess->cmd_pending = 1;
+        strncpy(sess->cmd_buffer, "__KILL__", sizeof(sess->cmd_buffer) - 1);
+        sess->cmd_buffer[sizeof(sess->cmd_buffer) - 1] = '\0';
+        pthread_cond_signal(&sess->cmd_ready);
+        pthread_mutex_unlock(&sess->cmd_lock);
+
+        /* Bekleyen cevap koşulu varsa sinyalle */
+        pthread_mutex_lock(&sess->resp_lock);
+        pthread_cond_broadcast(&sess->resp_done);
+        pthread_mutex_unlock(&sess->resp_lock);
+
+        printf(CLR_GREEN "[*]" CLR_RESET " Session #%d terminated.\n", id);
+    } else {
+        printf(CLR_YELLOW "[*]" CLR_RESET " Termination cancelled.\n");
+    }
 }
 
 static void console_cmd_broadcast(const char *cmd)
