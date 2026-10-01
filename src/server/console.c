@@ -1,0 +1,133 @@
+/*
+ * Operatör Konsol Arayüzü (Lobby + Session Komutları)
+ * console.c
+ *
+ * V2-1.3 — Operatör konsol döngüsü ve lobby komutları.
+ */
+
+#include "console.h"
+#include "../../include/session.h"
+#include "../../include/config.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <pthread.h>
+
+/* ── ANSI Renk Tanımları ── */
+#define CLR_RESET   "\033[0m"
+#define CLR_RED     "\033[1;31m"
+#define CLR_GREEN   "\033[1;32m"
+#define CLR_YELLOW  "\033[1;33m"
+#define CLR_BLUE    "\033[1;34m"
+#define CLR_MAGENTA "\033[1;35m"
+#define CLR_CYAN    "\033[1;36m"
+#define CLR_WHITE   "\033[1;37m"
+#define CLR_GRAY    "\033[0;90m"
+
+static void console_print_banner(void)
+{
+    printf(CLR_RED
+        "  ____       _      ___   ___  \n"
+        " |  _ \\ _ __(_) ___/ _ \\ / _ \\ \n"
+        " | |_) | '__| |/ __| | | | | | |\n"
+        " |  _ <| |  | | (__| |_| | |_| |\n"
+        " |_| \\_\\_|  |_|\\___|\\___/ \\___/ \n"
+        CLR_RESET);
+    printf(CLR_GRAY " ──────────────────────────────────────────────────\n" CLR_RESET);
+    printf(" " CLR_WHITE "Rric00 Core v%s" CLR_RESET " | Multi-Threaded C2 Engine\n", VERSION_STRING);
+    printf(CLR_GRAY " Type " CLR_YELLOW "'help'" CLR_GRAY " to view available commands.\n" CLR_RESET);
+    printf(CLR_GRAY " ──────────────────────────────────────────────────\n\n" CLR_RESET);
+}
+
+static void console_cmd_help(void)
+{
+    printf("\n" CLR_WHITE "Available Lobby Commands:" CLR_RESET "\n");
+    printf("  " CLR_YELLOW "%-18s" CLR_RESET " %s\n", "sessions", "List all active client sessions in formatted table");
+    printf("  " CLR_YELLOW "%-18s" CLR_RESET " %s\n", "use <id>", "Interact with a specific session by ID");
+    printf("  " CLR_YELLOW "%-18s" CLR_RESET " %s\n", "kill <id>", "Terminate an active session and close socket");
+    printf("  " CLR_YELLOW "%-18s" CLR_RESET " %s\n", "broadcast <cmd>", "Execute command across all active sessions");
+    printf("  " CLR_YELLOW "%-18s" CLR_RESET " %s\n", "help", "Show this help menu");
+    printf("  " CLR_YELLOW "%-18s" CLR_RESET " %s\n\n", "exit", "Shutdown server and disconnect all clients");
+}
+
+/* 
+ * Diğer komut implementasyonları sonraki modüllerde bağlanacaktır.
+ */
+static void console_cmd_sessions(void)
+{
+    printf(CLR_YELLOW "[*]" CLR_RESET " sessions command placeholder\n");
+}
+
+static void console_cmd_use(int id)
+{
+    (void)id;
+    printf(CLR_YELLOW "[*]" CLR_RESET " use command placeholder\n");
+}
+
+static void console_cmd_kill(int id)
+{
+    (void)id;
+    printf(CLR_YELLOW "[*]" CLR_RESET " kill command placeholder\n");
+}
+
+static void console_cmd_broadcast(const char *cmd)
+{
+    (void)cmd;
+    printf(CLR_YELLOW "[*]" CLR_RESET " broadcast command placeholder\n");
+}
+
+/*
+ * console_run:
+ *   Lobby komut döngüsü (V2-1.3.1).
+ *   Prompt: Rric00 > 
+ */
+void console_run(void)
+{
+    console_print_banner();
+    char line[4096];
+
+    while (1) {
+        printf(CLR_RED "Rric00" CLR_RESET " > ");
+        fflush(stdout);
+
+        if (fgets(line, sizeof(line), stdin) == NULL) {
+            printf("\n");
+            break;
+        }
+
+        /* Sondaki newline ve carriage return karakterlerini sil */
+        line[strcspn(line, "\r\n")] = '\0';
+
+        /* Baş ve sondaki boşlukları geç */
+        char *cmd_ptr = line;
+        while (*cmd_ptr == ' ' || *cmd_ptr == '\t') {
+            cmd_ptr++;
+        }
+
+        if (*cmd_ptr == '\0') {
+            continue;
+        }
+
+        if (strcmp(cmd_ptr, "help") == 0 || strcmp(cmd_ptr, "?") == 0) {
+            console_cmd_help();
+        } else if (strcmp(cmd_ptr, "exit") == 0 || strcmp(cmd_ptr, "quit") == 0) {
+            printf(CLR_YELLOW "[*]" CLR_RESET " Operator requested shutdown. Exiting lobby...\n");
+            break;
+        } else if (strcmp(cmd_ptr, "sessions") == 0) {
+            console_cmd_sessions();
+        } else if (strncmp(cmd_ptr, "use ", 4) == 0) {
+            int id = atoi(cmd_ptr + 4);
+            console_cmd_use(id);
+        } else if (strncmp(cmd_ptr, "kill ", 5) == 0) {
+            int id = atoi(cmd_ptr + 5);
+            console_cmd_kill(id);
+        } else if (strncmp(cmd_ptr, "broadcast ", 10) == 0) {
+            const char *b_cmd = cmd_ptr + 10;
+            while (*b_cmd == ' ') b_cmd++;
+            console_cmd_broadcast(b_cmd);
+        } else {
+            printf(CLR_RED "[!]" CLR_RESET " Unknown command: '%s'. Type 'help' for available commands.\n", cmd_ptr);
+        }
+    }
+}
