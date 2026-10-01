@@ -128,10 +128,136 @@ static void console_cmd_sessions(void)
     printf("\n");
 }
 
+/*
+ * console_send_command:
+ *   Komutu hedef oturumun komut kuyruğuna (cmd_queue) yazar ve session worker
+ *   thread'inin cevabı response_buffer'a yazıp resp_done sinyali vermesini bekler.
+ *   out_buf != NULL ise cevabı oraya kopyalar, aksi halde doğrudan stdout'a basar.
+ *   Dönüş değeri: 0 = Başarılı, -1 = Hata / Zaman aşımı / Oturum kapandı.
+ */
+static int console_send_command(session_t *sess, const char *cmd, char *out_buf, size_t out_size)
+{
+    if (!sess || !cmd) return -1;
+
+    /* 1. Komutu cmd_buffer'a atomik olarak yaz */
+    pthread_mutex_lock(&sess->cmd_lock);
+    if (sess->status == SESSION_DEAD) {
+        pthread_mutex_unlock(&sess->cmd_lock);
+        return -1;
+    }
+    strncpy(sess->cmd_buffer, cmd, sizeof(sess->cmd_buffer) - 1);
+    sess->cmd_buffer[sizeof(sess->cmd_buffer) - 1] = '\0';
+    sess->cmd_pending = 1;
+    pthread_cond_signal(&sess->cmd_ready);
+    pthread_mutex_unlock(&sess->cmd_lock);
+
+    /* 2. Session worker'dan gelecek cevabı bekle (RECV_TIMEOUT_SEC ile sınırlı) */
+    pthread_mutex_lock(&sess->resp_lock);
+    while (!sess->response_ready && sess->status != SESSION_DEAD) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += RECV_TIMEOUT_SEC;
+
+        int rc = pthread_cond_timedwait(&sess->resp_done, &sess->resp_lock, &ts);
+        if (rc != 0) {
+            /* Zaman aşımı */
+            pthread_mutex_unlock(&sess->resp_lock);
+            if (out_buf) {
+                snprintf(out_buf, out_size, "[ERROR] Command timed out waiting for session response.");
+            } else {
+                printf(CLR_RED "[!]" CLR_RESET " Timeout waiting for session #%d response.\n", sess->id);
+            }
+            return -1;
+        }
+    }
+
+    if (sess->status == SESSION_DEAD && !sess->response_ready) {
+        pthread_mutex_unlock(&sess->resp_lock);
+        if (out_buf) {
+            snprintf(out_buf, out_size, "[ERROR] Session disconnected.");
+        } else {
+            printf(CLR_RED "[!]" CLR_RESET " Session #%d disconnected.\n", sess->id);
+        }
+        return -1;
+    }
+
+    if (out_buf) {
+        strncpy(out_buf, sess->response_buffer, out_size - 1);
+        out_buf[out_size - 1] = '\0';
+    } else {
+        printf("%s\n", sess->response_buffer);
+    }
+
+    sess->response_ready = 0;
+    pthread_mutex_unlock(&sess->resp_lock);
+    return 0;
+}
+
+/*
+ * console_session_interact:
+ *   Seçili oturum modunda prompt gösterir (Rric00 [Hostname] >) ve
+ *   komutları session thread'ine iletir. 'background' veya 'bg' ile lobby'e döner.
+ */
+static void console_session_interact(session_t *sess)
+{
+    char line[4096];
+    const char *target_name = (sess->hostname[0] != '\0') ? sess->hostname : sess->remote_ip;
+
+    while (1) {
+        if (sess->status == SESSION_DEAD) {
+            printf(CLR_RED "[!]" CLR_RESET " Session #%d has ended. Returning to lobby.\n", sess->id);
+            break;
+        }
+
+        printf(CLR_RED "Rric00" CLR_RESET " [" CLR_CYAN "%s" CLR_RESET "] > ", target_name);
+        fflush(stdout);
+
+        if (fgets(line, sizeof(line), stdin) == NULL) {
+            printf("\n");
+            session_update_status(sess->id, SESSION_IDLE);
+            break;
+        }
+
+        line[strcspn(line, "\r\n")] = '\0';
+
+        char *cmd_ptr = line;
+        while (*cmd_ptr == ' ' || *cmd_ptr == '\t') cmd_ptr++;
+        if (*cmd_ptr == '\0') continue;
+
+        if (strcmp(cmd_ptr, "background") == 0 || strcmp(cmd_ptr, "bg") == 0) {
+            session_update_status(sess->id, SESSION_IDLE);
+            printf(CLR_GREEN "[*]" CLR_RESET " Backgrounding session #%d. Returning to lobby.\n", sess->id);
+            break;
+        }
+
+        /* Komutu ilet */
+        console_send_command(sess, cmd_ptr, NULL, 0);
+    }
+}
+
+/*
+ * V2-1.3.3: use <id> komutu implementasyonu.
+ * Belirtilen ID'ye sahip oturuma geçiş yapar.
+ */
 static void console_cmd_use(int id)
 {
-    (void)id;
-    printf(CLR_YELLOW "[*]" CLR_RESET " use command placeholder\n");
+    session_t *sess = session_find(id);
+    if (!sess) {
+        printf(CLR_RED "[!]" CLR_RESET " Session #%d not found.\n", id);
+        return;
+    }
+
+    if (sess->status == SESSION_DEAD) {
+        printf(CLR_RED "[!]" CLR_RESET " Session #%d is DEAD. Cannot interact.\n", id);
+        return;
+    }
+
+    session_update_status(id, SESSION_ACTIVE);
+    const char *target_name = (sess->hostname[0] != '\0') ? sess->hostname : sess->remote_ip;
+    printf(CLR_GREEN "[*]" CLR_RESET " Interacting with session #%d (%s).\n", id, target_name);
+    printf(CLR_GRAY "    Type 'background' or 'bg' to return to lobby.\n\n" CLR_RESET);
+
+    console_session_interact(sess);
 }
 
 static void console_cmd_kill(int id)
