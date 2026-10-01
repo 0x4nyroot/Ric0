@@ -299,22 +299,23 @@ Her bağlanan istemciye benzersiz bir Session ID atanacak. Operatör, oturumlar 
 
 Mevcut sunucu, doğrudan komut döngüsüne giriyor. V2'de operatör önce bir "lobby" ekranına düşecek, buradan oturumları yönetecek ve bir session seçtikten sonra o session'a komut gönderebilecek.
 
-**Değişecek Dosyalar:**
-- [ ] `src/server/server.c` — Ana akışın yeniden yapılandırılması
-- [ ] `src/common/commands.c` — Yeni server-side komutların eklenmesi (opsiyonel, ayrı tutulabilir)
+**Değişen Dosyalar:**
+- [x] `src/server/server.c` — Ana akışın yeniden yapılandırılması
+- [x] `include/session.h` — cmd_queue ve response_buffer eklenmesi
+- [x] `src/server/session.c` — IPC mutex/cond init/cleanup ve session_manager_stop_all
 
 **Yeni Dosyalar:**
-- [ ] `src/server/console.c` — Operatör konsol döngüsü
-- [ ] `src/server/console.h` — Konsol API tanımları
+- [x] `src/server/console.c` — Operatör konsol döngüsü
+- [x] `src/server/console.h` — Konsol API tanımları
 
 **Görevler:**
 
-- [ ] **V2-1.3.1** Lobby (Ana Menü) komut döngüsünü yaz
+- [x] **V2-1.3.1** Lobby (Ana Menü) komut döngüsünü yaz
   - Prompt: `Rric00 > `
   - Bu döngüde operatör henüz hiçbir session'a bağlı değildir
   - Kullanılabilir komutlar: `sessions`, `use <id>`, `kill <id>`, `broadcast <cmd>`, `help`, `exit`
 
-- [ ] **V2-1.3.2** `sessions` komutu implementasyonu
+- [x] **V2-1.3.2** `sessions` komutu implementasyonu
   - Tüm aktif session'ları tablo formatında listele
   - Sütunlar: ID, Hostname, IP, OS, Username, Status, Connected At
   - Renkli çıktı (ANSI escape codes)
@@ -328,18 +329,18 @@ Mevcut sunucu, doğrudan komut döngüsüne giriyor. V2'de operatör önce bir "
    3    SRV-DB01       172.16.0.10     Linux      postgres    Idle      1h ago
   ```
 
-- [ ] **V2-1.3.3** `use <id>` komutu implementasyonu
+- [x] **V2-1.3.3** `use <id>` komutu implementasyonu
   - Belirtilen session'a geçiş yap
   - Prompt değişsin: `Rric00 [PC-Mehmet] > `
   - Bu modda girilen komutlar seçili session'ın thread'ine iletilecek
   - `background` veya `bg` komutu ile lobby'e geri dön
 
-- [ ] **V2-1.3.4** `kill <id>` komutu implementasyonu
+- [x] **V2-1.3.4** `kill <id>` komutu implementasyonu
   - Belirtilen session'ı sonlandır
   - Socket'i kapat, thread'i temizle, session status = DEAD
   - Kullanıcıya onay iste: `[?] Session #2 sonlandırılsın mı? (y/n)`
 
-- [ ] **V2-1.3.5** `broadcast <cmd>` komutu implementasyonu
+- [x] **V2-1.3.5** `broadcast <cmd>` komutu implementasyonu
   - Tüm ACTIVE/IDLE session'lara aynı komutu gönder
   - Her session'dan gelen cevabı sırayla ekrana bas
   ```text
@@ -350,7 +351,7 @@ Mevcut sunucu, doğrudan komut döngüsüne giriyor. V2'de operatör önce bir "
   [Session #3 - SRV-DB01] postgres
   ```
 
-- [ ] **V2-1.3.6** Session'a komut iletme mekanizması (Inter-Thread Communication)
+- [x] **V2-1.3.6** Session'a komut iletme mekanizması (Inter-Thread Communication)
   - Operatör lobby'den `use <id>` ile session seçtiğinde:
   - Komutlar operatör thread'inden → session thread'ine güvenli şekilde iletilmeli
   - Yöntem: Her session'a bir `cmd_queue` (komut kuyruğu) ekle
