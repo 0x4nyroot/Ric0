@@ -311,10 +311,49 @@ static void console_cmd_kill(int id)
     }
 }
 
+/*
+ * V2-1.3.5: broadcast <cmd> komutu implementasyonu.
+ * Tüm ACTIVE ve IDLE oturumlara belirtilen komutu gönderir ve
+ * her birinden gelen cevabı sırayla ekrana basar.
+ */
 static void console_cmd_broadcast(const char *cmd)
 {
-    (void)cmd;
-    printf(CLR_YELLOW "[*]" CLR_RESET " broadcast command placeholder\n");
+    if (!cmd || strlen(cmd) == 0) {
+        printf(CLR_YELLOW "[!]" CLR_RESET " Usage: broadcast <command>\n");
+        return;
+    }
+
+    session_t *list[MAX_CLIENTS];
+    int count = 0;
+
+    if (session_get_all(list, &count) != 0 || count == 0) {
+        printf("\n" CLR_YELLOW "[*]" CLR_RESET " No active sessions to broadcast.\n\n");
+        return;
+    }
+
+    printf("\n" CLR_CYAN "[*]" CLR_RESET " Broadcasting '%s' to %d session(s)...\n\n", cmd, count);
+
+    for (int i = 0; i < count; i++) {
+        session_t *s = list[i];
+        if (!s || s->status == SESSION_DEAD) continue;
+
+        const char *target_name = (s->hostname[0] != '\0') ? s->hostname : s->remote_ip;
+        char resp_buf[65536];
+        memset(resp_buf, 0, sizeof(resp_buf));
+
+        int rc = console_send_command(s, cmd, resp_buf, sizeof(resp_buf));
+        /* Çıktının sonundaki newline'ı temizle */
+        resp_buf[strcspn(resp_buf, "\r\n")] = '\0';
+
+        if (rc == 0) {
+            printf("[" CLR_CYAN "Session #%d - %s" CLR_RESET "] %s\n",
+                   s->id, target_name, resp_buf);
+        } else {
+            printf("[" CLR_RED "Session #%d - %s" CLR_RESET "] %s\n",
+                   s->id, target_name, resp_buf[0] != '\0' ? resp_buf : "Failed to receive response");
+        }
+    }
+    printf("\n");
 }
 
 /*
