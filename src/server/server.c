@@ -3,6 +3,7 @@
 #include "../../include/config.h"
 #include "../../include/network.h"
 #include "../../include/crypto.h"
+#include "console.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -161,6 +162,36 @@ static void client_session_handler(void *arg) {
     session_remove(session->id);
 }
 
+typedef struct {
+    sock_t server_sock;
+    thread_pool_t *pool;
+    volatile int running;
+} listener_ctx_t;
+
+static void *listener_thread(void *arg)
+{
+    listener_ctx_t *ctx = (listener_ctx_t *)arg;
+
+    while (ctx->running) {
+        net_conn_t client_conn;
+
+        if (net_accept_connection(ctx->server_sock, &client_conn) == NET_SUCCESS) {
+            if (!ctx->running) {
+                CLOSE_SOCKET(client_conn.socket_fd);
+                break;
+            }
+
+            session_t *new_sess = session_create(&client_conn);
+            if (new_sess != NULL) {
+                thread_pool_submit(ctx->pool, client_session_handler, (void *)new_sess);
+            } else {
+                CLOSE_SOCKET(client_conn.socket_fd);
+            }
+        }
+    }
+    return NULL;
+}
+
 int start_server(uint16_t port)
 {
     // 1. Session Manager'ı başlat
@@ -177,40 +208,47 @@ int start_server(uint16_t port)
     sock_t server_sock = net_create_socket();
     if (server_sock == INVALID_SOCKET) {
         LOG_ERROR("Socket could not be created!");
+        thread_pool_destroy(pool);
+        session_manager_cleanup();
         return -1;
     }
 
     if (net_bind_and_listen(server_sock, port) != NET_SUCCESS) {
         LOG_ERROR("Cannot listen on port %d!", port);
         CLOSE_SOCKET(server_sock);
+        thread_pool_destroy(pool);
+        session_manager_cleanup();
         return -1;
     }
 
-    LOG_INFO("Server is listening on port %d... Waiting for clients.", port);
+    LOG_INFO("Server is listening on port %d... Accept listener thread starting.", port);
 
-    /* 4. Ana Kabul Döngüsü (Karşılama Görevlisi) */
-    while (1) {
-        net_conn_t client_conn;
-        
-        // Yeni birisi bağlanana kadar burada bekler
-        if (net_accept_connection(server_sock, &client_conn) == NET_SUCCESS) {
-            
-            // Bağlantı başarılı! Hemen yeni bir session (oturum) aç
-            session_t *new_sess = session_create(&client_conn);
-            
-            if (new_sess != NULL) {
-                // Oturumu Thread Pool'a fırlat. Artık onunla bir Worker ilgilenecek.
-                thread_pool_submit(pool, client_session_handler, (void *)new_sess);
-            } else {
-                // Eğer kapasite doluysa, adamın yüzüne kapıyı kapat
-                CLOSE_SOCKET(client_conn.socket_fd);
-            }
-        }
+    /* 4. Kabul Döngüsünü (Accept Loop) Arka Planda Başlat */
+    listener_ctx_t listener_ctx;
+    listener_ctx.server_sock = server_sock;
+    listener_ctx.pool = pool;
+    listener_ctx.running = 1;
+
+    pthread_t listener_tid;
+    if (pthread_create(&listener_tid, NULL, listener_thread, &listener_ctx) != 0) {
+        LOG_ERROR("Failed to create listener thread!");
+        CLOSE_SOCKET(server_sock);
+        thread_pool_destroy(pool);
+        session_manager_cleanup();
+        return -1;
     }
 
-    // Bu kısımlara şu anlık ulaşılamaz (graceful shutdown eklediğimizde lazım olacak)
+    /* 5. Ana İş Parçacığı (Main Thread) -> Operatör Konsolu (Lobby) */
+    console_run();
+
+    /* 6. Kapanış & Temizlik (Graceful Shutdown) */
+    LOG_INFO("Shutting down listener and stopping background threads...");
+    listener_ctx.running = 0;
+    CLOSE_SOCKET(server_sock); /* Bloklanan accept() çağrısını serbest bırak */
+    pthread_join(listener_tid, NULL);
+
     thread_pool_destroy(pool);
     session_manager_cleanup();
-    CLOSE_SOCKET(server_sock);
+    LOG_INFO("Server shutdown completed cleanly.");
     return 0;
 }
