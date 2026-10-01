@@ -3,7 +3,7 @@ CFLAGS = -Wall -Wextra -Iinclude -g
 LDFLAGS = -lz -lcrypto -lpthread
 
 COMMON_SRC = src/common/platform.c src/common/network.c src/common/protocol.c src/common/crypto.c src/common/commands.c
-SERVER_SRC = src/main_server.c src/server/server.c src/server/thread_pool.c src/server/session.c $(COMMON_SRC)
+SERVER_SRC = src/main_server.c src/server/server.c src/server/thread_pool.c src/server/session.c src/server/console.c $(COMMON_SRC)
 CLIENT_SRC = src/main_client.c src/client/client.c $(COMMON_SRC)
 
 all: server client
