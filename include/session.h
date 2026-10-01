@@ -27,6 +27,17 @@ typedef struct{
     session_status_t status;  //Session durumu (DEAD, IDLE, ACTIVE)
     time_t connected_at;      //Session başlangıç zamanı
     time_t last_activity;     //Son aktivite zamanı
+
+    /* ── V2-1.3.6: Inter-Thread Communication (Operatör <-> Session Worker) ── */
+    char            cmd_buffer[4096];       /* Operatörden iletilen komut              */
+    int             cmd_pending;           /* 1 = kuyrukta bekleyen komut var         */
+    pthread_mutex_t cmd_lock;              /* Komut kuyruğu erişim kilidi              */
+    pthread_cond_t  cmd_ready;             /* Komut hazır condition variable          */
+
+    char            response_buffer[65536]; /* Session worker'dan dönen çıktı         */
+    int             response_ready;        /* 1 = operatörün okuması için cevap hazır */
+    pthread_mutex_t resp_lock;             /* Cevap erişim kilidi                      */
+    pthread_cond_t  resp_done;             /* Cevap hazır condition variable           */
 }session_t;
 
 
