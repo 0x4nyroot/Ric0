@@ -368,22 +368,24 @@ Tüm paylaşımlı verilerin thread-safe olmasını garanti etmek.
 
 **Görevler:**
 
-- [ ] **V2-1.4.1** Kritik bölgeleri tanımla ve mutex'le koru
-  - Session listesi erişimi → `sessions_lock`
+- [x] **V2-1.4.1** Kritik bölgeleri tanımla ve mutex'le koru
+  - Session listesi erişimi → `sessions_lock` (`mgr.lock`)
   - Her session'ın komut kuyruğu → `cmd_lock`
-  - Log çıktıları (fprintf) → `log_lock` (opsiyonel, ya da thread-safe log makroları)
+  - Log çıktıları (fprintf) → `log_lock` (`g_log_mutex`)
+  - Oturum yaşam döngüsü ve Use-After-Free koruması → `ref_count` & `session_acquire`/`session_release`
+  - Aktivite zamanı güncellemesi → `session_touch`
 
-- [ ] **V2-1.4.2** Race condition ve deadlock kontrolleri
-  - Mutex sıralaması kuralı belirle (her zaman aynı sırada lock al)
-  - Timeout'lu lock denemesi (`pthread_mutex_timedlock`)
+- [x] **V2-1.4.2** Race condition ve deadlock kontrolleri
+  - Mutex sıralaması kuralı belirle (Seviye 0: log, Seviye 1: mgr, Seviye 2: cmd, Seviye 3: resp, Seviye 4: queue)
+  - Timeout'lu lock denemesi (`pthread_mutex_timedlock` / `mutex_timedlock_sec`)
   - Thread sonlanma koşullarında mutex'lerin düzgün serbest bırakılması
 
-- [ ] **V2-1.4.3** Graceful shutdown mekanizması
-  - `SIGINT` (Ctrl+C) handler'ı ekle
-  - Tüm session thread'lerini düzgünce kapat
-  - Thread pool'u destroy et
+- [x] **V2-1.4.3** Graceful shutdown mekanizması
+  - `SIGINT` (Ctrl+C) ve `SIGTERM` handler'ı ekle (`sigaction` tabanlı)
+  - Tüm session thread'lerini düzgünce kapat (`session_manager_stop_all`)
+  - Thread pool'u destroy et (`thread_pool_destroy`)
   - Tüm socket'leri kapat
-  - Bellek sızıntısı olmaması için cleanup sırası belirle
+  - Bellek sızıntısı olmaması için deterministik 6 aşamalı cleanup sırası uygula
 
 ---
 
