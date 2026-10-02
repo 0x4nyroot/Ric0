@@ -4,8 +4,49 @@
 #include "../../include/network.h"
 #include "../../include/crypto.h"
 #include "console.h"
+#include "server.h"
 #include <stdio.h>
 #include <string.h>
+#include <signal.h>
+#include <errno.h>
+
+/*
+ * ── V2-1.4.3: Graceful Shutdown Sinyal Yönetimi ──
+ *
+ * Bilgisayar Mühendisliği Notu (Async-Signal-Safe Operations):
+ * POSIX sinyal yakalayıcı (signal handler) içinde malloc, printf veya mutex kilitleri
+ * gibi senkronizasyon fonksiyonları ASLA çağrılmamalıdır (Undefined Behavior ve Deadlock).
+ * Yalnızca 'volatile sig_atomic_t' türünde bir bayrak güvenle güncellenir.
+ */
+static volatile sig_atomic_t g_shutdown_requested = 0;
+
+static void server_signal_handler(int sig)
+{
+    (void)sig;
+    g_shutdown_requested = 1;
+}
+
+int server_is_shutdown_requested(void)
+{
+    return g_shutdown_requested != 0;
+}
+
+void server_request_shutdown(void)
+{
+    g_shutdown_requested = 1;
+}
+
+static void server_setup_signals(void)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = server_signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0; /* SA_RESTART kapalı: blocking sistem çağrıları (fgets/accept/select) uyansın */
+
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+}
 
 /*
  * Bu fonksiyon server'ı başlatacak.
@@ -352,6 +393,10 @@ static void *listener_thread(void *arg)
 
 int start_server(uint16_t port)
 {
+    /* Sinyal yakalayıcıları (SIGINT, SIGTERM) kaydet */
+    g_shutdown_requested = 0;
+    server_setup_signals();
+
     // 1. Session Manager'ı başlat
     session_manager_init(MAX_CLIENTS);
     
