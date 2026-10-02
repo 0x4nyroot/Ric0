@@ -241,14 +241,16 @@ static void console_session_interact(session_t *sess)
  */
 static void console_cmd_use(int id)
 {
-    session_t *sess = session_find(id);
+    /* Use-after-free koruması için referansı artırarak oturumu al */
+    session_t *sess = session_acquire(id);
     if (!sess) {
         printf(CLR_RED "[!]" CLR_RESET " Session #%d not found.\n", id);
         return;
     }
 
-    if (sess->status == SESSION_DEAD) {
+    if (session_get_status(sess) == SESSION_DEAD) {
         printf(CLR_RED "[!]" CLR_RESET " Session #%d is DEAD. Cannot interact.\n", id);
+        session_release(sess);
         return;
     }
 
@@ -258,6 +260,9 @@ static void console_cmd_use(int id)
     printf(CLR_GRAY "    Type 'background' or 'bg' to return to lobby.\n\n" CLR_RESET);
 
     console_session_interact(sess);
+
+    /* Konsol oturum etkileşiminden ayrıldığında referansı güvenle bırak */
+    session_release(sess);
 }
 
 /*
@@ -266,14 +271,16 @@ static void console_cmd_use(int id)
  */
 static void console_cmd_kill(int id)
 {
-    session_t *sess = session_find(id);
+    /* Use-after-free koruması için referans edin */
+    session_t *sess = session_acquire(id);
     if (!sess) {
         printf(CLR_RED "[!]" CLR_RESET " Session #%d not found.\n", id);
         return;
     }
 
-    if (sess->status == SESSION_DEAD) {
+    if (session_get_status(sess) == SESSION_DEAD) {
         printf(CLR_YELLOW "[*]" CLR_RESET " Session #%d is already DEAD.\n", id);
+        session_release(sess);
         return;
     }
 
@@ -284,6 +291,7 @@ static void console_cmd_kill(int id)
     char confirm[16];
     if (fgets(confirm, sizeof(confirm), stdin) == NULL) {
         printf("\n");
+        session_release(sess);
         return;
     }
 
@@ -309,6 +317,9 @@ static void console_cmd_kill(int id)
     } else {
         printf(CLR_YELLOW "[*]" CLR_RESET " Termination cancelled.\n");
     }
+
+    /* Konsol işlemi bitince referansı serbest bırak */
+    session_release(sess);
 }
 
 /*
@@ -335,7 +346,14 @@ static void console_cmd_broadcast(const char *cmd)
 
     for (int i = 0; i < count; i++) {
         session_t *s = list[i];
-        if (!s || s->status == SESSION_DEAD) continue;
+        if (!s) continue;
+
+        /* Broadcast süresince oturumun bellekten silinmesini önle */
+        session_retain(s);
+        if (session_get_status(s) == SESSION_DEAD) {
+            session_release(s);
+            continue;
+        }
 
         const char *target_name = (s->hostname[0] != '\0') ? s->hostname : s->remote_ip;
         char resp_buf[65536];
@@ -352,6 +370,8 @@ static void console_cmd_broadcast(const char *cmd)
             printf("[" CLR_RED "Session #%d - %s" CLR_RESET "] %s\n",
                    s->id, target_name, resp_buf[0] != '\0' ? resp_buf : "Failed to receive response");
         }
+
+        session_release(s);
     }
     printf("\n");
 }
