@@ -271,6 +271,44 @@ void session_update_status(int id, session_status_t status) {
 }
 
 /*
+ * session_touch:
+ *   Belirtilen oturumun last_activity zamanını mgr.lock koruması altında günceller.
+ */
+void session_touch(int id) {
+    pthread_mutex_lock(&mgr.lock);
+    for (int i = 0; i < mgr.max_session; i++) {
+        if (mgr.sessions[i] != NULL && mgr.sessions[i]->id == id) {
+            mgr.sessions[i]->last_activity = time(NULL);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mgr.lock);
+}
+
+/*
+ * session_touch_session:
+ *   İşaretçisi bilinen oturumun aktivite zamanını thread-safe şekilde yeniler.
+ */
+void session_touch_session(session_t *sess) {
+    if (!sess) return;
+    pthread_mutex_lock(&mgr.lock);
+    sess->last_activity = time(NULL);
+    pthread_mutex_unlock(&mgr.lock);
+}
+
+/*
+ * session_get_status:
+ *   Oturum durumunu mgr.lock koruması altında okur.
+ */
+session_status_t session_get_status(session_t *sess) {
+    if (!sess) return SESSION_DEAD;
+    pthread_mutex_lock(&mgr.lock);
+    session_status_t st = sess->status;
+    pthread_mutex_unlock(&mgr.lock);
+    return st;
+}
+
+/*
  * session_manager_stop_all:
  *   Sunucu kapanırken tüm aktif oturumları SESSION_DEAD durumuna getirir,
  *   soketlerini kapatır ve bekleyen worker thread'leri uyandırmak için

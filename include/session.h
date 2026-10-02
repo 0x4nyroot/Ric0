@@ -95,6 +95,21 @@ int session_get_all(session_t **list, int *count);
 void session_update_status(int id, session_status_t status);
 
 /*
+ * session_touch:
+ *   Belirtilen oturumun last_activity (son işlem/etkileşim) zamanını
+ *   mgr.lock koruması altında atomik olarak time(NULL) ile yeniler.
+ */
+void session_touch(int id);
+void session_touch_session(session_t *sess);
+
+/*
+ * session_get_status:
+ *   Oturumun anlık durumunu (DEAD, IDLE, ACTIVE) mgr.lock koruması altında
+ *   okuyarak veri yarışlarını (race condition) engeller.
+ */
+session_status_t session_get_status(session_t *sess);
+
+/*
  * ── V2-1.4.1: Referans Sayacı ve Bellek Yaşam Döngüsü API'si ──
  *
  * session_acquire:
