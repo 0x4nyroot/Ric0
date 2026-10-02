@@ -15,10 +15,11 @@ client: $(CLIENT_SRC)
 	$(CC) $(CFLAGS) -DSILENT_MODE -o client $(CLIENT_SRC) $(LDFLAGS)
 	strip client
 
-test: test_protocol test_crypto test_session
+test: test_protocol test_crypto test_session test_thread_safety
 	./tests/test_protocol
 	./tests/test_crypto
 	./tests/test_session
+	./tests/test_thread_safety
 
 test_protocol: tests/test_protocol.c src/common/protocol.c
 	$(CC) $(CFLAGS) -o tests/test_protocol tests/test_protocol.c src/common/protocol.c -lz
@@ -29,8 +30,11 @@ test_crypto: tests/test_crypto.c src/common/crypto.c
 test_session: tests/test_session.c src/server/session.c src/common/log.c
 	$(CC) $(CFLAGS) -o tests/test_session tests/test_session.c src/server/session.c src/common/log.c $(LDFLAGS)
 
+test_thread_safety: tests/test_thread_safety.c src/server/session.c src/common/log.c
+	$(CC) $(CFLAGS) -o tests/test_thread_safety tests/test_thread_safety.c src/server/session.c src/common/log.c $(LDFLAGS)
+
 clean:
-	rm -f server client tests/test_protocol tests/test_crypto tests/test_session *.o
+	rm -f server client tests/test_protocol tests/test_crypto tests/test_session tests/test_thread_safety *.o
 
 docker-up:
 	docker-compose -f docker/docker-compose.yml up --build -d
@@ -38,4 +42,4 @@ docker-up:
 docker-down:
 	docker-compose -f docker/docker-compose.yml down
 
-.PHONY: all clean server client test test_protocol test_crypto test_session docker-up docker-down
+.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety docker-up docker-down
