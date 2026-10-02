@@ -57,6 +57,7 @@ session_t *session_create(net_conn_t *conn) {
     new_session->status = SESSION_IDLE; // İlk bağlantıda beklemede
     new_session->connected_at = time(NULL);
     new_session->last_activity = time(NULL);
+    new_session->ref_count = 1; /* Başlangıç referansı: Oturum yöneticisi (mgr.sessions) */
     new_session->cmd_pending = 0;
     new_session->response_ready = 0;
     pthread_mutex_init(&new_session->cmd_lock, NULL);
@@ -76,6 +77,21 @@ session_t *session_create(net_conn_t *conn) {
     pthread_mutex_unlock(&mgr.lock); // İşim bitti, kilidi aç
     LOG_INFO("Session #%d created for IP: %s", new_session->id, new_session->remote_ip);
     return new_session;
+}
+
+/*
+ * session_destroy_internal — Oturumun tüm mutex ve koşul değişkenlerini temizler
+ * ve belleğini serbest bırakır. SADECE ref_count <= 0 olduğunda çağrılır.
+ */
+static void session_destroy_internal(session_t *sess)
+{
+    if (!sess) return;
+    CLOSE_SOCKET(sess->socket_fd);
+    pthread_mutex_destroy(&sess->cmd_lock);
+    pthread_cond_destroy(&sess->cmd_ready);
+    pthread_mutex_destroy(&sess->resp_lock);
+    pthread_cond_destroy(&sess->resp_done);
+    free(sess);
 }
 
 /*
@@ -100,6 +116,8 @@ session_t *session_find(int id) {
 
 /*
  * Bağlantı kopunca veya biz atınca session'ı temizler.
+ * Referans sayacı mantığı: Eğer başka bir thread (örneğin konsol)
+ * oturumu kullanıyorsa hemen free edilmez, use-after-free engellenir.
  */
 void session_remove(int id) {
     pthread_mutex_lock(&mgr.lock);
@@ -108,17 +126,21 @@ void session_remove(int id) {
         if (mgr.sessions[i] != NULL && mgr.sessions[i]->id == id) {
             session_t *sess = mgr.sessions[i];
             
-            // Soketi kapat
+            // Soketi kapat ve durumu DEAD yap
             CLOSE_SOCKET(sess->socket_fd);
-            // İleride şifreleme vb. anahtarları da burada temizleyeceğiz (crypto_cleanup)
-            pthread_mutex_destroy(&sess->cmd_lock);
-            pthread_cond_destroy(&sess->cmd_ready);
-            pthread_mutex_destroy(&sess->resp_lock);
-            pthread_cond_destroy(&sess->resp_done);
-            free(sess);
+            sess->status = SESSION_DEAD;
+
+            // Listeden çıkar
             mgr.sessions[i] = NULL;
             mgr.session_count--;
-            LOG_INFO("Session #%d removed.", id);
+
+            LOG_INFO("Session #%d removed from active list.", id);
+
+            // Yönetici referansını düşür; kimse tutmuyorsa bellek serbest kalır
+            sess->ref_count--;
+            if (sess->ref_count <= 0) {
+                session_destroy_internal(sess);
+            }
             break;
         }
     }
@@ -224,18 +246,20 @@ void session_manager_cleanup(void) {
     
     for (int i = 0; i < mgr.max_session; i++) {
         if (mgr.sessions[i] != NULL) {
-            CLOSE_SOCKET(mgr.sessions[i]->socket_fd);
-            pthread_mutex_destroy(&mgr.sessions[i]->cmd_lock);
-            pthread_cond_destroy(&mgr.sessions[i]->cmd_ready);
-            pthread_mutex_destroy(&mgr.sessions[i]->resp_lock);
-            pthread_cond_destroy(&mgr.sessions[i]->resp_done);
-            free(mgr.sessions[i]);
+            session_t *sess = mgr.sessions[i];
             mgr.sessions[i] = NULL;
+            CLOSE_SOCKET(sess->socket_fd);
+            sess->status = SESSION_DEAD;
+            sess->ref_count--;
+            if (sess->ref_count <= 0) {
+                session_destroy_internal(sess);
+            }
         }
     }
     mgr.session_count = 0;
     
     free(mgr.sessions);
+    mgr.sessions = NULL;
     pthread_mutex_unlock(&mgr.lock);
     
     pthread_mutex_destroy(&mgr.lock);

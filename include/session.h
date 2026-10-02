@@ -62,6 +62,7 @@ typedef struct{
     session_status_t status;  //Session durumu (DEAD, IDLE, ACTIVE)
     time_t connected_at;      //Session başlangıç zamanı
     time_t last_activity;     //Son aktivite zamanı
+    int    ref_count;         //Referans sayacı (Use-after-free koruması)
 
     /* ── V2-1.3.6: Inter-Thread Communication (Operatör <-> Session Worker) ── */
     char            cmd_buffer[4096];       /* Operatörden iletilen komut              */
@@ -90,28 +91,31 @@ void session_manager_init(int max_clients);    // Global session yöneticisini b
 session_t *session_create(net_conn_t *conn);   // Yeni session oluşturur, ID atar ve listeye ekler
 void session_remove(int id);                 // Session'ı listeden siler (socket'i kapatır)
 session_t *session_find(int id);             // Session'ı ID'sine göre bulur
-
-/*
- * session_get_all:
- *   Sistemde halihazırda kayıtlı olan aktif oturumların (session) bir listesini
- *   çağırıcıya (caller) kopyalayarak iletir. Operatör konsolunda (Lobby) tüm
- *   bağlı istemcileri listelerken (sessions komutu) kullanılır.
- *
- *   @param list   En az max_session kapasiteli session_t* dizisi işaretçisi
- *   @param count  Döndürülen toplam aktif session adedinin yazılacağı int adresi
- *   @return       0: Başarılı, -1: Hatalı parametre (NULL pointer)
- */
 int session_get_all(session_t **list, int *count);
+void session_update_status(int id, session_status_t status);
 
 /*
- * session_update_status:
- *   Belirtilen ID'ye sahip oturumun çalışma durumunu (DEAD, IDLE, ACTIVE) günceller.
- *   Aynı zamanda oturumun last_activity (son işlem/etkileşim) zamanını time(NULL) ile yeniler.
+ * ── V2-1.4.1: Referans Sayacı ve Bellek Yaşam Döngüsü API'si ──
  *
- *   @param id      Güncellenmek istenen oturumun benzersiz ID'si
- *   @param status  Atanacak yeni durum (session_status_t)
+ * session_acquire:
+ *   ID'ye göre oturumu bulur ve referans sayacını (ref_count) 1 artırarak
+ *   güvenle döndürür. Oturum üzerinde işlem yapılırken başka bir thread'in
+ *   session_remove ile belleği serbest bırakmasını (use-after-free) engeller.
  */
-void session_update_status(int id, session_status_t status);
+session_t *session_acquire(int id);
+
+/*
+ * session_retain:
+ *   Eldeki geçerli oturum işaretçisinin referans sayacını 1 artırır.
+ */
+void session_retain(session_t *sess);
+
+/*
+ * session_release:
+ *   Oturum referans sayacını 1 azaltır. Sayac 0'a ulaştığında oturumun
+ *   tüm kilitleri (mutex/cond) yok edilir ve belleği (free) serbest bırakılır.
+ */
+void session_release(session_t *sess);
 
 void session_manager_stop_all(void);          // Tüm session'lara dur sinyali gönderir ve soketleri kapatır
 void session_manager_cleanup(void);           // Tüm session'ları kapatır ve belleği temizler
