@@ -179,7 +179,11 @@ void session_release(session_t *sess) {
  * oturumu kullanıyorsa hemen free edilmez, use-after-free engellenir.
  */
 void session_remove(int id) {
-    pthread_mutex_lock(&mgr.lock);
+    /* Deadlock koruması: mgr.lock için maksimum 3 saniye bekle */
+    if (mutex_timedlock_sec(&mgr.lock, 3) != 0) {
+        LOG_WARN("session_remove: Timed out waiting for mgr.lock on session #%d!", id);
+        return;
+    }
     
      for (int i = 0; i < mgr.max_session; i++) {
         if (mgr.sessions[i] != NULL && mgr.sessions[i]->id == id) {
@@ -315,21 +319,35 @@ session_status_t session_get_status(session_t *sess) {
  *   cmd_ready ve resp_done condition variable'larına broadcast sinyali gönderir.
  */
 void session_manager_stop_all(void) {
-    pthread_mutex_lock(&mgr.lock);
+    /* Deadlock koruması: mgr.lock için maksimum 3 saniye bekle */
+    if (mutex_timedlock_sec(&mgr.lock, 3) != 0) {
+        LOG_WARN("session_manager_stop_all: Timed out waiting for mgr.lock!");
+        return;
+    }
+
     for (int i = 0; i < mgr.max_session; i++) {
         if (mgr.sessions[i] != NULL) {
-            mgr.sessions[i]->status = SESSION_DEAD;
-            CLOSE_SOCKET(mgr.sessions[i]->socket_fd);
+            session_t *s = mgr.sessions[i];
+            s->status = SESSION_DEAD;
+            CLOSE_SOCKET(s->socket_fd);
 
-            pthread_mutex_lock(&mgr.sessions[i]->cmd_lock);
-            mgr.sessions[i]->cmd_pending = 1;
-            strncpy(mgr.sessions[i]->cmd_buffer, "__KILL__", sizeof(mgr.sessions[i]->cmd_buffer) - 1);
-            pthread_cond_broadcast(&mgr.sessions[i]->cmd_ready);
-            pthread_mutex_unlock(&mgr.sessions[i]->cmd_lock);
+            /* cmd_lock için timeout korumalı kilit */
+            if (mutex_timedlock_sec(&s->cmd_lock, 2) == 0) {
+                s->cmd_pending = 1;
+                strncpy(s->cmd_buffer, "__KILL__", sizeof(s->cmd_buffer) - 1);
+                pthread_cond_broadcast(&s->cmd_ready);
+                pthread_mutex_unlock(&s->cmd_lock);
+            } else {
+                LOG_WARN("Session #%d: cmd_lock timed out during stop_all broadcast.", s->id);
+            }
 
-            pthread_mutex_lock(&mgr.sessions[i]->resp_lock);
-            pthread_cond_broadcast(&mgr.sessions[i]->resp_done);
-            pthread_mutex_unlock(&mgr.sessions[i]->resp_lock);
+            /* resp_lock için timeout korumalı kilit */
+            if (mutex_timedlock_sec(&s->resp_lock, 2) == 0) {
+                pthread_cond_broadcast(&s->resp_done);
+                pthread_mutex_unlock(&s->resp_lock);
+            } else {
+                LOG_WARN("Session #%d: resp_lock timed out during stop_all broadcast.", s->id);
+            }
         }
     }
     pthread_mutex_unlock(&mgr.lock);
@@ -339,7 +357,10 @@ void session_manager_stop_all(void) {
  * Sunucu kapatılırken herkesi dışarı atıp dükkanı kapatır.
  */
 void session_manager_cleanup(void) {
-    pthread_mutex_lock(&mgr.lock);
+    /* Deadlock koruması: mgr.lock için maksimum 3 saniye bekle */
+    if (mutex_timedlock_sec(&mgr.lock, 3) != 0) {
+        LOG_WARN("session_manager_cleanup: Timed out waiting for mgr.lock! Forcing teardown.");
+    }
     
     for (int i = 0; i < mgr.max_session; i++) {
         if (mgr.sessions[i] != NULL) {
