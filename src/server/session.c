@@ -115,6 +115,65 @@ session_t *session_find(int id) {
 }
 
 /*
+ * session_acquire:
+ *   ID'ye göre oturumu bulur ve ref_count değerini mgr.lock koruması altında
+ *   1 artırır. Böylece çağıran thread elindeki işaretçiyi kullanırken, başka bir
+ *   thread (örneğin kopan bağlantı işleyicisi) session_remove çağırsa dahi
+ *   işaret edilen bellek yok edilmez (Use-After-Free ve Dangling Pointer önlenir).
+ */
+session_t *session_acquire(int id) {
+    pthread_mutex_lock(&mgr.lock);
+    session_t *found = NULL;
+
+    for (int i = 0; i < mgr.max_session; i++) {
+        if (mgr.sessions[i] != NULL && mgr.sessions[i]->id == id) {
+            found = mgr.sessions[i];
+            found->ref_count++;
+            break;
+        }
+    }
+
+    pthread_mutex_unlock(&mgr.lock);
+    return found;
+}
+
+/*
+ * session_retain:
+ *   Mevcut oturum işaretçisinin kullanım referansını 1 artırır.
+ */
+void session_retain(session_t *sess) {
+    if (!sess) return;
+    pthread_mutex_lock(&mgr.lock);
+    sess->ref_count++;
+    pthread_mutex_unlock(&mgr.lock);
+}
+
+/*
+ * session_release:
+ *   Oturum kullanımını tamamlayan thread referans sayacını 1 azaltır.
+ *   Eğer referans sayacı 0'a düşmüşse (yani hem yöneticiden silinmiş hem de
+ *   hiçbir thread tarafından kullanılmıyorsa), mutex/cond değişkenleri yok edilir
+ *   ve bellek işletim sistemine güvenle iade edilir.
+ */
+void session_release(session_t *sess) {
+    if (!sess) return;
+    pthread_mutex_lock(&mgr.lock);
+    sess->ref_count--;
+    if (sess->ref_count <= 0) {
+        /* Oturum hâlâ dizide asılı kaldıysa oradan da düşür */
+        for (int i = 0; i < mgr.max_session; i++) {
+            if (mgr.sessions[i] == sess) {
+                mgr.sessions[i] = NULL;
+                mgr.session_count--;
+                break;
+            }
+        }
+        session_destroy_internal(sess);
+    }
+    pthread_mutex_unlock(&mgr.lock);
+}
+
+/*
  * Bağlantı kopunca veya biz atınca session'ı temizler.
  * Referans sayacı mantığı: Eğer başka bir thread (örneğin konsol)
  * oturumu kullanıyorsa hemen free edilmez, use-after-free engellenir.
