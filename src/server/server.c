@@ -357,7 +357,7 @@ static void *listener_thread(void *arg)
 {
     listener_ctx_t *ctx = (listener_ctx_t *)arg;
 
-    while (ctx->running) {
+    while (ctx->running && !server_is_shutdown_requested()) {
         fd_set read_fds;
         FD_ZERO(&read_fds);
         FD_SET(ctx->server_sock, &read_fds);
@@ -368,14 +368,18 @@ static void *listener_thread(void *arg)
 
         int ready = select(ctx->server_sock + 1, &read_fds, NULL, NULL, &tv);
         if (ready <= 0) {
-            /* Zaman aşımı veya sinyal: ctx->running durumunu kontrol et */
+            /* Zaman aşımı veya sinyal: ctx->running ve shutdown bayrağını denetle */
             continue;
+        }
+
+        if (!ctx->running || server_is_shutdown_requested()) {
+            break;
         }
 
         net_conn_t client_conn;
 
         if (net_accept_connection(ctx->server_sock, &client_conn) == NET_SUCCESS) {
-            if (!ctx->running) {
+            if (!ctx->running || server_is_shutdown_requested()) {
                 CLOSE_SOCKET(client_conn.socket_fd);
                 break;
             }

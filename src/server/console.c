@@ -6,6 +6,7 @@
  */
 
 #include "console.h"
+#include "server.h"
 #include "../../include/session.h"
 #include "../../include/config.h"
 #include <stdio.h>
@@ -204,7 +205,13 @@ static void console_session_interact(session_t *sess)
     const char *target_name = (sess->hostname[0] != '\0') ? sess->hostname : sess->remote_ip;
 
     while (1) {
-        if (sess->status == SESSION_DEAD) {
+        if (server_is_shutdown_requested()) {
+            printf(CLR_YELLOW "\n[*] Shutdown signal received. Exiting session...\n" CLR_RESET);
+            session_update_status(sess->id, SESSION_IDLE);
+            break;
+        }
+
+        if (session_get_status(sess) == SESSION_DEAD) {
             printf(CLR_RED "[!]" CLR_RESET " Session #%d has ended. Returning to lobby.\n", sess->id);
             break;
         }
@@ -387,11 +394,19 @@ void console_run(void)
     char line[4096];
 
     while (1) {
+        if (server_is_shutdown_requested()) {
+            printf(CLR_YELLOW "\n[*] Shutdown signal detected. Exiting lobby...\n" CLR_RESET);
+            break;
+        }
+
         printf(CLR_RED "Rric00" CLR_RESET " > ");
         fflush(stdout);
 
         if (fgets(line, sizeof(line), stdin) == NULL) {
             printf("\n");
+            if (server_is_shutdown_requested()) {
+                printf(CLR_YELLOW "[*]" CLR_RESET " Shutdown signal caught. Exiting lobby...\n");
+            }
             break;
         }
 
@@ -412,6 +427,7 @@ void console_run(void)
             console_cmd_help();
         } else if (strcmp(cmd_ptr, "exit") == 0 || strcmp(cmd_ptr, "quit") == 0) {
             printf(CLR_YELLOW "[*]" CLR_RESET " Operator requested shutdown. Exiting lobby...\n");
+            server_request_shutdown();
             break;
         } else if (strcmp(cmd_ptr, "sessions") == 0) {
             console_cmd_sessions();
