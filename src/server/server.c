@@ -448,15 +448,42 @@ int start_server(uint16_t port)
     /* 5. Ana İş Parçacığı (Main Thread) -> Operatör Konsolu (Lobby) */
     console_run();
 
-    /* 6. Kapanış & Temizlik (Graceful Shutdown) */
-    LOG_INFO("Shutting down listener and stopping background threads...");
-    listener_ctx.running = 0;
-    CLOSE_SOCKET(server_sock); /* Bloklanan accept() çağrısını serbest bırak */
-    pthread_join(listener_tid, NULL);
+    /*
+     * ── 6. Deterministik Çok Aşamalı Kapanış & Temizlik (Graceful Shutdown) ──
+     *
+     * Bilgisayar Mühendisliği Notu (Teardown Order & Dependency Resolution):
+     * Çok iş parçacıklı bir sunucuda kapatma sırası katı bir bağımlılık sırası izlemelidir:
+     *   Aşama 1: Sinyal ve bayrak güncellemesi (g_shutdown_requested = 1).
+     *   Aşama 2: Yeni bağlantı kabulünün durdurulması ve dinleyici soketin kapatılması.
+     *   Aşama 3: Dinleyici iş parçacığının (listener thread) join edilmesi.
+     *   Aşama 4: Aktif oturumların soketlerinin kapatılması ve worker döngülerine
+     *            kapanış sinyallerinin (cmd_ready / resp_done broadcast) iletilmesi.
+     *   Aşama 5: Worker thread havuzunun (thread pool) bekleyen işleri bitirip
+     *            tüm iş parçacıklarını join etmesi.
+     *   Aşama 6: Oturum yöneticisindeki (session manager) bellek ve kilitlerin temizlenmesi.
+     */
+    LOG_INFO("Graceful shutdown initiated...");
+    server_request_shutdown();
 
+    /* Aşama 2: Dinleyiciyi durdur ve soketini kapat */
+    listener_ctx.running = 0;
+    CLOSE_SOCKET(server_sock);
+
+    /* Aşama 3: Dinleyici iş parçacığının bitmesini bekle */
+    pthread_join(listener_tid, NULL);
+    LOG_INFO("Listener thread successfully terminated.");
+
+    /* Aşama 4: Tüm oturumlara kapanış sinyali gönder ve soketleri kapat */
     session_manager_stop_all();
+    LOG_INFO("All active sessions notified and sockets closed.");
+
+    /* Aşama 5: Worker thread havuzunu düzgünce kapat (tüm worker'lar join edilir) */
     thread_pool_destroy(pool);
+    LOG_INFO("Thread pool destroyed and all worker threads joined.");
+
+    /* Aşama 6: Oturum yöneticisi kaynaklarını ve kilitlerini serbest bırak */
     session_manager_cleanup();
-    LOG_INFO("Server shutdown completed cleanly.");
+
+    LOG_INFO("Server shutdown completed cleanly. All resources freed.");
     return 0;
 }
