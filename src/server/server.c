@@ -52,6 +52,10 @@
 
 static void client_session_handler(void *arg) {
     session_t *session = (session_t *)arg;
+    if (!session) return;
+
+    /* Worker thread bu oturum üzerinde çalıştığı sürece işaretçiyi kilit altında tut */
+    session_retain(session);
 
     crypto_init();
 
@@ -63,7 +67,8 @@ static void client_session_handler(void *arg) {
          * Durum SESSION_DEAD yapılır ve oturum bellekten çıkarılır.
          */
         session_update_status(session->id, SESSION_DEAD);
-        session_remove(session->id); // Hata durumunda oturumu güvenle sonlandır
+        session_remove(session->id); // Hata durumunda oturumu listeden çıkar
+        session_release(session);    // Worker referansını düşür
         return;
     }
     session_update_status(session->id, SESSION_IDLE); // Oturum durumunu IDLE yap ve zaman damgasını güncelle
@@ -139,7 +144,7 @@ static void client_session_handler(void *arg) {
      * istemcinin heartbeat sinyallerini denetler.
      */
     while (1) {
-        if (session->status == SESSION_DEAD) {
+        if (session_get_status(session) == SESSION_DEAD) {
             break;
         }
 
@@ -241,7 +246,8 @@ static void client_session_handler(void *arg) {
             pthread_cond_signal(&session->resp_done);
             pthread_mutex_unlock(&session->resp_lock);
 
-            session->last_activity = time(NULL);
+            /* Aktivite zamanını thread-safe güncelle */
+            session_touch_session(session);
             continue;
         }
 
@@ -276,7 +282,8 @@ static void client_session_handler(void *arg) {
                                            strlen("HEARTBEAT_ACK") + 1, enc_hb_resp, &hb_resp_len) == 0) {
                         net_send_message(session->socket_fd, enc_hb_resp, (uint32_t)hb_resp_len);
                     }
-                    session->last_activity = time(NULL);
+                    /* Heartbeat aktivite zamanını thread-safe güncelle */
+                    session_touch_session(session);
                 }
             }
         }
@@ -289,12 +296,14 @@ static void client_session_handler(void *arg) {
      * İstemci soketi kapattığında veya ağ koptuğunda:
      * 1. Oturum durumu DEAD olarak işaretlenir (konsol/gözlemci thread'leri için).
      * 2. Bu thread'e ait OpenSSL yapıları serbest bırakılır (crypto_cleanup).
-     * 3. 'session_remove()' çağrılarak soket kapatılır (CLOSE_SOCKET) ve session_t
-     *    yapısı free edilerek bellek sızıntısı (memory leak) önlenir.
+     * 3. 'session_remove()' çağrılarak oturum listeden unregister edilir.
+     * 4. 'session_release()' çağrılarak worker thread'in referansı iade edilir.
+     *    Eğer başka thread referans tutmuyorsa bellek güvenle free edilir.
      */
     session_update_status(session->id, SESSION_DEAD);
     crypto_cleanup();
     session_remove(session->id);
+    session_release(session);
 }
 
 typedef struct {
