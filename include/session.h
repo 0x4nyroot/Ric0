@@ -6,6 +6,41 @@
 #include "network.h"
 #include <pthread.h>
 #include <time.h>
+#include <errno.h>
+
+/*
+ * ══════════════════════════════════════════════════════════════════════════════
+ * BİLGİSAYAR MÜHENDİSLİĞİ NOTU: DEADLOCK ÖNLEME VE KİLİT SIRALAMASI (LOCK ORDERING)
+ * ══════════════════════════════════════════════════════════════════════════════
+ *
+ * Çok iş parçacıklı sistemlerde "Circular Wait" (Dairesel Bekleme) koşulunu
+ * engellemek için tüm iş parçacıkları kilitleri HER ZAMAN aynı hiyerarşik sırada
+ * edinmek (acquire) ZORUNDADIR:
+ *
+ *   Seviye 0 (En dış) : g_log_mutex          (log.c)       -> Konsol log kilidi
+ *   Seviye 1          : mgr.lock             (session.c)   -> Oturum listesi erişimi
+ *   Seviye 2          : session->cmd_lock    (session.h)   -> Oturum komut kuyruğu
+ *   Seviye 3          : session->resp_lock   (session.h)   -> Oturum yanıt tamponu
+ *   Seviye 4 (En iç)  : pool->queue_lock     (thread_pool) -> Görev havuzu kuyruğu
+ *
+ * KURAL: Bir iş parçacığı Seviye N kilidini tutarken yalnızca Seviye > N kilitlerini
+ * talep edebilir. Asla ters sırada kilit alınamaz (ör. resp_lock tutulurken mgr.lock ALINAMAZ).
+ * ══════════════════════════════════════════════════════════════════════════════
+ */
+
+/*
+ * mutex_timedlock_sec — Belirtilen saniye boyunca kilidi almaya çalışır.
+ * Kilit alınamazsa (süre aşımı) ETIMEDOUT döner; bu sayede deadlock durumunda
+ * sistem sonsuza kadar kilitlenmek yerine hatayı yakalayıp güvenle kurtulabilir.
+ */
+static inline int mutex_timedlock_sec(pthread_mutex_t *mutex, int sec)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += sec;
+    return pthread_mutex_timedlock(mutex, &ts);
+}
+
 
 
 typedef enum{
