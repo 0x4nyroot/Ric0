@@ -13,7 +13,10 @@ int main(int argc, char *argv[])
         port = (uint16_t)atoi(argv[1]);
     }
 
+    log_init();
+
     if (platform_init() != 0) {
+        log_cleanup();
         return 1;
     }
 
@@ -22,5 +25,6 @@ int main(int argc, char *argv[])
     start_server(port);
 
     platform_cleanup();
+    log_cleanup();
     return 0;
 }

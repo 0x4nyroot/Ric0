@@ -48,27 +48,58 @@
 
 #define CURRENT_LOG_LEVEL LOG_LEVEL_DEBUG
 
+#include "log.h"
+
 #ifdef SILENT_MODE
     #define LOG_ERROR(fmt, ...) do {} while(0)    //sessiz mod aktifse log yazma
     #define LOG_WARN(fmt, ...)  do {} while(0)    //sessiz mod aktifse log yazma
     #define LOG_INFO(fmt, ...)  do {} while(0)    //sessiz mod aktifse log yazma
     #define LOG_DEBUG(fmt, ...) do {} while(0)    //sessiz mod aktifse log yazma
 #else
+    /*
+     * Thread-Safe Loglama Makroları:
+     * Farklı worker veya listener thread'lerinin log çıktıları birbirini ezmesin
+     * diye log_lock() ve log_unlock() ile atomik konsol yazımı sağlanır.
+     */
     #define LOG_ERROR(fmt, ...) \
-        do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_ERROR) \
-            fprintf(stderr, "[ERROR] " fmt "\n", ##__VA_ARGS__); } while(0)
+        do { \
+            if (CURRENT_LOG_LEVEL >= LOG_LEVEL_ERROR) { \
+                log_lock(); \
+                fprintf(stderr, "[ERROR] " fmt "\n", ##__VA_ARGS__); \
+                fflush(stderr); \
+                log_unlock(); \
+            } \
+        } while(0)
 
     #define LOG_WARN(fmt, ...) \
-        do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_WARN) \
-            fprintf(stderr, "[WARN]  " fmt "\n", ##__VA_ARGS__); } while(0)
+        do { \
+            if (CURRENT_LOG_LEVEL >= LOG_LEVEL_WARN) { \
+                log_lock(); \
+                fprintf(stderr, "[WARN]  " fmt "\n", ##__VA_ARGS__); \
+                fflush(stderr); \
+                log_unlock(); \
+            } \
+        } while(0)
 
     #define LOG_INFO(fmt, ...) \
-        do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_INFO) \
-            fprintf(stdout, "[INFO]  " fmt "\n", ##__VA_ARGS__); } while(0)
+        do { \
+            if (CURRENT_LOG_LEVEL >= LOG_LEVEL_INFO) { \
+                log_lock(); \
+                fprintf(stdout, "[INFO]  " fmt "\n", ##__VA_ARGS__); \
+                fflush(stdout); \
+                log_unlock(); \
+            } \
+        } while(0)
 
     #define LOG_DEBUG(fmt, ...) \
-        do { if (CURRENT_LOG_LEVEL >= LOG_LEVEL_DEBUG) \
-            fprintf(stdout, "[DEBUG] " fmt "\n", ##__VA_ARGS__); } while(0)
+        do { \
+            if (CURRENT_LOG_LEVEL >= LOG_LEVEL_DEBUG) { \
+                log_lock(); \
+                fprintf(stdout, "[DEBUG] " fmt "\n", ##__VA_ARGS__); \
+                fflush(stdout); \
+                log_unlock(); \
+            } \
+        } while(0)
 #endif
 
 #endif /* CONFIG_H */

@@ -2,7 +2,7 @@ CC = gcc
 CFLAGS = -Wall -Wextra -Iinclude -g
 LDFLAGS = -lz -lcrypto -lpthread
 
-COMMON_SRC = src/common/platform.c src/common/network.c src/common/protocol.c src/common/crypto.c src/common/commands.c
+COMMON_SRC = src/common/platform.c src/common/network.c src/common/protocol.c src/common/crypto.c src/common/commands.c src/common/log.c
 SERVER_SRC = src/main_server.c src/server/server.c src/server/thread_pool.c src/server/session.c src/server/console.c $(COMMON_SRC)
 CLIENT_SRC = src/main_client.c src/client/client.c $(COMMON_SRC)
 
@@ -26,8 +26,8 @@ test_protocol: tests/test_protocol.c src/common/protocol.c
 test_crypto: tests/test_crypto.c src/common/crypto.c
 	$(CC) $(CFLAGS) -o tests/test_crypto tests/test_crypto.c src/common/crypto.c $(LDFLAGS)
 
-test_session: tests/test_session.c src/server/session.c
-	$(CC) $(CFLAGS) -o tests/test_session tests/test_session.c src/server/session.c $(LDFLAGS)
+test_session: tests/test_session.c src/server/session.c src/common/log.c
+	$(CC) $(CFLAGS) -o tests/test_session tests/test_session.c src/server/session.c src/common/log.c $(LDFLAGS)
 
 clean:
 	rm -f server client tests/test_protocol tests/test_crypto tests/test_session *.o
