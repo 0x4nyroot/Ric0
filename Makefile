@@ -15,11 +15,13 @@ client: $(CLIENT_SRC)
 	$(CC) $(CFLAGS) -DSILENT_MODE -o client $(CLIENT_SRC) $(LDFLAGS)
 	strip client
 
-test: test_protocol test_crypto test_session test_thread_safety
+test: test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress
 	./tests/test_protocol
 	./tests/test_crypto
 	./tests/test_session
 	./tests/test_thread_safety
+	./tests/test_v2_validation
+	./tests/test_stress
 
 test_protocol: tests/test_protocol.c src/common/protocol.c
 	$(CC) $(CFLAGS) -o tests/test_protocol tests/test_protocol.c src/common/protocol.c -lz
@@ -32,9 +34,16 @@ test_session: tests/test_session.c src/server/session.c src/common/log.c
 
 test_thread_safety: tests/test_thread_safety.c src/server/session.c src/common/log.c
 	$(CC) $(CFLAGS) -o tests/test_thread_safety tests/test_thread_safety.c src/server/session.c src/common/log.c $(LDFLAGS)
+ 
+test_v2_validation: tests/test_v2_validation.c src/server/session.c src/common/log.c
+	$(CC) $(CFLAGS) -o tests/test_v2_validation tests/test_v2_validation.c src/server/session.c src/common/log.c $(LDFLAGS)
+test_stress: tests/test_stress.c src/server/session.c src/common/log.c
+	$(CC) $(CFLAGS) -o tests/test_stress tests/test_stress.c src/server/session.c src/common/log.c $(LDFLAGS)
+test_valgrind: test_stress
+	valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./tests/test_stress
 
 clean:
-	rm -f server client tests/test_protocol tests/test_crypto tests/test_session tests/test_thread_safety *.o
+	rm -f server client tests/test_protocol tests/test_crypto tests/test_session tests/test_thread_safety tests/test_v2_validation tests/test_stress *.o
 
 docker-up:
 	docker-compose -f docker/docker-compose.yml up --build -d
@@ -42,4 +51,4 @@ docker-up:
 docker-down:
 	docker-compose -f docker/docker-compose.yml down
 
-.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety docker-up docker-down
+.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress test_valgrind docker-up docker-down
