@@ -16,9 +16,15 @@
 #define MAX_CLIENTS      64    /* Eş zamanlı maksimum istemci sayısı */
 #define THREAD_POOL_SIZE 16    /* Worker thread havuzu büyüklüğü     */
 
-/* Ağ Ayarları */
+/* Ağ Ayarları — Derleme sırasında -D bayrakları ile dinamik olarak ezilebilir */
+#ifndef DEFAULT_PORT
 #define DEFAULT_PORT     4444
+#endif
+
+#ifndef DEFAULT_HOST
 #define DEFAULT_HOST     "127.0.0.1"
+#endif
+
 #define LISTEN_BACKLOG   MAX_CLIENTS
 
 /* Buffer Boyutları */
@@ -31,12 +37,27 @@
 #define SEND_TIMEOUT_SEC    10
 #define HEARTBEAT_INTERVAL  30
 
-/* Özellik Flag'leri — ileride 1 yapılacak */
+/* Özellik Flag'leri — Generator tarafından -D bayrakları ile dinamik açılıp kapatılabilir */
+#ifndef ENABLE_CRYPTO
 #define ENABLE_CRYPTO       0
+#endif
+
+#ifndef ENABLE_FILETRANSFER
 #define ENABLE_FILETRANSFER 0
+#endif
+
+#ifndef ENABLE_PERSISTENCE
 #define ENABLE_PERSISTENCE  0
+#endif
+
+#ifndef ENABLE_COMMANDS
 #define ENABLE_COMMANDS     0
+#endif
+
+#ifndef ENABLE_STEALTH
 #define ENABLE_STEALTH      0
+#endif
+
 #define MAX_RECONNECT_ATTEMPTS  0     /* 0 = sınırsız deneme */
 #define HEARTBEAT_TIMEOUT_SEC   10    /* Heartbeat cevabını bekleme süresi */
 
