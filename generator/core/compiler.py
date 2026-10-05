@@ -1,0 +1,175 @@
+"""
+Çapraz Platform Derleyici Modülü (Cross-Platform Compiler)
+compiler.py
+
+Bu modül, Rric00 projesinin orijinal C kaynak kodlarını (src/main_client.c, src/client/client.c, src/common/*.c)
+Linux için 'gcc' veya Windows için 'x86_64-w64-mingw32-gcc' (MinGW) kullanarak derler,
+sembol tablolarını 'strip' ile temizler ve 'output/' dizinine hazır payload üretir.
+"""
+
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+
+class PayloadCompiler:
+    """
+    Rric00 C kaynak kodlarını doğrudan tek kaynaktan (Single Source of Truth)
+    hedef işletim sistemine göre derleyen ve optimize eden derleyici sınıfı.
+    """
+
+    LINUX_CC = "gcc"
+    WINDOWS_CC = "x86_64-w64-mingw32-gcc"
+    STRIP_TOOL = "strip"
+
+    def __init__(self, root_dir: Optional[str] = None):
+        """
+        PayloadCompiler başlatıcı.
+
+        :param root_dir: Rric00 proje kök dizini. Belirtilmezse otomatik bulunur.
+        """
+        self.root_dir = Path(root_dir) if root_dir else Path(__file__).resolve().parent.parent.parent
+        self.include_dir = self.root_dir / "include"
+        self.src_dir = self.root_dir / "src"
+
+    def get_client_sources(self) -> List[Path]:
+        """
+        İstemci (client/implant) derlemesi için gerekli orijinal C kaynak dosyalarını listeler.
+        """
+        sources = [
+            self.src_dir / "main_client.c",
+            self.src_dir / "client" / "client.c",
+            self.src_dir / "common" / "platform.c",
+            self.src_dir / "common" / "network.c",
+            self.src_dir / "common" / "protocol.c",
+            self.src_dir / "common" / "crypto.c",
+            self.src_dir / "common" / "commands.c",
+            self.src_dir / "common" / "log.c",
+        ]
+
+        # Dosya varlığı kontrolü
+        missing = [str(s) for s in sources if not s.exists()]
+        if missing:
+            raise FileNotFoundError(f"Gerekli C kaynak dosyaları eksik: {missing}")
+
+        return sources
+
+    def check_dependencies(self) -> Dict[str, bool]:
+        """
+        Sistemde derleme için gerekli araçların (gcc, mingw, strip)
+        kurulu olup olmadığını kontrol eder.
+        """
+        return {
+            "gcc": shutil.which(self.LINUX_CC) is not None,
+            "mingw": shutil.which(self.WINDOWS_CC) is not None,
+            "strip": shutil.which(self.STRIP_TOOL) is not None,
+        }
+
+    def compile(
+        self,
+        target_os: str,
+        output_binary: str,
+        defines: Optional[List[str]] = None,
+        strip: bool = True
+    ) -> Tuple[bool, str]:
+        """
+        Hedef işletim sistemine göre C kaynaklarını derler.
+
+        :param target_os: 'linux' veya 'windows'
+        :param output_binary: Üretilecek dosya yolu (örn. 'output/payload_linux')
+        :param defines: -D preprocessor makro bayrakları (-DDEFAULT_HOST=... vb.)
+        :param strip: Derleme sonrası binary sembollerini sıyır
+        :return: (Başarılı mı?, Çıktı / Hata mesajı)
+        """
+        target = target_os.lower().strip()
+        out_path = Path(output_binary)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+
+        sources = self.get_client_sources()
+
+        if target == "linux":
+            success, msg = self._compile_linux(sources, out_path, defines)
+        elif target == "windows":
+            success, msg = self._compile_windows(sources, out_path, defines)
+        else:
+            return False, f"Desteklenmeyen hedef işletim sistemi: {target_os}"
+
+        if not success:
+            return False, msg
+
+        # Strip işlemi
+        if strip:
+            self.strip_binary(str(out_path))
+
+        return True, f"Payload başarıyla üretildi: {out_path} ({out_path.stat().st_size} bayt)"
+
+    def _compile_linux(
+        self,
+        sources: List[Path],
+        output_path: Path,
+        defines: Optional[List[str]] = None
+    ) -> Tuple[bool, str]:
+        """Linux hedefi için gcc ile ELF derler."""
+        if not shutil.which(self.LINUX_CC):
+            return False, f"Linux derleyicisi ({self.LINUX_CC}) sistemde bulunamadı."
+
+        cmd = [self.LINUX_CC, "-Wall", "-Wextra", "-I" + str(self.include_dir), "-g"]
+
+        if defines:
+            cmd.extend(defines)
+
+        cmd.extend(["-o", str(output_path)])
+        cmd.extend([str(s) for s in sources])
+        cmd.extend(["-lz", "-lcrypto", "-lpthread"])
+
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if res.returncode == 0:
+                return True, "Linux derlemesi başarılı."
+            return False, f"gcc derleme hatası:\n{res.stderr}"
+        except Exception as e:
+            return False, f"Derleme çalıştırılamadı: {str(e)}"
+
+    def _compile_windows(
+        self,
+        sources: List[Path],
+        output_path: Path,
+        defines: Optional[List[str]] = None
+    ) -> Tuple[bool, str]:
+        """Windows hedefi için MinGW ile PE/EXE derler."""
+        if not shutil.which(self.WINDOWS_CC):
+            return False, (
+                f"MinGW cross-compiler ({self.WINDOWS_CC}) bulunamadı.\n"
+                "Kurulum için: sudo apt install gcc-mingw-w64"
+            )
+
+        cmd = [self.WINDOWS_CC, "-Wall", "-Wextra", "-I" + str(self.include_dir), "-O2"]
+
+        if defines:
+            cmd.extend(defines)
+
+        cmd.extend(["-o", str(output_path)])
+        cmd.extend([str(s) for s in sources])
+        cmd.extend(["-lws2_32", "-lcrypto", "-lz", "-lpthread"])
+
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if res.returncode == 0:
+                return True, "Windows derlemesi başarılı."
+            return False, f"MinGW derleme hatası:\n{res.stderr}"
+        except Exception as e:
+            return False, f"MinGW derleme çalıştırılamadı: {str(e)}"
+
+    def strip_binary(self, binary_path: str) -> Tuple[bool, str]:
+        """Binary sembol tablosunu sıyırarak dosya boyutunu küçültür ve analizi zorlaştırır."""
+        if not shutil.which(self.STRIP_TOOL):
+            return False, "strip aracı sistemde bulunamadı."
+
+        try:
+            res = subprocess.run([self.STRIP_TOOL, str(binary_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if res.returncode == 0:
+                return True, "Binary başarıyla strip edildi."
+            return False, f"Strip hatası:\n{res.stderr}"
+        except Exception as e:
+            return False, f"Strip çalıştırılamadı: {str(e)}"
