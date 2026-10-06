@@ -145,3 +145,97 @@ class VariableRandomizer:
         """Orijinal -> Randomize isim eşleşmesini döndürür."""
         return dict(self._mapping)
 
+
+class JunkCodeInjector:
+    """
+    Derleme öncesinde C koduna anlamsız ama sözdizimsel olarak geçerli
+    junk kod blokları enjekte eden sınıf (V2-2.5.3).
+    
+    Amacı:
+      1. Statik analiz ve decompilation (IDA Pro, Ghidra) CFG (Control Flow Graph) karmaşıklığını artırmak
+      2. __attribute__((used)) ile -O2 derleyici optimizasyonunun kodu silmesini engellemek
+      3. Her derlemede farklı hash ve binary imzası üretmek (polimorfik binary)
+      4. Sahte ağ dizgileri ile heuristik analizleri yanıltmak
+    """
+
+    # Junk fonksiyon şablonları (__attribute__((used)) ile dead code elimination engellenir)
+    JUNK_FUNCTION_TEMPLATES = [
+        """
+static void __attribute__((used)) _jf_{id}(void) {{
+    volatile int _a = {val1};
+    volatile int _b = {val2};
+    volatile int _c = _a ^ _b;
+    (void)_c;
+}}
+""",
+        """
+static int __attribute__((used)) _jc_{id}(int x) {{
+    if ((x * x + {val1}) % 2 == {val2} % 2) {{
+        return x + {val1};
+    }}
+    return x;
+}}
+""",
+        """
+static void __attribute__((used)) _js_{id}(void) {{
+    volatile char _buf[] = "{fake_string}";
+    volatile int _len = sizeof(_buf);
+    (void)_len;
+    for (volatile int _i = 0; _i < _len; _i++) {{
+        _buf[_i] ^= 0x{xor_key:02x};
+    }}
+}}
+""",
+    ]
+
+    # Sahte ağ / protokol dizgileri
+    FAKE_STRINGS = [
+        "GET /api/v2/health HTTP/1.1",
+        "Content-Type: application/json",
+        "Mozilla/5.0 (Windows NT 10.0; Win64)",
+        "dns.google.com",
+        "update.microsoft.com",
+        "TLSv1.3 handshake complete",
+        "Server: nginx/1.24.0",
+        "Connection: keep-alive",
+    ]
+
+    def __init__(self, count: int = 15):
+        """
+        :param count: Üretilecek junk kod bloğu sayısı (varsayılan: 15)
+        """
+        self.count = max(1, count)
+
+    def generate_junk_header(self) -> str:
+        """
+        Rastgele junk fonksiyonlar ve sahte dizgiler içeren C başlık dosyasını üretir.
+        GCC/MinGW'ye '-include' ile enjekte edilir.
+        """
+        lines = [
+            "/* Rric00 Otomatik Üretilmiş Junk Code Bloğu — Polimorfik Payload (V2-2.5.3) */",
+            f"/* Üretim zamanı: {datetime.now().isoformat()} | Blok Sayısı: {self.count} */",
+            "#ifndef _RRIC00_JUNK_H",
+            "#define _RRIC00_JUNK_H",
+            "#include <stdlib.h>",
+            "",
+        ]
+
+        for i in range(self.count):
+            template = random.choice(self.JUNK_FUNCTION_TEMPLATES)
+            code = template.format(
+                id=f"{i:04x}",
+                val1=random.randint(1, 99999),
+                val2=random.randint(1, 99999),
+                fake_string=random.choice(self.FAKE_STRINGS),
+                xor_key=random.randint(0x01, 0xFE),
+            )
+            lines.append(code.strip("\n"))
+
+        lines.extend(["", "#endif /* _RRIC00_JUNK_H */", ""])
+        return "\n".join(lines)
+
+    def get_compiler_flag(self, header_path: str) -> str:
+        """Derleyiciye geçirilecek -include bayrağını üretir."""
+        return f"-include {header_path}"
+
+
