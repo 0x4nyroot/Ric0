@@ -17,8 +17,10 @@ sys.path.insert(0, str(PROJECT_ROOT / "generator"))
 
 from generator.core.config_patcher import ConfigPatcher
 from generator.core.compiler import PayloadCompiler
-from generator.core.obfuscator import PayloadObfuscator
-from generator.builder import parse_arguments
+from generator.core.obfuscator import PayloadObfuscator, VariableRandomizer, JunkCodeInjector
+from generator.builder import parse_arguments, show_current_settings, show_build_summary, print_rich_banner
+from rich.console import Console
+import io
 
 
 class TestConfigPatcher(unittest.TestCase):
@@ -199,8 +201,105 @@ class TestBuilderCLI(unittest.TestCase):
             sys.argv = ["builder.py", "--silent"]
             args = parse_arguments()
             self.assertTrue(args.silent)
+
+            # Obfuscation bayrakları testi
+            sys.argv = [
+                "builder.py",
+                "--lhost", "10.0.0.1",
+                "--lport", "9000",
+                "--randomize-vars",
+                "--junk-code",
+                "--junk-count", "25",
+            ]
+            args = parse_arguments()
+            self.assertTrue(args.randomize_vars)
+            self.assertTrue(args.junk_code)
+            self.assertEqual(args.junk_count, 25)
         finally:
             sys.argv = orig_argv
+
+    def test_interactive_helpers_output(self):
+        """show_current_settings ve show_build_summary fonksiyonlarının hatasız çalıştığını doğrular."""
+        buf = io.StringIO()
+        test_console = Console(file=buf, force_terminal=False)
+
+        # Tablo basım testleri
+        show_current_settings(console=test_console)
+        out = buf.getvalue()
+        self.assertIn("Rric00 Payload Yapılandırması", out)
+        self.assertIn("127.0.0.1", out)
+        self.assertIn("4444", out)
+
+        buf = io.StringIO()
+        test_console = Console(file=buf, force_terminal=False)
+        show_build_summary(
+            console=test_console,
+            lhost="192.168.1.50",
+            lport=8080,
+            target_os="linux",
+            silent=True,
+            crypto=True,
+            stealth=False,
+            filetransfer=False,
+            persistence=False,
+            commands=False,
+            strip=True,
+            output="output/test_bin",
+            randomize_vars=True,
+            junk_code=True,
+        )
+        out = buf.getvalue()
+        self.assertIn("192.168.1.50", out)
+        self.assertIn("8080", out)
+        self.assertIn("output/test_bin", out)
+
+
+class TestVariableRandomizer(unittest.TestCase):
+    def setUp(self):
+        self.randomizer = VariableRandomizer(prefix="_tst")
+
+    def test_random_name_generation(self):
+        name = self.randomizer._generate_random_name(length=10)
+        self.assertTrue(name.startswith("_tst"))
+        self.assertEqual(len(name), 14)  # 4 prefix + 10 chars
+        self.assertTrue(name.replace("_", "").isalnum())
+
+    def test_header_generation_and_mapping(self):
+        symbols = ["func_alpha", "var_beta"]
+        header = self.randomizer.build_rename_header(symbols)
+        self.assertIn("#ifndef _RRIC00_RENAMES_H", header)
+        self.assertIn("#define func_alpha", header)
+        self.assertIn("#define var_beta", header)
+        self.assertEqual(len(self.randomizer.mapping), 2)
+        self.assertIn("func_alpha", self.randomizer.mapping)
+        self.assertIn("var_beta", self.randomizer.mapping)
+
+    def test_compiler_flag(self):
+        flag = self.randomizer.get_compiler_flag("/tmp/renames.h")
+        self.assertEqual(flag, "-include /tmp/renames.h")
+
+
+class TestJunkCodeInjector(unittest.TestCase):
+    def setUp(self):
+        self.injector = JunkCodeInjector(count=5)
+
+    def test_junk_header_generation(self):
+        header = self.injector.generate_junk_header()
+        self.assertIn("#ifndef _RRIC00_JUNK_H", header)
+        self.assertIn("#define _RRIC00_JUNK_H", header)
+        self.assertIn("__attribute__((used))", header)
+        self.assertIn("#include <stdlib.h>", header)
+
+    def test_custom_count(self):
+        inj = JunkCodeInjector(count=12)
+        header = inj.generate_junk_header()
+        # Her fonksiyon _j ile başlar
+        count = header.count("__attribute__((used))")
+        self.assertEqual(count, 12)
+
+    def test_compiler_flag(self):
+        flag = self.injector.get_compiler_flag("/tmp/junk.h")
+        self.assertEqual(flag, "-include /tmp/junk.h")
 
 
 if __name__ == "__main__":
