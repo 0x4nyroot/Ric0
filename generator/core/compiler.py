@@ -33,6 +33,7 @@ class PayloadCompiler:
         self.root_dir = Path(root_dir) if root_dir else Path(__file__).resolve().parent.parent.parent
         self.include_dir = self.root_dir / "include"
         self.src_dir = self.root_dir / "src"
+        self.build_tmp = self.root_dir / "generator" / ".build_tmp"
 
     def get_client_sources(self) -> List[Path]:
         """
@@ -73,7 +74,9 @@ class PayloadCompiler:
         target_os: str,
         output_binary: str,
         defines: Optional[List[str]] = None,
-        strip: bool = True
+        strip: bool = True,
+        randomize_vars: bool = False,
+        extra_flags: Optional[List[str]] = None,
     ) -> Tuple[bool, str]:
         """
         Hedef işletim sistemine göre C kaynaklarını derler.
@@ -82,6 +85,8 @@ class PayloadCompiler:
         :param output_binary: Üretilecek dosya yolu (örn. 'output/payload_linux')
         :param defines: -D preprocessor makro bayrakları (-DDEFAULT_HOST=... vb.)
         :param strip: Derleme sonrası binary sembollerini sıyır
+        :param randomize_vars: C fonksiyon ve sembol isimlerini rastgele isimlerle değiştir (V2-2.5.2)
+        :param extra_flags: Ekstra gcc/mingw derleme parametreleri
         :return: (Başarılı mı?, Çıktı / Hata mesajı)
         """
         target = target_os.lower().strip()
@@ -93,10 +98,25 @@ class PayloadCompiler:
         except FileNotFoundError as e:
             return False, str(e)
 
+        active_extra_flags = list(extra_flags) if extra_flags else []
+
+        # V2-2.5.2: Değişken ve sembol randomizasyonu (-include renames.h)
+        if randomize_vars:
+            try:
+                from core.obfuscator import VariableRandomizer
+                randomizer = VariableRandomizer()
+                header_content = randomizer.build_rename_header()
+                self.build_tmp.mkdir(parents=True, exist_ok=True)
+                renames_path = self.build_tmp / "renames.h"
+                renames_path.write_text(header_content, encoding="utf-8")
+                active_extra_flags.extend(["-include", str(renames_path)])
+            except Exception as e:
+                return False, f"Değişken randomizasyon başlığı oluşturulamadı: {str(e)}"
+
         if target == "linux":
-            success, msg = self._compile_linux(sources, out_path, defines, strip)
+            success, msg = self._compile_linux(sources, out_path, defines, strip, active_extra_flags)
         elif target == "windows":
-            success, msg = self._compile_windows(sources, out_path, defines, strip)
+            success, msg = self._compile_windows(sources, out_path, defines, strip, active_extra_flags)
         else:
             return False, f"Desteklenmeyen hedef işletim sistemi: {target_os}"
 
@@ -117,7 +137,8 @@ class PayloadCompiler:
         sources: List[Path],
         output_path: Path,
         defines: Optional[List[str]] = None,
-        strip: bool = True
+        strip: bool = True,
+        extra_flags: Optional[List[str]] = None,
     ) -> Tuple[bool, str]:
         """Linux hedefi için gcc ile ELF derler."""
         if not shutil.which(self.LINUX_CC):
@@ -130,6 +151,9 @@ class PayloadCompiler:
 
         if defines:
             cmd.extend(defines)
+
+        if extra_flags:
+            cmd.extend(extra_flags)
 
         cmd.extend(["-o", str(output_path)])
         cmd.extend([str(s) for s in sources])
@@ -148,7 +172,8 @@ class PayloadCompiler:
         sources: List[Path],
         output_path: Path,
         defines: Optional[List[str]] = None,
-        strip: bool = True
+        strip: bool = True,
+        extra_flags: Optional[List[str]] = None,
     ) -> Tuple[bool, str]:
         """Windows hedefi için MinGW ile PE/EXE derler."""
         if not shutil.which(self.WINDOWS_CC):
@@ -164,6 +189,9 @@ class PayloadCompiler:
 
         if defines:
             cmd.extend(defines)
+
+        if extra_flags:
+            cmd.extend(extra_flags)
 
         cmd.extend(["-o", str(output_path)])
         cmd.extend([str(s) for s in sources])
