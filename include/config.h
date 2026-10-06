@@ -35,7 +35,9 @@
 /* Timeout (saniye) */
 #define RECV_TIMEOUT_SEC    30
 #define SEND_TIMEOUT_SEC    10
+#ifndef HEARTBEAT_INTERVAL
 #define HEARTBEAT_INTERVAL  30
+#endif
 
 /* Özellik Flag'leri — Generator tarafından -D bayrakları ile dinamik açılıp kapatılabilir */
 #ifndef ENABLE_CRYPTO
@@ -58,7 +60,9 @@
 #define ENABLE_STEALTH      0
 #endif
 
+#ifndef MAX_RECONNECT_ATTEMPTS
 #define MAX_RECONNECT_ATTEMPTS  0     /* 0 = sınırsız deneme */
+#endif
 #define HEARTBEAT_TIMEOUT_SEC   10    /* Heartbeat cevabını bekleme süresi */
 
 /* Log Seviyeleri */

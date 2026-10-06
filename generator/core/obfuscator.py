@@ -62,7 +62,7 @@ class PayloadObfuscator:
         c_code = (
             f"/* '{text}' dizgisinin 0x{k:02X} ile XOR maskeli hali */\n"
             f"char {var_name}[] = {{ {hex_list} }};\n"
-            f"crypto_xor_string({var_name}, sizeof({var_name}) - 1, 0x{k:02X});"
+            f"crypto_xor_string({var_name}, sizeof({var_name}), 0x{k:02X});"
         )
         return c_code
 
