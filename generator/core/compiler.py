@@ -76,6 +76,8 @@ class PayloadCompiler:
         defines: Optional[List[str]] = None,
         strip: bool = True,
         randomize_vars: bool = False,
+        junk_code: bool = False,
+        junk_count: int = 15,
         extra_flags: Optional[List[str]] = None,
     ) -> Tuple[bool, str]:
         """
@@ -86,6 +88,8 @@ class PayloadCompiler:
         :param defines: -D preprocessor makro bayrakları (-DDEFAULT_HOST=... vb.)
         :param strip: Derleme sonrası binary sembollerini sıyır
         :param randomize_vars: C fonksiyon ve sembol isimlerini rastgele isimlerle değiştir (V2-2.5.2)
+        :param junk_code: Polimorfik junk kod blokları enjekte et (V2-2.5.3)
+        :param junk_count: Enjekte edilecek junk fonksiyon sayısı
         :param extra_flags: Ekstra gcc/mingw derleme parametreleri
         :return: (Başarılı mı?, Çıktı / Hata mesajı)
         """
@@ -112,6 +116,19 @@ class PayloadCompiler:
                 active_extra_flags.extend(["-include", str(renames_path)])
             except Exception as e:
                 return False, f"Değişken randomizasyon başlığı oluşturulamadı: {str(e)}"
+
+        # V2-2.5.3: Junk code ve sahte ağ dizgileri enjeksiyonu (-include junk_payload.h)
+        if junk_code:
+            try:
+                from core.obfuscator import JunkCodeInjector
+                injector = JunkCodeInjector(count=junk_count)
+                junk_content = injector.generate_junk_header()
+                self.build_tmp.mkdir(parents=True, exist_ok=True)
+                junk_path = self.build_tmp / "junk_payload.h"
+                junk_path.write_text(junk_content, encoding="utf-8")
+                active_extra_flags.extend(["-include", str(junk_path)])
+            except Exception as e:
+                return False, f"Junk code başlığı oluşturulamadı: {str(e)}"
 
         if target == "linux":
             success, msg = self._compile_linux(sources, out_path, defines, strip, active_extra_flags)
