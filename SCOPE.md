@@ -459,56 +459,47 @@ rric00-core/
 
 ### V2-2.1 — Proje İskeleti & Klasör Yapısı
 
-Generator, mevcut Rric00 reposunun kök dizininde `generator/` klasörü altında yaşayacak. Bu adımda proje iskeleti oluşturulacak.
+Generator, mevcut Rric00 reposunun kök dizininde `generator/` klasörü altında yaşayacak.
 
-**Yeni Dosya & Klasörler:**
-- [ ] `generator/` — Ana generator klasörü
-- [ ] `generator/builder.py` — Ana giriş noktası (entry point)
-- [ ] `generator/core/` — İş mantığı modülleri
-- [ ] `generator/core/__init__.py`
-- [ ] `generator/core/compiler.py` — Derleme (gcc/mingw) işlemleri
-- [ ] `generator/core/config_patcher.py` — C şablonlarındaki değerleri yamalama
-- [ ] `generator/core/obfuscator.py` — Basit kod karıştırma (ileri seviye, opsiyonel)
-- [ ] `generator/templates/` — C kaynak kodu şablonları
-- [ ] `generator/templates/client_template.c` — İstemci C kodu şablonu
-- [ ] `generator/templates/config_template.h` — config.h şablonu (yer tutucular ile)
-- [ ] `generator/output/` — Üretilen payload dosyaları (gitignore'a eklenecek)
-- [ ] `generator/output/.gitkeep`
-- [ ] `generator/requirements.txt` — Python bağımlılıkları
-- [ ] `generator/README.md` — Generator kullanım kılavuzu
+**Dosya & Klasörler:**
+- [x] `generator/` — Ana generator klasörü
+- [x] `generator/builder.py` — Ana giriş noktası (entry point)
+- [x] `generator/core/` — İş mantığı modülleri
+- [x] `generator/core/__init__.py`
+- [x] `generator/core/compiler.py` — Derleme (gcc/mingw) işlemleri (Single-Source)
+- [x] `generator/core/config_patcher.py` — Dinamik preprocessor bayrakları (-D) üretici
+- [x] `generator/core/obfuscator.py` — Kod ve string gizleme (XOR C array generator)
+- [x] `generator/output/` — Üretilen payload dosyaları (gitignore korumalı)
+- [x] `generator/output/.gitkeep`
+- [x] `generator/requirements.txt` — Python bağımlılıkları (rich, colorama)
+- [x] `generator/README.md` — Generator kullanım kılavuzu
 
 **Görevler:**
 
-- [ ] **V2-2.1.1** `generator/` klasör yapısını oluştur
-  - Yukarıdaki tüm dosya ve klasörleri oluştur
+- [x] **V2-2.1.1** `generator/` klasör yapısını oluştur
+  - Çekirdek modülleri ve dizin iskeletini oluştur
   - `__init__.py` dosyalarını ekle
 
-- [ ] **V2-2.1.2** `requirements.txt` dosyasını hazırla
+- [x] **V2-2.1.2** `requirements.txt` dosyasını hazırla
   - `rich` — Renkli ve zengin terminal çıktıları (progress bar, tablo, panel)
-  - `click` veya `argparse` — CLI argüman yönetimi (tercihe göre)
-  - `colorama` — Windows terminal renk desteği (opsiyonel)
+  - `colorama` — Cross-platform ANSI terminal renk desteği
 
-- [ ] **V2-2.1.3** `.gitignore`'a generator çıktılarını ekle
-  - `generator/output/*.exe`
-  - `generator/output/*.elf`
-  - `generator/output/*.bin`
+- [x] **V2-2.1.3** `.gitignore`'a generator çıktılarını ekle
   - `generator/output/*` (output klasörünü ignore et, sadece `.gitkeep` kalsın)
+  - `generator/.build_tmp/`, `__pycache__/`, `*.py[cod]`
 
-- [ ] **V2-2.1.4** Hedef dosya yapısı doğrulama
+- [x] **V2-2.1.4** Hedef dosya yapısı doğrulama (Single-Source of Truth)
   ```text
   Rric00/
-  ├── include/          ← Mevcut C header'lar
-  ├── src/              ← Mevcut C kaynak kodları
-  ├── generator/        ← ✨ YENİ — Payload Builder
+  ├── include/          ← Orijinal C header'lar (#ifndef ile -D ezilebilir)
+  ├── src/              ← Orijinal C kaynak kodları (doğrudan derlenir)
+  ├── generator/        ← ✨ Payload Builder
   │   ├── builder.py
   │   ├── core/
   │   │   ├── __init__.py
   │   │   ├── compiler.py
   │   │   ├── config_patcher.py
   │   │   └── obfuscator.py
-  │   ├── templates/
-  │   │   ├── client_template.c
-  │   │   └── config_template.h
   │   ├── output/
   │   │   └── .gitkeep
   │   ├── requirements.txt
@@ -519,320 +510,108 @@ Generator, mevcut Rric00 reposunun kök dizininde `generator/` klasörü altınd
 
 ---
 
-### V2-2.2 — Şablon (Template) Sistemi
+### V2-2.2 — Mimari Karar: Tek Kaynak (Single Source of Truth)
 
-Generator'ın çekirdeği, C kaynak kodunu şablondan üretme sistemidir. Mevcut `src/client/client.c` ve `include/config.h` baz alınarak, içinde yer tutucu (placeholder) bulunan şablonlar oluşturulacak.
+> [!NOTE]
+> Başlangıçta planlanan statik şablon kopyalama (`templates/config_template.h`, `%%LHOST%%`, `.build_tmp`) yaklaşımı yerine, kod drift'ini önlemek ve C kodlarını tekilleştirmek amacıyla **GCC/MinGW Preprocessor (`-D`) bayrakları** mimarisi benimsenmiştir. `include/config.h` içerisindeki tüm dinamik ayarlar `#ifndef` bloklarına alınarak harici şablon dosyası bağımlılığı ortadan kaldırılmıştır.
 
-**Görevler:**
-
-- [ ] **V2-2.2.1** `config_template.h` şablonu oluştur
-  - Mevcut `include/config.h`'ın kopyası olacak
-  - Değiştirilecek alanlar yer tutucularla işaretlenecek:
-    - `%%LHOST%%` → `DEFAULT_HOST` değeri yerine (örn: `"192.168.1.100"`)
-    - `%%LPORT%%` → `DEFAULT_PORT` değeri yerine (örn: `4444`)
-    - `%%MAX_RECONNECT%%` → `MAX_RECONNECT_ATTEMPTS` değeri yerine
-    - `%%HEARTBEAT_INTERVAL%%` → `HEARTBEAT_INTERVAL` değeri yerine
-  - Derleme flag'leri de yer tutucu olacak:
-    - `%%ENABLE_CRYPTO%%` → 0 veya 1
-    - `%%ENABLE_STEALTH%%` → 0 veya 1
-    - `%%ENABLE_PERSISTENCE%%` → 0 veya 1
-    - `%%SILENT_MODE%%` → Tanımlı / Tanımsız
-
-- [ ] **V2-2.2.2** `client_template.c` şablonu oluştur
-  - Mevcut `src/client/client.c`'nin kopyası
-  - Şablon olarak kullanılabilir hale getir
-  - Gerekirse ek yer tutucular ekle (ama büyük olasılıkla config.h üzerinden ayar yeterli olacak)
-
-- [ ] **V2-2.2.3** Şablon dosyalarının mevcut C koduyla senkron kalması için strateji belirle
-  - Şablonlar mevcut `src/` ve `include/` dosyalarından otomatik mi üretilecek, yoksa manuel mi kopyalanacak?
-  - **Önerilen yaklaşım:** Generator, doğrudan mevcut `include/config.h` dosyasını `sed`-benzeri string replace ile yamalasın (şablon yerine doğrudan kaynak kod üzerinde çalışsın). Böylece kod evrildikçe şablon güncel kalmak zorunda kalmaz.
-  - Alternatif: Ayrı şablon dosyası tutulup, her güncellemede senkron edilir.
+- [x] **V2-2.2.1** `include/config.h` makrolarını `#ifndef` ile sar (DEFAULT_HOST, DEFAULT_PORT, ENABLE_* bayrakları)
+- [x] **V2-2.2.2** Tek kaynak prensibi ile `src/` dosyalarını doğrudan derleyiciye girdi olarak bağla
+- [x] **V2-2.2.3** Kod drift riskini sıfırla (şablon senkronizasyonuna gerek kalmadı)
 
 ---
 
 ### V2-2.3 — Config Patcher Modülü (`config_patcher.py`)
 
-Şablon dosyasındaki (veya doğrudan kaynak koddaki) yer tutucuları kullanıcının girdiği değerlerle değiştiren modül.
+C kaynak kodlarını fiziksel olarak değiştirmeden, preprocessor bayrakları (-D) üreten ve girdi güvenliğini denetleyen modül.
 
 **Görevler:**
 
-- [ ] **V2-2.3.1** `ConfigPatcher` sınıfını yaz
-  ```python
-  class ConfigPatcher:
-      def __init__(self, template_path: str, output_path: str):
-          """Şablon dosya yolunu ve çıktı yolunu al."""
+- [x] **V2-2.3.1** `ConfigPatcher` sınıfını yaz
+  - `build_compiler_defines()` ile `-DDEFAULT_HOST="xxx"`, `-DDEFAULT_PORT=yyy`, `-DSILENT_MODE` üret
+  - `ENABLE_CRYPTO`, `ENABLE_STEALTH`, `ENABLE_FILETRANSFER`, `ENABLE_PERSISTENCE`, `ENABLE_COMMANDS` desteği
+  - `HEARTBEAT_INTERVAL` ve `MAX_RECONNECT_ATTEMPTS` makro bayrakları
 
-      def patch(self, replacements: dict) -> str:
-          """
-          Şablondaki yer tutucuları değerlerle değiştir.
-          replacements = {
-              '%%LHOST%%': '"192.168.1.100"',
-              '%%LPORT%%': '4444',
-              '%%ENABLE_CRYPTO%%': '1',
-              ...
-          }
-          Dönüş: Yamalanmış dosya içeriği (string)
-          """
+- [x] **V2-2.3.2** Girdi Güvenliği ve Doğrulama
+  - Port denetimi: 1-65535 aralık ve tip kontrolü
+  - Host denetimi: IPv4, IPv6 veya RFC-1123 hostname doğrulaması
+  - Preprocessor/kabuk enjeksiyonuna karşı karakter filtreleme
 
-      def write(self, content: str):
-          """Yamalanmış içeriği output_path'e yaz."""
-  ```
-
-- [ ] **V2-2.3.2** Yer tutucu doğrulama
-  - Tüm `%%...%%` yer tutucularının karşılığının verildiğini kontrol et
-  - Eksik yer tutucu varsa kullanıcıyı uyar (hata fırlat veya varsayılan değer kullan)
-
-- [ ] **V2-2.3.3** Alternatif mod: Doğrudan `config.h` yamalama
-  - Şablon yerine mevcut `include/config.h` dosyasını doğrudan oku
-  - `#define DEFAULT_HOST "127.0.0.1"` satırını regex ile bulup değiştir
-  - `#define DEFAULT_PORT 4444` satırını regex ile bulup değiştir
-  - Avantaj: Şablon senkron derdi yok, her zaman güncel koda karşı çalışır
-  - Bu mod desteklenecek, kullanıcıya seçenek sunulacak
+- [x] **V2-2.3.3** Dinamik Preprocessor Enjeksiyonu
+  - Diskte geçici dosya oluşturmadan doğrudan derleyici argümanlarına makroları enjekte et
 
 ---
 
-### V2-2.4 — Compiler Modülü (`compiler.py`)
+#### V2-2.4 — Compiler Modülü (`compiler.py`)
 
-Yamalanmış C kaynak kodunu hedef platforma göre derleyen modül.
+Orijinal C kaynak kodlarını (-D makrolarıyla) hedef platforma göre doğrudan derleyen modül.
 
 **Görevler:**
 
-- [ ] **V2-2.4.1** `Compiler` sınıfını yaz
-  ```python
-  class Compiler:
-      def __init__(self, target_os: str, output_dir: str):
-          """
-          target_os: 'linux' veya 'windows'
-          output_dir: Derlenmiş dosyanın yazılacağı dizin
-          """
+- [x] **V2-2.4.1** `PayloadCompiler` sınıfını yaz
+  - Single-Source: `src/` dosyalarını doğrudan girdi alır
+  - `check_dependencies()` ile sistemdeki derleyicileri kontrol eder
 
-      def check_dependencies(self) -> bool:
-          """Gerekli derleyicinin sistemde kurulu olup olmadığını kontrol et."""
-          # Linux: gcc kurulu mu?
-          # Windows: x86_64-w64-mingw32-gcc (mingw-w64) kurulu mu?
-
-      def compile(self, source_files: list, output_name: str, extra_flags: list = None) -> str:
-          """
-          Derleme işlemini gerçekleştir.
-          Dönüş: Derlenmiş dosyanın tam yolu
-          """
-
-      def strip_binary(self, binary_path: str):
-          """Binary'den sembol tablosunu sıyır (strip komutu)."""
-  ```
-
-- [ ] **V2-2.4.2** Linux derleme desteği
+- [x] **V2-2.4.2** Linux derleme desteği
   - Derleyici: `gcc`
+  - Optimizasyon: `-O2 -s`
   - Çıktı formatı: ELF binary
-  - Çıktı adı: `rric00_client` veya `rric00_payload` (kullanıcı belirleyebilir)
-  - Derleme komutu yapısı:
-    ```bash
-    gcc -o output/rric00_client \
-        src/client/client.c src/common/*.c src/main_client.c \
-        -Iinclude -lssl -lcrypto -lpthread \
-        -DSILENT_MODE -O2 -s
-    ```
 
-- [ ] **V2-2.4.3** Windows çapraz derleme desteği
-  - Derleyici: `x86_64-w64-mingw32-gcc` (mingw-w64)
+- [x] **V2-2.4.3** Windows çapraz derleme desteği
+  - Derleyici: `x86_64-w64-mingw32-gcc` (MinGW-w64)
   - Çıktı formatı: PE executable (.exe)
-  - Çıktı adı: `rric00_client.exe` veya `rric00_payload.exe`
-  - Derleme komutu yapısı:
-    ```bash
-    x86_64-w64-mingw32-gcc -o output/rric00_client.exe \
-        src/client/client.c src/common/*.c src/main_client.c \
-        -Iinclude -lws2_32 -lssl -lcrypto \
-        -DSILENT_MODE -DWIN32 -O2 -s -mwindows
-    ```
-  - `-mwindows` flag'i: Konsol penceresi açmadan çalışmasını sağlar (GUI subsystem)
 
-- [ ] **V2-2.4.4** Derleme flag yönetimi
-  - `SILENT_MODE` aktifse → `-DSILENT_MODE` ekle (log çıktıları kapatılır)
-  - `ENABLE_CRYPTO` aktifse → `-lssl -lcrypto` ekle
-  - `ENABLE_STEALTH` aktifse → `-DENABLE_STEALTH=1` ekle
-  - Optimizasyon seviyesi: `-O2` (varsayılan) veya `-Os` (boyut optimizasyonu)
-  - Strip: `-s` flag'i veya derleme sonrası `strip` komutu
+- [x] **V2-2.4.4** Derleme bayrak ve sembol yönetimi
+  - `strip_binary()` ile güvenli sembol sıyırma
+  - `-s` derleyici bayrağı entegrasyonu
 
-- [ ] **V2-2.4.5** `subprocess` ile derleme çağrısı
-  - `subprocess.run()` ile gcc/mingw çağrısı
-  - stdout/stderr yakalama
-  - Return code kontrolü (0 = başarılı, diğer = hata)
-  - Hata durumunda kullanıcıya anlamlı mesaj göster (derleme hataları)
-  - Timeout: 60 saniye (uzun süren derlemelerde)
+- [x] **V2-2.4.5** `subprocess` ile derleme çağrısı ve hata yakalama
+  - Hata durumunda derleyici stderr çıktısını raporlama
 
-- [ ] **V2-2.4.6** Bağımlılık kontrolü
-  - `gcc --version` → Linux derleyici var mı?
-  - `x86_64-w64-mingw32-gcc --version` → Windows cross-compiler var mı?
-  - Yoksa kurulum talimatını göster:
-    ```
-    [!] mingw-w64 bulunamadı. Kurmak için:
-        sudo apt install gcc-mingw-w64-x86-64
-    ```
+- [x] **V2-2.4.6** Bağımlılık kontrolü (gcc, mingw, strip)
 
 ---
 
-### V2-2.5 — Obfuscator Modülü (`obfuscator.py`) — İleri Seviye, Opsiyonel
+### V2-2.5 — Obfuscator Modülü (`obfuscator.py`)
 
-Üretilen payload'ın statik analiz araçlarından kaçınması için basit kod karıştırma teknikleri.
+C dizgileri için statik analiz zorlaştırıcı modül.
 
 **Görevler:**
 
-- [ ] **V2-2.5.1** String XOR karıştırma
-  - C kodundaki kritik stringleri (IP, port, komut isimleri) XOR ile şifrele
-  - Derleme öncesi şablona XOR decode fonksiyonu ve şifrelenmiş stringleri yerleştir
-  - Örnek:
-    ```c
-    // Önce (açık):
-    #define DEFAULT_HOST "192.168.1.100"
+- [x] **V2-2.5.1** String XOR karıştırma ve C dizi kodu üreteci
+  - `PayloadObfuscator` sınıfı ile dinamik XOR şifreleme
+  - Kriptografik rastgele anahtar üretimi (`secrets.randbelow`)
+  - C tarafı `crypto_xor_string` için güvenli null-terminator garantisi
 
-    // Sonra (karışık):
-    const unsigned char host_enc[] = {0x5a, 0x2b, ...}; // XOR key ile şifrelenmiş
-    char *get_host() { return xor_decode(host_enc, sizeof(host_enc), XOR_KEY); }
-    ```
-
-- [ ] **V2-2.5.2** Değişken isim randomizasyonu (opsiyonel)
-  - C kaynak kodundaki fonksiyon ve değişken isimlerini rastgele isimlerle değiştir
-  - `#define` ile mapping oluştur veya doğrudan string replace
-  - Basit seviyede: sadece dışa açık (exported) olmayan fonksiyonlarda
-
-- [ ] **V2-2.5.3** Junk code injection (opsiyonel)
-  - Derleme öncesi kaynak koda anlamsız ama derleyicinin optimize edemeyeceği kod blokları ekle
-  - Statik analiz araçlarının imza tabanlı tespitini zorlaştır
+- [ ] **V2-2.5.2** Değişken isim randomizasyonu (ileri seviye, opsiyonel)
+- [ ] **V2-2.5.3** Junk code injection (ileri seviye, opsiyonel)
 
 ---
 
 ### V2-2.6 — CLI Arayüzü (`builder.py`)
 
-Kullanıcının Generator ile etkileşim kurduğu ana giriş noktası. Hem interaktif menü hem de komut satırı argümanları desteklenecek.
+Kullanıcının Generator ile etkileşim kurduğu ana giriş noktası.
 
 **Görevler:**
 
-- [ ] **V2-2.6.1** ASCII Art banner tasarla
-  ```text
-  ╔══════════════════════════════════════════════╗
-  ║           ██████╗ ██████╗ ██╗ ██████╗       ║
-  ║           ██╔══██╗██╔══██╗██║██╔════╝       ║
-  ║           ██████╔╝██████╔╝██║██║            ║
-  ║           ██╔══██╗██╔══██╗██║██║            ║
-  ║           ██║  ██║██║  ██║██║╚██████╗       ║
-  ║           ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝ ╚═════╝       ║
-  ║            Rric00 Generator v1.0              ║
-  ╚══════════════════════════════════════════════╝
-  ```
-
-- [ ] **V2-2.6.2** İnteraktif menü sistemi
-  - `rich` kütüphanesi ile renkli ve profesyonel menü
-  - Menü seçenekleri:
-    ```text
-    [1] 🐧 Linux Payload Üret (ELF)
-    [2] 🪟 Windows Payload Üret (EXE)
-    [3] ⚙️  Ayarları Yapılandır
-    [4] 📋 Mevcut Ayarları Göster
-    [5] 🔍 Bağımlılık Kontrolü
-    [6] ❌ Çıkış
-    ```
-
+- [x] **V2-2.6.1** ASCII Art banner tasarla
+- [ ] **V2-2.6.2** İnteraktif menü sistemi (`rich` tabanlı, sonraki adım)
 - [ ] **V2-2.6.3** Kullanıcıdan bilgi alma akışı
-  - Hedef OS seçimi sonrası sırayla sor:
-    1. `LHOST` (Sunucu IP adresi) — varsayılan: `127.0.0.1`
-    2. `LPORT` (Sunucu Port numarası) — varsayılan: `4444`
-    3. Çıktı dosya adı — varsayılan: `rric00_payload` / `rric00_payload.exe`
-    4. Sessiz mod (SILENT_MODE) aktif mi? — varsayılan: Evet
-    5. Şifreleme aktif mi? (ENABLE_CRYPTO) — varsayılan: Hayır (henüz)
-    6. Stealth modu aktif mi? (ENABLE_STEALTH) — varsayılan: Hayır
-  - IP ve port doğrulama (geçerli IP formatı, port 1-65535 arası)
-
-- [ ] **V2-2.6.4** Komut satırı argüman desteği (non-interactive mod)
-  ```bash
-  python3 builder.py --lhost 192.168.1.100 --lport 4444 --os linux --silent --output payload_linux
-  python3 builder.py --lhost 10.0.0.5 --lport 8080 --os windows --output payload_win.exe
-  ```
-  - `--lhost` — Sunucu IP
-  - `--lport` — Sunucu Port
-  - `--os` — Hedef OS (`linux` / `windows`)
-  - `--silent` — Sessiz mod aktif
-  - `--crypto` — Şifreleme aktif
-  - `--stealth` — Stealth aktif
-  - `--output` — Çıktı dosya adı
-  - `--strip` — Binary'den sembol sıyır (varsayılan: aktif)
-
+- [x] **V2-2.6.4** Komut satırı argüman desteği (non-interactive mod)
+  - `--lhost`, `--lport`, `--os`, `--output`
+  - `--silent` / `--no-silent` çift yönlü bayrak yönetimi
+  - `--crypto`, `--stealth`, `--persistence`, `--filetransfer`, `--commands`
+  - `--heartbeat`, `--reconnect`, `--no-strip`
 - [ ] **V2-2.6.5** İlerleme göstergesi (Progress Bar)
-  - `rich.progress` ile derleme sürecini adım adım göster:
-    ```text
-    [*] Hedef: Linux x64
-    [*] config.h yamalanıyor...        ━━━━━━━━━━━━━━━━━━━━ 100%
-    [*] Kaynak kod derleniyor...       ━━━━━━━━━━━━━━━━━━━━ 100%
-    [*] Binary strip ediliyor...       ━━━━━━━━━━━━━━━━━━━━ 100%
-    [✓] Başarılı! → output/rric00_payload (42 KB)
-    ```
-
-- [ ] **V2-2.6.6** Mevcut ayarları gösterme (`[4]` menü seçeneği)
-  - Güncel konfigürasyonu tablo formatında göster:
-    ```text
-    ┌─────────────────────┬──────────────────┐
-    │ Ayar                │ Değer            │
-    ├─────────────────────┼──────────────────┤
-    │ LHOST               │ 192.168.1.100    │
-    │ LPORT               │ 4444             │
-    │ Hedef OS            │ Linux            │
-    │ Sessiz Mod          │ ✅ Aktif          │
-    │ Şifreleme           │ ❌ Kapalı         │
-    │ Stealth             │ ❌ Kapalı         │
-    │ Strip               │ ✅ Aktif          │
-    │ Çıktı Dizini        │ generator/output │
-    └─────────────────────┴──────────────────┘
-    ```
+- [ ] **V2-2.6.6** Mevcut ayarları gösterme tablosu
 
 ---
 
 ### V2-2.7 — Derleme Pipeline'ı (Uçtan Uca Akış)
 
-Tüm modüllerin birbirine bağlandığı ana akış. `builder.py` → `config_patcher` → `compiler` → çıktı.
-
-**Görevler:**
-
-- [ ] **V2-2.7.1** Ana derleme akışını (`build_payload()`) yaz
-  ```text
-  Kullanıcı girişleri al (IP, Port, OS, flag'ler)
-      │
-      ▼
-  Config Patcher: config.h'deki değerleri yamala
-      │  → Geçici bir build dizini oluştur (generator/.build_tmp/)
-      │  → Yamalanmış config.h'ı geçici dizine kopyala
-      │
-      ▼
-  Compiler: Kaynak kodu derle
-      │  → gcc veya mingw ile derleme
-      │  → Geçici dizindeki yamalanmış config.h kullanılsın (-I ile include path)
-      │
-      ▼
-  Strip: Sembol tablosunu sıyır (opsiyonel)
-      │
-      ▼
-  Çıktı: output/ dizinine taşı
-      │  → Dosya boyutunu göster
-      │  → SHA-256 hash göster (doğrulama için)
-      │
-      ▼
-  Temizlik: Geçici build dizinini sil
-  ```
-
-- [ ] **V2-2.7.2** Geçici build dizini yönetimi
-  - `generator/.build_tmp/` dizini oluştur
-  - Yamalanmış dosyaları buraya yaz
-  - Derleme sonrası bu dizini sil (`tempfile.mkdtemp` veya manuel)
-  - Hata durumunda da temizlik yap (try/finally)
-
-- [ ] **V2-2.7.3** Derleme sonrası çıktı doğrulama
-  - Üretilen binary gerçekten var mı? (dosya boyutu > 0)
-  - `file` komutu ile tip kontrol: `ELF 64-bit` veya `PE32+ executable`
-  - SHA-256 hash hesapla ve ekrana bas
-
-- [ ] **V2-2.7.4** Hata yönetimi
-  - Derleyici bulunamadı → kurulum talimatı göster
-  - Derleme hatası → gcc/mingw hata çıktısını göster
-  - Kaynak dosya bulunamadı → dosya yollarını kontrol et
-  - İzin hatası → `output/` dizini yazılabilir mi?
+- [x] **V2-2.7.1** Ana derleme akışını (`build_payload()`) tamamla (Argümanlar -> Doğrulama -> Defines -> Compiler -> Strip -> Çıktı)
+- [x] **V2-2.7.2** Çıktı doğrulama ve dosya boyutu raporlama
+- [x] **V2-2.7.3** Kapsamlı hata yönetimi ve raporlama (eksik kaynak, derleyici hataları, strip durumu)
 
 ---
 
@@ -854,7 +633,7 @@ Generator'ın mevcut Rric00 C koduyla doğru çalıştığını test etme.
   - (Windows ortamı varsa) çalıştırıp test et
 
 - [ ] **V2-2.8.3** Farklı konfigürasyon kombinasyonları testi
-  - Farklı IP/Port değerleriyle payload üret → config.h'da doğru değerlerin yazıldığını kontrol et
+  - Farklı IP/Port değerleriyle payload üret
   - SILENT_MODE aktif/pasif → log çıktılarının durumunu doğrula
   - Strip aktif/pasif → binary boyut farkını kontrol et
 
@@ -864,39 +643,34 @@ Generator'ın mevcut Rric00 C koduyla doğru çalıştığını test etme.
   - Derleyici kurulu değilken → anlamlı hata mesajı gösterilmeli
   - Kaynak dosyalar eksikken → anlamlı hata mesajı gösterilmeli
 
-- [ ] **V2-2.8.5** `README.md` dokümantasyonu
+- [x] **V2-2.8.5** `README.md` dokümantasyonu
   - Generator nedir, ne yapar
   - Kurulum talimatları (`pip install -r requirements.txt`)
   - Kullanım örnekleri (interaktif ve CLI modları)
   - Gereksinimler (gcc, mingw-w64, Python 3.8+)
-  - Ekran görüntüleri / örnek çıktılar
 
 ---
 
-### 📁 V2 Adım 2 Sonrası Dosya Yapısı (Hedef)
+### 📁 V2 Adım 2 Sonrası Dosya Yapısı (Mevcut Durum)
 
 ```text
 Rric00/
-├── include/                ← Mevcut (değişiklik yok)
-├── src/                    ← Mevcut (değişiklik yok)
-├── generator/              ← ✨ YENİ — Payload Builder
-│   ├── builder.py          ← Ana giriş noktası
+├── include/                ← C başlık dosyaları (#ifndef korumalı)
+├── src/                    ← Orijinal C kaynak kodları (Single-Source)
+├── generator/              ← ✨ Payload Builder
+│   ├── __init__.py         ← Paket tanımlayıcısı
+│   ├── builder.py          ← CLI giriş noktası
 │   ├── core/
 │   │   ├── __init__.py
-│   │   ├── compiler.py     ← gcc/mingw derleme mantığı
-│   │   ├── config_patcher.py ← C kodundaki değerleri yamalama
-│   │   └── obfuscator.py   ← Basit kod karıştırma (opsiyonel)
-│   ├── templates/
-│   │   ├── client_template.c  ← İstemci C kodu şablonu
-│   │   └── config_template.h  ← config.h şablonu (%%LHOST%%, %%LPORT%%)
-│   ├── output/             ← Üretilen payload'lar (gitignore'da)
+│   │   ├── compiler.py     ← gcc/mingw Single-Source derleyici
+│   │   ├── config_patcher.py ← -D bayrakları üreticisi & doğrulayıcı
+│   │   └── obfuscator.py   ← XOR maskeleme sınıfı
+│   ├── output/             ← Üretilen payload'lar (gitignore korumalı)
 │   │   └── .gitkeep
-│   ├── requirements.txt    ← Python bağımlılıkları (rich, click)
+│   ├── requirements.txt    ← Python bağımlılıkları (rich, colorama)
 │   └── README.md           ← Generator dokümantasyonu
-├── docker/                 ← Mevcut
-├── tests/                  ← Mevcut
-├── Makefile                ← (Değişiklik yok)
+├── tests/                  ← Test süiti (test_generator.py dahil)
+├── Makefile                ← C derleme hedefleri
 ├── SCOPE.md
-├── rric00_v2_roadmap.md
-└── .gitignore              ← 🔄 generator/output/* eklendi
+└── .gitignore
 ```
