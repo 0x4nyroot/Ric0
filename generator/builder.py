@@ -260,13 +260,114 @@ def build_payload(args) -> bool:
         return False
 
 
-def show_current_settings(console: Console = None, **kwargs):
+def show_current_settings(
+    console: Console = None,
+    lhost: str = "127.0.0.1",
+    lport: int = 4444,
+    target_os: str = "linux",
+    silent: bool = True,
+    crypto: bool = False,
+    stealth: bool = False,
+    filetransfer: bool = False,
+    persistence: bool = False,
+    commands: bool = False,
+    strip: bool = True,
+    heartbeat: int = None,
+    reconnect: int = None,
+    randomize_vars: bool = False,
+    junk_code: bool = False,
+):
     """
-    Mevcut yapılandırma ayarlarını gösterir (V2-2.6.6 için yer tutucu).
+    Mevcut yapılandırma ayarlarını ve özellik bayraklarını rich.Table ile
+    renkli ve biçimlendirilmiş bir tablo halinde ekrana basar (V2-2.6.6).
     """
     if console is None:
         console = Console()
-    console.print("[dim yellow][*] Ayarlar tablosu yükleniyor...[/]")
+
+    table = Table(
+        title="[bold cyan]Rric00 Payload Yapılandırması[/]",
+        box=box.ROUNDED,
+        border_style="cyan",
+        show_header=True,
+        header_style="bold magenta",
+    )
+    table.add_column("Parametre / Özellik", style="bold white", width=28)
+    table.add_column("Durum / Değer", justify="center", width=24)
+
+    # Durum formatlayıcı yardımcı fonksiyon
+    def status_badge(val: bool) -> str:
+        return "[bold green]✓ Aktif[/]" if val else "[dim red]✗ Pasif[/]"
+
+    # Temel bağlantı parametreleri
+    table.add_row("LHOST (Bağlantı Adresi)", f"[bold yellow]{lhost}[/]")
+    table.add_row("LPORT (Hedef Port)", f"[bold yellow]{lport}[/]")
+    table.add_row("Hedef Mimari / OS", f"[bold cyan]{target_os.upper()}[/]")
+    table.add_row("─" * 28, "─" * 24)
+
+    # Güvenlik ve gizleme bayrakları
+    table.add_row("Sessiz Mod (OPSEC / SILENT)", status_badge(silent))
+    table.add_row("AES-256 İletişim Şifreleme", status_badge(crypto))
+    table.add_row("Anti-Detection / Process Mask", status_badge(stealth))
+    table.add_row("Dosya Transfer Yeteneği", status_badge(filetransfer))
+    table.add_row("Kalıcılık (Persistence)", status_badge(persistence))
+    table.add_row("Gelişmiş Komut Seti", status_badge(commands))
+    table.add_row("─" * 28, "─" * 24)
+
+    # Obfuscation ve derleyici optimizasyonları
+    table.add_row("Değişken Randomizasyonu", status_badge(randomize_vars))
+    table.add_row("Junk Code Enjeksiyonu", status_badge(junk_code))
+    table.add_row("Binary Sembol Strip", status_badge(strip))
+    table.add_row("─" * 28, "─" * 24)
+
+    # Ağ zamanlama parametreleri
+    hb_str = f"{heartbeat} sn" if heartbeat else "30 sn (Varsayılan)"
+    rec_str = f"{reconnect} deneme" if (reconnect and reconnect > 0) else "Sınırsız (0)"
+    table.add_row("Heartbeat Aralığı", f"[cyan]{hb_str}[/]")
+    table.add_row("Maksimum Yeniden Bağlanma", f"[cyan]{rec_str}[/]")
+
+    console.print(table)
+
+
+def show_build_summary(
+    console: Console,
+    lhost: str,
+    lport: int,
+    target_os: str,
+    silent: bool,
+    crypto: bool,
+    stealth: bool,
+    filetransfer: bool,
+    persistence: bool,
+    commands: bool,
+    strip: bool,
+    output: str,
+    heartbeat: int = None,
+    reconnect: int = None,
+    randomize_vars: bool = False,
+    junk_code: bool = False,
+):
+    """
+    Derleme işlemi öncesinde operatörün onaylaması için
+    tüm yapılandırmayı ve hedef çıktı yolunu özet olarak gösterir.
+    """
+    show_current_settings(
+        console=console,
+        lhost=lhost,
+        lport=lport,
+        target_os=target_os,
+        silent=silent,
+        crypto=crypto,
+        stealth=stealth,
+        filetransfer=filetransfer,
+        persistence=persistence,
+        commands=commands,
+        strip=strip,
+        heartbeat=heartbeat,
+        reconnect=reconnect,
+        randomize_vars=randomize_vars,
+        junk_code=junk_code,
+    )
+    console.print(f"\n  [bold green]Hedef Çıktı Dosyası:[/] [bold cyan]{output}[/]")
 
 
 def interactive_build(console: Console, target_os: str):
