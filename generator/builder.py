@@ -260,11 +260,65 @@ def build_payload(args) -> bool:
         return False
 
 
+def show_current_settings(console: Console = None, **kwargs):
+    """
+    Mevcut yapılandırma ayarlarını gösterir (V2-2.6.6 için yer tutucu).
+    """
+    if console is None:
+        console = Console()
+    console.print("[dim yellow][*] Ayarlar tablosu yükleniyor...[/]")
+
+
+def interactive_build(console: Console, target_os: str):
+    """
+    Kullanıcıdan adım adım bilgi alarak payload üreten sihirbaz (V2-2.6.3 için yer tutucu).
+    """
+    console.print(f"[cyan][*] {target_os.upper()} için interaktif derleme akışı başlatılıyor...[/]")
+
+
 def interactive_menu():
-    """İnteraktif menü arayüzü (V2-2.6'da genişletilecek)."""
-    print_banner()
-    print("[*] İnteraktif menü modu seçildi (İskelet).")
-    print("    Doğrudan üretim için: python3 builder.py --lhost <IP> --lport <PORT> --os <OS>")
+    """
+    Rich kütüphanesi tabanlı interaktif TUI ana menü döngüsü (V2-2.6.2).
+    Kullanıcıya görsel seçenekler sunar ve seçimlere göre ilgili derleme veya
+    bilgi akışını tetikler. '4' seçilene kadar döngü devam eder.
+    """
+    console = Console()
+
+    while True:
+        # Ekranı temizle ve şık banner'ı bas
+        console.clear()
+        print_rich_banner(console)
+
+        # Menü seçeneklerini renkli ve açıklamalı olarak oluştur
+        menu_text = Text()
+        menu_text.append("  [1] ", style="bold cyan")
+        menu_text.append("🐧 Linux Payload Üret (ELF)\n")
+        menu_text.append("  [2] ", style="bold cyan")
+        menu_text.append("🪟 Windows Payload Üret (EXE)\n")
+        menu_text.append("  [3] ", style="bold cyan")
+        menu_text.append("📋 Mevcut Ayarları Göster\n")
+        menu_text.append("  [4] ", style="bold cyan")
+        menu_text.append("❌ Çıkış\n")
+
+        console.print(Panel(menu_text, title="[bold green]Ana Menü[/]", border_style="green"))
+
+        # Kullanıcıdan 1-4 arasında seçim al (varsayılan: 1)
+        choice = Prompt.ask(
+            "[bold green]Seçiminiz[/]",
+            choices=["1", "2", "3", "4"],
+            default="1"
+        )
+
+        if choice == "1":
+            interactive_build(console, target_os="linux")
+        elif choice == "2":
+            interactive_build(console, target_os="windows")
+        elif choice == "3":
+            show_current_settings(console)
+            Prompt.ask("\n[dim]Ana menüye dönmek için Enter tuşuna basın...[/]")
+        elif choice == "4":
+            console.print("\n[bold red][*] Rric00 Generator'dan çıkılıyor. İyi çalışmalar![/]")
+            break
 
 
 def main():
