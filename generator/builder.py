@@ -26,9 +26,41 @@ from core.config_patcher import ConfigPatcher
 from core.compiler import PayloadCompiler
 from core.obfuscator import PayloadObfuscator
 
+# Rich terminal kütüphanesi bileşenleri (Görsel TUI ve progress için)
+from rich import box
+from rich.console import Console
+from rich.panel import Panel
+from rich.prompt import Prompt, IntPrompt, Confirm
+from rich.table import Table
+from rich.text import Text
+
+
+def print_rich_banner(console: Console = None):
+    """
+    Generator başlangıç afişini (banner) rich.Panel içinde
+    çift kenarlık ve kırmızı vurgu ile stilize gösterir.
+    """
+    if console is None:
+        console = Console()
+
+    banner = r"""
+  ____       _      ___   ___    ____                           _             
+ |  _ \ _ __(_) ___/ _ \ / _ \  / ___| ___ _ __   ___ _ __ __ _| |_ ___  _ __ 
+ | |_) | '__| |/ __| | | | | | | |  _ / _ \ '_ \ / _ \ '__/ _` | __/ _ \| '__|
+ |  _ <| |  | | (__| |_| | |_| | |_| |  __/ | | |  __/ | | (_| | || (_) | |   
+ |_| \_\_|  |_|\___|\___/ \___/ \____|\___|_| |_|\___|_|  \__,_|\__\___/|_|   
+    """
+    console.print(Panel(
+        banner.strip("\n"),
+        title="[bold red]Rric00 Generator v2.0[/]",
+        subtitle="Single-Source Payload Builder",
+        border_style="bright_red",
+        box=box.DOUBLE_EDGE
+    ))
+
 
 def print_banner():
-    """Generator başlangıç afişini (banner) ekrana basar."""
+    """Standart metin formatında banner ekrana basar (CLI uyumluluk için)."""
     banner = r"""
   ____       _      ___   ___    ____                           _             
  |  _ \ _ __(_) ___/ _ \ / _ \  / ___| ___ _ __   ___ _ __ __ _| |_ ___  _ __ 
