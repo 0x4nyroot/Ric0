@@ -22,6 +22,7 @@ class PayloadCompiler:
     LINUX_CC = "gcc"
     WINDOWS_CC = "x86_64-w64-mingw32-gcc"
     STRIP_TOOL = "strip"
+    WINDOWS_STRIP_TOOL = "x86_64-w64-mingw32-strip"
 
     def __init__(self, root_dir: Optional[str] = None):
         """
@@ -64,6 +65,7 @@ class PayloadCompiler:
             "gcc": shutil.which(self.LINUX_CC) is not None,
             "mingw": shutil.which(self.WINDOWS_CC) is not None,
             "strip": shutil.which(self.STRIP_TOOL) is not None,
+            "mingw_strip": shutil.which(self.WINDOWS_STRIP_TOOL) is not None,
         }
 
     def compile(
@@ -86,21 +88,27 @@ class PayloadCompiler:
         out_path = Path(output_binary)
         out_path.parent.mkdir(parents=True, exist_ok=True)
 
-        sources = self.get_client_sources()
+        try:
+            sources = self.get_client_sources()
+        except FileNotFoundError as e:
+            return False, str(e)
 
         if target == "linux":
-            success, msg = self._compile_linux(sources, out_path, defines)
+            success, msg = self._compile_linux(sources, out_path, defines, strip)
         elif target == "windows":
-            success, msg = self._compile_windows(sources, out_path, defines)
+            success, msg = self._compile_windows(sources, out_path, defines, strip)
         else:
             return False, f"Desteklenmeyen hedef işletim sistemi: {target_os}"
 
         if not success:
             return False, msg
 
-        # Strip işlemi
+        # Ekstra strip kontrolü (derleyici bayrağına ek olarak post-process strip)
         if strip:
-            self.strip_binary(str(out_path))
+            strip_ok, strip_msg = self.strip_binary(str(out_path), target_os=target)
+            if not strip_ok:
+                # Strip uyarısı ver ama derlemeyi iptal etme
+                return True, f"Payload üretildi ancak strip uyarısı: {strip_msg} ({out_path.stat().st_size} bayt)"
 
         return True, f"Payload başarıyla üretildi: {out_path} ({out_path.stat().st_size} bayt)"
 
@@ -108,13 +116,17 @@ class PayloadCompiler:
         self,
         sources: List[Path],
         output_path: Path,
-        defines: Optional[List[str]] = None
+        defines: Optional[List[str]] = None,
+        strip: bool = True
     ) -> Tuple[bool, str]:
         """Linux hedefi için gcc ile ELF derler."""
         if not shutil.which(self.LINUX_CC):
             return False, f"Linux derleyicisi ({self.LINUX_CC}) sistemde bulunamadı."
 
-        cmd = [self.LINUX_CC, "-Wall", "-Wextra", "-I" + str(self.include_dir), "-g"]
+        cmd = [self.LINUX_CC, "-Wall", "-Wextra", "-I" + str(self.include_dir), "-O2"]
+
+        if strip:
+            cmd.append("-s")
 
         if defines:
             cmd.extend(defines)
@@ -135,7 +147,8 @@ class PayloadCompiler:
         self,
         sources: List[Path],
         output_path: Path,
-        defines: Optional[List[str]] = None
+        defines: Optional[List[str]] = None,
+        strip: bool = True
     ) -> Tuple[bool, str]:
         """Windows hedefi için MinGW ile PE/EXE derler."""
         if not shutil.which(self.WINDOWS_CC):
@@ -145,6 +158,9 @@ class PayloadCompiler:
             )
 
         cmd = [self.WINDOWS_CC, "-Wall", "-Wextra", "-I" + str(self.include_dir), "-O2"]
+
+        if strip:
+            cmd.append("-s")
 
         if defines:
             cmd.extend(defines)
@@ -157,17 +173,27 @@ class PayloadCompiler:
             res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             if res.returncode == 0:
                 return True, "Windows derlemesi başarılı."
-            return False, f"MinGW derleme hatası:\n{res.stderr}"
+            err = res.stderr
+            if "-lcrypto" in err or "-lz" in err:
+                err += (
+                    "\n[!] Not: MinGW çapraz derleme ortamında Windows uyumlu OpenSSL (libcrypto) "
+                    "veya zlib kütüphaneleri eksik olabilir."
+                )
+            return False, f"MinGW derleme hatası:\n{err}"
         except Exception as e:
             return False, f"MinGW derleme çalıştırılamadı: {str(e)}"
 
-    def strip_binary(self, binary_path: str) -> Tuple[bool, str]:
+    def strip_binary(self, binary_path: str, target_os: str = "linux") -> Tuple[bool, str]:
         """Binary sembol tablosunu sıyırarak dosya boyutunu küçültür ve analizi zorlaştırır."""
-        if not shutil.which(self.STRIP_TOOL):
-            return False, "strip aracı sistemde bulunamadı."
+        tool = self.STRIP_TOOL
+        if target_os.lower() == "windows" and shutil.which(self.WINDOWS_STRIP_TOOL):
+            tool = self.WINDOWS_STRIP_TOOL
+
+        if not shutil.which(tool):
+            return False, f"strip aracı ({tool}) sistemde bulunamadı."
 
         try:
-            res = subprocess.run([self.STRIP_TOOL, str(binary_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            res = subprocess.run([tool, str(binary_path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             if res.returncode == 0:
                 return True, "Binary başarıyla strip edildi."
             return False, f"Strip hatası:\n{res.stderr}"
