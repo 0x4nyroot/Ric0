@@ -583,8 +583,15 @@ C dizgileri için statik analiz zorlaştırıcı modül.
   - Kriptografik rastgele anahtar üretimi (`secrets.randbelow`)
   - C tarafı `crypto_xor_string` için güvenli null-terminator garantisi
 
-- [ ] **V2-2.5.2** Değişken isim randomizasyonu (ileri seviye, opsiyonel)
-- [ ] **V2-2.5.3** Junk code injection (ileri seviye, opsiyonel)
+- [x] **V2-2.5.2** Değişken isim randomizasyonu (ileri seviye, opsiyonel)
+  - `VariableRandomizer` sınıfı ile `#define` tabanlı sembol yeniden adlandırma
+  - GCC/MinGW `-include` bayrağı ile kaynak koda dokunmadan enjeksiyon
+  - Kritik C sembolleri (`start_client`, `perform_key_exchange` vb.) için rastgele sembol haritalama
+
+- [x] **V2-2.5.3** Junk code injection (ileri seviye, opsiyonel)
+  - `JunkCodeInjector` sınıfı ile polimorfik C fonksiyon şablonları
+  - `__attribute__((used))` ile derleyici ölü kod elemesini (DCE) engelleme
+  - Sahte ağ/protokol dizgileri enjeksiyonu ve her derlemede benzersiz binary imzası
 
 ---
 
@@ -595,15 +602,24 @@ Kullanıcının Generator ile etkileşim kurduğu ana giriş noktası.
 **Görevler:**
 
 - [x] **V2-2.6.1** ASCII Art banner tasarla
-- [ ] **V2-2.6.2** İnteraktif menü sistemi (`rich` tabanlı, sonraki adım)
-- [ ] **V2-2.6.3** Kullanıcıdan bilgi alma akışı
+- [x] **V2-2.6.2** İnteraktif menü sistemi (`rich` tabanlı)
+  - `rich.console`, `rich.panel`, `rich.prompt` bileşenleri ile TUI menü döngüsü
+  - Menü üzerinden Linux ELF / Windows EXE platform seçimi ve ayar görüntüleme
+- [x] **V2-2.6.3** Kullanıcıdan bilgi alma akışı
+  - `interactive_build()` ile adım adım parametre ve özellik bayrağı alımı
+  - `ConfigPatcher.validate_config()` ile anlık girdi doğrulama
 - [x] **V2-2.6.4** Komut satırı argüman desteği (non-interactive mod)
   - `--lhost`, `--lport`, `--os`, `--output`
   - `--silent` / `--no-silent` çift yönlü bayrak yönetimi
   - `--crypto`, `--stealth`, `--persistence`, `--filetransfer`, `--commands`
   - `--heartbeat`, `--reconnect`, `--no-strip`
-- [ ] **V2-2.6.5** İlerleme göstergesi (Progress Bar)
-- [ ] **V2-2.6.6** Mevcut ayarları gösterme tablosu
+  - `--randomize-vars`, `--junk-code`, `--junk-count`
+- [x] **V2-2.6.5** İlerleme göstergesi (Progress Bar)
+  - `rich.progress.Progress` ile 5 adımlı görsel derleme pipeline'ı
+  - Canlı spinner, yüzde çubuğu ve tamamlanma özeti
+- [x] **V2-2.6.6** Mevcut ayarları gösterme tablosu
+  - `rich.Table` ile renkli ve hizalı yapılandırma durum tablosu
+  - Derleme öncesi onay ve özet sunumu (`show_build_summary`)
 
 ---
 
