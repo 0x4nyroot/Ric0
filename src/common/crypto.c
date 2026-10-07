@@ -18,41 +18,68 @@ void crypto_cleanup(void){
 // AES encryption
 int crypto_aes_encrypt(const uint8_t *key,const uint8_t *plaintext, size_t plain_len,uint8_t *ciphertext,size_t *cipher_len){
 
+    /* Parametre ve işaretçi denetimi */
+    if (!key || !plaintext || !ciphertext || !cipher_len) {
+        return -1;
+    }
+
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) return -1;
     
     uint8_t iv[AES_IV_SIZE];
-    int len;
-    int final_len;
+    int len = 0;
+    int final_len = 0;
 
-   RAND_bytes(iv,16);
-   memcpy(ciphertext,iv,16);
-   EVP_EncryptInit_ex(ctx,EVP_aes_256_cbc(),NULL,key,iv);
-   EVP_EncryptUpdate(ctx,ciphertext +16,&len,plaintext,plain_len);
-   EVP_EncryptFinal_ex(ctx,ciphertext +16+len,&final_len);
-   *cipher_len = 16 + len + final_len;
-   EVP_CIPHER_CTX_free(ctx);
-   return 0; 
+    if (RAND_bytes(iv, AES_IV_SIZE) != 1) {
+        EVP_CIPHER_CTX_free(ctx);
+        return -1;
+    }
 
+    memcpy(ciphertext, iv, AES_IV_SIZE);
+
+    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) != 1 ||
+        EVP_EncryptUpdate(ctx, ciphertext + AES_IV_SIZE, &len, plaintext, (int)plain_len) != 1 ||
+        EVP_EncryptFinal_ex(ctx, ciphertext + AES_IV_SIZE + len, &final_len) != 1) {
+        EVP_CIPHER_CTX_free(ctx);
+        return -1;
+    }
+
+    *cipher_len = AES_IV_SIZE + len + final_len;
+    EVP_CIPHER_CTX_free(ctx);
+    return 0; 
 }
 
 // AES decryption
 int crypto_aes_decrypt(const uint8_t *key,const uint8_t *ciphertext,size_t cipher_len,uint8_t *plaintext,size_t *plain_len){
 
+    /*
+     * Güvenlik Kontrolü: cipher_len < AES_IV_SIZE (16 bayt) ise,
+     * cipher_len - 16 işlemi size_t alt taşmasına (underflow) yol açar.
+     * Bu durum devasa bir tampon taşmasına ve SIGSEGV'e neden olur.
+     */
+    if (!key || !ciphertext || !plaintext || !plain_len || cipher_len < AES_IV_SIZE) {
+        return -1;
+    }
+
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) return -1;
 
     uint8_t iv[AES_IV_SIZE];  
-    int len;
-    int final_len;       
+    int len = 0;
+    int final_len = 0;       
 
-    
-    memcpy(iv,ciphertext,16);
-    EVP_DecryptInit_ex(ctx,EVP_aes_256_cbc(),NULL,key,iv);
-    EVP_DecryptUpdate(ctx,plaintext,&len,ciphertext+16,cipher_len-16);
-    EVP_DecryptFinal_ex(ctx,plaintext + len,&final_len);
+    memcpy(iv, ciphertext, AES_IV_SIZE);
+
+    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) != 1 ||
+        EVP_DecryptUpdate(ctx, plaintext, &len, ciphertext + AES_IV_SIZE, (int)(cipher_len - AES_IV_SIZE)) != 1 ||
+        EVP_DecryptFinal_ex(ctx, plaintext + len, &final_len) != 1) {
+        EVP_CIPHER_CTX_free(ctx);
+        return -1;
+    }
+
     *plain_len = len + final_len;
     EVP_CIPHER_CTX_free(ctx);
     return 0;
-
 }
 
 // RSA key produce and save to ctx
