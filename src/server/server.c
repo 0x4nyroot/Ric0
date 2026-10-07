@@ -229,6 +229,23 @@ static void client_session_handler(void *arg) {
 
         /* 2. Operatör komutunu istemciye gönder ve cevabı bekle */
         if (has_cmd) {
+            int is_upload = (strncmp(current_cmd, "upload ", 7) == 0);
+            int is_download = (strncmp(current_cmd, "download ", 9) == 0);
+
+            if (is_upload) {
+                const char *up_path = current_cmd + 7;
+                while (*up_path == ' ') up_path++;
+                if (access(up_path, R_OK) != 0) {
+                    pthread_mutex_lock(&session->resp_lock);
+                    snprintf(session->response_buffer, sizeof(session->response_buffer),
+                             "[ERROR] Local file not found: %s", up_path);
+                    session->response_ready = 1;
+                    pthread_cond_signal(&session->resp_done);
+                    pthread_mutex_unlock(&session->resp_lock);
+                    continue;
+                }
+            }
+
             uint8_t enc_cmd[sizeof(current_cmd) + 48];
             size_t enc_len = 0;
 
@@ -243,6 +260,39 @@ static void client_session_handler(void *arg) {
                 pthread_cond_signal(&session->resp_done);
                 pthread_mutex_unlock(&session->resp_lock);
                 break;
+            }
+
+            /* Dosya transferi işlemi (upload: sunucu gönderir, download: sunucu alır) */
+            if (is_upload) {
+                const char *up_path = current_cmd + 7;
+                while (*up_path == ' ') up_path++;
+                LOG_INFO("Session #%d uploading file: %s", session->id, up_path);
+                if (net_send_file(session->socket_fd, up_path) != 0) {
+                    pthread_mutex_lock(&session->resp_lock);
+                    snprintf(session->response_buffer, sizeof(session->response_buffer),
+                             "[ERROR] File upload transfer failed: %s", up_path);
+                    session->response_ready = 1;
+                    pthread_cond_signal(&session->resp_done);
+                    pthread_mutex_unlock(&session->resp_lock);
+                    continue;
+                }
+            } else if (is_download) {
+                const char *down_path = current_cmd + 9;
+                while (*down_path == ' ') down_path++;
+                char save_path[MAX_PATH_LEN];
+                const char *base = strrchr(down_path, '/');
+                const char *fname = base ? base + 1 : down_path;
+                snprintf(save_path, sizeof(save_path), "downloaded_%s", fname);
+                LOG_INFO("Session #%d downloading remote file '%s' into '%s'", session->id, down_path, save_path);
+                if (net_recv_file(session->socket_fd, save_path) != 0) {
+                    pthread_mutex_lock(&session->resp_lock);
+                    snprintf(session->response_buffer, sizeof(session->response_buffer),
+                             "[ERROR] File download transfer failed: %s", down_path);
+                    session->response_ready = 1;
+                    pthread_cond_signal(&session->resp_done);
+                    pthread_mutex_unlock(&session->resp_lock);
+                    continue;
+                }
             }
 
             /* İstemciden cevabı al */
