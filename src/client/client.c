@@ -1,5 +1,6 @@
 #include "../../include/network.h"
 #include "../../include/commands.h"
+#include "../../include/config.h"
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>                     // gethostname() POSIX fonksiyonu için
@@ -74,12 +75,14 @@ int start_client(const char *host, uint16_t port)
     cmd_init();
 
 
+#if ENABLE_PERSISTENCE
     /* Kalıcılık (Persistence) Kurulumu */
     if (platform_install_persistence() == 0) {
         LOG_INFO("Kalicilik basariyla kuruldu!");
     } else {
         LOG_WARN("Kalicilik kurulamadi veya zaten kurulu.");
     }
+#endif
     int attempt = 0;
     unsigned int current_delay = 3000;
 
