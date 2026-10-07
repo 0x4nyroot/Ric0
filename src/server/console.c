@@ -237,6 +237,28 @@ static void console_session_interact(session_t *sess)
             break;
         }
 
+        if (strcmp(cmd_ptr, "help") == 0) {
+            printf("\n" CLR_WHITE "Session Commands:" CLR_RESET "\n");
+            printf("  " CLR_YELLOW "%-24s" CLR_RESET " %s\n", "sysinfo", "Display target system information");
+            printf("  " CLR_YELLOW "%-24s" CLR_RESET " %s\n", "shell <cmd>", "Execute system shell command on target");
+            printf("  " CLR_YELLOW "%-24s" CLR_RESET " %s\n", "upload <local_path>", "Upload a local file to target client");
+            printf("  " CLR_YELLOW "%-24s" CLR_RESET " %s\n", "download <remote_path>", "Download a file from target to server");
+            printf("  " CLR_YELLOW "%-24s" CLR_RESET " %s\n", "proclist", "List running processes on target");
+            printf("  " CLR_YELLOW "%-24s" CLR_RESET " %s\n", "netstat", "Show active network connections on target");
+            printf("  " CLR_YELLOW "%-24s" CLR_RESET " %s\n", "bg / background", "Background session and return to lobby");
+            printf("  " CLR_YELLOW "%-24s" CLR_RESET " %s\n\n", "exit", "Terminate connection with this client");
+            continue;
+        }
+
+        if (strcmp(cmd_ptr, "upload") == 0) {
+            printf(CLR_YELLOW "[!] Usage: upload <local_filepath>\n" CLR_RESET);
+            continue;
+        }
+        if (strcmp(cmd_ptr, "download") == 0) {
+            printf(CLR_YELLOW "[!] Usage: download <remote_filepath>\n" CLR_RESET);
+            continue;
+        }
+
         /* Komutu ilet */
         console_send_command(sess, cmd_ptr, NULL, 0);
     }
