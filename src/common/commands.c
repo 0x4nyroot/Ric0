@@ -1,4 +1,5 @@
 #include "../../include/commands.h"
+#include "../../include/config.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -142,9 +143,11 @@ void cmd_init(void) {
     /* Komutları kaydet — döngünün DIŞINDA, bir kere çalışır */
     cmd_register("help",     "Show command list",        cmd_help);
     cmd_register("sysinfo",  "Show system info",         cmd_sysinfo);
+#if ENABLE_COMMANDS
     cmd_register("shell",    "Execute shell command",    cmd_shell);
     cmd_register("proclist", "List running processes",   cmd_proclist);
     cmd_register("netstat",  "Show network connections", cmd_netstat);
+#endif
     cmd_register("exit",     "Close connection",         cmd_exit);
 }
 

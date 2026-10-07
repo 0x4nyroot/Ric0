@@ -41,11 +41,11 @@
 
 /* Özellik Flag'leri — Generator tarafından -D bayrakları ile dinamik açılıp kapatılabilir */
 #ifndef ENABLE_CRYPTO
-#define ENABLE_CRYPTO       0
+#define ENABLE_CRYPTO       1
 #endif
 
 #ifndef ENABLE_FILETRANSFER
-#define ENABLE_FILETRANSFER 0
+#define ENABLE_FILETRANSFER 1
 #endif
 
 #ifndef ENABLE_PERSISTENCE
@@ -53,7 +53,7 @@
 #endif
 
 #ifndef ENABLE_COMMANDS
-#define ENABLE_COMMANDS     0
+#define ENABLE_COMMANDS     1
 #endif
 
 #ifndef ENABLE_STEALTH
