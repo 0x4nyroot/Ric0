@@ -7,11 +7,14 @@
  *   V2-1.5.2: Session geçiş testi
  *   V2-1.5.3: Session kill testi
  *   V2-1.5.4: Broadcast testi
+ *   V2-1.5.5: Binary Protokol Entegrasyon Doğrulaması
  */
 
 #include "../include/session.h"
 #include "../include/config.h"
 #include "../include/log.h"
+#include "../include/protocol.h"
+#include "../include/crypto.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -274,18 +277,189 @@ static void test_broadcast(void)
     session_manager_cleanup();
 }
 
+/* ── V2-1.5.5: Binary Protokol Entegrasyon Doğrulaması ── */
+static void test_protocol_integration(void)
+{
+    printf("\n  🔗 V2-1.5.5: Binary Protokol Entegrasyon\n");
+
+    crypto_init();
+
+    /*
+     * Bu test, istemci-sunucu arasındaki tam iletişim döngüsünü simüle eder:
+     *   1. İstemci: payload → serialize → AES encrypt → wire data
+     *   2. Sunucu:  wire data → AES decrypt → deserialize → payload
+     * Aynı AES anahtarı her iki tarafta da kullanılır (key exchange tamamlanmış gibi).
+     */
+
+    /* Paylaşılan AES-256 anahtarı (test için sabit) */
+    uint8_t aes_key[32];
+    memset(aes_key, 0x42, sizeof(aes_key));
+
+    /* ── Senaryo A: İstemci → Sunucu (Sysinfo PKT_HANDSHAKE) ── */
+    {
+        const char *sysinfo = "testhost|Linux|testuser";
+
+        /* İstemci tarafı: serialize → encrypt */
+        rshell_header_t si_hdr = {
+            .magic = RSHELL_MAGIC,
+            .version = PROTOCOL_VERSION,
+            .type = PKT_HANDSHAKE,
+            .length = (uint32_t)(strlen(sysinfo) + 1),
+            .sequence = 1,
+            .crc32 = 0
+        };
+        uint8_t proto_buf[512];
+        size_t proto_len = 0;
+        int ret = rshell_serialize(&si_hdr, (const uint8_t *)sysinfo, proto_buf, &proto_len);
+        TEST_ASSERT(ret == 0, "İstemci sysinfo serialize başarılı");
+
+        uint8_t enc_buf[768];
+        size_t enc_len = 0;
+        ret = crypto_aes_encrypt(aes_key, proto_buf, proto_len, enc_buf, &enc_len);
+        TEST_ASSERT(ret == 0, "İstemci sysinfo AES encrypt başarılı");
+
+        /* Sunucu tarafı: decrypt → deserialize */
+        uint8_t dec_buf[768];
+        size_t dec_len = 0;
+        ret = crypto_aes_decrypt(aes_key, enc_buf, enc_len, dec_buf, &dec_len);
+        TEST_ASSERT(ret == 0, "Sunucu sysinfo AES decrypt başarılı");
+
+        rshell_header_t out_hdr;
+        uint8_t *out_payload = NULL;
+        ret = rshell_deserialize(dec_buf, dec_len, &out_hdr, &out_payload);
+        TEST_ASSERT(ret == 0, "Sunucu sysinfo deserialize başarılı");
+        TEST_ASSERT(out_hdr.type == PKT_HANDSHAKE, "Sysinfo paket tipi PKT_HANDSHAKE");
+        TEST_ASSERT(out_payload && strcmp((char *)out_payload, sysinfo) == 0,
+                    "Sysinfo payload doğru: testhost|Linux|testuser");
+        free(out_payload);
+    }
+
+    /* ── Senaryo B: Sunucu → İstemci (Komut PKT_CMD_EXEC) ── */
+    {
+        const char *cmd = "whoami";
+
+        /* Sunucu tarafı: serialize → encrypt */
+        rshell_header_t cmd_hdr = {
+            .magic = RSHELL_MAGIC,
+            .version = PROTOCOL_VERSION,
+            .type = PKT_CMD_EXEC,
+            .length = (uint32_t)(strlen(cmd) + 1),
+            .sequence = 2,
+            .crc32 = 0
+        };
+        uint8_t proto_buf[256];
+        size_t proto_len = 0;
+        rshell_serialize(&cmd_hdr, (const uint8_t *)cmd, proto_buf, &proto_len);
+
+        uint8_t enc_buf[512];
+        size_t enc_len = 0;
+        crypto_aes_encrypt(aes_key, proto_buf, proto_len, enc_buf, &enc_len);
+
+        /* İstemci tarafı: decrypt → deserialize */
+        uint8_t dec_buf[512];
+        size_t dec_len = 0;
+        int ret = crypto_aes_decrypt(aes_key, enc_buf, enc_len, dec_buf, &dec_len);
+        TEST_ASSERT(ret == 0, "İstemci komut AES decrypt başarılı");
+
+        rshell_header_t out_hdr;
+        uint8_t *out_payload = NULL;
+        ret = rshell_deserialize(dec_buf, dec_len, &out_hdr, &out_payload);
+        TEST_ASSERT(ret == 0, "İstemci komut deserialize başarılı");
+        TEST_ASSERT(out_hdr.type == PKT_CMD_EXEC, "Komut paket tipi PKT_CMD_EXEC");
+        TEST_ASSERT(out_payload && strcmp((char *)out_payload, cmd) == 0,
+                    "Komut payload doğru: whoami");
+        free(out_payload);
+    }
+
+    /* ── Senaryo C: İstemci → Sunucu (Sonuç PKT_CMD_RESULT) ── */
+    {
+        const char *result = "root\n";
+
+        /* İstemci tarafı: serialize → encrypt */
+        rshell_header_t res_hdr = {
+            .magic = RSHELL_MAGIC,
+            .version = PROTOCOL_VERSION,
+            .type = PKT_CMD_RESULT,
+            .length = (uint32_t)(strlen(result) + 1),
+            .sequence = 3,
+            .crc32 = 0
+        };
+        uint8_t proto_buf[256];
+        size_t proto_len = 0;
+        rshell_serialize(&res_hdr, (const uint8_t *)result, proto_buf, &proto_len);
+
+        uint8_t enc_buf[512];
+        size_t enc_len = 0;
+        crypto_aes_encrypt(aes_key, proto_buf, proto_len, enc_buf, &enc_len);
+
+        /* Sunucu tarafı: decrypt → deserialize */
+        uint8_t dec_buf[512];
+        size_t dec_len = 0;
+        int ret = crypto_aes_decrypt(aes_key, enc_buf, enc_len, dec_buf, &dec_len);
+
+        rshell_header_t out_hdr;
+        uint8_t *out_payload = NULL;
+        ret = rshell_deserialize(dec_buf, dec_len, &out_hdr, &out_payload);
+        TEST_ASSERT(ret == 0, "Sunucu sonuç deserialize başarılı");
+        TEST_ASSERT(out_hdr.type == PKT_CMD_RESULT, "Sonuç paket tipi PKT_CMD_RESULT");
+        TEST_ASSERT(out_payload && strcmp((char *)out_payload, result) == 0,
+                    "Sonuç payload doğru: root");
+        TEST_ASSERT(out_hdr.sequence == 3, "Sonuç sequence doğru: 3");
+        free(out_payload);
+    }
+
+    /* ── Senaryo D: Heartbeat Round-Trip ── */
+    {
+        const char *hb_msg = "HEARTBEAT";
+
+        /* İstemci gönderir */
+        rshell_header_t hb_hdr = {
+            .magic = RSHELL_MAGIC,
+            .version = PROTOCOL_VERSION,
+            .type = PKT_HEARTBEAT,
+            .length = (uint32_t)(strlen(hb_msg) + 1),
+            .sequence = 10,
+            .crc32 = 0
+        };
+        uint8_t proto_buf[128];
+        size_t proto_len = 0;
+        rshell_serialize(&hb_hdr, (const uint8_t *)hb_msg, proto_buf, &proto_len);
+
+        uint8_t enc_buf[256];
+        size_t enc_len = 0;
+        crypto_aes_encrypt(aes_key, proto_buf, proto_len, enc_buf, &enc_len);
+
+        /* Sunucu alır ve doğrular */
+        uint8_t dec_buf[256];
+        size_t dec_len = 0;
+        crypto_aes_decrypt(aes_key, enc_buf, enc_len, dec_buf, &dec_len);
+
+        rshell_header_t out_hdr;
+        uint8_t *out_payload = NULL;
+        int ret = rshell_deserialize(dec_buf, dec_len, &out_hdr, &out_payload);
+        TEST_ASSERT(ret == 0 && out_hdr.type == PKT_HEARTBEAT,
+                    "Heartbeat round-trip: paket tipi PKT_HEARTBEAT");
+        TEST_ASSERT(out_payload && strcmp((char *)out_payload, hb_msg) == 0,
+                    "Heartbeat payload doğru: HEARTBEAT");
+        free(out_payload);
+    }
+
+    crypto_cleanup();
+}
+
 
 int main(void)
 {
     log_init();
 
-    printf("\n" CLR_CYAN "🧪 V2-1.5 — Testler & Doğrulama" CLR_RESET "\n");
+    printf("\n" CLR_CYAN "🧪 V2-1.5 — Testler & Doğrulama (Genişletilmiş)" CLR_RESET "\n");
     printf("─────────────────────────────────────────────\n");
 
     test_multi_connection();
     test_session_switch();
     test_session_kill();
     test_broadcast();
+    test_protocol_integration();
     printf("─────────────────────────────────────────────\n");
     printf("Sonuç: %d başarılı, %d hatalı\n\n", g_passed, g_failed);
 

@@ -35,8 +35,8 @@ test_session: tests/test_session.c src/server/session.c src/common/log.c src/com
 test_thread_safety: tests/test_thread_safety.c src/server/session.c src/common/log.c src/common/crypto.c
 	$(CC) $(CFLAGS) -o tests/test_thread_safety tests/test_thread_safety.c src/server/session.c src/common/log.c src/common/crypto.c $(LDFLAGS)
  
-test_v2_validation: tests/test_v2_validation.c src/server/session.c src/common/log.c src/common/crypto.c
-	$(CC) $(CFLAGS) -o tests/test_v2_validation tests/test_v2_validation.c src/server/session.c src/common/log.c src/common/crypto.c $(LDFLAGS)
+test_v2_validation: tests/test_v2_validation.c src/server/session.c src/common/log.c src/common/crypto.c src/common/protocol.c
+	$(CC) $(CFLAGS) -o tests/test_v2_validation tests/test_v2_validation.c src/server/session.c src/common/log.c src/common/crypto.c src/common/protocol.c $(LDFLAGS)
 test_stress: tests/test_stress.c src/server/session.c src/common/log.c src/common/crypto.c
 	$(CC) $(CFLAGS) -o tests/test_stress tests/test_stress.c src/server/session.c src/common/log.c src/common/crypto.c $(LDFLAGS)
 test_valgrind: test_stress
