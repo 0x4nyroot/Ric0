@@ -15,6 +15,21 @@ void crypto_cleanup(void){
         EVP_cleanup();
 } 
 
+/* crypto_ctx_t içerisindeki EVP_PKEY anahtar çiftini serbest bırakır */
+void crypto_ctx_cleanup(crypto_ctx_t *ctx){
+    if (ctx && ctx->key_pair) {
+        EVP_PKEY_free((EVP_PKEY *)ctx->key_pair);
+        ctx->key_pair = NULL;
+    }
+}
+
+/* Tekil EVP_PKEY nesnesini bellek sızıntısını önlemek için serbest bırakır */
+void crypto_free_key(void *key){
+    if (key) {
+        EVP_PKEY_free((EVP_PKEY *)key);
+    }
+}
+
 // AES encryption
 int crypto_aes_encrypt(const uint8_t *key,const uint8_t *plaintext, size_t plain_len,uint8_t *ciphertext,size_t *cipher_len){
 

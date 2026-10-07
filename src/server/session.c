@@ -91,6 +91,8 @@ static void session_destroy_internal(session_t *sess)
     pthread_cond_destroy(&sess->cmd_ready);
     pthread_mutex_destroy(&sess->resp_lock);
     pthread_cond_destroy(&sess->resp_done);
+    /* Oturuma ait RSA anahtar çiftini serbest bırak (Memory Leak önlemi) */
+    crypto_ctx_cleanup(&sess->crypto);
     free(sess);
 }
 

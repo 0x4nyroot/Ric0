@@ -19,15 +19,21 @@ static int perform_key_exchange(sock_t sockfd, crypto_ctx_t *crypto)
     if (crypto_import_public_key(pubkey_buf, pubkey_len, &server_pubkey) != 0) {
         return -1;
     }
-     RAND_bytes(crypto->aes_key, AES_KEY_LEN);
+    RAND_bytes(crypto->aes_key, AES_KEY_LEN);
     uint8_t encrypted_key[512];
     size_t enc_len = sizeof(encrypted_key);
 
     if(crypto_rsa_encrypt(server_pubkey,crypto->aes_key,AES_KEY_LEN,encrypted_key,&enc_len)!= 0){
+       /* Hata durumunda server public key nesnesini serbest bırak */
+       crypto_free_key(server_pubkey);
        return -1; 
     }
 
-     if (net_send_message(sockfd, encrypted_key, (uint32_t)enc_len) != NET_SUCCESS) {
+    /* RSA şifreleme bitti, server public key nesnesini güvenle serbest bırak */
+    crypto_free_key(server_pubkey);
+    server_pubkey = NULL;
+
+    if (net_send_message(sockfd, encrypted_key, (uint32_t)enc_len) != NET_SUCCESS) {
         return -1;
     }
     crypto->key_exchanged = 1;

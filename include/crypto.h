@@ -23,6 +23,10 @@ typedef struct {
 int crypto_init(void);
 //openssl deki kütüphaneleri temizler
 void crypto_cleanup(void);
+//crypto context içindeki RSA anahtarlarını serbest bırakır
+void crypto_ctx_cleanup(crypto_ctx_t *ctx);
+//tekil public/private anahtar nesnesini serbest bırakır
+void crypto_free_key(void *key);
 
 //şifreleme
 int crypto_aes_encrypt(const uint8_t *key,const uint8_t *plaintext, size_t plain_len,uint8_t *ciphertext,size_t *cipher_len);
