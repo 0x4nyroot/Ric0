@@ -3,9 +3,11 @@
 #include "../../include/config.h"
 #include "../../include/network.h"
 #include "../../include/crypto.h"
+#include "../../include/protocol.h"
 #include "console.h"
 #include "server.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <signal.h>
 #include <errno.h>
@@ -91,6 +93,8 @@ static void server_setup_signals(void)
     return 0;
 }
 
+static uint32_t g_server_seq = 1;
+
 static void client_session_handler(void *arg) {
     session_t *session = (session_t *)arg;
     if (!session) return;
@@ -130,43 +134,55 @@ static void client_session_handler(void *arg) {
      *   (Buffer Overflow koruması).
      */
     {
-        uint8_t enc_sysinfo[512];
+        uint8_t enc_sysinfo[768];
         uint32_t enc_len = 0;
 
         if (net_recv_message(session->socket_fd, enc_sysinfo, sizeof(enc_sysinfo), &enc_len) == NET_SUCCESS) {
-            char sysinfo_plain[512];
-            size_t plain_len = 0;
+            uint8_t sysinfo_proto[768];
+            size_t proto_len = 0;
 
             if (crypto_aes_decrypt(session->crypto.aes_key, enc_sysinfo, enc_len,
-                                   (uint8_t *)sysinfo_plain, &plain_len) == 0) {
-                // Buffer sonunu null-terminate et
-                if (plain_len < sizeof(sysinfo_plain)) {
-                    sysinfo_plain[plain_len] = '\0';
+                                   sysinfo_proto, &proto_len) == 0) {
+                /* Binary protokol paketini deserialize et */
+                rshell_header_t si_hdr;
+                uint8_t *si_payload = NULL;
+                if (rshell_deserialize(sysinfo_proto, proto_len, &si_hdr, &si_payload) != 0) {
+                    LOG_WARN("Session #%d: Sysinfo protocol deserialize failed!", session->id);
                 } else {
-                    sysinfo_plain[sizeof(sysinfo_plain) - 1] = '\0';
-                }
+                    /* Payload'dan sysinfo string'ini çıkar */
+                    char sysinfo_plain[512];
+                    size_t copy_len = si_hdr.length < sizeof(sysinfo_plain) ? si_hdr.length : sizeof(sysinfo_plain) - 1;
+                    if (si_payload && copy_len > 0) {
+                        memcpy(sysinfo_plain, si_payload, copy_len);
+                        sysinfo_plain[copy_len] = '\0';
+                    } else {
+                        sysinfo_plain[0] = '\0';
+                    }
+                    free(si_payload);
+                    si_payload = NULL;
 
-                char *saveptr = NULL;
-                char *token = strtok_r(sysinfo_plain, "|", &saveptr);
-                if (token) {
-                    strncpy(session->hostname, token, sizeof(session->hostname) - 1);
-                    session->hostname[sizeof(session->hostname) - 1] = '\0';
-                }
+                    char *saveptr = NULL;
+                    char *token = strtok_r(sysinfo_plain, "|", &saveptr);
+                    if (token) {
+                        strncpy(session->hostname, token, sizeof(session->hostname) - 1);
+                        session->hostname[sizeof(session->hostname) - 1] = '\0';
+                    }
 
-                token = strtok_r(NULL, "|", &saveptr);
-                if (token) {
-                    strncpy(session->os_info, token, sizeof(session->os_info) - 1);
-                    session->os_info[sizeof(session->os_info) - 1] = '\0';
-                }
+                    token = strtok_r(NULL, "|", &saveptr);
+                    if (token) {
+                        strncpy(session->os_info, token, sizeof(session->os_info) - 1);
+                        session->os_info[sizeof(session->os_info) - 1] = '\0';
+                    }
 
-                token = strtok_r(NULL, "|", &saveptr);
-                if (token) {
-                    strncpy(session->username, token, sizeof(session->username) - 1);
-                    session->username[sizeof(session->username) - 1] = '\0';
-                }
+                    token = strtok_r(NULL, "|", &saveptr);
+                    if (token) {
+                        strncpy(session->username, token, sizeof(session->username) - 1);
+                        session->username[sizeof(session->username) - 1] = '\0';
+                    }
 
-                LOG_INFO("Session #%d sysinfo registered: Host=[%s] OS=[%s] User=[%s]",
-                         session->id, session->hostname, session->os_info, session->username);
+                    LOG_INFO("Session #%d sysinfo registered: Host=[%s] OS=[%s] User=[%s]",
+                             session->id, session->hostname, session->os_info, session->username);
+                }
             } else {
                 LOG_WARN("Session #%d: Sysinfo AES decryption failed!", session->id);
             }
@@ -246,11 +262,24 @@ static void client_session_handler(void *arg) {
                 }
             }
 
-            uint8_t enc_cmd[sizeof(current_cmd) + 48];
+            /* Komutu binary protokol paketi olarak sarmalayıp AES ile şifrele */
+            rshell_header_t cmd_hdr = {
+                .magic = RSHELL_MAGIC,
+                .version = PROTOCOL_VERSION,
+                .type = PKT_CMD_EXEC,
+                .length = (uint32_t)(strlen(current_cmd) + 1),
+                .sequence = g_server_seq++,
+                .crc32 = 0
+            };
+            uint8_t cmd_proto[sizeof(current_cmd) + sizeof(rshell_header_t)];
+            size_t cmd_proto_len = 0;
+            rshell_serialize(&cmd_hdr, (const uint8_t *)current_cmd, cmd_proto, &cmd_proto_len);
+
+            uint8_t enc_cmd[sizeof(cmd_proto) + 48];
             size_t enc_len = 0;
 
-            if (crypto_aes_encrypt(session->crypto.aes_key, (const uint8_t *)current_cmd,
-                                   strlen(current_cmd) + 1, enc_cmd, &enc_len) != 0 ||
+            if (crypto_aes_encrypt(session->crypto.aes_key, cmd_proto, cmd_proto_len,
+                                   enc_cmd, &enc_len) != 0 ||
                 net_send_message(session->socket_fd, enc_cmd, (uint32_t)enc_len) != NET_SUCCESS) {
 
                 pthread_mutex_lock(&session->resp_lock);
@@ -296,7 +325,7 @@ static void client_session_handler(void *arg) {
             }
 
             /* İstemciden cevabı al */
-            uint8_t enc_resp[CMD_OUTPUT_SIZE + 48];
+            uint8_t enc_resp[CMD_OUTPUT_SIZE + sizeof(rshell_header_t) + 48];
             uint32_t resp_len = 0;
 
             if (net_recv_message(session->socket_fd, enc_resp, sizeof(enc_resp), &resp_len) != NET_SUCCESS) {
@@ -309,11 +338,11 @@ static void client_session_handler(void *arg) {
                 break;
             }
 
-            /* Cevabı AES ile çöz */
-            char plain_resp[CMD_OUTPUT_SIZE];
-            size_t plain_len = 0;
+            /* Cevabı AES ile çöz ve binary protokol paketini deserialize et */
+            uint8_t resp_proto[CMD_OUTPUT_SIZE + sizeof(rshell_header_t)];
+            size_t resp_proto_len = 0;
             if (crypto_aes_decrypt(session->crypto.aes_key, enc_resp, resp_len,
-                                   (uint8_t *)plain_resp, &plain_len) != 0) {
+                                   resp_proto, &resp_proto_len) != 0) {
                 pthread_mutex_lock(&session->resp_lock);
                 snprintf(session->response_buffer, sizeof(session->response_buffer),
                          "[ERROR] Decryption failure on response from session #%d.", session->id);
@@ -323,11 +352,30 @@ static void client_session_handler(void *arg) {
                 continue;
             }
 
-            if (plain_len < sizeof(plain_resp)) {
-                plain_resp[plain_len] = '\0';
-            } else {
-                plain_resp[sizeof(plain_resp) - 1] = '\0';
+            rshell_header_t resp_hdr;
+            uint8_t *resp_payload = NULL;
+            if (rshell_deserialize(resp_proto, resp_proto_len, &resp_hdr, &resp_payload) != 0) {
+                pthread_mutex_lock(&session->resp_lock);
+                snprintf(session->response_buffer, sizeof(session->response_buffer),
+                         "[ERROR] Protocol deserialize failure on response from session #%d.", session->id);
+                session->response_ready = 1;
+                pthread_cond_signal(&session->resp_done);
+                pthread_mutex_unlock(&session->resp_lock);
+                if (resp_payload) free(resp_payload);
+                continue;
             }
+
+            /* Payload'dan plain text yanıtı çıkar */
+            char plain_resp[CMD_OUTPUT_SIZE];
+            if (resp_payload && resp_hdr.length > 0) {
+                size_t copy_len = resp_hdr.length < sizeof(plain_resp) ? resp_hdr.length : sizeof(plain_resp) - 1;
+                memcpy(plain_resp, resp_payload, copy_len);
+                plain_resp[copy_len] = '\0';
+            } else {
+                plain_resp[0] = '\0';
+            }
+            free(resp_payload);
+            resp_payload = NULL;
 
             /* Cevabı operatöre ilet */
             pthread_mutex_lock(&session->resp_lock);
@@ -360,21 +408,50 @@ static void client_session_handler(void *arg) {
                 break;
             }
 
-            /* AES ile çöz ve heartbeat kontrolü yap */
-            char dec_msg[256];
-            size_t dec_len = 0;
+            /* AES ile çöz ve binary protokol paketini deserialize et */
+            uint8_t hb_proto[512];
+            size_t hb_proto_len = 0;
             if (crypto_aes_decrypt(session->crypto.aes_key, incoming, in_len,
-                                   (uint8_t *)dec_msg, &dec_len) == 0) {
-                dec_msg[dec_len < sizeof(dec_msg) ? dec_len : sizeof(dec_msg) - 1] = '\0';
-                if (strcmp(dec_msg, "HEARTBEAT") == 0) {
-                    uint8_t enc_hb_resp[128];
-                    size_t hb_resp_len = 0;
-                    if (crypto_aes_encrypt(session->crypto.aes_key, (const uint8_t *)"HEARTBEAT_ACK",
-                                           strlen("HEARTBEAT_ACK") + 1, enc_hb_resp, &hb_resp_len) == 0) {
-                        net_send_message(session->socket_fd, enc_hb_resp, (uint32_t)hb_resp_len);
+                                   hb_proto, &hb_proto_len) == 0) {
+                rshell_header_t in_hdr;
+                uint8_t *in_payload = NULL;
+                if (rshell_deserialize(hb_proto, hb_proto_len, &in_hdr, &in_payload) == 0) {
+                    /* Payload'dan mesajı çıkar */
+                    char dec_msg[256] = {0};
+                    if (in_payload && in_hdr.length > 0) {
+                        size_t copy_len = in_hdr.length < sizeof(dec_msg) ? in_hdr.length : sizeof(dec_msg) - 1;
+                        memcpy(dec_msg, in_payload, copy_len);
+                        dec_msg[copy_len] = '\0';
                     }
-                    /* Heartbeat aktivite zamanını thread-safe güncelle */
-                    session_touch_session(session);
+                    free(in_payload);
+                    in_payload = NULL;
+
+                    if (in_hdr.type == PKT_HEARTBEAT || strcmp(dec_msg, "HEARTBEAT") == 0) {
+                        /* Heartbeat ACK'ı binary protokol paketi olarak serialize edip gönder */
+                        const char *ack_msg = "HEARTBEAT_ACK";
+                        rshell_header_t ack_hdr = {
+                            .magic = RSHELL_MAGIC,
+                            .version = PROTOCOL_VERSION,
+                            .type = PKT_HEARTBEAT,
+                            .length = (uint32_t)(strlen(ack_msg) + 1),
+                            .sequence = g_server_seq++,
+                            .crc32 = 0
+                        };
+                        uint8_t ack_proto[128];
+                        size_t ack_proto_len = 0;
+                        rshell_serialize(&ack_hdr, (const uint8_t *)ack_msg, ack_proto, &ack_proto_len);
+
+                        uint8_t enc_hb_resp[192];
+                        size_t hb_resp_len = 0;
+                        if (crypto_aes_encrypt(session->crypto.aes_key, ack_proto, ack_proto_len,
+                                               enc_hb_resp, &hb_resp_len) == 0) {
+                            net_send_message(session->socket_fd, enc_hb_resp, (uint32_t)hb_resp_len);
+                        }
+                        /* Heartbeat aktivite zamanını thread-safe güncelle */
+                        session_touch_session(session);
+                    }
+                } else {
+                    if (in_payload) free(in_payload);
                 }
             }
         }
