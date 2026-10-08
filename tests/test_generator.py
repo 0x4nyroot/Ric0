@@ -52,6 +52,13 @@ class TestConfigPatcher(unittest.TestCase):
         valid, _ = self.patcher.validate_config("   ", 4444)
         self.assertFalse(valid)
 
+    def test_invalid_ip_formats(self):
+        invalid_ips = ["999.999.999.999", "256.0.0.1", "1.2.3.256", "1.1.1.1.1"]
+        for ip in invalid_ips:
+            valid, msg = self.patcher.validate_config(ip, 4444)
+            self.assertFalse(valid, f"Geçersiz IP {ip} reddedilmeliydi")
+            self.assertIn("geçersiz", msg.lower())
+
     def test_injection_rejection(self):
         malicious_hosts = [
             '127.0.0.1"; system("calc");',
@@ -161,6 +168,12 @@ class TestPayloadCompiler(unittest.TestCase):
         success, msg = self.compiler.compile("freebsd", str(self.test_output))
         self.assertFalse(success)
         self.assertIn("Desteklenmeyen", msg)
+
+    def test_missing_source_files_error(self):
+        fake_compiler = PayloadCompiler(root_dir="/tmp/non_existent_rric00_dir_12345")
+        success, msg = fake_compiler.compile("linux", str(self.test_output))
+        self.assertFalse(success)
+        self.assertIn("eksik", msg.lower())
 
     def test_compile_linux_e2e(self):
         patcher = ConfigPatcher()
