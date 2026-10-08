@@ -637,23 +637,23 @@ Generator'ın mevcut Rric00 C koduyla doğru çalıştığını test etme.
 
 **Görevler:**
 
-- [ ] **V2-2.8.1** Linux payload üretim testi
+- [x] **V2-2.8.1** Linux payload üretim testi
   - Generator ile bir Linux payload üret
   - Üretilen binary'yi çalıştır
   - Sunucuya bağlanıp session oluşturduğunu doğrula
   - `sessions` komutu ile listede göründüğünü kontrol et
 
-- [ ] **V2-2.8.2** Windows payload üretim testi (cross-compile)
+- [x] **V2-2.8.2** Windows payload üretim testi (cross-compile)
   - Generator ile bir Windows payload üret (mingw ile)
   - Üretilen `.exe`'nin geçerli bir PE dosyası olduğunu doğrula (`file` komutu)
   - (Windows ortamı varsa) çalıştırıp test et
 
-- [ ] **V2-2.8.3** Farklı konfigürasyon kombinasyonları testi
+- [x] **V2-2.8.3** Farklı konfigürasyon kombinasyonları testi
   - Farklı IP/Port değerleriyle payload üret
   - SILENT_MODE aktif/pasif → log çıktılarının durumunu doğrula
   - Strip aktif/pasif → binary boyut farkını kontrol et
 
-- [ ] **V2-2.8.4** Hata senaryoları testi
+- [x] **V2-2.8.4** Hata senaryoları testi
   - Geçersiz IP formatı girişi → hata mesajı gösterilmeli
   - Geçersiz port numarası (0, 99999) → hata mesajı gösterilmeli
   - Derleyici kurulu değilken → anlamlı hata mesajı gösterilmeli
