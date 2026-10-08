@@ -648,7 +648,9 @@ def main():
         interactive_menu()
     else:
         print_banner()
-        build_payload(args)
+        success = build_payload(args)
+        if not success:
+            sys.exit(1)
 
 
 if __name__ == "__main__":
