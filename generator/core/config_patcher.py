@@ -112,6 +112,9 @@ class ConfigPatcher:
             is_ip = False
 
         if not is_ip:
+            # Sayısal bloklar içeren ama geçersiz IP olan girdileri reddet (örn: 999.999.999.999)
+            if re.match(r"^[\d\.]+$", clean_host):
+                return False, f"Geçersiz IP adresi formatı: {clean_host}"
             if len(clean_host) > 253 or not self.HOSTNAME_REGEX.match(clean_host):
                 return False, f"LHOST geçerli bir IPv4/IPv6 adresi veya RFC-1123 hostname olmalıdır: {clean_host}"
 
