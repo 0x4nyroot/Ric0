@@ -120,3 +120,13 @@ You can instantly set up an isolated test environment using Docker. This will sp
    ```bash
    sudo make docker-down
    ```
+
+---
+
+## 🛠️ Payload Generator
+
+For automated payload generation, cross-compilation, and obfuscation, refer to the [Generator Documentation](generator/README.md).
+```bash
+python3 generator/builder.py --lhost <IP> --lport <PORT> --os linux
+```
+
