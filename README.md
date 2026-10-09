@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.png" alt="Rric00" width="180" />
+</p>
+
 # Rric00 (Rico) — Evidence-Driven Security Validation Platform
 
 > **Mimari Sürüm:** v3.0-Production-Readiness  
