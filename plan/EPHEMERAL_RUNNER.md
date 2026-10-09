@@ -23,14 +23,10 @@ Bellek parçalanmasını (fragmentation) ve dinamik `malloc`/`free` kaynaklı s�
 
 ```mermaid
 flowchart LR
-    subgraph RAM_Arena ["Sınırlı Bellek Alanı (Sabit Boyut: 4 MB)"]
-        direction LR
-        Header["Arena Header\n(Offset: 0)"]
-        NetBuf["Ağ Çerçeve Tamponu\n(64 KB)"]
-        CryptoScratch["Kriptografik Alan\n(32 KB)"]
-        EvidenceArena["Kanıt Biriktirme Alanı\n(3.8 MB)"]
-        WipeMark["Wipe Sentinel"]
-    end
+    Header["Arena Header<br/>[Offset 0 | 4 KB]"] --> NetBuf["Ağ Tamponu<br/>[64 KB]"]
+    NetBuf --> Crypto["Kripto Alanı<br/>[32 KB]"]
+    Crypto --> Evidence["Kanıt Arenası<br/>[~3.9 MB]"]
+    Evidence --> Sentinel["Wipe Sentinel<br/>[4 MB Sınırı]"]
 ```
 
 ### Güvenli Bellek Sıfırlama (`secure_wipe`) ve Arena Yapısı
@@ -98,30 +94,23 @@ Runner, tek bir doğrulamayı icra etmek üzere başlatılır ve işi bittiğind
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ST_INIT: Süreç Başladı (In-Memory)
+    [*] --> ST_INIT
     
-    ST_INIT --> ST_ATTEST: Control Plane ile mTLS / Ed25519 El Sıkışması
+    ST_INIT --> ST_ATTEST: mTLS / Ed25519 El Sıkışma
+    ST_ATTEST --> ST_RECEIVE_TASK: Şifreli Görev Alındı
+    ST_RECEIVE_TASK --> ST_VERIFY_SCOPE: İmzayı Doğrula
     
-    ST_ATTEST --> ST_RECEIVE_TASK: Şifreli Görev Paketini Al
+    ST_VERIFY_SCOPE --> ST_EXECUTE: Kapsam Geçerli
+    ST_VERIFY_SCOPE --> ST_SECURE_WIPE: Kapsam İhlali (Hata)
     
-    ST_RECEIVE_TASK --> ST_VERIFY_SCOPE: İmzalı Kapsam Tokenını Doğrula
-    ST_VERIFY_SCOPE --> ST_TERMINATE_FAIL: Kapsam İhlali / Geçersiz İmza
+    ST_EXECUTE --> ST_HARVEST: Görev Tamamlandı
+    ST_EXECUTE --> ST_CLEANUP: Watchdog Aşımı (30s)
     
-    ST_VERIFY_SCOPE --> ST_EXECUTE: Eklenti / Test Komutunu İcra Et
+    ST_HARVEST --> ST_CLEANUP: Planlı Temizlik
+    ST_CLEANUP --> ST_REPORT_EVIDENCE: Kanıt İletimi
+    ST_REPORT_EVIDENCE --> ST_SECURE_WIPE: Kanıt Onaylandı
     
-    ST_EXECUTE --> ST_HARVEST: Çıktıları ve Adli Kanıtı Topla
-    ST_EXECUTE --> ST_WATCHDOG_TIMEOUT: Süre Aşımı (Max 30s)
-    
-    ST_WATCHDOG_TIMEOUT --> ST_CLEANUP: Zorunlu Tersine Çevirme (Rollback)
-    ST_HARVEST --> ST_CLEANUP: Planlı Temizlik Komutlarını Çalıştır
-    
-    ST_CLEANUP --> ST_REPORT_EVIDENCE: Kriptografik Kanıtı ve Temizlik Onayını İlet
-    
-    ST_REPORT_EVIDENCE --> ST_SECURE_WIPE: Tüm Arenayı ve Belleği Sıfırla
-    
-    ST_SECURE_WIPE --> ST_EXIT: Süreci Kapat (exit 0)
-    ST_TERMINATE_FAIL --> ST_SECURE_WIPE
-    
+    ST_SECURE_WIPE --> ST_EXIT: Bellek Sıfırlandı (Wipe)
     ST_EXIT --> [*]
 ```
 
@@ -187,22 +176,24 @@ Runner, eklentiyi veya doğrulama testini doğrudan kendi sürecinde değil, izo
 
 ```mermaid
 flowchart TD
-    subgraph ParentRunner ["C Ephemeral Runner (Ana Süreç)"]
-        Watchdog["Watchdog Alarm (30s)"]
-        PipeIn["Pipe Okuma (In-Memory Buffer)"]
-        EvidencePack["Kanıt Şifreleme"]
+    subgraph Parent ["Ana Süreç: C Ephemeral Runner"]
+        Init["Runner Core<br/>(In-Memory Başlatıcı)"]
+        Watchdog["Watchdog Alarm<br/>(30s POSIX Timer)"]
+        PipeRead["Anonim Pipe Okuyucu<br/>(In-Memory Buffer)"]
+        Wipe["explicit_bzero<br/>& Güvenli Çıkış (exit 0)"]
     end
 
-    subgraph ForkedWorker ["İzole Alt Süreç (Forked Process)"]
-        DropPriv["Yetki Kısıtlama (Gerekiyorsa setuid)"]
-        Dup2["dup2() stdout/stderr -> Pipe"]
-        Exec["execve() Eklenti / Python Runner"]
+    subgraph Worker ["İzole Alt Süreç (Forked Process)"]
+        Sandbox["Yetki Kısıtlama<br/>(Gerekiyorsa setuid)"]
+        Dup["dup2() stdout/stderr -> Pipe"]
+        Exec["execve() Python Eklenti Motoru"]
     end
 
-    ParentRunner -- "fork()" --> ForkedWorker
-    ForkedWorker -- "Telemetri Akışı" --> PipeIn
-    PipeIn --> EvidencePack
-    Watchdog -. "Zaman Aşımında SIGKILL" .-> ForkedWorker
+    Init -->|"1. fork()"| Worker
+    Worker --> Sandbox --> Dup --> Exec
+    Exec -->|"2. Standart Çıktı Akışı"| PipeRead
+    Watchdog -.->|"Zaman Aşımında SIGKILL"| Worker
+    PipeRead -->|"3. Kanıt Hazır"| Wipe
 ```
 
 ### Güvenlik ve Anti-Persistence Garantisi

@@ -13,39 +13,32 @@ Rric00, kurumsal ağlarda güvenlik kontrollerini doğrulayan güçlü bir araç
 
 ```mermaid
 flowchart TB
-    subgraph UntrustedZone ["Güvenilmeyen / Harici Ağ"]
-        Attacker["Ağ Dinleyicisi / Man-in-the-Middle (MitM)"]
+    subgraph Zone1 ["1. Yönetim & Operatör Bölgesi"]
+        Operator["🧑‍💻 Operatör / Red Teamer"]
+        AuthGateway["API Gateway<br/>(JWT & mTLS Yetkilendirme)"]
+        Operator --> AuthGateway
     end
 
-    subgraph Boundary1 ["Güven Sınırı 1: Operatör & API"]
-        Operator["Operatör / Red Teamer"]
-        AuthGateway["JWT & mTLS API Gateway"]
+    subgraph Zone2 ["2. Control Plane & Güvenli Depolama"]
+        ScopeEngine["Scope Gatekeeper<br/>(Fail-Closed Kapsam Denetimi)"]
+        PostgresLedger[("PostgreSQL (Port 5099)<br/>WORM Kanıt Defteri")]
+        AuthGateway --> ScopeEngine
+        ScopeEngine <-->|"Defter Doğrulama"| PostgresLedger
     end
 
-    subgraph Boundary2 ["Güven Sınırı 2: Kapsam & Yetki (Gatekeeper)"]
-        ScopeEngine["Fail-Closed Scope Gatekeeper\n(CIDR, Zaman, İmza)"]
+    subgraph UntrustedZone ["Ağ İletimi & Tehdit Hattı"]
+        WireTunnel["Şifreli Taşıma Tüneli<br/>(ChaCha20-Poly1305 + Ed25519)"]
+        Attacker["⚠️ MitM / Ağ Dinleyicisi<br/>(Replay & Tahrifat Saldırısı)"]
+        Attacker -.-x|"Engellendi (AEAD & Anti-Replay)"| WireTunnel
+        ScopeEngine ==> WireTunnel
     end
 
-    subgraph Boundary3 ["Güven Sınırı 3: Wire Protocol v3"]
-        WireChannel["ChaCha20-Poly1305 + Ed25519 Tüneli"]
-    end
-
-    subgraph Boundary4 ["Güven Sınırı 4: Hedef Host & İzolasyon"]
-        RunnerSandbox["C Ephemeral Runner (In-Memory Sandbox)"]
+    subgraph Zone3 ["3. Hedef Sistem & Yürütme Bölgesi"]
+        Runner["C Ephemeral Runner (Sandbox)"]
         TargetHost["Hedef Sistem / EDR Telemetrisi"]
+        WireTunnel ==> Runner
+        Runner --> TargetHost
     end
-
-    subgraph StorageBoundary ["Güven Sınırı 5: Veri & Kanıt"]
-        PostgresLedger["PostgreSQL Port 5099 (WORM Hash Zinciri)"]
-    end
-
-    Operator --> AuthGateway
-    AuthGateway --> ScopeEngine
-    ScopeEngine --> WireChannel
-    Attacker -. "Engellenen Saldırı (MitM / Replay)" .-x WireChannel
-    WireChannel --> RunnerSandbox
-    RunnerSandbox --> TargetHost
-    ScopeEngine --> PostgresLedger
 ```
 
 ---
@@ -69,19 +62,19 @@ Kapsam güvenliği, Rric00'nun kurumsal kurallara (Rules of Engagement - RoE) uy
 
 ```mermaid
 flowchart TD
-    Req["Doğrulama İsteği Alındı\n(Target IP, Port, Timestamp, PluginID)"] --> C1{"Hedef IP Geçerli CIDR İçinde mi?\n(Örn: 10.200.0.0/16)"}
+    Req["Doğrulama İsteği Alındı<br/>(Target IP, Port, Time, PluginID)"] --> C1{"1. Hedef CIDR<br/>İçinde mi?"}
     
-    C1 -- "Hayır" --> Reject["REJECT: Kapsam Dışı IP\n(403 Forbidden)"]
-    C1 -- "Evet" --> C2{"Kritik Kara Listede mi?\n(SCADA, DC, Tıbbi Cihaz IP'leri)"}
+    C1 -->|"Hayır"| Reject1["🛑 REJECT: Kapsam Dışı IP<br/>(403 Forbidden)"]
+    C1 -->|"Evet"| C2{"2. Kritik Kara<br/>Listede mi?"}
     
-    C2 -- "Evet (Kara Liste)" --> RejectCritical["REJECT: Yasaklı Kritik Varlık!\n(Güvenlik Alarmı Üret)"]
-    C2 -- "Hayır" --> C3{"Zaman Penceresi Geçerli mi?\n(09:00 - 18:00 Aralığı)"}
+    C2 -->|"Evet"| Reject2["🛑 REJECT: Kritik Varlık!<br/>(Güvenlik Alarmı)"]
+    C2 -->|"Hayır"| C3{"3. Zaman Penceresi<br/>Geçerli mi?"}
     
-    C3 -- "Hayır" --> RejectTime["REJECT: Zaman Penceresi Dışı\n(Bakım / Mesai Dışı)"]
-    C3 -- "Evet" --> C4{"Kriptografik Yetki İmzası Var mı?"}
+    C3 -->|"Hayır"| Reject3["🛑 REJECT: Zaman Dışı<br/>(Bakım Penceresi)"]
+    C3 -->|"Evet"| C4{"4. Ed25519 İmzası<br/>Doğrulandı mı?"}
     
-    C4 -- "Hayır" --> RejectAuth["REJECT: Yetkisiz İstek"]
-    C4 -- "Evet" --> SignToken["Ed25519 Kapsam Tokenı Üret\nVe Görevi Sıraya Al"]
+    C4 -->|"Hayır"| Reject4["🛑 REJECT: Yetkisiz İstek<br/>(İmza Hatası)"]
+    C4 -->|"Evet"| SignToken["✅ ONAYLANDI: Token Üret<br/>(Görev Kuyruğa Alındı)"]
 ```
 
 ### Kapsam Sözleşmesi ve JSON Şeması

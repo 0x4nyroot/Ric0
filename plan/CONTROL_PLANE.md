@@ -57,26 +57,26 @@ Güvenlik doğrulama testlerinin her biri, belirsizliğe yer bırakmayacak biçi
 
 ```mermaid
 stateDiagram-v2
-    [*] --> STATE_PENDING: Analist Görevi Başlattı
+    [*] --> STATE_PENDING
 
-    STATE_PENDING --> STATE_SCOPE_VALIDATING: Kapsam İncelemesine Alındı
+    STATE_PENDING --> STATE_SCOPE_VALIDATING: Görev Başlatıldı
     
-    STATE_SCOPE_VALIDATING --> STATE_ABORTED: Kapsam Dışı / Yetkisiz (Fail-Closed)
-    STATE_SCOPE_VALIDATING --> STATE_QUEUED: Kapsam Doğrulandı & İmzalandı
+    STATE_SCOPE_VALIDATING --> STATE_ABORTED: Kapsam Dışı (Fail-Closed)
+    STATE_SCOPE_VALIDATING --> STATE_QUEUED: Kapsam Onaylandı
 
-    STATE_QUEUED --> STATE_DISPATCHED: Worker Görevi Aldı & Paketi Gönderdi
-    STATE_DISPATCHED --> STATE_RUNNING: Ephemeral Runner ACK Döndü
+    STATE_QUEUED --> STATE_DISPATCHED: Worker Atandı
+    STATE_DISPATCHED --> STATE_RUNNING: Runner ACK
 
-    STATE_RUNNING --> STATE_EVIDENCE_COLLECTED: Eklenti Kanıt Üretti
-    STATE_RUNNING --> STATE_TIMEOUT: Zaman Aşımı (Max Timeout Aşıldı)
-    STATE_RUNNING --> STATE_ERROR: Yürütme Hatası / Runner Kilitlendi
+    STATE_RUNNING --> STATE_EVIDENCE_COLLECTED: Kanıt Hazır
+    STATE_RUNNING --> STATE_TIMEOUT: Süre Aşımı (Max 30s)
+    STATE_RUNNING --> STATE_ERROR: Yürütme Hatası
 
-    STATE_TIMEOUT --> STATE_CLEANUP_ORDERED: Acil Temizlik Emri
-    STATE_ERROR --> STATE_CLEANUP_ORDERED: Hata Sonrası Temizlik Emri
-    STATE_EVIDENCE_COLLECTED --> STATE_CLEANUP_ORDERED: Başarılı Kanıt Sonrası Temizlik Emri
+    STATE_EVIDENCE_COLLECTED --> STATE_CLEANUP_ORDERED: Temizlik Emri
+    STATE_TIMEOUT --> STATE_CLEANUP_ORDERED: Acil Temizlik
+    STATE_ERROR --> STATE_CLEANUP_ORDERED: Kurtarma Temizliği
 
-    STATE_CLEANUP_ORDERED --> STATE_COMPLETED: Temizlik Doğrulandı & İzler Silindi
-    STATE_CLEANUP_ORDERED --> STATE_FAILED: Temizlik Başarısız (Manuel Müdahale Uyarısı)
+    STATE_CLEANUP_ORDERED --> STATE_COMPLETED: Temizlik Doğrulandı
+    STATE_CLEANUP_ORDERED --> STATE_FAILED: Temizlik Başarısız
 
     STATE_COMPLETED --> [*]
     STATE_FAILED --> [*]
@@ -96,26 +96,24 @@ Hedef kurumsal ağların güvenlik testleri sırasında aşırı yüklenmesini (
 
 ```mermaid
 flowchart TD
-    subgraph JobIngestion ["İş Kabul Katmanı"]
-        Req["Gelen İstekler"] --> BufferChan["Korumalı Kanal\n(Kapasite: 1024)"]
+    subgraph Ingestion ["1. İstek Kabul Katmanı"]
+        Req["API İstekleri"] --> BufferChan["Tamponlu Görev Kanalı<br/>(Kapasite: 1024)"]
     end
 
-    subgraph RateLimiting ["Token Bucket CIDR Hız Sınırlayıcı"]
-        BufferChan --> CIDR_Bucket{"Hedef Alt Ağ\nToken Var mı?"}
-        CIDR_Bucket -- "Evet" --> WorkerSelect
-        CIDR_Bucket -- "Hayır (Taşma)" --> DelayQueue["Geciktir & Sıraya Al\n(Exponential Backoff)"]
-        DelayQueue --> CIDR_Bucket
+    subgraph RateLimiting ["2. Token Bucket Hız Sınırlayıcı"]
+        BufferChan --> Limiter{"CIDR Başına<br/>Token Var mı?"}
+        Limiter -->|"Token Yok"| Backoff["Gecikmeli Kuyruk<br/>(Exponential Backoff)"]
+        Backoff -.->|"Tekrar Dene"| BufferChan
     end
 
-    subgraph WorkerPool ["Go Worker Havuzu (Sabit Sayı: N=32)"]
-        WorkerSelect --> W1["Worker Goroutine #1"]
-        WorkerSelect --> W2["Worker Goroutine #2"]
-        WorkerSelect --> Wn["Worker Goroutine #N"]
+    subgraph WorkerPool ["3. Worker Havuzu (N=32 Goroutine)"]
+        Limiter -->|"Token Onaylandı"| Dispatcher["Görev Dağıtıcı"]
+        Dispatcher --> Workers["32 Paralel Worker Goroutine"]
     end
 
-    subgraph Execution ["Runner İletişimi & Context"]
-        W1 --> CtxTimeout["context.WithTimeout\n(Max: 60s)"]
-        CtxTimeout --> WireExec["Wire Protocol v3 İletimi"]
+    subgraph Execution ["4. İletişim & Zaman Aşımı"]
+        Workers --> Ctx["context.WithTimeout (Max 60s)"]
+        Ctx --> WireOut["Wire Protocol v3 mTLS Taşıma"]
     end
 ```
 

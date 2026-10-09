@@ -24,25 +24,27 @@
 ## 2. Kapsam Sınırları (In-Scope vs. Out-of-Scope)
 
 ```mermaid
-flowchart LR
-    subgraph InScope ["Dahil Olan Kapsam (In-Scope)"]
+flowchart TB
+    subgraph InScope ["✅ Dahil Olan Kapsam (In-Scope / Mimari Bileşenler)"]
         direction TB
         A1["Go Control Plane (Orchestrator, API, FSM)"]
-        A2["C Ephemeral Runner (Zero-Dependency, Musl-Static)"]
-        A3["YAML + Python Eklenti Motoru"]
-        A4["PostgreSQL (Port 5099) & Kriptografik Kanıt Defteri"]
+        A2["C Ephemeral Runner (Saf C11, In-Memory, Musl-Static)"]
+        A3["YAML Manifest + Python Sandbox Eklenti Motoru"]
+        A4["PostgreSQL (Port 5099) & WORM Kanıt Defteri"]
         A5["Wire Protocol v3 (mTLS / ChaCha20-Poly1305)"]
-        A6["Kapsam Denetleyicisi (Scope Gatekeeper)"]
+        A6["Fail-Closed Kapsam Denetleyicisi (Scope Gatekeeper)"]
     end
 
-    subgraph OutOfScope ["Kapsam Dışı (Out-of-Scope / Yasaklı)"]
+    subgraph OutOfScope ["🛑 Kapsam Dışı ve Yasaklı Unsurlar (Out-of-Scope)"]
         direction TB
-        B1["Kalıcı Arka Kapılar (Persistence / Autoruns)"]
-        B2["Kernel Rootkit / Hooking Mekanizmaları"]
-        B3["Kapsam Dışı Hedeflere İntizamsız Taramalar"]
-        B4["Veri Gaspı / Yıkıcı İstismarlar (Destructive Payloads)"]
-        B5["Gerçek Donanımsız Sahte Benchmark İddiaları"]
+        B1["Kalıcı Arka Kapılar (Persistence / Services / Run Keys)"]
+        B2["Çekirdek Seviyesi Rootkit veya Hooking Araçları"]
+        B3["Kapsam Dışı IP/Ağlara Yönelik İzinsiz İşlemler"]
+        B4["Geri Alınamayan / Yıkıcı İstismar Kodları"]
+        B5["Gerçek Donanımsız Sahte 'Production-Grade' İddiaları"]
     end
+
+    InScope -.->|"Sıkı Güvenlik Sınırı (Fail-Closed)"| OutOfScope
 ```
 
 ### Dahil Olan Bileşenler (In-Scope)

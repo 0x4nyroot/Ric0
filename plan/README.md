@@ -64,50 +64,43 @@ plan/
 
 ```mermaid
 flowchart TB
-    subgraph Management ["Yönetim & Kontrol Katmanı"]
-        Operator["Red / Purple Team Operatörü"]
-        CLI_UI["Rico CLI / REST Console"]
+    subgraph ManagementTier ["1. Operasyon & Kontrol"]
+        Operator["🧑‍💻 Operatör (Red/Purple Team)"]
+        CLI_UI["Rico CLI & REST Konsolu"]
+        Operator --> CLI_UI
     end
 
-    subgraph ControlPlane ["Go Control Plane (Orchestrator)"]
+    subgraph ControlPlaneTier ["2. Go Control Plane (Merkezi Orkestratör)"]
         APIGateway["API Gateway (REST & gRPC)"]
-        ScopeEngine["Scope Enforcement Engine (Fail-Closed)"]
-        FSM["Validation State Machine"]
+        ScopeEngine["Scope Gatekeeper (Fail-Closed)"]
         JobQueue["Priority Job Queue & Rate Limiter"]
-        EvidenceIngest["Evidence Ingestion & Verification"]
+        FSM["Validation State Machine"]
+        EvidenceIngest["Evidence Ingestion & Verifier"]
+
+        CLI_UI --> APIGateway
+        APIGateway --> ScopeEngine
+        ScopeEngine -->|"Onaylı Kapsam"| JobQueue
+        JobQueue --> FSM
     end
 
-    subgraph DataStore ["Veri Katmanı (Port: 5099)"]
-        PostgresDB[("PostgreSQL Database\n(Port: 5099)\nACID + Tamper Ledger")]
+    subgraph DataStoreTier ["3. Veri Katmanı (Port: 5099)"]
+        PostgresDB[("🗄️ PostgreSQL (Port: 5099)<br/>ACID Durum & WORM Kanıt Defteri")]
+        FSM <-->|"State Okuma/Yazma"| PostgresDB
+        EvidenceIngest -->|"Kanıt Defter Kaydı"| PostgresDB
     end
 
-    subgraph ExecutionNode ["Hedef Test Ortamı / Ajan Katmanı"]
-        Runner["C Ephemeral Runner\n(Zero-Dependency, In-Memory)"]
-        PluginRuntime["Python Plugin Engine\n(Sandbox Execution)"]
-        YAMLManifest["YAML Validation Manifest\n(MITRE ATT&CK Specs)"]
+    subgraph ExecutionTier ["4. Hedef Ortam & Doğrulama (Target Host)"]
+        Runner["C Ephemeral Runner<br/>(Saf C11 / In-Memory / Zero-Residue)"]
+        PluginRuntime["Python Plugin Engine<br/>(YAML Manifest & Sandbox)"]
+        Defenses["🛡️ Hedef Savunmalar<br/>(EDR / SIEM / Firewall)"]
+
+        Runner -->|"İzole Yürütme"| PluginRuntime
+        PluginRuntime -->|"Atomik Doğrulama Tekniği"| Defenses
     end
 
-    subgraph Defenses ["Hedef Savunma Kontrolleri (Doğrulanan Katman)"]
-        EDR["EDR / XDR Telemetry"]
-        SIEM["SIEM Correlation"]
-        NetFw["Network Segmentation / Firewall"]
-    end
-
-    Operator --> CLI_UI
-    CLI_UI --> APIGateway
-    APIGateway --> ScopeEngine
-    ScopeEngine -- "Onaylı Kapsam" --> JobQueue
-    JobQueue --> FSM
-    FSM --> PostgresDB
-    EvidenceIngest --> PostgresDB
-
-    FSM -- "Wire Protocol v3 (mTLS / AEAD)" --> Runner
-    Runner --> YAMLManifest
-    Runner --> PluginRuntime
-    PluginRuntime -- "Atomik Doğrulama Testi" --> Defenses
-    PluginRuntime -- "Toplanan Kanıt Çıktıları" --> Runner
-    Runner -- "Kriptografik Kanıt & Temizlik Onayı" --> EvidenceIngest
-    Runner -. "Kendini Yok Etme (Zero Residue)" .-> Runner
+    FSM ==>|"Wire Protocol v3 (mTLS / AEAD)"| Runner
+    PluginRuntime -->|"Toplanan Kanıt Çıktıları"| Runner
+    Runner ==>|"Kriptografik Kanıt & Temizlik Onayı"| EvidenceIngest
 ```
 
 ---

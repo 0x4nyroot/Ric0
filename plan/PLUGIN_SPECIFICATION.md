@@ -15,26 +15,28 @@ Rric00'da güvenlik doğrulama testleri iki bileşenden oluşur:
 
 ```mermaid
 flowchart TD
-    subgraph PluginPackage ["Modüler Eklenti Paketi"]
-        Manifest["plugin.yaml\n• MITRE ATT&CK Eşleşmesi\n• Yetki & OS Sınırları\n• Girdi/Çıktı Şeması\n• Temizlik (Rollback) Kuralı"]
-        PythonCode["plugin.py\n• SecurityValidationPlugin Sınıfı\n• execute() Mantığı\n• gather_evidence() Telemetrisi\n• cleanup() İdempotent Geri Alma"]
+    subgraph Stage1 ["1. Modüler Eklenti Paketi"]
+        Manifest["plugin.yaml<br/>(Manifest & MITRE Spesifikasyonu)"]
+        Code["plugin.py<br/>(ValidationPlugin & Cleanup Mantığı)"]
     end
 
-    subgraph StaticValidation ["Control Plane Statik Doğrulama"]
-        SchemaCheck["JSON/YAML Şema Kontrolü"]
+    subgraph Stage2 ["2. Control Plane Statik Doğrulama"]
+        SchemaCheck["YAML / JSON Şema Denetimi"]
         ScopeCheck["Kapsam & Yetki İncelemesi"]
+        Manifest --> SchemaCheck
+        Code --> SchemaCheck
+        SchemaCheck --> ScopeCheck
     end
 
-    subgraph TargetHarness ["Hedef Yürütme Ortamı"]
-        PythonSDK["Rico Validation SDK Sandbox"]
-        SysOS["Hedef Sistem / Savunma (EDR/SIEM)"]
+    subgraph Stage3 ["3. Hedef Yürütme Kovanı (Sandbox)"]
+        SDK["Rico Validation SDK Runtime"]
+        TargetSys["Hedef Sistem & Savunmalar (EDR/SIEM)"]
+        EvidenceOut["Yapılandırılmış Kanıt Paketi (JSON)"]
+        
+        ScopeCheck -->|"Onaylı Paket"| SDK
+        SDK <-->|"Atomik Test & Zorunlu Temizlik"| TargetSys
+        TargetSys -->|"Sistem Telemetrisi"| EvidenceOut
     end
-
-    Manifest --> SchemaCheck
-    SchemaCheck --> ScopeCheck
-    ScopeCheck -- "Onaylandı" --> PythonSDK
-    PythonCode --> PythonSDK
-    PythonSDK <--> SysOS
 ```
 
 ---

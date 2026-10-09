@@ -17,29 +17,26 @@
 ## 2. Dört Katmanlı Test Piramidi
 
 ```mermaid
-flowchart BT
-    subgraph L1 ["Katman 1: Birim Testler (Unit Tests)"]
-        U_Go["Go Control Plane Birim Testleri\n(go test -v -race)"]
-        U_C["C Runner Arena & Kripto Testleri\n(Custom Test Harness)"]
-        U_Py["Python Plugin & Manifest Şema Testleri\n(pytest)"]
-    end
-
-    subgraph L2 ["Katman 2: Bellek Güvenliği & Sanitizer"]
-        S_Valgrind["Valgrind Memcheck\n(--leak-check=full --error-exitcode=1)"]
-        S_ASan["Clang/GCC AddressSanitizer & UBSan\n(-fsanitize=address,undefined)"]
+flowchart TD
+    subgraph L4 ["Katman 4: Uçtan Uca Entegrasyon & Stres (E2E)"]
+        T4["Full E2E Doğrulama Pipeline'ı<br/>REST API ➔ Go CP ➔ C Runner ➔ Postgres 5099<br/>(Fail-Closed Kapsam & Sıfır Kalıntı Testi)"]
     end
 
     subgraph L3 ["Katman 3: Ağ & Protokol İzolasyonu (netns)"]
-        N_Netns["Linux Network Namespaces (veth)\n• Gecikme & Paket Kaybı Enjeksiyonu\n• Wire Protocol v3 Fuzzing"]
+        T3["Linux Network Namespaces (veth)<br/>Wire Protocol v3 Fuzzing & Paket Kaybı Simülasyonu"]
     end
 
-    subgraph L4 ["Katman 4: Uçtan Uca Entegrasyon & Stres"]
-        E2E_Full["Full E2E: REST -> Go CP -> C Runner -> Postgres 5099\n• Fail-Closed Scope Denetimi\n• Sıfır Kalıntı Doğrulaması"]
+    subgraph L2 ["Katman 2: Bellek Güvenliği & Sanitizer"]
+        T2["Valgrind Memcheck & ASan / UBSan<br/>(Sıfır Bellek Sızıntısı & Bounded Arena Denetimi)"]
     end
 
-    L1 --> L2
-    L2 --> L3
-    L3 --> L4
+    subgraph L1 ["Katman 1: Birim Testler (Unit Tests)"]
+        T1["Go CP (-race) | C Runner Tests | Python pytest<br/>(Atomik Mantık & Kriptografik Fonksiyonlar)"]
+    end
+
+    T1 --> T2
+    T2 --> T3
+    T3 --> T4
 ```
 
 ---

@@ -26,80 +26,54 @@ RICO_DB_SSLMODE=verify-full
 ```mermaid
 erDiagram
     WORKSPACES ||--o{ SCOPES : contains
-    WORKSPACES ||--o{ CAMPAIGNS : runs
+    WORKSPACES ||--o{ CAMPAIGNS : organizes
     SCOPES ||--o{ TARGETS : covers
-    CAMPAIGNS ||--o{ VALIDATION_RUNS : executes
-    TARGETS ||--o{ VALIDATION_RUNS : targets
-    VALIDATION_RUNS ||--o{ EVIDENCE_ARTIFACTS : produces
+    CAMPAIGNS ||--o{ VALIDATION_RUNS : schedules
+    TARGETS ||--o{ VALIDATION_RUNS : assigned_to
+    VALIDATION_RUNS ||--o{ EVIDENCE_ARTIFACTS : generates
     VALIDATION_RUNS ||--o{ AUDIT_LEDGER : audits
 
     WORKSPACES {
         uuid id PK
         string name
         string client_organization
-        timestamp created_at
     }
-
     SCOPES {
         uuid id PK
         uuid workspace_id FK
-        string name
         jsonb allowed_cidrs
-        jsonb blacklisted_ips
-        timestamp window_start
-        timestamp window_end
         text signing_pubkey
     }
-
     TARGETS {
         uuid id PK
         uuid scope_id FK
         inet ip_address
         string hostname
-        string os_type
-        string arch
-        timestamp last_verified_at
     }
-
     CAMPAIGNS {
         uuid id PK
         uuid workspace_id FK
         string name
-        string mitre_profile
         string status
-        timestamp started_at
-        timestamp finished_at
     }
-
     VALIDATION_RUNS {
         uuid id PK
         uuid campaign_id FK
         uuid target_id FK
-        string plugin_id
         string current_state
-        int duration_ms
         boolean cleanup_verified
-        timestamp created_at
-        timestamp finished_at
     }
-
     EVIDENCE_ARTIFACTS {
         uuid id PK
         uuid run_id FK
-        string artifact_type
-        text raw_output
         string sha256_digest
-        jsonb metadata
-        timestamp captured_at
+        string artifact_type
     }
-
     AUDIT_LEDGER {
         bigserial sequence_id PK
         uuid run_id FK
-        string event_type
         string prev_block_hash
         string current_block_hash
-        timestamp block_timestamp
     }
 ```
 
@@ -205,16 +179,18 @@ CREATE INDEX idx_audit_ledger_seq ON audit_ledger(sequence_id);
 Kanıtların sonradan değiştirilmesini veya denetimden kaçırılmasını önlemek için her yeni kanıt kaydı, önceki kaydın hash'i ile zincirlenir:
 
 ```mermaid
-flowchart LR
-    Block0["Genesis Block\nHash: SHA256('GENESIS')"] --> Block1
-    subgraph Block1 ["Denetim Bloku #1"]
-        H1["Current Hash:\nSHA256(Block0.Hash + RunID + Event + ArtifactSHA)"]
-    end
-    Block1 --> Block2
-    subgraph Block2 ["Denetim Bloku #2"]
-        H2["Current Hash:\nSHA256(Block1.Hash + RunID + Event + ArtifactSHA)"]
-    end
-    Block2 --> BlockN["Blok #N ..."]
+flowchart TD
+    Block0["Blok #0 (Genesis)<br/><b>Hash:</b> SHA256('GENESIS')"]
+    
+    Block1["Blok #1 (Denetim Bloku)<br/><b>Prev:</b> Genesis.Hash<br/><b>Payload:</b> RunID + Event + ArtifactSHA + UnixMicro()<br/><b>Hash:</b> SHA256(Prev || Payload)"]
+    
+    Block2["Blok #2 (Denetim Bloku)<br/><b>Prev:</b> Blok1.Hash<br/><b>Payload:</b> RunID + Event + ArtifactSHA + UnixMicro()<br/><b>Hash:</b> SHA256(Prev || Payload)"]
+    
+    BlockN["Blok #N (Değiştirilemez WORM Kaydı)<br/><b>Prev:</b> Blok(N-1).Hash<br/><b>Hash:</b> SHA256(Prev || Payload)"]
+
+    Block0 -->|"Zincir Bağlantısı #1"| Block1
+    Block1 -->|"Zincir Bağlantısı #2"| Block2
+    Block2 -->|"..."| BlockN
 ```
 
 ### Go Uygulama Mantığı (`internal/evidence/ledger.go`)

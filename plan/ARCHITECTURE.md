@@ -11,20 +11,25 @@
 ### Seviye 1: Sistem Bağlam Şeması (System Context)
 
 ```mermaid
-C4Context
-    title Sistem Bağlamı - Rric00 Güvenlik Doğrulama Ekosistemi
+flowchart TB
+    Operator["🧑‍💻 Güvenlik Operatörü<br/>(Red / Purple Team Mühendisi / Denetçi)"]
 
-    Person(operator, "Güvenlik Operatörü", "Red / Purple Team mühendisi veya Güvenlik Denetçisi")
-    System(rico_cp, "Rric00 Control Plane (Go)", "Doğrulama senaryolarını orkestre eden, kapsamı denetleyen ve kanıtları toplayan merkezi beyin.")
-    SystemDb(rico_db, "PostgreSQL (Port 5099)", "ACID işlemleri, state durumu ve kurcalanamaz kanıt defterini tutan veri tabanı.")
-    System_Ext(target_host, "Hedef Test Sunucusu", "Kurumsal ağdaki test hedefi (Linux / Windows).")
-    System_Ext(defenses, "Kurumsal Savunmalar (EDR/SIEM/SOC)", "Saldırı tekniklerine karşı tepkisi ölçülen güvenlik altyapısı.")
+    subgraph CorePlatform ["Rric00 Doğrulama Platformu"]
+        CP["⚙️ Go Control Plane<br/>(Orkestratör, Kapsam Denetimi & Kanıt Motoru)"]
+        DB[("🗄️ PostgreSQL (Port: 5099)<br/>State, Audit Ledger & Değiştirilemez Defter")]
+    end
 
-    Rel(operator, rico_cp, "Doğrulama planı başlatır, rapor inceler", "HTTPS / CLI / gRPC")
-    Rel(rico_cp, rico_db, "Kampanya ve kanıt kayıtlarını saklar", "PostgreSQL TCP / Port 5099")
-    Rel(rico_cp, target_host, "Ephemeral Runner konuşlandırır ve yönetir", "Wire Protocol v3 (mTLS)")
-    Rel(target_host, defenses, "Simüle edilmiş atomik teknikleri tetikler", "Sistem Çağrıları / Ağ Paketleri")
-    Rel(defenses, operator, "Alarm, log ve telemetri üretir", "SIEM Konsolu / EDR Telemetrisi")
+    subgraph TargetEnv ["Kurumsal Test Ortamı"]
+        TargetHost["🎯 Hedef Test Sunucusu<br/>(Linux / Windows Ephemeral Runner)"]
+        Defenses["🛡️ Kurumsal Savunmalar<br/>(EDR / SIEM / SOC Telemetrisi)"]
+    end
+
+    Operator -->|"1. Doğrulama planı başlatır & rapor inceler<br/>[HTTPS / CLI / gRPC]"| CP
+    CP <-->|"2. State & kanıt okuma/yazma<br/>[TCP :5099 pgxpool]"| DB
+    CP -->|"3. Ephemeral Runner yönetimi<br/>[Wire Protocol v3 / mTLS]"| TargetHost
+    TargetHost -->|"4. Atomik teknikleri tetikler<br/>[Syscall / Ağ Paketleri]"| Defenses
+    Defenses -.->|"5. Alarm, log & telemetri üretir"| Operator
+    TargetHost -->|"6. Kriptografik kanıt & temizlik onayı"| CP
 ```
 
 ---
@@ -32,36 +37,35 @@ C4Context
 ### Seviye 2: Konteyner Diyagramı (Container Diagram)
 
 ```mermaid
-C4Container
-    title Konteyner Mimarisi - Rric00 Bileşenleri ve İletişim Kanalları
+flowchart TB
+    Analyst["🧑‍💻 Güvenlik Analisti"]
 
-    Person(analyst, "Güvenlik Analisti", "Doğrulama testlerini yöneten uzman")
-
-    Container_Boundary(cp_boundary, "Control Plane Katmanı")
-        Container(api_gateway, "API Gateway", "Go / Chi / gRPC", "REST ve gRPC uç noktaları, JWT yetkilendirme, hız sınırlama.")
-        Container(orchestrator, "Orchestrator & FSM", "Go", "Görev yaşam döngüsünü, durum geçişlerini ve kuyruğu yönetir.")
-        Container(scope_guard, "Scope Gatekeeper", "Go", "CIDR, zaman, imza ve yetki sınırlarını fail-closed denetler.")
-        Container(ledger, "Evidence Ledger Engine", "Go", "Kriptografik SHA-256 hash zinciri ile adli kanıt bütünlüğü sağlar.")
+    subgraph CP ["Control Plane Katmanı (Go Core)"]
+        Gateway["API Gateway<br/>(REST & gRPC / JWT Auth)"]
+        ScopeGuard["Scope Gatekeeper<br/>(Fail-Closed Kapsam Denetimi)"]
+        Orchestrator["Orchestrator & FSM<br/>(Durum & İş Kuyruğu)"]
+        Ledger["Evidence Ledger Engine<br/>(SHA-256 Hash Chainer)"]
     end
 
-    ContainerDb(postgres, "PostgreSQL Veritabanı", "PostgreSQL 16 (Port 5099)", "İş durumu, yetkilendirmeler ve değiştirilemez denetim logları.")
+    DB[("🗄️ PostgreSQL Veritabanı<br/>Port: 5099 (State & WORM Ledger)")]
 
-    Container_Boundary(runner_boundary, "Hedef Yürütme Katmanı (Target Host)")
-        Container(c_runner, "C Ephemeral Runner", "Saf C11 (musl-static)", "Sıfır bağımlılıklı, in-memory, kendi kendini yok eden geçici probe.")
-        Container(py_engine, "Python Plugin Engine", "Python 3.12 (Sandbox)", "YAML manifestolarına göre atomik doğrulama yürüten motor.")
-        Container(plugin_repo, "Plugin Repository", "YAML + Python", "MITRE ATT&CK tekniklerini temsil eden doğrulanmış modüller.")
+    subgraph Host ["Hedef Yürütme Katmanı (Target Host)"]
+        Runner["C Ephemeral Runner<br/>(Saf C11 / In-Memory / Zero-Residue)"]
+        PyEngine["Python Plugin Engine<br/>(Sandbox Runtime)"]
+        PluginRepo["Plugin Repository<br/>(YAML Manifest + Kod)"]
     end
 
-    Rel(analyst, api_gateway, "Yönetim İstekleri", "REST / JSON & gRPC")
-    Rel(api_gateway, scope_guard, "Kapsam Denetimi", "Bellek İçi Çağrı")
-    Rel(scope_guard, orchestrator, "Onaylı Görevler", "Go Kanalları")
-    Rel(orchestrator, postgres, "State Okuma/Yazma", "pgxpool TCP:5099")
-    Rel(ledger, postgres, "Kanıt Kaydı", "pgxpool TCP:5099")
+    Analyst -->|"Yönetim İstekleri (REST/gRPC)"| Gateway
+    Gateway -->|"Kapsam Doğrulama"| ScopeGuard
+    ScopeGuard -->|"Onaylı Görevler"| Orchestrator
+    Orchestrator <-->|"State Okuma/Yazma"| DB
+    Ledger -->|"Kanıt Defter Kaydı"| DB
 
-    Rel(orchestrator, c_runner, "Görev Paketi & Tetikleme", "Wire Protocol v3 (TCP/TLS)")
-    Rel(c_runner, py_engine, "Eklenti Yürütme", "Standart Girdi/Çıktı & IPC")
-    Rel(py_engine, plugin_repo, "Manifest ve Kod Yükleme", "Salt Okunur Bellek")
-    Rel(c_runner, ledger, "Kanıt ve Temizlik Telemetrisi", "Wire Protocol v3")
+    Orchestrator ==>|"Wire Protocol v3 (TCP/mTLS)"| Runner
+    Runner -->|"IPC / Pipe"| PyEngine
+    PluginRepo -.->|"Manifest Yükle"| PyEngine
+    PyEngine -->|"Kanıt Telemetrisi"| Runner
+    Runner ==>|"Kriptografik Kanıt & Temizlik"| Ledger
 ```
 
 ---
@@ -72,70 +76,83 @@ C4Container
 
 ```mermaid
 flowchart TD
-    subgraph ControlPlaneInternals ["Go Control Plane İç Yapısı"]
-        direction TB
-        HTTP_Handler["HTTP/REST API Handler\n(pkg/api/rest)"]
-        gRPC_Handler["gRPC Transport Server\n(pkg/api/grpc)"]
-        AuthMid["mTLS & JWT Auth Middleware\n(internal/auth)"]
-        
-        ScopeVal["Scope Validation Gatekeeper\n(internal/scope)\n• CIDR check\n• Time window\n• Cryptographic Token"]
-        
-        FSM["Finite State Machine Core\n(internal/statemachine)"]
-        Queue["Priority Job Queue\n(internal/jobqueue)\n• Token bucket rate limiter"]
-        
-        Dispatcher["Protocol Dispatcher\n(internal/transport)\n• Wire Protocol v3 encoder"]
-        
-        EvidenceProc["Evidence Ingestion & Verifier\n(internal/evidence)\n• SHA-256 Hash Chainer"]
-        
-        DBRepo["PostgreSQL Data Access Layer\n(internal/store)\n• pgxpool on port 5099"]
+    subgraph IngressLayer ["1. API & Kimlik Doğrulama"]
+        HTTP_Handler["REST API Handler<br/>(pkg/api/rest)"]
+        gRPC_Handler["gRPC Transport Server<br/>(pkg/api/grpc)"]
+        AuthMid["Auth Middleware<br/>(mTLS & JWT Doğrulama)"]
+    end
+
+    subgraph ScopeLayer ["2. Kapsam Denetimi & Öncelikli Kuyruk"]
+        ScopeVal{"Scope Gatekeeper<br/>(CIDR / Zaman / Ed25519)"}
+        ScopeErr["🛑 Fail-Closed<br/>SCOPE_VIOLATION"]
+        Queue["Priority Job Queue<br/>(Token Bucket Rate Limiter)"]
+    end
+
+    subgraph CoreLayer ["3. Durum Makinesi & Dağıtıcı"]
+        FSM["FSM Orchestrator<br/>(internal/statemachine)"]
+        Dispatcher["Protocol Dispatcher<br/>(Wire Protocol v3 Encoder)"]
+        EvidenceProc["Evidence Ingestion<br/>(SHA-256 Hash Chainer)"]
+    end
+
+    subgraph DataLayer ["4. Kalıcı Depolama (Port 5099)"]
+        DBRepo[("PostgreSQL Repository<br/>Port: 5099 (pgxpool)")]
     end
 
     HTTP_Handler --> AuthMid
     gRPC_Handler --> AuthMid
     AuthMid --> ScopeVal
-    ScopeVal -- "Geçerli" --> Queue
-    ScopeVal -- "Geçersiz" --> ScopeErr["Fail-Closed\nSCOPE_VIOLATION"]
+    
+    ScopeVal -->|"Geçersiz"| ScopeErr
+    ScopeVal -->|"Onaylandı"| Queue
+    
     Queue --> FSM
     FSM --> Dispatcher
-    Dispatcher --> WireOut["Target Ephemeral Runner"]
-    WireIn["Evidence Inbound Stream"] --> EvidenceProc
-    EvidenceProc --> DBRepo
     FSM --> DBRepo
+    
+    Dispatcher -->|"İmzalı Görev"| WireTarget["📡 Ephemeral Runner"]
+    WireTarget -->|"Kanıt Akışı"| EvidenceProc
+    EvidenceProc --> DBRepo
 ```
 
 #### B. C Ephemeral Runner İç Bileşenleri
 
 ```mermaid
 flowchart TD
-    subgraph CRunnerInternals ["C Ephemeral Runner İç Mimarisi"]
-        direction TB
-        Entry["Süreç Girişi / Bellek İçi Başlatıcı\n(main / entrypoint)"]
-        
-        ArenaAlloc["Sınırlı Bellek Alanı Tahsisatı\n(Memory Arena Allocator)"]
-        
-        NetCore["Ağ & Taşıma Çekirdeği\n(network.c / transport.c)\n• mTLS / ChaCha20-Poly1305"]
-        
-        ProtoParser["Wire Protocol v3 Ayrıştırıcı\n(protocol.c)\n• Frame CRC/Tag & Sequence Check"]
-        
-        SigVerifier["İmza & Kapsam Doğrulayıcı\n(verifier.c)\n• Ed25519 Control Plane Key"]
-        
-        ExecHarness["Korumalı Yürütme Kovanı\n(executor.c)\n• Python / Subprocess Runner"]
-        
-        EvidenceCollector["Kanıt Toplayıcı & Tamper Pack\n(evidence.c)\n• Stdout/Stderr/Syscall Capture"]
-        
-        SecureWipe["Güvenli Sıfırlayıcı & Çıkış\n(cleanup.c)\n• explicit_bzero()\n• FD Kapatma & Çıkış"]
+    subgraph Phase1 ["1. Başlatma & Bellek Tahsisi"]
+        Entry["Süreç Girişi<br/>(In-Memory Başlatıcı)"]
+        ArenaAlloc["Bounded Memory Arena<br/>(4 MB Sabit Tahsis)"]
+    end
+
+    subgraph Phase2 ["2. Taşıma & İmza Doğrulama"]
+        NetIn["Ağ Taşıma Modülü<br/>(mTLS / ChaCha20-Poly1305)"]
+        SigVerifier{"Ed25519 İmza &<br/>Kapsam Doğrulayıcı"}
+    end
+
+    subgraph Phase3 ["3. Korumalı Yürütme & Kanıt Toplama"]
+        ExecHarness["İzole Yürütme Kovanı<br/>(fork + pipe + execve)"]
+        EvidenceColl["Kanıt Toplayıcı<br/>(Stdout / Stderr / Syscall)"]
+        NetOut["Şifreli Kanıt Gönderimi<br/>(Wire Protocol v3 Stream)"]
+    end
+
+    subgraph Phase4 ["4. Güvenli Temizlik & Çıkış"]
+        SecureWipe["Bellek Sıfırlayıcı<br/>(explicit_bzero + FD Kapatma)"]
+        ExitSuccess["🏁 Temiz Çıkış<br/>(exit 0)"]
+        ExitFail["🛑 Kapsam Hatası<br/>(exit 1)"]
     end
 
     Entry --> ArenaAlloc
-    ArenaAlloc --> NetCore
-    NetCore --> ProtoParser
-    ProtoParser --> SigVerifier
-    SigVerifier -- "Doğrulandı" --> ExecHarness
-    SigVerifier -- "İmza Hatalı" --> SecureWipe
-    ExecHarness --> EvidenceCollector
-    EvidenceCollector --> NetCore
-    NetCore -- "Kanıt İletildi" --> SecureWipe
-    SecureWipe --> Exit["Temiz Çıkış (exit 0)"]
+    ArenaAlloc --> NetIn
+    NetIn --> SigVerifier
+
+    SigVerifier -->|"İmza Geçerli"| ExecHarness
+    SigVerifier -->|"Geçersiz İmza"| ExitFail
+
+    ExecHarness --> EvidenceColl
+    EvidenceColl --> NetOut
+    NetOut --> SecureWipe
+
+    ExitFail --> SecureWipe
+    SecureWipe --> ExitSuccess
 ```
 
 ---
@@ -147,12 +164,12 @@ Aşağıdaki şema, bir güvenlik analistinin bir doğrulama senaryosu başlatma
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Analist as Güvenlik Analisti
-    participant CP as Go Control Plane
-    participant DB as PostgreSQL (Port 5099)
-    participant Runner as C Ephemeral Runner
-    participant Plugin as Python Plugin Engine
-    participant TargetOS as Hedef İşletim Sistemi / Savunma
+    actor Analist as Operatör
+    participant CP as Control Plane
+    participant DB as Postgres (5099)
+    participant Runner as C Runner
+    participant Plugin as Plugin Engine
+    participant TargetOS as Hedef / EDR
 
     Analist->>CP: POST /api/v1/validations (CampaignID, Target, PluginID)
     CP->>CP: Scope Gatekeeper: CIDR, Zaman Penceresi ve İmza Kontrolü
@@ -193,25 +210,25 @@ sequenceDiagram
 ## 3. Ağ Topolojisi ve İletişim Güvenliği
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph ManagementVLAN ["Yönetim VLAN (10.100.0.0/24)"]
-        CP_Host["Go Control Plane Node\nIP: 10.100.0.10\nAPI: 8443 / gRPC: 9443"]
-        DB_Host["PostgreSQL Sunucusu\nIP: 10.100.0.15\nPort: 5099 (Zorunlu)"]
+        CP_Host["Go Control Plane Node<br/>IP: 10.100.0.10 | API: 8443"]
+        DB_Host[("PostgreSQL Sunucusu<br/>IP: 10.100.0.15 | Port: 5099")]
+        CP_Host <-->|"pgxpool TCP:5099"| DB_Host
     end
 
-    subgraph FirewalledBoundary ["Kurumsal Güvenlik Duvarı / DMZ"]
-        FW["Next-Gen Firewall / mTLS Proxy\nStrict Egress & Ingress Rules"]
+    subgraph FirewalledBoundary ["Kurumsal Güvenlik Duvarı Sınırı (DMZ)"]
+        FW["Next-Gen Firewall / mTLS Proxy<br/>Strict Egress & Ingress Kuralları"]
     end
 
-    subgraph TargetVLAN ["Test VLAN / Kurumsal Uç Noktalar (192.168.50.0/24)"]
-        Target1["Hedef Sunucu A\nC Ephemeral Runner"]
-        Target2["Hedef Sunucu B\nC Ephemeral Runner"]
+    subgraph TargetVLAN ["Hedef VLAN / Uç Noktalar (192.168.50.0/24)"]
+        Target1["Hedef Sunucu A<br/>C Ephemeral Runner"]
+        Target2["Hedef Sunucu B<br/>C Ephemeral Runner"]
     end
 
-    CP_Host -- "PostgreSQL TCP:5099" --> DB_Host
-    CP_Host <== "Wire Protocol v3 (Mutual TLS 1.3)" ==> FW
-    FW <== "Şifreli Doğrulama Tüneli" ==> Target1
-    FW <== "Şifreli Doğrulama Tüneli" ==> Target2
+    CP_Host <==>|"Wire Protocol v3 (Mutual TLS 1.3)"| FW
+    FW <==>|"Şifreli Doğrulama Tüneli"| Target1
+    FW <==>|"Şifreli Doğrulama Tüneli"| Target2
 ```
 
 ### Güvenlik Sınırları ve İzolasyon Standartları
