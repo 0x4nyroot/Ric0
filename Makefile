@@ -1,9 +1,9 @@
 CC = gcc
 CFLAGS = -Wall -Wextra -Iinclude -g
-LDFLAGS = -lz -lcrypto
+LDFLAGS = -lz -lcrypto -lpthread
 
-COMMON_SRC = src/common/platform.c src/common/network.c src/common/protocol.c src/common/crypto.c src/common/commands.c
-SERVER_SRC = src/main_server.c src/server/server.c $(COMMON_SRC)
+COMMON_SRC = src/common/platform.c src/common/network.c src/common/protocol.c src/common/crypto.c src/common/commands.c src/common/log.c
+SERVER_SRC = src/main_server.c src/server/server.c src/server/thread_pool.c src/server/session.c src/server/console.c $(COMMON_SRC)
 CLIENT_SRC = src/main_client.c src/client/client.c $(COMMON_SRC)
 
 all: server client
@@ -15,9 +15,13 @@ client: $(CLIENT_SRC)
 	$(CC) $(CFLAGS) -DSILENT_MODE -o client $(CLIENT_SRC) $(LDFLAGS)
 	strip client
 
-test: test_protocol test_crypto
+test: test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress
 	./tests/test_protocol
 	./tests/test_crypto
+	./tests/test_session
+	./tests/test_thread_safety
+	./tests/test_v2_validation
+	./tests/test_stress
 
 test_protocol: tests/test_protocol.c src/common/protocol.c
 	$(CC) $(CFLAGS) -o tests/test_protocol tests/test_protocol.c src/common/protocol.c -lz
@@ -25,8 +29,21 @@ test_protocol: tests/test_protocol.c src/common/protocol.c
 test_crypto: tests/test_crypto.c src/common/crypto.c
 	$(CC) $(CFLAGS) -o tests/test_crypto tests/test_crypto.c src/common/crypto.c $(LDFLAGS)
 
+test_session: tests/test_session.c src/server/session.c src/common/log.c src/common/crypto.c
+	$(CC) $(CFLAGS) -o tests/test_session tests/test_session.c src/server/session.c src/common/log.c src/common/crypto.c $(LDFLAGS)
+
+test_thread_safety: tests/test_thread_safety.c src/server/session.c src/common/log.c src/common/crypto.c
+	$(CC) $(CFLAGS) -o tests/test_thread_safety tests/test_thread_safety.c src/server/session.c src/common/log.c src/common/crypto.c $(LDFLAGS)
+ 
+test_v2_validation: tests/test_v2_validation.c src/server/session.c src/common/log.c src/common/crypto.c src/common/protocol.c
+	$(CC) $(CFLAGS) -o tests/test_v2_validation tests/test_v2_validation.c src/server/session.c src/common/log.c src/common/crypto.c src/common/protocol.c $(LDFLAGS)
+test_stress: tests/test_stress.c src/server/session.c src/common/log.c src/common/crypto.c
+	$(CC) $(CFLAGS) -o tests/test_stress tests/test_stress.c src/server/session.c src/common/log.c src/common/crypto.c $(LDFLAGS)
+test_valgrind: test_stress
+	valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./tests/test_stress
+
 clean:
-	rm -f server client tests/test_protocol tests/test_crypto *.o
+	rm -f server client tests/test_protocol tests/test_crypto tests/test_session tests/test_thread_safety tests/test_v2_validation tests/test_stress *.o
 
 docker-up:
 	docker-compose -f docker/docker-compose.yml up --build -d
@@ -34,4 +51,4 @@ docker-up:
 docker-down:
 	docker-compose -f docker/docker-compose.yml down
 
-.PHONY: all clean server client test test_protocol test_crypto docker-up docker-down
+.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress test_valgrind docker-up docker-down

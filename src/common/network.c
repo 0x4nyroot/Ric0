@@ -184,30 +184,47 @@ net_status_t net_send_message(sock_t sock, const void *message, uint32_t msg_len
     
 }
 
-/* Mesaj al: önce 4 byte uzunluk oku, sonra o kadar veri al */
+/* Mesaj al: HTTP başlığını ayrıştır ve gövdeyi (payload) oku */
 net_status_t net_recv_message(sock_t sock, void *buffer, size_t buf_size, uint32_t *out_len)
 {
+    if (!buffer || !out_len) return NET_ERR_RECV;
+
     char header_buf[1024];
-    size_t header_idx = 0;
-    int found_header = 0;
+    int header_total_len = 0;
+    char *delim = NULL;
 
-    while (header_idx < sizeof(header_buf) - 1) {
-        int received = recv(sock, &header_buf[header_idx], 1, 0);
-        
-        if (received <= 0) return NET_ERR_RECV;// Bağlantı koptu veya hata
-        
-        header_idx++;
-        header_buf[header_idx] = '\0'; // strstr kullanabilmek için sonuna NULL koyuyoruz
+    /*
+     * Performans Optimizasyonu (Issue 7):
+     * Tek tek bayt okumak (recv(..., 1, 0)) yüzlerce gereksiz kernel context switch
+     * ve strstr taraması yaratır. Bunun yerine MSG_PEEK ile soket kuyruğu
+     * tüketilmeden başlık tek seferde taranır ve tam boyutu tespit edilir.
+     */
+    while (1) {
+        int peeked = recv(sock, header_buf, sizeof(header_buf) - 1, MSG_PEEK);
+        if (peeked <= 0) return NET_ERR_RECV;
+        header_buf[peeked] = '\0';
 
-        // Başlığın sonuna geldik mi?
-        if (strstr(header_buf, "\r\n\r\n") != NULL) {
-            found_header = 1;
+        delim = strstr(header_buf, "\r\n\r\n");
+        if (delim != NULL) {
+            header_total_len = (int)((delim + 4) - header_buf);
             break;
         }
+
+        /* 1024 baytı aşmasına rağmen \r\n\r\n bulunamadıysa geçersiz paket */
+        if (peeked >= (int)sizeof(header_buf) - 1) {
+            return NET_ERR_RECV;
+        }
+
+        /* Veri akışı henüz tamamlanmadıysa minimal bekleme */
+        platform_sleep_ms(1);
     }
-    
-    if (!found_header) return NET_ERR_RECV; // Başlık tam alınamadı
-        
+
+    /* Başlığı tam uzunluğu kadar soketten tüket */
+    if (net_recv_all(sock, header_buf, (size_t)header_total_len) != NET_SUCCESS) {
+        return NET_ERR_RECV;
+    }
+    header_buf[header_total_len] = '\0';
+
     // 2. Başlığın içinde "Content-Length: " yazısını ara
     char *cl_ptr = strstr(header_buf, "Content-Length: ");
     if (!cl_ptr) return NET_ERR_RECV; // Uzunluk yazmıyorsa reddet

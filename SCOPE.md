@@ -176,3 +176,517 @@ Aşama 7 (Anti-Detection)
     ▼
 ✅ Proje Tamamlandı → Generator Entegrasyonu (ayrı proje)
 ```
+
+---
+
+## 🔴 V2 — ADIM 1: Multi-Threading & Session Yönetimi (rric00-core v2)
+
+> **Hedef:** Sunucuyu single-threaded yapıdan çoklu bağlantı destekleyen, her istemciye özel thread atayan ve operatör tarafından oturumlar arası kolayca geçiş yapılabilen bir mimariye yükseltmek.
+>
+> **Bağımlılıklar:** v1 tamamlanmış olmalı (Aşama 1-7 ✅)
+
+---
+
+### V2-1.1 — Thread Pool & Çok İş Parçacıklı Altyapı
+
+Mevcut `start_server()` fonksiyonu (server.c) tek bir `net_accept_connection()` çağrısı ile sadece 1 istemci kabul ediyor. Bu adımda sunucu, sürekli dinleyen bir ana thread ve her yeni bağlantıyı ayrı bir worker thread'e devreden bir yapıya geçecek.
+
+**Yeni Dosyalar:**
+- [x] `include/thread_pool.h` — Thread pool veri yapıları ve API tanımları
+- [x] `src/server/thread_pool.c` — Thread pool implementasyonu
+
+**Görevler:**
+
+- [x] **V2-1.1.1** `thread_pool_t` struct tanımla
+  - `pthread_t *threads` — worker thread dizisi
+  - `task_queue` — görev kuyruğu (yeni bağlantıları sıraya almak için)
+  - `pthread_mutex_t queue_lock` — kuyruk erişimi için mutex
+  - `pthread_cond_t queue_cond` — kuyruğa yeni iş geldiğinde sinyal
+  - `int thread_count` — aktif thread sayısı
+  - `int shutdown` — pool kapatma flag'i
+
+- [x] **V2-1.1.2** Thread pool API fonksiyonlarını yaz
+  - `thread_pool_create(int max_threads)` → pool oluştur
+  - `thread_pool_submit(pool, task_func, arg)` → kuyruğa görev ekle
+  - `thread_pool_destroy(pool)` → pool'u düzgün kapat (tüm thread'leri join et)
+
+- [x] **V2-1.1.3** Worker thread fonksiyonunu yaz (`worker_routine`)
+  - Kuyruktan görev al (condition variable ile bekle)
+  - Görevi çalıştır (her görev = bir client session handler)
+  - Thread bitince tekrar kuyruğa dön (havuzdan çıkma)
+
+- [x] **V2-1.1.4** `config.h`'a yeni sabitler ekle
+  - `MAX_CLIENTS` — eş zamanlı maksimum istemci sayısı (varsayılan: 64)
+  - `THREAD_POOL_SIZE` — thread havuzu büyüklüğü (varsayılan: 16)
+  - `LISTEN_BACKLOG` değerini 1'den `MAX_CLIENTS`'a güncelle
+
+- [x] **V2-1.1.5** `start_server()` fonksiyonunu refactor et (server.c)
+  - Eski: tek `accept()` → tek istemci → komut döngüsü
+  - Yeni: `while(1)` içinde `accept()` → yeni bağlantıyı thread pool'a submit et
+  - Ana thread sadece listen + accept yapacak, komut işlemlerini thread'lere devredecek
+
+- [x] **V2-1.1.6** `client_session_handler(void *arg)` fonksiyonunu yaz
+  - Parametre: `session_t *session` (aşağıda tanımlanacak)
+  - İçerik: key exchange → komut bekleme döngüsü (mevcut server.c while(1) bloğu buraya taşınacak)
+  - Thread sonlandığında session state'i güncelle ve socket'i kapat
+
+- [x] **V2-1.1.7** Makefile'a `-lpthread` flag'ini ekle
+  - `LDFLAGS` satırına `-lpthread` ekle
+
+---
+
+### V2-1.2 — Session (Oturum) Yönetim Sistemi
+
+Her bağlanan istemciye benzersiz bir Session ID atanacak. Operatör, oturumlar arasında geçiş yapabilecek, listeleyebilecek, öldürebilecek ve toplu komut gönderebilecek.
+
+**Yeni Dosyalar:**
+- [x] `include/session.h` — Session veri yapıları ve API tanımları
+- [x] `src/server/session.c` — Session yönetim implementasyonu
+
+**Görevler:**
+
+- [x] **V2-1.2.1** `session_t` struct tanımla
+  ```text
+  typedef struct {
+      int              id;              // Benzersiz session ID (1, 2, 3...)
+      sock_t           socket_fd;       // İstemcinin socket descriptor'ı
+      char             remote_ip[64];   // Bağlantı IP adresi
+      uint16_t         remote_port;     // Bağlantı portu
+      char             hostname[128];   // İstemcinin hostname bilgisi
+      char             os_info[64];     // İstemcinin OS bilgisi (Linux/Windows)
+      char             username[64];    // İstemcinin kullanıcı adı
+      crypto_ctx_t     crypto;          // Bu session'a özel AES/RSA context
+      pthread_t        thread_id;       // Bu session'ı yöneten thread
+      session_status_t status;          // ACTIVE, IDLE, DEAD
+      time_t           connected_at;    // Bağlantı zamanı
+      time_t           last_activity;   // Son aktivite zamanı
+  } session_t;
+  ```
+
+- [x] **V2-1.2.2** `session_status_t` enum tanımla
+  - `SESSION_ACTIVE` — operatör bu session ile etkileşimde
+  - `SESSION_IDLE` — bağlı ama şu an kullanılmıyor
+  - `SESSION_DEAD` — bağlantı kopmuş / kapatılmış
+
+- [x] **V2-1.2.3** Global session listesi yönetim yapısı
+  - `session_manager_t` struct: session dizisi + sayaç + mutex
+  - `pthread_mutex_t sessions_lock` — session listesine erişim için mutex
+  - `int next_session_id` — auto-increment ID sayacı
+
+- [x] **V2-1.2.4** Session CRUD API fonksiyonlarını yaz
+  - `session_manager_init()` → manager'ı başlat
+  - `session_create(net_conn_t *conn)` → yeni session oluştur, ID ata, listeye ekle
+  - `session_remove(int id)` → session'ı listeden çıkar, socket'i kapat
+  - `session_find(int id)` → ID ile session bul (pointer döndür)
+  - `session_get_all(session_t **list, int *count)` → tüm session'ları al
+  - `session_update_status(int id, session_status_t status)` → durum güncelle
+  - `session_manager_cleanup()` → tüm session'ları kapat ve belleği temizle
+
+- [x] **V2-1.2.5** Session oluşturma akışını `client_session_handler()`'a entegre et
+  - `accept()` sonrası → `session_create()` çağır
+  - Key exchange başarılı → session status = `SESSION_IDLE`
+  - Handshake sırasında istemciden `hostname`, `os_info`, `username` bilgilerini al
+  - Bağlantı koptuğunda → session status = `SESSION_DEAD`
+
+- [x] **V2-1.2.6** İstemciden (client) sistem bilgisi alma mekanizması
+  - Key exchange sonrası istemci otomatik olarak sysinfo gönderecek
+  - Server tarafında bu bilgiyi parse edip session struct'ına yazacak
+  - Client tarafında `client.c`'ye minimal ekleme: bağlantı sonrası otomatik sysinfo paketi
+
+---
+
+### V2-1.3 — Operatör Konsol Arayüzü (Lobby + Session Komutları)
+
+Mevcut sunucu, doğrudan komut döngüsüne giriyor. V2'de operatör önce bir "lobby" ekranına düşecek, buradan oturumları yönetecek ve bir session seçtikten sonra o session'a komut gönderebilecek.
+
+**Değişen Dosyalar:**
+- [x] `src/server/server.c` — Ana akışın yeniden yapılandırılması
+- [x] `include/session.h` — cmd_queue ve response_buffer eklenmesi
+- [x] `src/server/session.c` — IPC mutex/cond init/cleanup ve session_manager_stop_all
+
+**Yeni Dosyalar:**
+- [x] `src/server/console.c` — Operatör konsol döngüsü
+- [x] `src/server/console.h` — Konsol API tanımları
+
+**Görevler:**
+
+- [x] **V2-1.3.1** Lobby (Ana Menü) komut döngüsünü yaz
+  - Prompt: `Rric00 > `
+  - Bu döngüde operatör henüz hiçbir session'a bağlı değildir
+  - Kullanılabilir komutlar: `sessions`, `use <id>`, `kill <id>`, `broadcast <cmd>`, `help`, `exit`
+
+- [x] **V2-1.3.2** `sessions` komutu implementasyonu
+  - Tüm aktif session'ları tablo formatında listele
+  - Sütunlar: ID, Hostname, IP, OS, Username, Status, Connected At
+  - Renkli çıktı (ANSI escape codes)
+  ```text
+  Rric00 > sessions
+
+   ID   Hostname       IP              OS         User        Status    Connected
+   --   --------       --              --         ----        ------    ---------
+   1    PC-Ahmet       192.168.1.15    Linux      root        Active    2m ago
+   2    PC-Mehmet      10.0.0.5        Windows    admin       Idle      15m ago
+   3    SRV-DB01       172.16.0.10     Linux      postgres    Idle      1h ago
+  ```
+
+- [x] **V2-1.3.3** `use <id>` komutu implementasyonu
+  - Belirtilen session'a geçiş yap
+  - Prompt değişsin: `Rric00 [PC-Mehmet] > `
+  - Bu modda girilen komutlar seçili session'ın thread'ine iletilecek
+  - `background` veya `bg` komutu ile lobby'e geri dön
+
+- [x] **V2-1.3.4** `kill <id>` komutu implementasyonu
+  - Belirtilen session'ı sonlandır
+  - Socket'i kapat, thread'i temizle, session status = DEAD
+  - Kullanıcıya onay iste: `[?] Session #2 sonlandırılsın mı? (y/n)`
+
+- [x] **V2-1.3.5** `broadcast <cmd>` komutu implementasyonu
+  - Tüm ACTIVE/IDLE session'lara aynı komutu gönder
+  - Her session'dan gelen cevabı sırayla ekrana bas
+  ```text
+  Rric00 > broadcast whoami
+
+  [Session #1 - PC-Ahmet] root
+  [Session #2 - PC-Mehmet] mehmet\admin
+  [Session #3 - SRV-DB01] postgres
+  ```
+
+- [x] **V2-1.3.6** Session'a komut iletme mekanizması (Inter-Thread Communication)
+  - Operatör lobby'den `use <id>` ile session seçtiğinde:
+  - Komutlar operatör thread'inden → session thread'ine güvenli şekilde iletilmeli
+  - Yöntem: Her session'a bir `cmd_queue` (komut kuyruğu) ekle
+    - `pthread_mutex_t cmd_lock` + `pthread_cond_t cmd_ready`
+    - Operatör komutu kuyruğa yazar, session thread'i okur ve çalıştırır
+  - Cevaplar session thread'inden → operatör thread'ine geri iletilmeli
+    - `response_queue` veya basit bir `char response_buffer[]` + flag
+
+---
+
+### V2-1.4 — Thread Safety & Senkronizasyon
+
+Tüm paylaşımlı verilerin thread-safe olmasını garanti etmek.
+
+**Görevler:**
+
+- [x] **V2-1.4.1** Kritik bölgeleri tanımla ve mutex'le koru
+  - Session listesi erişimi → `sessions_lock` (`mgr.lock`)
+  - Her session'ın komut kuyruğu → `cmd_lock`
+  - Log çıktıları (fprintf) → `log_lock` (`g_log_mutex`)
+  - Oturum yaşam döngüsü ve Use-After-Free koruması → `ref_count` & `session_acquire`/`session_release`
+  - Aktivite zamanı güncellemesi → `session_touch`
+
+- [x] **V2-1.4.2** Race condition ve deadlock kontrolleri
+  - Mutex sıralaması kuralı belirle (Seviye 0: log, Seviye 1: mgr, Seviye 2: cmd, Seviye 3: resp, Seviye 4: queue)
+  - Timeout'lu lock denemesi (`pthread_mutex_timedlock` / `mutex_timedlock_sec`)
+  - Thread sonlanma koşullarında mutex'lerin düzgün serbest bırakılması
+
+- [x] **V2-1.4.3** Graceful shutdown mekanizması
+  - `SIGINT` (Ctrl+C) ve `SIGTERM` handler'ı ekle (`sigaction` tabanlı)
+  - Tüm session thread'lerini düzgünce kapat (`session_manager_stop_all`)
+  - Thread pool'u destroy et (`thread_pool_destroy`)
+  - Tüm socket'leri kapat
+  - Bellek sızıntısı olmaması için deterministik 6 aşamalı cleanup sırası uygula
+
+---
+
+### V2-1.5 — Testler & Doğrulama
+
+- [ ] **V2-1.5.1** Çoklu bağlantı testi
+  - 3+ istemciyi aynı anda bağla, her birinin ayrı session aldığını doğrula
+  - `sessions` komutu ile listelendiğini kontrol et
+
+- [ ] **V2-1.5.2** Session geçiş testi
+  - `use <id>` ile session'lar arası geçiş yap
+  - Her session'a farklı komut gönder, doğru cevap geldiğini doğrula
+
+- [ ] **V2-1.5.3** Session kill testi
+  - `kill <id>` ile session sonlandır
+  - Listeden düştüğünü, socket'in kapandığını doğrula
+
+- [ ] **V2-1.5.4** Broadcast testi
+  - `broadcast whoami` ile tüm session'lara komut gönder
+  - Her birinden farklı cevap geldiğini doğrula
+
+- [ ] **V2-1.5.5** Stres testi
+  - Aynı anda `MAX_CLIENTS` kadar bağlantı denemesi
+  - Thread pool'un doğru çalıştığını kontrol et
+  - Bellek sızıntısı kontrolü (valgrind ile)
+
+---
+
+### 📁 V2 Adım 1 Sonrası Dosya Yapısı (Hedef)
+
+```text
+rric00-core/
+├── include/
+│   ├── config.h          ← MAX_CLIENTS, THREAD_POOL_SIZE eklendi
+│   ├── platform.h        ← (değişiklik yok)
+│   ├── network.h         ← (değişiklik yok)
+│   ├── crypto.h          ← (değişiklik yok)
+│   ├── commands.h        ← (değişiklik yok)
+│   ├── session.h         ← ✨ YENİ — Session struct & API
+│   └── thread_pool.h     ← ✨ YENİ — Thread pool struct & API
+├── src/
+│   ├── server/
+│   │   ├── server.c      ← 🔄 REFACTOR — accept loop + thread pool entegrasyonu
+│   │   ├── server.h      ← 🔄 GÜNCELLE
+│   │   ├── session.c     ← ✨ YENİ — Session CRUD implementasyonu
+│   │   ├── thread_pool.c ← ✨ YENİ — Thread pool implementasyonu
+│   │   ├── console.c     ← ✨ YENİ — Operatör lobby & komut arayüzü
+│   │   └── console.h     ← ✨ YENİ — Konsol API
+│   ├── client/
+│   │   ├── client.c      ← 🔄 MİNİMAL — Bağlantı sonrası sysinfo gönderimi
+│   │   └── client.h
+│   ├── common/           ← (değişiklik yok)
+│   └── main_server.c     ← (minimal değişiklik)
+├── Makefile              ← 🔄 -lpthread, yeni .c dosyaları eklendi
+└── ...
+```
+
+---
+
+## 🟡 V2 — ADIM 2: Generator / Payload Builder (rric00-generator)
+
+> **Hedef:** Operatörün elle C kaynak kodu düzenleyip derlemek zorunda kalmadan, sadece IP, Port ve hedef OS bilgisini girerek tek komutla hazır payload (client binary) üretebilmesini sağlayan bir Python CLI aracı geliştirmek.
+>
+> **Bağımlılıklar:** v2 Adım 1 tamamlanmış olmalı (Multi-Threading & Session Yönetimi ✅)
+>
+> **Dil:** Python 🐍
+>
+> **Konum:** Aynı repo içinde `generator/` klasörü altında
+
+---
+
+### V2-2.1 — Proje İskeleti & Klasör Yapısı
+
+Generator, mevcut Rric00 reposunun kök dizininde `generator/` klasörü altında yaşayacak.
+
+**Dosya & Klasörler:**
+- [x] `generator/` — Ana generator klasörü
+- [x] `generator/builder.py` — Ana giriş noktası (entry point)
+- [x] `generator/core/` — İş mantığı modülleri
+- [x] `generator/core/__init__.py`
+- [x] `generator/core/compiler.py` — Derleme (gcc/mingw) işlemleri (Single-Source)
+- [x] `generator/core/config_patcher.py` — Dinamik preprocessor bayrakları (-D) üretici
+- [x] `generator/core/obfuscator.py` — Kod ve string gizleme (XOR C array generator)
+- [x] `generator/output/` — Üretilen payload dosyaları (gitignore korumalı)
+- [x] `generator/output/.gitkeep`
+- [x] `generator/requirements.txt` — Python bağımlılıkları (rich, colorama)
+- [x] `generator/README.md` — Generator kullanım kılavuzu
+
+**Görevler:**
+
+- [x] **V2-2.1.1** `generator/` klasör yapısını oluştur
+  - Çekirdek modülleri ve dizin iskeletini oluştur
+  - `__init__.py` dosyalarını ekle
+
+- [x] **V2-2.1.2** `requirements.txt` dosyasını hazırla
+  - `rich` — Renkli ve zengin terminal çıktıları (progress bar, tablo, panel)
+  - `colorama` — Cross-platform ANSI terminal renk desteği
+
+- [x] **V2-2.1.3** `.gitignore`'a generator çıktılarını ekle
+  - `generator/output/*` (output klasörünü ignore et, sadece `.gitkeep` kalsın)
+  - `generator/.build_tmp/`, `__pycache__/`, `*.py[cod]`
+
+- [x] **V2-2.1.4** Hedef dosya yapısı doğrulama (Single-Source of Truth)
+  ```text
+  Rric00/
+  ├── include/          ← Orijinal C header'lar (#ifndef ile -D ezilebilir)
+  ├── src/              ← Orijinal C kaynak kodları (doğrudan derlenir)
+  ├── generator/        ← ✨ Payload Builder
+  │   ├── builder.py
+  │   ├── core/
+  │   │   ├── __init__.py
+  │   │   ├── compiler.py
+  │   │   ├── config_patcher.py
+  │   │   └── obfuscator.py
+  │   ├── output/
+  │   │   └── .gitkeep
+  │   ├── requirements.txt
+  │   └── README.md
+  ├── Makefile
+  └── ...
+  ```
+
+---
+
+### V2-2.2 — Mimari Karar: Tek Kaynak (Single Source of Truth)
+
+> [!NOTE]
+> Başlangıçta planlanan statik şablon kopyalama (`templates/config_template.h`, `%%LHOST%%`, `.build_tmp`) yaklaşımı yerine, kod drift'ini önlemek ve C kodlarını tekilleştirmek amacıyla **GCC/MinGW Preprocessor (`-D`) bayrakları** mimarisi benimsenmiştir. `include/config.h` içerisindeki tüm dinamik ayarlar `#ifndef` bloklarına alınarak harici şablon dosyası bağımlılığı ortadan kaldırılmıştır.
+
+- [x] **V2-2.2.1** `include/config.h` makrolarını `#ifndef` ile sar (DEFAULT_HOST, DEFAULT_PORT, ENABLE_* bayrakları)
+- [x] **V2-2.2.2** Tek kaynak prensibi ile `src/` dosyalarını doğrudan derleyiciye girdi olarak bağla
+- [x] **V2-2.2.3** Kod drift riskini sıfırla (şablon senkronizasyonuna gerek kalmadı)
+
+---
+
+### V2-2.3 — Config Patcher Modülü (`config_patcher.py`)
+
+C kaynak kodlarını fiziksel olarak değiştirmeden, preprocessor bayrakları (-D) üreten ve girdi güvenliğini denetleyen modül.
+
+**Görevler:**
+
+- [x] **V2-2.3.1** `ConfigPatcher` sınıfını yaz
+  - `build_compiler_defines()` ile `-DDEFAULT_HOST="xxx"`, `-DDEFAULT_PORT=yyy`, `-DSILENT_MODE` üret
+  - `ENABLE_CRYPTO`, `ENABLE_STEALTH`, `ENABLE_FILETRANSFER`, `ENABLE_PERSISTENCE`, `ENABLE_COMMANDS` desteği
+  - `HEARTBEAT_INTERVAL` ve `MAX_RECONNECT_ATTEMPTS` makro bayrakları
+
+- [x] **V2-2.3.2** Girdi Güvenliği ve Doğrulama
+  - Port denetimi: 1-65535 aralık ve tip kontrolü
+  - Host denetimi: IPv4, IPv6 veya RFC-1123 hostname doğrulaması
+  - Preprocessor/kabuk enjeksiyonuna karşı karakter filtreleme
+
+- [x] **V2-2.3.3** Dinamik Preprocessor Enjeksiyonu
+  - Diskte geçici dosya oluşturmadan doğrudan derleyici argümanlarına makroları enjekte et
+
+---
+
+#### V2-2.4 — Compiler Modülü (`compiler.py`)
+
+Orijinal C kaynak kodlarını (-D makrolarıyla) hedef platforma göre doğrudan derleyen modül.
+
+**Görevler:**
+
+- [x] **V2-2.4.1** `PayloadCompiler` sınıfını yaz
+  - Single-Source: `src/` dosyalarını doğrudan girdi alır
+  - `check_dependencies()` ile sistemdeki derleyicileri kontrol eder
+
+- [x] **V2-2.4.2** Linux derleme desteği
+  - Derleyici: `gcc`
+  - Optimizasyon: `-O2 -s`
+  - Çıktı formatı: ELF binary
+
+- [x] **V2-2.4.3** Windows çapraz derleme desteği
+  - Derleyici: `x86_64-w64-mingw32-gcc` (MinGW-w64)
+  - Çıktı formatı: PE executable (.exe)
+
+- [x] **V2-2.4.4** Derleme bayrak ve sembol yönetimi
+  - `strip_binary()` ile güvenli sembol sıyırma
+  - `-s` derleyici bayrağı entegrasyonu
+
+- [x] **V2-2.4.5** `subprocess` ile derleme çağrısı ve hata yakalama
+  - Hata durumunda derleyici stderr çıktısını raporlama
+
+- [x] **V2-2.4.6** Bağımlılık kontrolü (gcc, mingw, strip)
+
+---
+
+### V2-2.5 — Obfuscator Modülü (`obfuscator.py`)
+
+C dizgileri için statik analiz zorlaştırıcı modül.
+
+**Görevler:**
+
+- [x] **V2-2.5.1** String XOR karıştırma ve C dizi kodu üreteci
+  - `PayloadObfuscator` sınıfı ile dinamik XOR şifreleme
+  - Kriptografik rastgele anahtar üretimi (`secrets.randbelow`)
+  - C tarafı `crypto_xor_string` için güvenli null-terminator garantisi
+
+- [x] **V2-2.5.2** Değişken isim randomizasyonu (ileri seviye, opsiyonel)
+  - `VariableRandomizer` sınıfı ile `#define` tabanlı sembol yeniden adlandırma
+  - GCC/MinGW `-include` bayrağı ile kaynak koda dokunmadan enjeksiyon
+  - Kritik C sembolleri (`start_client`, `perform_key_exchange` vb.) için rastgele sembol haritalama
+
+- [x] **V2-2.5.3** Junk code injection (ileri seviye, opsiyonel)
+  - `JunkCodeInjector` sınıfı ile polimorfik C fonksiyon şablonları
+  - `__attribute__((used))` ile derleyici ölü kod elemesini (DCE) engelleme
+  - Sahte ağ/protokol dizgileri enjeksiyonu ve her derlemede benzersiz binary imzası
+
+---
+
+### V2-2.6 — CLI Arayüzü (`builder.py`)
+
+Kullanıcının Generator ile etkileşim kurduğu ana giriş noktası.
+
+**Görevler:**
+
+- [x] **V2-2.6.1** ASCII Art banner tasarla
+- [x] **V2-2.6.2** İnteraktif menü sistemi (`rich` tabanlı)
+  - `rich.console`, `rich.panel`, `rich.prompt` bileşenleri ile TUI menü döngüsü
+  - Menü üzerinden Linux ELF / Windows EXE platform seçimi ve ayar görüntüleme
+- [x] **V2-2.6.3** Kullanıcıdan bilgi alma akışı
+  - `interactive_build()` ile adım adım parametre ve özellik bayrağı alımı
+  - `ConfigPatcher.validate_config()` ile anlık girdi doğrulama
+- [x] **V2-2.6.4** Komut satırı argüman desteği (non-interactive mod)
+  - `--lhost`, `--lport`, `--os`, `--output`
+  - `--silent` / `--no-silent` çift yönlü bayrak yönetimi
+  - `--crypto`, `--stealth`, `--persistence`, `--filetransfer`, `--commands`
+  - `--heartbeat`, `--reconnect`, `--no-strip`
+  - `--randomize-vars`, `--junk-code`, `--junk-count`
+- [x] **V2-2.6.5** İlerleme göstergesi (Progress Bar)
+  - `rich.progress.Progress` ile 5 adımlı görsel derleme pipeline'ı
+  - Canlı spinner, yüzde çubuğu ve tamamlanma özeti
+- [x] **V2-2.6.6** Mevcut ayarları gösterme tablosu
+  - `rich.Table` ile renkli ve hizalı yapılandırma durum tablosu
+  - Derleme öncesi onay ve özet sunumu (`show_build_summary`)
+
+---
+
+### V2-2.7 — Derleme Pipeline'ı (Uçtan Uca Akış)
+
+- [x] **V2-2.7.1** Ana derleme akışını (`build_payload()`) tamamla (Argümanlar -> Doğrulama -> Defines -> Compiler -> Strip -> Çıktı)
+- [x] **V2-2.7.2** Çıktı doğrulama ve dosya boyutu raporlama
+- [x] **V2-2.7.3** Kapsamlı hata yönetimi ve raporlama (eksik kaynak, derleyici hataları, strip durumu)
+
+---
+
+### V2-2.8 — Entegrasyon & Test
+
+Generator'ın mevcut Rric00 C koduyla doğru çalıştığını test etme.
+
+**Görevler:**
+
+- [x] **V2-2.8.1** Linux payload üretim testi
+  - Generator ile bir Linux payload üret
+  - Üretilen binary'yi çalıştır
+  - Sunucuya bağlanıp session oluşturduğunu doğrula
+  - `sessions` komutu ile listede göründüğünü kontrol et
+
+- [x] **V2-2.8.2** Windows payload üretim testi (cross-compile)
+  - Generator ile bir Windows payload üret (mingw ile)
+  - Üretilen `.exe`'nin geçerli bir PE dosyası olduğunu doğrula (`file` komutu)
+  - (Windows ortamı varsa) çalıştırıp test et
+
+- [x] **V2-2.8.3** Farklı konfigürasyon kombinasyonları testi
+  - Farklı IP/Port değerleriyle payload üret
+  - SILENT_MODE aktif/pasif → log çıktılarının durumunu doğrula
+  - Strip aktif/pasif → binary boyut farkını kontrol et
+
+- [x] **V2-2.8.4** Hata senaryoları testi
+  - Geçersiz IP formatı girişi → hata mesajı gösterilmeli
+  - Geçersiz port numarası (0, 99999) → hata mesajı gösterilmeli
+  - Derleyici kurulu değilken → anlamlı hata mesajı gösterilmeli
+  - Kaynak dosyalar eksikken → anlamlı hata mesajı gösterilmeli
+
+- [x] **V2-2.8.5** `README.md` dokümantasyonu
+  - Generator nedir, ne yapar
+  - Kurulum talimatları (`pip install -r requirements.txt`)
+  - Kullanım örnekleri (interaktif ve CLI modları)
+  - Gereksinimler (gcc, mingw-w64, Python 3.8+)
+
+---
+
+### 📁 V2 Adım 2 Sonrası Dosya Yapısı (Mevcut Durum)
+
+```text
+Rric00/
+├── include/                ← C başlık dosyaları (#ifndef korumalı)
+├── src/                    ← Orijinal C kaynak kodları (Single-Source)
+├── generator/              ← ✨ Payload Builder
+│   ├── __init__.py         ← Paket tanımlayıcısı
+│   ├── builder.py          ← CLI giriş noktası
+│   ├── core/
+│   │   ├── __init__.py
+│   │   ├── compiler.py     ← gcc/mingw Single-Source derleyici
+│   │   ├── config_patcher.py ← -D bayrakları üreticisi & doğrulayıcı
+│   │   └── obfuscator.py   ← XOR maskeleme sınıfı
+│   ├── output/             ← Üretilen payload'lar (gitignore korumalı)
+│   │   └── .gitkeep
+│   ├── requirements.txt    ← Python bağımlılıkları (rich, colorama)
+│   └── README.md           ← Generator dokümantasyonu
+├── tests/                  ← Test süiti (test_generator.py dahil)
+├── Makefile                ← C derleme hedefleri
+├── SCOPE.md
+└── .gitignore
+```
