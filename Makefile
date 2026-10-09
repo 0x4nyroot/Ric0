@@ -42,8 +42,23 @@ test_stress: tests/test_stress.c src/server/session.c src/common/log.c src/commo
 test_valgrind: test_stress
 	valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./tests/test_stress
 
+# Modular v3 Targets
+test_control_plane:
+	cd control-plane && go test -v ./...
+
+test_runner:
+	$(MAKE) -C runner test
+
+test_plugins:
+	pytest plugins/tests
+
+test_modular: test_control_plane test_runner test_plugins
+
+test_all: test test_modular
+
 clean:
 	rm -f server client tests/test_protocol tests/test_crypto tests/test_session tests/test_thread_safety tests/test_v2_validation tests/test_stress *.o
+	$(MAKE) -C runner clean
 
 docker-up:
 	docker-compose -f docker/docker-compose.yml up --build -d
@@ -51,4 +66,4 @@ docker-up:
 docker-down:
 	docker-compose -f docker/docker-compose.yml down
 
-.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress test_valgrind docker-up docker-down
+.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress test_valgrind docker-up docker-down test_control_plane test_runner test_plugins test_modular test_all

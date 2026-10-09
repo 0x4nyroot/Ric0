@@ -1,0 +1,12 @@
+#ifndef RUNNER_CLEANUP_H
+#define RUNNER_CLEANUP_H
+
+#include <stddef.h>
+#include <sys/types.h>
+
+void secure_wipe(void *v, size_t n);
+void runner_set_child_pid(pid_t pid);
+void runner_emergency_cleanup(int sig);
+void runner_setup_watchdog(unsigned int timeout_seconds);
+
+#endif // RUNNER_CLEANUP_H

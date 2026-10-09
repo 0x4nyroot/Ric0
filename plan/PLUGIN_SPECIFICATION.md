@@ -165,27 +165,42 @@ class SecurityValidationPlugin:
         raise NotImplementedError
 
     def run_safe(self, plugin_id: str) -> str:
-        """Yaşam döngüsünü güvenli bir şekilde yönetir ve JSON döndürür."""
+        """Yaşam döngüsünü güvenli bir şekilde yönetir ve tek tip JSON döndürür."""
+        import dataclasses
         start = time.time()
         status = "FAILED"
         msg = ""
         cleanup_ok = False
+        evidence: List[EvidenceArtifact] = []
 
         try:
             if not self.pre_check():
-                return json.dumps({
-                    "plugin_id": plugin_id,
-                    "status": "PRECHECK_FAILED",
-                    "message": "Önkoşullar sağlanamadı."
-                })
+                end = time.time()
+                result = ValidationResult(
+                    plugin_id=plugin_id,
+                    status="PRECHECK_FAILED",
+                    start_time=start,
+                    end_time=end,
+                    duration_ms=(end - start) * 1000.0,
+                    evidence=[],
+                    cleanup_success=True,
+                    system_residue_detected=False,
+                    message="Önkoşullar sağlanamadı."
+                )
+                return json.dumps(dataclasses.asdict(result), indent=2)
 
             status = self.execute()
-            self.evidence_list = self.gather_evidence()
+            evidence = self.gather_evidence()
+            self.evidence_list = evidence
         except Exception as ex:
             status = "ERROR"
             msg = str(ex)
         finally:
-            cleanup_ok = self.cleanup()
+            try:
+                cleanup_ok = self.cleanup()
+            except Exception as ex:
+                cleanup_ok = False
+                msg += f" [Cleanup error: {ex}]"
 
         end = time.time()
         result = ValidationResult(
@@ -194,12 +209,12 @@ class SecurityValidationPlugin:
             start_time=start,
             end_time=end,
             duration_ms=(end - start) * 1000.0,
-            evidence=self.evidence_list,
+            evidence=evidence,
             cleanup_success=cleanup_ok,
             system_residue_detected=False,
             message=msg
         )
-        return json.dumps(result.__dict__, default=lambda o: o.__dict__, indent=2)
+        return json.dumps(dataclasses.asdict(result), indent=2)
 ```
 
 ---

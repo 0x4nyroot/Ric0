@@ -1,0 +1,88 @@
+openapi: 3.0.3
+info:
+  title: Rric00 Evidence-Driven Security Validation Platform API
+  version: 3.0.0
+  description: Control Plane REST API for scoping, orchestration, and evidence verification.
+paths:
+  /api/v1/scopes:
+    post:
+      summary: Define a new authorized scope
+      operationId: createScope
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateScopeRequest'
+      responses:
+        '201':
+          description: Scope successfully created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Scope'
+        '400':
+          description: Invalid scope configuration
+  /api/v1/validations:
+    post:
+      summary: Dispatch security validation run
+      operationId: createValidationRun
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateValidationRequest'
+      responses:
+        '202':
+          description: Validation queued
+        '403':
+          description: Scope violation rejected (Fail-Closed)
+components:
+  schemas:
+    CreateScopeRequest:
+      type: object
+      required:
+        - name
+        - allowed_cidrs
+        - window_start
+        - window_end
+      properties:
+        name:
+          type: string
+        allowed_cidrs:
+          type: array
+          items:
+            type: string
+        blacklisted_ips:
+          type: array
+          items:
+            type: string
+        window_start:
+          type: string
+          format: date-time
+        window_end:
+          type: string
+          format: date-time
+    Scope:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+    CreateValidationRequest:
+      type: object
+      required:
+        - scope_id
+        - target_ip
+        - plugin_id
+      properties:
+        scope_id:
+          type: string
+          format: uuid
+        target_ip:
+          type: string
+        plugin_id:
+          type: string

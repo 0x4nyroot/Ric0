@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package rico.v3;
+
+option go_package = "github.com/rric00/control-plane/pkg/proto/v3;ricov3";
+
+// EvidenceChunk represents an encrypted chunk of evidence streamed from runner.
+message EvidenceChunk {
+    string task_id = 1;
+    uint32 chunk_index = 2;
+    bytes chunk_data = 3;
+    string sha256_checksum = 4;
+    bool is_last_chunk = 5;
+}
+
+// EvidenceReceipt acknowledges cryptographic verification and ledger storage.
+message EvidenceReceipt {
+    string task_id = 1;
+    bool verified = 2;
+    string ledger_entry_id = 3;
+    string current_ledger_hash = 4;
+}
+
+// CleanupReport confirms system residue eradication on target host.
+message CleanupReport {
+    string task_id = 1;
+    bool cleanup_successful = 2;
+    bool system_residue_detected = 3;
+    repeated string cleaned_artifacts = 4;
+    string verification_digest = 5;
+}
+
+// TerminationSignal instructs the runner to perform final wipe and exit.
+message TerminationSignal {
+    string task_id = 1;
+    bool acknowledge_terminate = 2;
+}

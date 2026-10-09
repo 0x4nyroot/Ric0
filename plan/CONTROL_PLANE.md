@@ -125,6 +125,7 @@ package jobqueue
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"sync"
 	"time"
@@ -133,19 +134,41 @@ import (
 
 type TargetLimiter struct {
 	mu       sync.RWMutex
-	limiters map[string]*rate.Limiter // CIDR başına limiter
+	limiters map[string]*rate.Limiter // CIDR/Subnet başına limiter
+}
+
+func NewTargetLimiter() *TargetLimiter {
+	return &TargetLimiter{
+		limiters: make(map[string]*rate.Limiter),
+	}
+}
+
+// SubnetKey IPv4 için /24, IPv6 için /64 anahtarı güvenli biçimde türetir.
+func SubnetKey(ip net.IP) string {
+	if ip == nil {
+		return "unknown"
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.Mask(net.CIDRMask(24, 32)).String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String()
 }
 
 func (tl *TargetLimiter) Allow(ip net.IP) bool {
+	key := SubnetKey(ip)
+
 	tl.mu.RLock()
-	subnet := ip.Mask(net.CIDRMask(24, 32)).String()
-	limiter, exists := tl.limiters[subnet]
+	limiter, exists := tl.limiters[key]
 	tl.mu.RUnlock()
 
 	if !exists {
 		tl.mu.Lock()
-		limiter = rate.NewLimiter(rate.Every(time.Second/5), 2) // Max 5 op/sn per /24
-		tl.limiters[subnet] = limiter
+		// Double-checked locking: Kilit alındıktan sonra tekrar denetle
+		limiter, exists = tl.limiters[key]
+		if !exists {
+			limiter = rate.NewLimiter(rate.Every(time.Second/5), 2) // Max 5 op/sn per subnet
+			tl.limiters[key] = limiter
+		}
 		tl.mu.Unlock()
 	}
 	return limiter.Allow()
@@ -214,12 +237,13 @@ package store
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Config struct {
 	Host     string
-	Port     int // Kural: 5099
+	Port     int // Kural: Kesinlikle 5099
 	User     string
 	Password string
 	Database string
@@ -229,8 +253,18 @@ func NewPostgresPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 	if cfg.Port != 5099 {
 		return nil, fmt.Errorf("kural ihlali: PostgreSQL portu kesinlikle 5099 olmalıdır, verilen: %d", cfg.Port)
 	}
-	connStr := fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=verify-full&pool_max_conns=25",
-		cfg.User, cfg.Password, cfg.Host, cfg.Port, cfg.Database)
-	return pgxpool.New(ctx, connStr)
+
+	u := &url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(cfg.User, cfg.Password),
+		Host:   fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
+		Path:   cfg.Database,
+	}
+	q := u.Query()
+	q.Set("sslmode", "verify-full")
+	q.Set("pool_max_conns", "25")
+	u.RawQuery = q.Encode()
+
+	return pgxpool.New(ctx, u.String())
 }
 ```

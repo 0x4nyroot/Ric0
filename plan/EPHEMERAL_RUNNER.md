@@ -42,38 +42,51 @@ flowchart LR
 #define RUNNER_ARENA_SIZE (4 * 1024 * 1024) // 4 MB Bounded Arena
 
 typedef struct {
-    uint8_t buffer[RUNNER_ARENA_SIZE];
+    uint8_t *buffer;
     size_t offset;
     size_t capacity;
+    int is_dynamic;
 } memory_arena_t;
 
-static inline void arena_init(memory_arena_t *arena) {
-    arena->offset = 0;
-    arena->capacity = RUNNER_ARENA_SIZE;
-}
-
-static inline void* arena_alloc(memory_arena_t *arena, size_t size) {
-    // 8-byte hizalama
-    size_t aligned_size = (size + 7) & ~7;
-    if (arena->offset + aligned_size > arena->capacity) {
-        return NULL; // OOM - Bounded limit aşıldı
-    }
-    void *ptr = &arena->buffer[arena->offset];
-    arena->offset += aligned_size;
-    return ptr;
-}
-
-/* Derleyicinin optimizasyonla silmesini engelleyen güvenli sıfırlama */
+/* Derleyicinin optimizasyonla silmesini engelleyen güvenli bellek sıfırlama */
 static inline void secure_wipe(void *v, size_t n) {
+    if (!v || n == 0) return;
     volatile uint8_t *p = (volatile uint8_t *)v;
     while (n--) {
         *p++ = 0;
     }
 }
 
-static inline void arena_destroy_and_wipe(memory_arena_t *arena) {
-    secure_wipe(arena->buffer, arena->capacity);
+static inline void arena_init(memory_arena_t *arena, uint8_t *backing_buffer, size_t capacity) {
+    arena->buffer = backing_buffer;
     arena->offset = 0;
+    arena->capacity = capacity;
+    arena->is_dynamic = 0;
+}
+
+static inline void* arena_alloc(memory_arena_t *arena, size_t size) {
+    if (!arena || !arena->buffer || size == 0) {
+        return NULL;
+    }
+    // Tamsayı taşması (Integer Overflow) ve kapasite denetimi
+    if (size > arena->capacity - arena->offset) {
+        return NULL; // OOM - Bounded limit aşıldı
+    }
+    // 8-byte hizalama
+    size_t aligned_size = (size + 7) & ~7;
+    if (aligned_size > arena->capacity - arena->offset) {
+        return NULL;
+    }
+    void *ptr = &arena->buffer[arena->offset];
+    arena->offset += aligned_size;
+    return ptr;
+}
+
+static inline void arena_destroy_and_wipe(memory_arena_t *arena) {
+    if (arena && arena->buffer) {
+        secure_wipe(arena->buffer, arena->capacity);
+        arena->offset = 0;
+    }
 }
 ```
 
@@ -114,26 +127,41 @@ stateDiagram-v2
 
 ---
 
-## 4. Sinyal Yakalama ve Watchdog Zamanlayıcı
+## 4. Sinyal Yakalama, Alt Süreç İzleme ve Watchdog Zamanlayıcı
 
-Hedef sistemde runner sürecinin kilitlenip zombi (defunct/unresponsive) kalmasını önlemek için POSIX `alarm()` veya `timerfd` tabanlı bir **Hardware/OS Watchdog** mekanizması devreye alınır:
+Hedef sistemde runner sürecinin kilitlenip zombi (defunct/unresponsive) kalmasını veya alt eklenti sürecini sistemde yetim (orphan) bırakmasını önlemek için POSIX sinyal işleyici, `prctl(PR_SET_PDEATHSIG)` ve `alarm()` tabanlı koruma uygulanır:
 
 ```c
 #include <signal.h>
 #include <unistd.h>
 #include <stdlib.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <sys/prctl.h>
 
+static uint8_t g_arena_storage[RUNNER_ARENA_SIZE];
 static memory_arena_t g_arena;
 static volatile sig_atomic_t g_keep_running = 1;
+static volatile pid_t g_child_pid = 0; // Alt süreç takibi (Zero-Orphan Kuralı)
 
 void emergency_cleanup_handler(int sig) {
-    (void)sig;
-    // Acil durum sinyali alındığında derhal belleği temizle ve çık
+    // 1. Yetim süreç bırakmama garantisi: Alt eklenti sürecini derhal vur
+    if (g_child_pid > 0) {
+        kill(g_child_pid, SIGKILL);
+        waitpid(g_child_pid, NULL, WNOHANG);
+        g_child_pid = 0;
+    }
+
+    // 2. Acil durumda tüm hassas bellek alanını sıfırla
     arena_destroy_and_wipe(&g_arena);
+
+    // 3. Güvenli çıkış yap
     _exit(128 + sig);
 }
 
 void register_watchdog_and_signals(unsigned int timeout_seconds) {
+    arena_init(&g_arena, g_arena_storage, sizeof(g_arena_storage));
+
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = emergency_cleanup_handler;

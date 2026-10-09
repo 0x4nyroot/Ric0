@@ -184,7 +184,7 @@ CREATE TABLE evidence_artifacts (
 -- 7. Kriptografik Değiştirilemez Denetim Defteri (Tamper-Evident Audit Ledger)
 CREATE TABLE audit_ledger (
     sequence_id BIGSERIAL PRIMARY KEY,
-    run_id UUID NOT NULL REFERENCES validation_runs(id) ON DELETE CASCADE,
+    run_id UUID REFERENCES validation_runs(id) ON DELETE RESTRICT, -- Nullable for genesis & system events; RESTRICT to prevent tampering
     event_type VARCHAR(64) NOT NULL,
     prev_block_hash CHAR(64) NOT NULL,
     current_block_hash CHAR(64) NOT NULL,
@@ -218,6 +218,9 @@ flowchart LR
 ```
 
 ### Go Uygulama Mantığı (`internal/evidence/ledger.go`)
+
+> ⚠️ **Mühendislik Kuralı (PostgreSQL TIMESTAMPTZ Uyumu):** PostgreSQL `TIMESTAMPTZ` veri tipi mikrosaniye (6 hane) çözünürlüğündedir. Hash hesaplamasında Go `time.Time` nesnesinin nanosaniye haneleri kullanılırsa, veritabanından geri okunan verilerle zincir doğrulanamaz (`LEDGER_INTEGRITY_BREACH` sahte alarmı). Bu nedenle `UnixMicro()` zaman damgası esas alınır:
+
 ```go
 package evidence
 
@@ -228,8 +231,9 @@ import (
 	"time"
 )
 
+// ComputeNextLedgerHash mikrosaniye hassasiyetinde deterministik ve PostgreSQL TIMESTAMPTZ ile %100 uyumlu hash üretir.
 func ComputeNextLedgerHash(prevHash string, runID string, eventType string, artifactSHA string, t time.Time) string {
-	payload := fmt.Sprintf("%s|%s|%s|%s|%d", prevHash, runID, eventType, artifactSHA, t.UnixNano())
+	payload := fmt.Sprintf("%s|%s|%s|%s|%d", prevHash, runID, eventType, artifactSHA, t.UnixMicro())
 	digest := sha256.Sum256([]byte(payload))
 	return hex.EncodeToString(digest[:])
 }

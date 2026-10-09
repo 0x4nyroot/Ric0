@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: rric00_postgres_5099
+    environment:
+      POSTGRES_DB: rric00_evidence_db
+      POSTGRES_USER: rric00_admin
+      POSTGRES_PASSWORD: rric00_secure_pass
+    command: -p 5099
+    ports:
+      - "5099:5099" # Mandatory GEMINI.md compliance: strictly port 5099
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../migrations:/docker-entrypoint-initdb.d:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rric00_admin -d rric00_evidence_db -p 5099"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:

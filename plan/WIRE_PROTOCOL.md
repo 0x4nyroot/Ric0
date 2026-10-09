@@ -51,7 +51,10 @@ Wire Protocol v3, metin veya JSON tabanlı ağ protokollerinin yarattığı ayr�
 - **Stream ID (2 Bayt - `uint16_t`):** Aynı TCP soketi üzerinden paralel kanıt veya telemetri akışlarını ayıran kanal numarası.
 - **Sequence Number (4 Bayt - `uint32_t`):** Sıralı ve monotonik artan sayaç. Replay saldırılarını önler.
 - **Payload Length (4 Bayt - `uint32_t`):** Takip eden şifreli verinin net bayt uzunluğu (Maksimum: 16 MB).
-- **Nonce / IV (12 Bayt):** AEAD ChaCha20-Poly1305 için her pakette benzersiz rastgele veya sayaç tabanlı değer.
+- **Nonce / IV (12 Bayt):** AEAD ChaCha20-Poly1305 için deterministik, RFC 8439 / TLS 1.3 uyumlu yapı:
+  - `Bayt 0..3 (4 Bayt)`: `Sender_Role_And_Stream_ID` (MSB: 0 = Control Plane, 1 = Runner; alt 31 bit = Stream ID).
+  - `Bayt 4..11 (8 Bayt)`: `Monotonic_Packet_Counter` (Big-Endian; her gönderilen çerçevede kesinlikle 1 artırılır).
+  - *Matematiksel Güvence:* Farklı akışlar veya göndericiler asla aynı nonce değerini üretemez ($P(\text{collision}) = 0$). Monotonik 64-bit sayaç ömrü boyunca nonce-reuse zafiyeti imkansızdır.
 - **Payload ($N$ Bayt):** Görev komutu, eklenti parametreleri veya toplanan JSON kanıt verisi.
 - **AEAD Tag (16 Bayt):** Şifreli verinin ve başlığın bütünlüğünü garanti eden Poly1305 kimlik doğrulama etiketi.
 
@@ -120,9 +123,9 @@ sequenceDiagram
 
 ---
 
-## 4. Replay Koruması (Anti-Replay Sliding Window)
+## 4. Replay Koruması (Anti-Replay Sliding Window - RFC 6479)
 
-Ağ üzerinde paketleri yakalayıp sonradan tekrar enjekte eden (replay attack) düşman aktörleri engellemek için kayar pencereli sıra kontrolü uygulanır:
+Ağ üzerinde paketleri yakalayıp sonradan tekrar enjekte eden (replay attack) aktörleri engellemek için kayar pencereli sıra kontrolü uygulanır. İşaretli tamsayı farkı (`int32_t`) ile sıra sayacı taşmaları (32-bit wrap-around) güvenle yönetilir:
 
 ```c
 #include <stdint.h>
@@ -133,30 +136,46 @@ Ağ üzerinde paketleri yakalayıp sonradan tekrar enjekte eden (replay attack) 
 typedef struct {
     uint32_t last_seq;
     uint64_t window_bitmap;
+    bool initialized;
 } replay_window_t;
 
+void replay_window_init(replay_window_t *w) {
+    w->last_seq = 0;
+    w->window_bitmap = 0;
+    w->initialized = false;
+}
+
 bool replay_check_and_update(replay_window_t *w, uint32_t seq) {
-    if (seq > w->last_seq) {
-        uint32_t diff = seq - w->last_seq;
+    if (!w->initialized) {
+        w->last_seq = seq;
+        w->window_bitmap = 1ULL;
+        w->initialized = true;
+        return true;
+    }
+
+    int32_t diff = (int32_t)(seq - w->last_seq);
+
+    if (diff > 0) { // Yeni ve daha ileri sıra numarası
         if (diff < REPLAY_WINDOW_SIZE) {
             w->window_bitmap = (w->window_bitmap << diff) | 1ULL;
         } else {
-            w->window_bitmap = 1ULL; // Büyük sıçrama, pencereyi sıfırla
+            w->window_bitmap = 1ULL; // Büyük sıçrama, pencere sıfırlanır
         }
         w->last_seq = seq;
-        return true; // Yeni ve geçerli paket
+        return true;
     }
 
-    uint32_t diff = w->last_seq - seq;
-    if (diff >= REPLAY_WINDOW_SIZE) {
+    // Paket eski veya pencere gerisinde
+    uint32_t abs_diff = (uint32_t)(-diff);
+    if (abs_diff >= REPLAY_WINDOW_SIZE) {
         return false; // Çok eski paket (Drop)
     }
 
-    if (w->window_bitmap & (1ULL << diff)) {
+    if (w->window_bitmap & (1ULL << abs_diff)) {
         return false; // Zaten işlenmiş paket (Replay Attack - Drop)
     }
 
-    w->window_bitmap |= (1ULL << diff);
+    w->window_bitmap |= (1ULL << abs_diff);
     return true; // Pencere içinde gecikmeli gelen meşru paket
 }
 ```

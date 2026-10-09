@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package rico.v3;
+
+import "evidence.proto";
+
+option go_package = "github.com/rric00/control-plane/pkg/proto/v3;ricov3";
+
+service ValidationOrchestrator {
+    rpc RegisterRunner (RunnerHello) returns (RunnerConfig);
+    rpc DispatchTask (TaskAssignment) returns (TaskAck);
+    rpc StreamEvidence (stream EvidenceChunk) returns (EvidenceReceipt);
+    rpc ConfirmCleanup (CleanupReport) returns (TerminationSignal);
+}
+
+message RunnerHello {
+    string runner_id = 1;
+    string os_type = 2;
+    string architecture = 3;
+    bytes ephemeral_public_key = 4;
+}
+
+message RunnerConfig {
+    string session_id = 1;
+    bytes server_public_key = 2;
+    bytes signature = 3;
+    int64 session_timeout_seconds = 4;
+}
+
+message TaskAssignment {
+    string task_id = 1;
+    string scope_id = 2;
+    string plugin_id = 3;
+    bytes signed_scope_token = 4;
+    int64 timeout_seconds = 5;
+    map<string, string> parameters = 6;
+}
+
+message TaskAck {
+    string task_id = 1;
+    bool accepted = 2;
+    string rejection_reason = 3;
+}
