@@ -1,10 +1,20 @@
-# 🐚 Rric00 — Proje Kapsam Dokümanı
+# ⚠️ [DEPRECATED] 🐚 Rric00 — Eski Proje Kapsam Dokümanı (Legacy C2 / PoC Scope)
 
-> **Proje:** Gelişmiş Ters Kabuk (Advanced Reverse Shell)  
+> 🛑 **DİKKAT: BU DOKÜMAN ARŞİVLENMİŞTİR (DEPRECATED)**  
+> **Geçiş Nedeni:** Rric00, v1/v2 monolitik C Reverse Shell / C2 PoC yapısından, kurumsal seviyede **"Evidence-Driven Security Validation Platform" (Kanıta Dayalı Güvenlik Doğrulama Platformu)** mimarisine dönüştürülmüştür.  
+> **Yeni Mimari:** Control Plane (Go) + Ephemeral Runner (C - In-memory/Zero-footprint) + Eklenti Motoru (YAML Manifest + Python Validation) + PostgreSQL (Port 5099).  
+> **Güncel Planlar ve Yeni Kapsam Dokümanı:** Lütfen [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md) ve [`plan/`](file:///home/mehmet/Rric00/plan/) dizini altındaki modüler mimari planları referans alınız.  
+> **Arşiv Tarihi:** 2026-10-09 | Dal: `refactor/production-readiness`
+
+---
+
+# 🐚 Rric00 — Proje Kapsam Dokümanı (Tarihsel Arşiv)
+
+> **Proje:** Gelişmiş Ters Kabuk (Advanced Reverse Shell - Eski Sürüm)  
 > **Dil:** C  
-> **Amaç:** Eğitim & Portföy  
+> **Amaç:** Eğitim & Portföy (Eski Hedef)  
 > **Tarih:** 2026-07-26  
-> **Durum:** 🟡 Planlama Aşaması
+> **Durum:** 🔴 Kullanımdan Kaldırıldı (Superseded by `plan/SCOPE.md`)
 
 ---
 

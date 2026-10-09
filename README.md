@@ -1,10 +1,31 @@
-#  Rric00 C2
+# 🛡️ Rric00 (Rico) — Evidence-Driven Security Validation Platform
 
-> **Project:** Advanced Reverse Shell & Command and Control (C2) Framework  
+> **Mimari Sürüm:** v3.0-Production-Readiness (Refactor Dalı: `refactor/production-readiness`)  
+> **Temel Felsefe:** Kanıta Dayalı Güvenlik Doğrulama Platformu (Go Control Plane + C Ephemeral Runner + YAML/Python Eklenti Motoru + PostgreSQL Port 5099)  
+> **Mühendislik & Dürüstlük İlkeleri:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md)  
+> **Detaylı Mimari Planlar:** [`plan/`](file:///home/mehmet/Rric00/plan/) | Yeni Kapsam: [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md)
+
+---
+
+### 📢 Mimari Dönüşüm Bildirisi (v3 Transformation)
+
+Rric00, geleneksel C2 / ters kabuk yapısından çıkarak kurumsal savunma kontrollerini (EDR, SIEM, WAF, DLP) ampirik olarak test eden **"Evidence-Driven Security Validation Platform"** haline dönüştürülmektedir.
+
+- ⚙️ **Control Plane (Go):** Modüler, FSM orkestratör, iş kuyruğu, gRPC & REST API, fail-closed kapsam denetimi ([`plan/CONTROL_PLANE.md`](file:///home/mehmet/Rric00/plan/CONTROL_PLANE.md)).
+- ⚡ **Ephemeral Runner (C):** Sıfır harici bağımlılıklı (`musl -static`), in-memory çalışan, görev bitiminde kendini sıfırlayıp yok eden geçici probe ([`plan/EPHEMERAL_RUNNER.md`](file:///home/mehmet/Rric00/plan/EPHEMERAL_RUNNER.md)).
+- 🧩 **Eklenti Sözleşmesi (YAML + Python):** MITRE ATT&CK tekniklerine eşleşen bildirimsel manifestolar ve güvenli Python doğrulama motoru ([`plan/PLUGIN_SPECIFICATION.md`](file:///home/mehmet/Rric00/plan/PLUGIN_SPECIFICATION.md)).
+- 📡 **Wire Protocol v3:** İkili çerçeveli, ChaCha20-Poly1305 ve Ed25519 zırhlı, replay korumalı taşıma ([`plan/WIRE_PROTOCOL.md`](file:///home/mehmet/Rric00/plan/WIRE_PROTOCOL.md)).
+- 🗄️ **Veri & Kanıt Defteri (PostgreSQL Port 5099):** Kriptografik SHA-256 hash zincirli WORM denetim defteri ([`plan/STORAGE_AND_EVIDENCE.md`](file:///home/mehmet/Rric00/plan/STORAGE_AND_EVIDENCE.md)).
+
+---
+
+# 🐚 Rric00 C2 (Legacy v1/v2 Arşivi)
+
+> **Project:** Advanced Reverse Shell & Command and Control (C2) Framework (Tarihsel Kod Tabanı)  
 > **Language:** C  
 > **Platform:** Cross-Platform (Linux / Windows)  
 
-**Rric00** is a highly stealthy, fully encrypted Command and Control (C2) framework written entirely in C. It is designed to demonstrate advanced evasion, persistence, and secure communication techniques used in modern malware.
+**Rric00 (Legacy)** is a stealthy C-based reverse shell and prototype C2 framework. Bu yapı yerini v3 modüler platformuna bırakmaktadır.
 
 ⚠️ **DISCLAIMER:** *This project is developed strictly for educational purposes, academic research, and authorized penetration testing. The author(s) assume no liability and are not responsible for any misuse or damage caused by this software. Use only on systems where you have explicit permission.*
 
