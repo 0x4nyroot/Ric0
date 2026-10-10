@@ -8,6 +8,7 @@
 #include <string.h>
 
 static volatile pid_t g_tracked_child_pid = 0;
+static memory_arena_t *g_tracked_arena = NULL;
 
 void secure_wipe(void *v, size_t n) {
     if (!v || n == 0) return;
@@ -21,6 +22,10 @@ void runner_set_child_pid(pid_t pid) {
     g_tracked_child_pid = pid;
 }
 
+void runner_register_arena(memory_arena_t *arena) {
+    g_tracked_arena = arena;
+}
+
 void runner_emergency_cleanup(int sig) {
     // 1. Terminate running child process to guarantee zero residual processes
     if (g_tracked_child_pid > 0) {
@@ -29,7 +34,13 @@ void runner_emergency_cleanup(int sig) {
         g_tracked_child_pid = 0;
     }
 
-    // 2. Immediate exit
+    // 2. Wipe memory arena if registered to erase any sensitive data
+    if (g_tracked_arena) {
+        arena_destroy_and_wipe(g_tracked_arena);
+        g_tracked_arena = NULL;
+    }
+
+    // 3. Immediate exit
     _exit(128 + sig);
 }
 
