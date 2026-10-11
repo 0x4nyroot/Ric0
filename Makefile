@@ -43,6 +43,13 @@ test_valgrind: test_stress
 	valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./tests/test_stress
 
 # Modular v3 Targets
+proto:
+	mkdir -p control-plane/pkg/proto/v3
+	PATH=$$PATH:$(HOME)/go/bin protoc -Iapi/proto/v3 \
+	  --go_out=control-plane/pkg/proto/v3 --go_opt=paths=source_relative \
+	  --go-grpc_out=control-plane/pkg/proto/v3 --go-grpc_opt=paths=source_relative \
+	  api/proto/v3/evidence.proto api/proto/v3/orchestrator.proto
+
 test_control_plane:
 	cd control-plane && go test -v ./...
 
@@ -58,6 +65,7 @@ test_plugins:
 test_modular: test_control_plane test_runner test_plugins
 
 
+
 test_all: test test_modular
 
 clean:
@@ -70,5 +78,6 @@ docker-up:
 docker-down:
 	docker-compose -f docker/docker-compose.yml down
 
-.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress test_valgrind docker-up docker-down test_control_plane test_runner test_runner_asan test_plugins test_modular test_all
+.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress test_valgrind docker-up docker-down proto test_control_plane test_runner test_runner_asan test_plugins test_modular test_all
+
 
