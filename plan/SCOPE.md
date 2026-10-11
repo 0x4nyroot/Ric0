@@ -83,9 +83,9 @@ gantt
     dateFormat  YYYY-MM-DD
     section Faz 1: Temel Mimari
     Modüler Dizin ve Go İskeleti        :done, 2026-10-09, 2026-10-16
-    C Ephemeral Runner Çekirdeği        :active, 2026-10-12, 2026-10-23
+    C Ephemeral Runner Çekirdeği        :done, 2026-10-10, 2026-10-11
     section Faz 2: Veri Katmanı
-    PostgreSQL 5099 DDL & Migrations    :2026-10-19, 2026-10-30
+    PostgreSQL 5099 DDL & Migrations    :active, 2026-10-12, 2026-10-30
     Kriptografik Kanıt Defteri          :2026-10-26, 2026-11-06
     section Faz 3: Ağ & Protokol
     Wire Protocol v3 & mTLS/AEAD        :2026-11-02, 2026-11-16
@@ -102,10 +102,11 @@ gantt
     Uçtan Uca Entegrasyon & Stres Testi :2027-01-15, 2027-01-29
 ```
 
-### Faz 1: Modüler İskelet ve Ephemeral Runner Temeli
-- Go Control Plane modüler paket iskeletinin (`cmd/`, `internal/`) kurulması.
-- C Ephemeral Runner temel bellek yönetiminin (arena allocator, `explicit_bzero`) oluşturulması.
-- Paylaşılan Protobuf sözleşmelerinin hazırlanması.
+### Faz 1: Modüler İskelet ve Ephemeral Runner Temeli (Tamamlandı)
+- Go Control Plane modüler paket iskeletinin (`cmd/`, `internal/`) kurulması. (Tamamlandı)
+- C Ephemeral Runner temel bellek yönetiminin (arena allocator, `explicit_bzero`, `memfd_create` RAM yürütme kovanı) oluşturulması. (Tamamlandı)
+- Paylaşılan Protobuf sözleşmelerinin ve Go kod üretiminin (`pkg/proto/v3`, `pkg/protocol`) hazırlanması. (Tamamlandı)
+
 
 ### Faz 2: Veritabanı ve Kriptografik Kanıt Modeli (Port 5099)
 - PostgreSQL Docker ve bağlantı havuzu konfigürasyonunun `5099` portunda ayağa kaldırılması.

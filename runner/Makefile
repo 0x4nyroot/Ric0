@@ -35,7 +35,17 @@ test: bin/test_arena bin/test_protocol bin/test_executor
 test_asan: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude
 test_asan: clean test
 
+static: CFLAGS += -static
+static: clean $(RUNNER_BIN)
+	strip $(RUNNER_BIN)
+
+musl: CC = musl-gcc
+musl: CFLAGS += -static
+musl: clean $(RUNNER_BIN)
+	strip $(RUNNER_BIN)
+
 clean:
 	rm -rf src/*.o bin
 
-.PHONY: all test test_asan clean
+.PHONY: all test test_asan static musl clean
+

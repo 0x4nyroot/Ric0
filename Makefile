@@ -59,10 +59,14 @@ test_runner:
 test_runner_asan:
 	$(MAKE) -C runner test_asan
 
+runner_static:
+	$(MAKE) -C runner static
+
 test_plugins:
 	pytest plugins/tests
 
 test_modular: test_control_plane test_runner test_plugins
+
 
 
 
@@ -78,6 +82,7 @@ docker-up:
 docker-down:
 	docker-compose -f docker/docker-compose.yml down
 
-.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress test_valgrind docker-up docker-down proto test_control_plane test_runner test_runner_asan test_plugins test_modular test_all
+.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress test_valgrind docker-up docker-down proto test_control_plane test_runner test_runner_asan runner_static test_plugins test_modular test_all
+
 
 
