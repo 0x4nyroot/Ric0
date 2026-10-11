@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <time.h>
 #include <sys/wait.h>
+#include <sys/mman.h>
 
 #ifdef __linux__
 #include <sys/prctl.h>
@@ -20,120 +21,20 @@
 
 extern char **environ;
 
-bool executor_run(const executor_params_t *params, memory_arena_t *arena, executor_result_t *result) {
-    if (!result) return false;
-    memset(result, 0, sizeof(*result));
-    result->exit_code = -1;
-
-    if (!params || !params->executable || !params->argv || !arena) {
-        result->execution_failed = true;
-        snprintf(result->error_message, sizeof(result->error_message), "Invalid null parameters passed to executor_run");
-        return false;
-    }
-
-    // Fail-Closed: Check if binary exists and has execute permission
-    if (access(params->executable, X_OK) != 0) {
-        result->execution_failed = true;
-        snprintf(result->error_message, sizeof(result->error_message),
-                 "Binary '%s' is not accessible or not executable (errno: %d - %s)",
-                 params->executable, errno, strerror(errno));
-        return false;
-    }
-
-    size_t max_out = (params->max_output_bytes > 0) ? params->max_output_bytes : EXECUTOR_MAX_OUTPUT_BYTES;
-
-    // Allocate output buffers directly from the memory arena (zero disk footprint)
-    result->stdout_buf = (char *)arena_alloc(arena, max_out + 1);
-    result->stderr_buf = (char *)arena_alloc(arena, max_out + 1);
-    if (!result->stdout_buf || !result->stderr_buf) {
-        result->execution_failed = true;
-        snprintf(result->error_message, sizeof(result->error_message),
-                 "Arena capacity exceeded when allocating output buffers");
-        return false;
-    }
-
-    result->stdout_buf[0] = '\0';
-    result->stderr_buf[0] = '\0';
-    size_t stdout_len = 0;
-    size_t stderr_len = 0;
-
-    int stdout_pipe[2] = {-1, -1};
-    int stderr_pipe[2] = {-1, -1};
-
-    if (pipe(stdout_pipe) != 0) {
-        result->execution_failed = true;
-        snprintf(result->error_message, sizeof(result->error_message),
-                 "Failed to create stdout pipe (errno: %d)", errno);
-        return false;
-    }
-
-    if (pipe(stderr_pipe) != 0) {
-        close(stdout_pipe[0]);
-        close(stdout_pipe[1]);
-        result->execution_failed = true;
-        snprintf(result->error_message, sizeof(result->error_message),
-                 "Failed to create stderr pipe (errno: %d)", errno);
-        return false;
-    }
-
-    // Set non-blocking on read ends of both pipes
-    int flags = fcntl(stdout_pipe[0], F_GETFL, 0);
-    if (flags >= 0) {
-        fcntl(stdout_pipe[0], F_SETFL, flags | O_NONBLOCK);
-    }
-    flags = fcntl(stderr_pipe[0], F_GETFL, 0);
-    if (flags >= 0) {
-        fcntl(stderr_pipe[0], F_SETFL, flags | O_NONBLOCK);
-    }
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(stdout_pipe[0]);
-        close(stdout_pipe[1]);
-        close(stderr_pipe[0]);
-        close(stderr_pipe[1]);
-        result->execution_failed = true;
-        snprintf(result->error_message, sizeof(result->error_message),
-                 "fork() failed (errno: %d - %s)", errno, strerror(errno));
-        return false;
-    }
-
-    if (pid == 0) {
-        // Child Process
-        close(stdout_pipe[0]);
-        close(stderr_pipe[0]);
-
-        if (dup2(stdout_pipe[1], STDOUT_FILENO) < 0) {
-            _exit(127);
-        }
-        close(stdout_pipe[1]);
-
-        if (dup2(stderr_pipe[1], STDERR_FILENO) < 0) {
-            _exit(127);
-        }
-        close(stderr_pipe[1]);
-
-#ifdef __linux__
-        // Guarantee child process dies if runner unexpectedly dies
-        prctl(PR_SET_PDEATHSIG, SIGKILL);
-#endif
-
-        char *const *envp = params->envp ? params->envp : environ;
-        execve(params->executable, params->argv, envp);
-
-        // If execve returns, execution failed
-        _exit(127);
-    }
-
-    // Parent Process
+/**
+ * Shared helper to poll pipes, handle timeout, kill child on timeout, reap child,
+ * and populate captured output buffers in result.
+ */
+static bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
+                                   uint32_t timeout_sec, size_t max_out,
+                                   executor_result_t *result) {
+    // Parent process closes write ends
     close(stdout_pipe[1]);
     stdout_pipe[1] = -1;
     close(stderr_pipe[1]);
     stderr_pipe[1] = -1;
 
     runner_set_child_pid(pid);
-
-    uint32_t timeout_sec = params->timeout_seconds > 0 ? params->timeout_seconds : EXECUTOR_DEFAULT_TIMEOUT;
 
     struct timespec start_ts, now_ts;
     clock_gettime(CLOCK_MONOTONIC, &start_ts);
@@ -146,6 +47,8 @@ bool executor_run(const executor_params_t *params, memory_arena_t *arena, execut
 
     int open_pipes = 2;
     bool timed_out = false;
+    size_t stdout_len = 0;
+    size_t stderr_len = 0;
 
     while (open_pipes > 0) {
         clock_gettime(CLOCK_MONOTONIC, &now_ts);
@@ -226,7 +129,7 @@ bool executor_run(const executor_params_t *params, memory_arena_t *arena, execut
         snprintf(result->error_message, sizeof(result->error_message),
                  "Execution timed out after %u seconds", timeout_sec);
 
-        // Terminate child immediately
+        // Terminate child process immediately to prevent orphans
         kill(pid, SIGKILL);
         int status = 0;
         waitpid(pid, &status, 0);
@@ -243,7 +146,7 @@ bool executor_run(const executor_params_t *params, memory_arena_t *arena, execut
         if (result->exit_code == 127) {
             result->execution_failed = true;
             snprintf(result->error_message, sizeof(result->error_message),
-                     "Child process returned exit code 127 (execve failed)");
+                     "Child process returned exit code 127 (execution failed)");
             return false;
         }
     } else if (WIFSIGNALED(status)) {
@@ -251,4 +154,217 @@ bool executor_run(const executor_params_t *params, memory_arena_t *arena, execut
     }
 
     return true;
+}
+
+bool executor_run(const executor_params_t *params, memory_arena_t *arena, executor_result_t *result) {
+    if (!result) return false;
+    memset(result, 0, sizeof(*result));
+    result->exit_code = -1;
+
+    if (!params || !params->executable || !params->argv || !arena) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message), "Invalid null parameters passed to executor_run");
+        return false;
+    }
+
+    // Fail-Closed: Check if binary exists and has execute permission
+    if (access(params->executable, X_OK) != 0) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "Binary '%s' is not accessible or not executable (errno: %d - %s)",
+                 params->executable, errno, strerror(errno));
+        return false;
+    }
+
+    size_t max_out = (params->max_output_bytes > 0) ? params->max_output_bytes : EXECUTOR_MAX_OUTPUT_BYTES;
+
+    // Allocate output buffers directly from the memory arena (zero disk footprint)
+    result->stdout_buf = (char *)arena_alloc(arena, max_out + 1);
+    result->stderr_buf = (char *)arena_alloc(arena, max_out + 1);
+    if (!result->stdout_buf || !result->stderr_buf) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "Arena capacity exceeded when allocating output buffers");
+        return false;
+    }
+
+    result->stdout_buf[0] = '\0';
+    result->stderr_buf[0] = '\0';
+
+    int stdout_pipe[2] = {-1, -1};
+    int stderr_pipe[2] = {-1, -1};
+
+    if (pipe(stdout_pipe) != 0) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "Failed to create stdout pipe (errno: %d)", errno);
+        return false;
+    }
+
+    if (pipe(stderr_pipe) != 0) {
+        close(stdout_pipe[0]);
+        close(stdout_pipe[1]);
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "Failed to create stderr pipe (errno: %d)", errno);
+        return false;
+    }
+
+    int flags = fcntl(stdout_pipe[0], F_GETFL, 0);
+    if (flags >= 0) fcntl(stdout_pipe[0], F_SETFL, flags | O_NONBLOCK);
+    flags = fcntl(stderr_pipe[0], F_GETFL, 0);
+    if (flags >= 0) fcntl(stderr_pipe[0], F_SETFL, flags | O_NONBLOCK);
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(stdout_pipe[0]);
+        close(stdout_pipe[1]);
+        close(stderr_pipe[0]);
+        close(stderr_pipe[1]);
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "fork() failed (errno: %d - %s)", errno, strerror(errno));
+        return false;
+    }
+
+    if (pid == 0) {
+        // Child Process
+        close(stdout_pipe[0]);
+        close(stderr_pipe[0]);
+
+        if (dup2(stdout_pipe[1], STDOUT_FILENO) < 0) _exit(127);
+        close(stdout_pipe[1]);
+
+        if (dup2(stderr_pipe[1], STDERR_FILENO) < 0) _exit(127);
+        close(stderr_pipe[1]);
+
+#ifdef __linux__
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+#endif
+
+        char *const *envp = params->envp ? params->envp : environ;
+        execve(params->executable, params->argv, envp);
+        _exit(127);
+    }
+
+    uint32_t timeout_sec = params->timeout_seconds > 0 ? params->timeout_seconds : EXECUTOR_DEFAULT_TIMEOUT;
+    return executor_drain_and_reap(pid, stdout_pipe, stderr_pipe, timeout_sec, max_out, result);
+}
+
+bool executor_run_memfd(const executor_memfd_params_t *params, memory_arena_t *arena, executor_result_t *result) {
+    if (!result) return false;
+    memset(result, 0, sizeof(*result));
+    result->exit_code = -1;
+
+    if (!params || !params->payload_data || params->payload_len == 0 || !params->argv || !arena) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message), "Invalid null parameters passed to executor_run_memfd");
+        return false;
+    }
+
+    // Allocate output buffers directly from the memory arena
+    size_t max_out = (params->max_output_bytes > 0) ? params->max_output_bytes : EXECUTOR_MAX_OUTPUT_BYTES;
+    result->stdout_buf = (char *)arena_alloc(arena, max_out + 1);
+    result->stderr_buf = (char *)arena_alloc(arena, max_out + 1);
+    if (!result->stdout_buf || !result->stderr_buf) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "Arena capacity exceeded when allocating output buffers");
+        return false;
+    }
+
+    result->stdout_buf[0] = '\0';
+    result->stderr_buf[0] = '\0';
+
+    // Create purely in-memory anonymous file descriptor
+    const char *fd_name = params->name ? params->name : "rico_memfd";
+    int memfd = memfd_create(fd_name, 0);
+    if (memfd < 0) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "memfd_create failed: errno %d (%s)", errno, strerror(errno));
+        return false;
+    }
+
+    // Write binary/script payload to memory descriptor
+    size_t total_written = 0;
+    while (total_written < params->payload_len) {
+        ssize_t n = write(memfd, params->payload_data + total_written, params->payload_len - total_written);
+        if (n < 0) {
+            close(memfd);
+            result->execution_failed = true;
+            snprintf(result->error_message, sizeof(result->error_message),
+                     "Failed to write payload to memfd: errno %d (%s)", errno, strerror(errno));
+            return false;
+        }
+        total_written += (size_t)n;
+    }
+
+    int stdout_pipe[2] = {-1, -1};
+    int stderr_pipe[2] = {-1, -1};
+
+    if (pipe(stdout_pipe) != 0) {
+        close(memfd);
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message), "Failed to create stdout pipe");
+        return false;
+    }
+
+    if (pipe(stderr_pipe) != 0) {
+        close(memfd);
+        close(stdout_pipe[0]);
+        close(stdout_pipe[1]);
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message), "Failed to create stderr pipe");
+        return false;
+    }
+
+    int flags = fcntl(stdout_pipe[0], F_GETFL, 0);
+    if (flags >= 0) fcntl(stdout_pipe[0], F_SETFL, flags | O_NONBLOCK);
+    flags = fcntl(stderr_pipe[0], F_GETFL, 0);
+    if (flags >= 0) fcntl(stderr_pipe[0], F_SETFL, flags | O_NONBLOCK);
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(memfd);
+        close(stdout_pipe[0]); close(stdout_pipe[1]);
+        close(stderr_pipe[0]); close(stderr_pipe[1]);
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message), "fork() failed");
+        return false;
+    }
+
+    if (pid == 0) {
+        // Child Process
+        close(stdout_pipe[0]);
+        close(stderr_pipe[0]);
+
+        if (dup2(stdout_pipe[1], STDOUT_FILENO) < 0) _exit(127);
+        close(stdout_pipe[1]);
+
+        if (dup2(stderr_pipe[1], STDERR_FILENO) < 0) _exit(127);
+        close(stderr_pipe[1]);
+
+#ifdef __linux__
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+#endif
+
+        char *const *envp = params->envp ? params->envp : environ;
+
+        // Execute directly from in-memory descriptor
+        fexecve(memfd, params->argv, envp);
+
+        // Fallback: /proc/self/fd/<fd>
+        char procfd[64];
+        snprintf(procfd, sizeof(procfd), "/proc/self/fd/%d", memfd);
+        execve(procfd, params->argv, envp);
+
+        _exit(127);
+    }
+
+    // Parent Process closes memfd immediately (child holds its own fd)
+    close(memfd);
+
+    uint32_t timeout_sec = params->timeout_seconds > 0 ? params->timeout_seconds : EXECUTOR_DEFAULT_TIMEOUT;
+    return executor_drain_and_reap(pid, stdout_pipe, stderr_pipe, timeout_sec, max_out, result);
 }

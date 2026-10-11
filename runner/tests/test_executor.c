@@ -186,6 +186,39 @@ static void test_arena_wipe_zero_residual(void) {
     printf("    ✓ Zero-residual memory wipe strictly verified.\n");
 }
 
+static void test_memfd_in_memory_execution(void) {
+    printf("  [TEST] In-memory execution via memfd_create (zero disk footprint)...\n");
+    uint8_t buffer[64 * 1024];
+    memory_arena_t arena;
+    arena_init_static(&arena, buffer, sizeof(buffer));
+
+    const char *script_payload = "#!/bin/sh\necho 'MEMFD_PURE_RAM_OUTPUT'\nexit 0\n";
+    char *argv[] = {"memfd_probe", NULL};
+
+    executor_memfd_params_t params = {
+        .name = "rico_memfd_probe",
+        .payload_data = (const uint8_t *)script_payload,
+        .payload_len = strlen(script_payload),
+        .argv = argv,
+        .envp = NULL,
+        .timeout_seconds = 5,
+        .max_output_bytes = 4096
+    };
+
+    executor_result_t result;
+    bool ok = executor_run_memfd(&params, &arena, &result);
+
+    assert(ok == true);
+    assert(result.exit_code == 0);
+    assert(result.timed_out == false);
+    assert(result.execution_failed == false);
+    assert(result.stdout_len > 0);
+    assert(strstr(result.stdout_buf, "MEMFD_PURE_RAM_OUTPUT") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    printf("    ✓ In-memory memfd script executed without any filesystem file.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running executor harness tests...\n");
 
@@ -195,7 +228,9 @@ int main(void) {
     test_fail_closed_invalid_binary();
     test_timeout_enforcement();
     test_arena_wipe_zero_residual();
+    test_memfd_in_memory_execution();
 
     printf("  ✓ All executor harness tests passed successfully.\n");
     return 0;
 }
+
