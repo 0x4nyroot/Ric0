@@ -1,6 +1,6 @@
 module github.com/rric00/control-plane
 
-go 1.25.0
+go 1.25.11
 
 require (
 	google.golang.org/grpc v1.84.0
