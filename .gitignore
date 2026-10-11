@@ -27,4 +27,4 @@ generator/.build_tmp/
 __pycache__/
 *.py[cod]
 runner/bin/
-lesson.md
+lesson*.md
