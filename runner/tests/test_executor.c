@@ -8,6 +8,11 @@
 #include <string.h>
 #include <unistd.h>
 
+/**
+ * Test 1: Standart Çıktı Yakalama (stdout capture)
+ * Diske hiçbir geçici dosya yazmadan, alt sürecin stdout çıktısının
+ * anonim POSIX borusu üzerinden doğrudan bellek arenasına aktarıldığını doğrular.
+ */
 static void test_stdout_capture(void) {
     printf("  [TEST] stdout capture in memory arena...\n");
     uint8_t buffer[64 * 1024];
@@ -37,6 +42,11 @@ static void test_stdout_capture(void) {
     printf("    ✓ stdout captured successfully without disk writes.\n");
 }
 
+/**
+ * Test 2: Standart Hata Yakalama (stderr capture)
+ * Alt sürecin stderr kanalına bastığı verinin stdout ile karışmadan
+ * ayrı bir bellek tamponuna eksiksiz toplandığını doğrular.
+ */
 static void test_stderr_capture(void) {
     printf("  [TEST] stderr capture...\n");
     uint8_t buffer[64 * 1024];
@@ -64,6 +74,11 @@ static void test_stderr_capture(void) {
     printf("    ✓ stderr captured successfully.\n");
 }
 
+/**
+ * Test 3: Çıkış Kodu Yayılımı (exit code propagation)
+ * Alt sürecin döndürdüğü sıfır dışı çıkış kodunun (WEXITSTATUS)
+ * üst sürece kayıpsız iletildiğini doğrular.
+ */
 static void test_non_zero_exit_code(void) {
     printf("  [TEST] Non-zero exit code propagation...\n");
     uint8_t buffer[64 * 1024];
@@ -90,6 +105,11 @@ static void test_non_zero_exit_code(void) {
     printf("    ✓ Non-zero exit code correctly reported.\n");
 }
 
+/**
+ * Test 4: Fail-Closed Geçersiz İkili Reddi
+ * Hedefte mevcut olmayan veya yetkisiz dosyalarda sistemin çökmeden
+ * ve gereksiz fork yapmadan fail-closed şekilde hata bildirdiğini doğrular.
+ */
 static void test_fail_closed_invalid_binary(void) {
     printf("  [TEST] Fail-closed rejection for invalid binary...\n");
     uint8_t buffer[64 * 1024];
@@ -117,6 +137,11 @@ static void test_fail_closed_invalid_binary(void) {
     printf("    ✓ Fail-closed rejection verified.\n");
 }
 
+/**
+ * Test 5: Watchdog Zaman Aşımı ve Süreç İtlafı
+ * Süresi dolan bir alt sürecin (örn: sleep 5, timeout 1s) watchdog tarafından
+ * SIGKILL ile anında sonlandırıldığını ve zombi bırakılmadığını doğrular.
+ */
 static void test_timeout_enforcement(void) {
     printf("  [TEST] Watchdog timeout enforcement and process reaping...\n");
     uint8_t buffer[64 * 1024];
@@ -128,7 +153,7 @@ static void test_timeout_enforcement(void) {
         .executable = "/bin/sleep",
         .argv = argv,
         .envp = NULL,
-        .timeout_seconds = 1, // Set 1 second timeout for 5 second sleep
+        .timeout_seconds = 1, /* 5 saniyelik komuta 1 saniye timeout ver */
         .max_output_bytes = 4096
     };
 
@@ -144,6 +169,11 @@ static void test_timeout_enforcement(void) {
     printf("    ✓ Process killed on timeout without leaving zombies.\n");
 }
 
+/**
+ * Test 6: Sıfır Kalıntı ve Bellek Temizliği (Zero Residual Wipe)
+ * Yürütme esnasında arenaya yazılan hassas verilerin, arena_destroy_and_wipe()
+ * çağrıldıktan sonra RAM üzerinde kesin olarak 0x00 ile ezildiğini doğrular.
+ */
 static void test_arena_wipe_zero_residual(void) {
     printf("  [TEST] Zero-residual memory wipe after execution...\n");
     uint8_t buffer[64 * 1024];
@@ -164,7 +194,7 @@ static void test_arena_wipe_zero_residual(void) {
     assert(ok == true);
     assert(arena.offset > 0);
 
-    // Verify token was stored in arena buffer
+    /* Token'ın arenada bulunduğunu kontrol et */
     bool token_found = false;
     for (size_t i = 0; i < arena.offset - 30; i++) {
         if (memcmp(&buffer[i], "CONFIDENTIAL_SECURITY_SCAN_TOKEN", 32) == 0) {
@@ -174,11 +204,11 @@ static void test_arena_wipe_zero_residual(void) {
     }
     assert(token_found == true);
 
-    // Wipe arena
+    /* Arenayı sıfırla ve yok et */
     arena_destroy_and_wipe(&arena);
     assert(arena.offset == 0);
 
-    // Verify all traces have been zeroed
+    /* Tamponun tamamının 0x00 ile ezildiğini doğrula */
     for (size_t i = 0; i < sizeof(buffer); i++) {
         assert(buffer[i] == 0);
     }
@@ -186,6 +216,11 @@ static void test_arena_wipe_zero_residual(void) {
     printf("    ✓ Zero-residual memory wipe strictly verified.\n");
 }
 
+/**
+ * Test 7: memfd_create ile RAM Üzerinde Dosyasız Çalıştırma
+ * Diske hiçbir dosya yazmadan, Linux memfd_create() ile doğrudan RAM'deki
+ * script baytlarının fexecve() ile çalıştırıldığını doğrular.
+ */
 static void test_memfd_in_memory_execution(void) {
     printf("  [TEST] In-memory execution via memfd_create (zero disk footprint)...\n");
     uint8_t buffer[64 * 1024];
@@ -233,4 +268,3 @@ int main(void) {
     printf("  ✓ All executor harness tests passed successfully.\n");
     return 0;
 }
-

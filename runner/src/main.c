@@ -9,8 +9,13 @@
 #include "executor.h"
 #include "protocol.h"
 
+/* Rric00 Ephemeral Runner Sürüm Bilgisi */
 #define RICO_RUNNER_VERSION "3.0.0-phase1"
 
+/**
+ * print_usage:
+ * Ephemeral Runner CLI kullanım parametrelerini ekrana basar.
+ */
 static void print_usage(const char *prog) {
     printf("Rric00 Ephemeral Runner — In-Situ Security Validation Probe\n");
     printf("Usage:\n");
@@ -25,6 +30,7 @@ static void print_usage(const char *prog) {
 }
 
 int main(int argc, char *argv[]) {
+    /* 1. Argüman Kontrolü */
     if (argc < 2) {
         print_usage(argv[0]);
         return 0;
@@ -39,13 +45,16 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
-    // Allocate bounded 4MB memory arena
+    /* 2. Bounded Bellek Arenasının Tahsisi (4 MB Sabit RAM Alanı)
+     * Hedef sistemde dinamik heap parçalanmasını önlemek için sabit boyutlu arena kullanılır. */
     static uint8_t arena_buffer[RUNNER_DEFAULT_ARENA_SIZE];
     memory_arena_t arena;
     arena_init_static(&arena, arena_buffer, sizeof(arena_buffer));
+
+    /* Beklenmedik bir sinyal durumunda (SIGTERM, SIGSEGV) arenayı sıfırlamak için kaydet */
     runner_register_arena(&arena);
 
-    // Watchdog setup (default 30 seconds)
+    /* 3. CLI Parametrelerinin Ayrıştırılması */
     unsigned int timeout_seconds = EXECUTOR_DEFAULT_TIMEOUT;
     const char *task_id = "task-ephemeral-local";
     int exec_index = -1;
@@ -56,6 +65,7 @@ int main(int argc, char *argv[]) {
         } else if (strcmp(argv[i], "--task-id") == 0 && i + 1 < argc) {
             task_id = argv[++i];
         } else if (strcmp(argv[i], "--self-test") == 0) {
+            /* Kendi kendine test modu: Bellek tahsisi ve arena bütünlüğünü doğrular */
             printf("[INFO] Running in-situ self-test...\n");
             void *p = arena_alloc(&arena, 128);
             if (!p) {
@@ -72,8 +82,10 @@ int main(int argc, char *argv[]) {
         }
     }
 
+    /* 4. POSIX Watchdog ve Sinyal Yakalayıcıların Kurulması */
     runner_setup_watchdog(timeout_seconds);
 
+    /* 5. Komut veya Eklentinin Güvenli Kovan İçinde Yürütülmesi */
     if (exec_index != -1) {
         char *exec_argv[EXECUTOR_MAX_ARGS];
         int exec_argc = 0;
@@ -87,12 +99,13 @@ int main(int argc, char *argv[]) {
             .argv = exec_argv,
             .envp = NULL,
             .timeout_seconds = timeout_seconds,
-            .max_output_bytes = 0 // Default bounded cap
+            .max_output_bytes = 0 /* Varsayılan 1MB limit */
         };
 
         executor_result_t result;
         printf("[INFO] Task [%s]: Executing '%s' (timeout: %us)...\n", task_id, params.executable, timeout_seconds);
 
+        /* fork + execve + in-memory pipes ile çalıştırma */
         bool ok = executor_run(&params, &arena, &result);
         if (!ok) {
             fprintf(stderr, "[ERROR] Execution failed: %s (timed_out=%d)\n", result.error_message, result.timed_out);
@@ -100,6 +113,7 @@ int main(int argc, char *argv[]) {
             return 1;
         }
 
+        /* Yürütme ve telemetri sonuçlarını ekrana yazdır */
         printf("[RESULT] Exit Code: %d, Signal: %d, Timed Out: %s\n",
                result.exit_code, result.term_signal, result.timed_out ? "true" : "false");
         if (result.stdout_len > 0) {
@@ -110,10 +124,13 @@ int main(int argc, char *argv[]) {
         }
 
         int exit_code = result.exit_code;
+
+        /* 6. Sıfır Kalıntı İlkesi: Çıkmadan önce tüm RAM tamponlarını sıfırla */
         arena_destroy_and_wipe(&arena);
         return exit_code;
     }
 
+    /* Çalıştırılacak komut belirtilmediyse temiz çıkış yap */
     arena_destroy_and_wipe(&arena);
     return 0;
 }

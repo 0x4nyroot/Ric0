@@ -8,13 +8,16 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// TestTaskAssignment_Serialization, Protobuf v3 sözleşmesine göre üretilen
+// TaskAssignment mesajının bayt dizisine dönüştürülüp geri okunduğunda tüm
+// parametrelerinin ve imzalı token alanlarının bozulmadan korunduğunu test eder.
 func TestTaskAssignment_Serialization(t *testing.T) {
 	orig := &ricov3.TaskAssignment{
-		TaskId:            "task-mitre-t1082-01",
-		ScopeId:           "scope-corp-v3",
-		PluginId:          "plugin-mitre-t1082-sysinfo",
-		SignedScopeToken:  []byte("ed25519-valid-token"),
-		TimeoutSeconds:    30,
+		TaskId:           "task-mitre-t1082-01",
+		ScopeId:          "scope-corp-v3",
+		PluginId:         "plugin-mitre-t1082-sysinfo",
+		SignedScopeToken: []byte("ed25519-valid-token"),
+		TimeoutSeconds:   30,
 		Parameters: map[string]string{
 			"inspect_cpu_info": "true",
 		},
@@ -41,6 +44,9 @@ func TestTaskAssignment_Serialization(t *testing.T) {
 	}
 }
 
+// TestEvidenceChunk_Serialization, adli kanıt akışı için kullanılan EvidenceChunk
+// mesajının SHA-256 hash özeti ve son parça bayrağıyla (IsLastChunk) birlikte
+// doğru serileştirildiğini doğrular.
 func TestEvidenceChunk_Serialization(t *testing.T) {
 	chunk := &ricov3.EvidenceChunk{
 		TaskId:         "task-mitre-t1082-01",
@@ -68,7 +74,8 @@ func TestEvidenceChunk_Serialization(t *testing.T) {
 	}
 }
 
-// MockValidationServer validates that the generated gRPC server interface is implementable.
+// MockValidationServer, üretilen ValidationOrchestratorServer gRPC arayüzünün
+// Go Control Plane tarafından sorunsuz uygulanabildiğini (mock) doğrular.
 type MockValidationServer struct {
 	ricov3.UnimplementedValidationOrchestratorServer
 }
@@ -82,6 +89,8 @@ func (s *MockValidationServer) RegisterRunner(ctx context.Context, req *ricov3.R
 	}, nil
 }
 
+// TestMockValidationServer_Registration, bir Ephemeral Runner'ın Hello paketi gönderip
+// oturum konfigürasyonunu almasını simüle eden gRPC sözleşme testidir.
 func TestMockValidationServer_Registration(t *testing.T) {
 	server := &MockValidationServer{}
 	req := &ricov3.RunnerHello{

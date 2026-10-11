@@ -6,58 +6,97 @@ import (
 	"fmt"
 )
 
+/* ============================================================================
+ * WIRE PROTOCOL v3 SABİTLERİ (CONSTANTS)
+ * ============================================================================ */
+
 const (
-	// Magic is the 4-byte protocol identifier "RICO" (0x5249434F).
+	// Magic: Protokolün 4 baytlık imza değeridir (ASCII "RICO" -> 0x5249434F).
+	// Ağ akışında çerçeve başlangıcını doğrulamak ve senkronizasyon için kullanılır.
 	Magic uint32 = 0x5249434F
 
-	// Version is the current Wire Protocol version (v3).
+	// Version: Aktif ikili protokol sürüm numarasıdır (v3).
 	Version uint8 = 3
 
-	// HeaderSize is the strictly enforced 32-byte header length.
+	// HeaderSize: C struct frame_header_t yapısıyla bayt-bayt eşleşen kesin 32 baytlık başlık boyutu.
 	HeaderSize = 32
 
-	// NonceSize is the RFC 8439 12-byte AEAD nonce length.
+	// NonceSize: RFC 8439 ChaCha20-Poly1305 AEAD şifrelemesi için 12 baytlık (96-bit) nonce uzunluğu.
 	NonceSize = 12
 
-	// TagSize is the Poly1305 16-byte authentication tag length.
+	// TagSize: Poly1305 mesaj doğrulama kodu (MAC tag) için 16 baytlık (128-bit) etiket uzunluğu.
 	TagSize = 16
 
-	// MaxPayloadLength is the maximum allowed payload size (16 MB).
+	// MaxPayloadLength: Bellek taşmalarını önlemek için çerçeve başına izin verilen azami yük boyutu (16 MB).
 	MaxPayloadLength uint32 = 16 * 1024 * 1024
 )
 
-// Flags defining frame properties.
+/* ============================================================================
+ * BAYRAKLAR (FLAGS)
+ * ============================================================================ */
+
 const (
-	FlagCompressed     uint8 = 0x01
-	FlagEncrypted      uint8 = 0x02
-	FlagLastChunk      uint8 = 0x04
+	// FlagCompressed: Çerçeve yükünün sıkıştırılmış olduğunu belirtir (Bit 0).
+	FlagCompressed uint8 = 0x01
+
+	// FlagEncrypted: Çerçeve yükünün ChaCha20 ile şifrelenmiş olduğunu belirtir (Bit 1).
+	FlagEncrypted uint8 = 0x02
+
+	// FlagLastChunk: Çok parçalı kanıt/veri aktarımının son paketi olduğunu belirtir (Bit 2).
+	FlagLastChunk uint8 = 0x04
+
+	// FlagEmergencyAbort: Acil durum iptali ve derhal bellek sıfırlama emri bayrağıdır (Bit 3).
 	FlagEmergencyAbort uint8 = 0x08
 )
 
-// FrameType identifies the frame operation code.
+/* ============================================================================
+ * ÇERÇEVE TİPLERİ (FRAME TYPES)
+ * ============================================================================ */
+
+// FrameType, çerçevenin icra edeceği operasyon kodunu (Opcode) temsil eder.
 type FrameType uint8
 
 const (
-	FrameHandshakeInit      FrameType = 0x01
-	FrameHandshakeResp      FrameType = 0x02
-	FrameSessionEstablished FrameType = 0x03
+	// El Sıkışma & Oturum Başlatma
+	FrameHandshakeInit      FrameType = 0x01 // Runner -> CP: Geçici açık anahtar gönderimi
+	FrameHandshakeResp      FrameType = 0x02 // CP -> Runner: Sunucu açık anahtarı ve imza
+	FrameSessionEstablished FrameType = 0x03 // Simetrik oturum anahtarı türetildi
 
-	FrameTaskAssign FrameType = 0x10
-	FrameTaskAck    FrameType = 0x11
+	// Görev Dağıtımı & ACK
+	FrameTaskAssign FrameType = 0x10 // CP -> Runner: İmzalı görev atama yükü
+	FrameTaskAck    FrameType = 0x11 // Runner -> CP: Görev alındı ve kapsam onaylandı
 
-	FrameEvidenceStream FrameType = 0x20
-	FrameEvidenceAck    FrameType = 0x21
+	// Kanıt & Telemetri Akışı
+	FrameEvidenceStream FrameType = 0x20 // Runner -> CP: Toplanan kanıt akış parçası
+	FrameEvidenceAck    FrameType = 0x21 // CP -> Runner: Kanıt parçası SHA-256 doğrulandı
 
-	FrameCleanupOrder FrameType = 0x30
-	FrameCleanupAck   FrameType = 0x31
+	// Temizlik & Yok Olma Emri
+	FrameCleanupOrder FrameType = 0x30 // CP -> Runner: Geri alma ve temizlik emri
+	FrameCleanupAck   FrameType = 0x31 // Runner -> CP: Temizlik başarıyla tamamlandı
 
-	FrameHeartbeat      FrameType = 0x40
-	FrameHeartbeatAck   FrameType = 0x41
-	FrameAbortEmergency FrameType = 0xFE
-	FrameTerminate      FrameType = 0xFF
+	// Canlılık & Güvenlik
+	FrameHeartbeat      FrameType = 0x40 // Canlılık yoklaması
+	FrameHeartbeatAck   FrameType = 0x41 // Canlılık yanıtı
+	FrameAbortEmergency FrameType = 0xFE // Acil sonlandırma (Killswitch)
+	FrameTerminate      FrameType = 0xFF // Bağlantıyı kapat ve süreci sonlandır
 )
 
-// Header represents the 32-byte binary frame header of Wire Protocol v3.
+/* ============================================================================
+ * BAŞLIK MODELİ (HEADER MODEL)
+ * ============================================================================ */
+
+// Header, Wire Protocol v3 paketinin 32-baytlık ikili başlık yapısını modeller.
+// Bellek düzeni:
+// [0..3]: Magic (4 bayt)
+// [4]:    Version (1 bayt)
+// [5]:    FrameType (1 bayt)
+// [6]:    Flags (1 bayt)
+// [7]:    Reserved (1 bayt)
+// [8..9]: StreamID (2 bayt)
+// [10..11]: Padding (2 bayt)
+// [12..15]: SequenceNumber (4 bayt)
+// [16..19]: PayloadLength (4 bayt)
+// [20..31]: Nonce (12 bayt)
 type Header struct {
 	Magic          uint32
 	Version        uint8
@@ -72,13 +111,13 @@ type Header struct {
 }
 
 var (
-	ErrBufferTooSmall    = errors.New("buffer is smaller than 32-byte protocol header")
-	ErrInvalidMagic      = errors.New("invalid protocol magic (expected 'RICO')")
+	ErrBufferTooSmall     = errors.New("buffer is smaller than 32-byte protocol header")
+	ErrInvalidMagic       = errors.New("invalid protocol magic (expected 'RICO')")
 	ErrUnsupportedVersion = errors.New("unsupported protocol version (expected v3)")
-	ErrPayloadTooLarge   = errors.New("payload length exceeds maximum allowed limit (16 MB)")
+	ErrPayloadTooLarge    = errors.New("payload length exceeds maximum allowed limit (16 MB)")
 )
 
-// Encode serializes the Header into a 32-byte slice matching C struct frame_header_t layout.
+// Encode, Header nesnesini ağ üzerinden iletilmek üzere 32-baytlık Big-Endian ikili diziye dönüştürür.
 func (h *Header) Encode() []byte {
 	buf := make([]byte, HeaderSize)
 	binary.BigEndian.PutUint32(buf[0:4], h.Magic)
@@ -94,22 +133,25 @@ func (h *Header) Encode() []byte {
 	return buf
 }
 
-// DecodeHeader deserializes a 32-byte slice into a Header struct and validates integrity.
+// DecodeHeader, ağdan okunan 32 baytlık ham veriyi Header yapısına ayrıştırır ve protokol kurallarını denetler.
 func DecodeHeader(data []byte) (*Header, error) {
 	if len(data) < HeaderSize {
 		return nil, ErrBufferTooSmall
 	}
 
+	// 1. Sihirli Sayı (Magic) Doğrulaması
 	magic := binary.BigEndian.Uint32(data[0:4])
 	if magic != Magic {
 		return nil, fmt.Errorf("%w: got 0x%08X", ErrInvalidMagic, magic)
 	}
 
+	// 2. Versiyon Doğrulaması
 	version := data[4]
 	if version != Version {
 		return nil, fmt.Errorf("%w: got %d", ErrUnsupportedVersion, version)
 	}
 
+	// 3. Yük Uzunluğu Sınır Denetimi
 	payloadLen := binary.BigEndian.Uint32(data[16:20])
 	if payloadLen > MaxPayloadLength {
 		return nil, fmt.Errorf("%w: %d bytes", ErrPayloadTooLarge, payloadLen)
@@ -131,13 +173,18 @@ func DecodeHeader(data []byte) (*Header, error) {
 	return h, nil
 }
 
-// ConstructRFC8439Nonce builds a 12-byte nonce according to RFC 8439 & Wire Protocol v3 specs.
+// ConstructRFC8439Nonce, RFC 8439 standardına uygun deterministik ve çakışmasız 12-baytlık AEAD nonce üretir.
+//
+// Matematiksel Güvenlik Garantisi:
+// Bayt [0..3]: StreamID (alt 31-bit) + Gönderici Rol Biti (MSB: 0 = Control Plane, 1 = Runner).
+// Bayt [4..11]: 64-bit monotonik artan sayaç (Big-Endian).
+// Bu sayede aynı stream ID ve aynı sayaç değerinde dahi Control Plane ve Runner ASLA aynı nonce değerini üretemez.
 func ConstructRFC8439Nonce(streamID uint32, isRunner bool, packetCounter uint64) [NonceSize]byte {
 	var nonce [NonceSize]byte
 
 	streamField := streamID & 0x7FFFFFFF
 	if isRunner {
-		streamField |= 0x80000000
+		streamField |= 0x80000000 // Runner rolü için MSB'yi 1 yap
 	}
 	binary.BigEndian.PutUint32(nonce[0:4], streamField)
 	binary.BigEndian.PutUint64(nonce[4:12], packetCounter)
@@ -145,20 +192,22 @@ func ConstructRFC8439Nonce(streamID uint32, isRunner bool, packetCounter uint64)
 	return nonce
 }
 
-// ReplayWindow implements RFC 6479 64-packet sliding window anti-replay protection.
+// ReplayWindow, RFC 6479 standardına dayalı 64-paketlik kayar pencereli tekrar saldırısı (anti-replay) koruyucusudur.
+// Ağda geciken meşru paketlerin kabul edilmesini sağlarken, daha önce işlenmiş paketleri kesin olarak reddeder.
 type ReplayWindow struct {
 	lastSeq      uint32
 	windowBitmap uint64
 	initialized  bool
 }
 
-// NewReplayWindow creates an uninitialized sliding replay window.
+// NewReplayWindow, sıfırlanmış bir kayar pencere örneği oluşturur.
 func NewReplayWindow() *ReplayWindow {
 	return &ReplayWindow{}
 }
 
-// CheckAndUpdate verifies if seq is within acceptable window and not previously processed.
+// CheckAndUpdate, gelen sıra numarasının (seq) geçerli olup olmadığını doğrular ve pencereyi günceller.
 func (w *ReplayWindow) CheckAndUpdate(seq uint32) bool {
+	// İlk paket kabul edilir ve pencere başlatılır
 	if !w.initialized {
 		w.lastSeq = seq
 		w.windowBitmap = 1
@@ -166,27 +215,32 @@ func (w *ReplayWindow) CheckAndUpdate(seq uint32) bool {
 		return true
 	}
 
+	// Sıra numarası farkını işaretli tamsayı olarak hesapla (wrap-around güvenliği)
 	diff := int32(seq - w.lastSeq)
-	if diff > 0 { // Newer packet ahead of current lastSeq
+	if diff > 0 { // Yeni ve daha ileri sıra numarası
 		if diff < 64 {
+			// Pencereyi fark kadar kaydır ve en sağa 1 ekle
 			w.windowBitmap = (w.windowBitmap << diff) | 1
 		} else {
-			w.windowBitmap = 1 // Reset bitmap on large forward jump
+			// 64'ten büyük ileri sıçrama: pencereyi sıfırla
+			w.windowBitmap = 1
 		}
 		w.lastSeq = seq
 		return true
 	}
 
-	// Packet is older or equal
+	// Paket mevcut en yüksek sıradan daha eski veya eşit
 	absDiff := uint32(-diff)
 	if absDiff >= 64 {
-		return false // Ancient packet outside window -> reject
+		return false // 64 paket gerisinde kalmış çok eski paket -> REDDET
 	}
 
+	// Paket daha önce işlenmiş mi bit haritasından kontrol et
 	if (w.windowBitmap & (1 << absDiff)) != 0 {
-		return false // Already seen packet -> replay detected, reject
+		return false // Tekrar saldırısı (Replay Attack) -> REDDET
 	}
 
+	// Pencere sınırları içinde gecikmeli gelen meşru paket -> Biti işaretle ve KABUL ET
 	w.windowBitmap |= (1 << absDiff)
-	return true // Valid out-of-order packet within window
+	return true
 }
