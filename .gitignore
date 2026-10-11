@@ -28,3 +28,8 @@ __pycache__/
 *.py[cod]
 runner/bin/
 lesson*.md
+
+# Çevre Değişkenleri (Environment Variables)
+.env
+!.env.example
+
