@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rric00/control-plane/internal/evidence"
@@ -68,6 +71,7 @@ func main() {
 		sslMode        = flag.String("db-sslmode", "verify-full", "PostgreSQL SSL mode")
 		migrationsPath = flag.String("migrations-path", "deployments/migrations", "Path to SQL migration files")
 		runMigrations  = flag.Bool("migrate", true, "Execute database migrations on startup")
+		httpAddr       = flag.String("http-addr", ":8080", "HTTP server address for healthcheck endpoint")
 	)
 	flag.Parse()
 
@@ -129,9 +133,10 @@ func main() {
 	defer pool.Close()
 
 	// 3. Apply migrations if enabled
+	migrator := store.NewMigrator(pool, *migrationsPath)
 	if *runMigrations {
 		log.Printf("[INFO] Applying database migrations from: %s\n", *migrationsPath)
-		version, err := store.MigrateUp(pool, *migrationsPath)
+		version, err := migrator.Up()
 		if err != nil {
 			log.Fatalf("[FATAL] Migration execution failed: %v", err)
 		}
@@ -157,8 +162,35 @@ func main() {
 	scopeSvc := scope.NewScopeService(repos.Scopes, gatekeeper)
 	_ = scopeSvc
 
+	// 8. Mount /healthz endpoint and start HTTP server (Section 2.5.5)
+	var httpServer *http.Server
+	if *httpAddr != "" {
+		mux := http.NewServeMux()
+		mux.Handle("/healthz", HealthHandler(pool, migrator, cfg.Port))
+
+		httpServer = &http.Server{
+			Addr:    *httpAddr,
+			Handler: mux,
+		}
+
+		go func() {
+			log.Printf("[INFO] Healthcheck HTTP server listening on %s (endpoint: /healthz)\n", *httpAddr)
+			if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("[ERROR] Healthcheck HTTP server error: %v\n", err)
+			}
+		}()
+	}
+
 	log.Println("[INFO] Control Plane services successfully initialized and ready")
 
 	<-ctx.Done()
-	log.Println("[INFO] Received shutdown signal. Closing connection pool and stopping Control Plane gracefully.")
+	log.Println("[INFO] Received shutdown signal. Closing HTTP server and connection pool gracefully.")
+
+	if httpServer != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := httpServer.Shutdown(shutdownCtx); err != nil {
+			log.Printf("[WARN] Error shutting down HTTP server: %v\n", err)
+		}
+	}
 }
