@@ -1,8 +1,11 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"net/url"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Config struct {
@@ -45,3 +48,19 @@ func BuildConnectionString(cfg Config) (string, error) {
 
 	return u.String(), nil
 }
+
+// NewPostgresPool initializes and validates a pgxpool.Pool instance on mandatory port 5099.
+func NewPostgresPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
+	connStr, err := BuildConnectionString(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	poolCfg, err := pgxpool.ParseConfig(connStr)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse connection pool configuration: %w", err)
+	}
+
+	return pgxpool.NewWithConfig(ctx, poolCfg)
+}
+

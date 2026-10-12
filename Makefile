@@ -82,7 +82,21 @@ docker-up:
 docker-down:
 	docker-compose -f docker/docker-compose.yml down
 
-.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress test_valgrind docker-up docker-down proto test_control_plane test_runner test_runner_asan runner_static test_plugins test_modular test_all
+# Database Infrastructure Targets (Strict Port 5099 per GEMINI.md)
+db_up:
+	docker-compose -f deployments/docker/docker-compose.yml up -d
+
+db_down:
+	docker-compose -f deployments/docker/docker-compose.yml down -v
+
+db_migrate:
+	cd control-plane && go run ./cmd/rico-server -migrate=true -migrations-path=../deployments/migrations
+
+db_status:
+	docker-compose -f deployments/docker/docker-compose.yml ps
+
+.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress test_valgrind docker-up docker-down proto test_control_plane test_runner test_runner_asan runner_static test_plugins test_modular test_all db_up db_down db_migrate db_status
+
 
 
 
