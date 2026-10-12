@@ -139,6 +139,30 @@ func (r *pgValidationRunRepo) GetByID(ctx context.Context, id string) (*store.Va
 	return vr, nil
 }
 
+// GetState queries the current FSM state of a validation run by UUID.
+func (r *pgValidationRunRepo) GetState(ctx context.Context, id string) (statemachine.State, error) {
+	if !store.IsValidUUID(id) {
+		return "", fmt.Errorf("%w: invalid UUID '%s'", store.ErrValidation, id)
+	}
+
+	query := `
+		SELECT current_state
+		FROM validation_runs
+		WHERE id = $1;
+	`
+
+	var stateStr string
+	err := r.db.QueryRow(ctx, query, id).Scan(&stateStr)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", store.ErrNotFound
+		}
+		return "", fmt.Errorf("failed to query validation run state: %w", err)
+	}
+
+	return statemachine.State(stateStr), nil
+}
+
 // GetByCampaignID retrieves all validation runs scheduled for a campaign.
 func (r *pgValidationRunRepo) GetByCampaignID(ctx context.Context, campaignID string) ([]store.ValidationRun, error) {
 	if !store.IsValidUUID(campaignID) {

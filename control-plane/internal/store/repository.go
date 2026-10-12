@@ -78,6 +78,7 @@ type CampaignRepository interface {
 type ValidationRunRepository interface {
 	Create(ctx context.Context, run *ValidationRun) (*ValidationRun, error)
 	GetByID(ctx context.Context, id string) (*ValidationRun, error)
+	GetState(ctx context.Context, id string) (statemachine.State, error)
 	GetByCampaignID(ctx context.Context, campaignID string) ([]ValidationRun, error)
 	UpdateState(ctx context.Context, id string, expectedState, newState statemachine.State) error
 	SetCleanupVerified(ctx context.Context, id string, verified bool) error

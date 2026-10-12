@@ -322,3 +322,55 @@ func TestPgValidationRunRepo_Delete(t *testing.T) {
 		}
 	})
 }
+
+func TestPgValidationRunRepo_GetState(t *testing.T) {
+	ctx := context.Background()
+	runUUID := "e0000000-0000-0000-0000-000000000004"
+
+	t.Run("invalid UUID rejection", func(t *testing.T) {
+		repo := repository.NewValidationRunRepository(&mockDB{})
+		_, err := repo.GetState(ctx, "invalid-uuid")
+		if !errors.Is(err, store.ErrValidation) {
+			t.Errorf("expected ErrValidation, got %v", err)
+		}
+	})
+
+	t.Run("success returns state", func(t *testing.T) {
+		db := &mockDB{
+			queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
+				return &mockRow{
+					scanFn: func(dest ...any) error {
+						*dest[0].(*string) = string(statemachine.StateRunning)
+						return nil
+					},
+				}
+			},
+		}
+		repo := repository.NewValidationRunRepository(db)
+		st, err := repo.GetState(ctx, runUUID)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if st != statemachine.StateRunning {
+			t.Errorf("expected state %s, got %s", statemachine.StateRunning, st)
+		}
+	})
+
+	t.Run("not found", func(t *testing.T) {
+		db := &mockDB{
+			queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
+				return &mockRow{
+					scanFn: func(dest ...any) error {
+						return pgx.ErrNoRows
+					},
+				}
+			},
+		}
+		repo := repository.NewValidationRunRepository(db)
+		_, err := repo.GetState(ctx, runUUID)
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("expected ErrNotFound, got %v", err)
+		}
+	})
+}
+
