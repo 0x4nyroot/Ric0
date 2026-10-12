@@ -1,9 +1,12 @@
 -- Rollback Initial Schema
 
-DROP TABLE IF EXISTS audit_ledger;
-DROP TABLE IF EXISTS evidence_artifacts;
-DROP TABLE IF EXISTS validation_runs;
-DROP TABLE IF EXISTS campaigns;
-DROP TABLE IF EXISTS targets;
-DROP TABLE IF EXISTS scopes;
-DROP TABLE IF EXISTS workspaces;
+DROP TABLE IF EXISTS audit_ledger CASCADE;
+DROP TABLE IF EXISTS evidence_artifacts CASCADE;
+DROP TABLE IF EXISTS validation_runs CASCADE;
+DROP TABLE IF EXISTS campaigns CASCADE;
+DROP TABLE IF EXISTS targets CASCADE;
+DROP TABLE IF EXISTS scopes CASCADE;
+DROP TABLE IF EXISTS workspaces CASCADE;
+
+DROP EXTENSION IF EXISTS "uuid-ossp";
+
