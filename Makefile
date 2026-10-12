@@ -70,7 +70,14 @@ test_modular: test_control_plane test_runner test_plugins
 
 
 
-test_all: test test_modular
+test_db:
+	docker compose -f deployments/docker/docker-compose.test.yml up -d
+	cd control-plane && go test -tags=integration -v ./internal/store/... -count=1
+
+test_db_down:
+	docker compose -f deployments/docker/docker-compose.test.yml down -v
+
+test_all: test test_modular test_db
 
 clean:
 	rm -f server client tests/test_protocol tests/test_crypto tests/test_session tests/test_thread_safety tests/test_v2_validation tests/test_stress *.o
@@ -95,7 +102,7 @@ db_migrate:
 db_status:
 	docker-compose -f deployments/docker/docker-compose.yml ps
 
-.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress test_valgrind docker-up docker-down proto test_control_plane test_runner test_runner_asan runner_static test_plugins test_modular test_all db_up db_down db_migrate db_status
+.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress test_valgrind docker-up docker-down proto test_control_plane test_runner test_runner_asan runner_static test_plugins test_modular test_db test_db_down test_all db_up db_down db_migrate db_status
 
 
 
