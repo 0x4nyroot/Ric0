@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -225,7 +226,7 @@ func TestIntegration_ScopeFidelityAndConstraints(t *testing.T) {
 }
 
 func TestIntegration_TargetINETAndForeignKeyConstraints(t *testing.T) {
-	_, repos, cleanup := SetupTestRepos(t)
+	pool, repos, cleanup := SetupTestRepos(t)
 	defer cleanup()
 
 	ctx := context.Background()
@@ -289,7 +290,59 @@ func TestIntegration_TargetINETAndForeignKeyConstraints(t *testing.T) {
 		t.Fatalf("IPv6 round-trip mismatch: got %v, want %v", fetchedV6.IPAddress, ipv6)
 	}
 
-	// 2. UpdateLastVerified timestamp update
+	// 2. CIDR /32 IP round-trip verification
+	cidrIP, _, err := net.ParseCIDR("10.200.1.99/32")
+	if err != nil {
+		t.Fatalf("failed to parse CIDR /32: %v", err)
+	}
+	targetCIDR, err := repos.Targets.Create(ctx, &store.Target{
+		ScopeID:   scope.ID,
+		IPAddress: cidrIP,
+		Hostname:  "srv-cidr32.corp",
+		OSType:    "linux",
+		Arch:      "x86_64",
+	})
+	if err != nil {
+		t.Fatalf("failed to create CIDR /32 target: %v", err)
+	}
+	fetchedCIDR, err := repos.Targets.GetByID(ctx, targetCIDR.ID)
+	if err != nil {
+		t.Fatalf("failed to get CIDR /32 target: %v", err)
+	}
+	if !fetchedCIDR.IPAddress.Equal(cidrIP) {
+		t.Fatalf("CIDR /32 round-trip mismatch: got %v, want %v", fetchedCIDR.IPAddress, cidrIP)
+	}
+
+	// 3. Raw CIDR suffixed INET scanning verification
+	var rawTargetID string
+	err = pool.QueryRow(ctx, `
+		INSERT INTO targets (scope_id, ip_address, hostname, os_type, arch)
+		VALUES ($1, '10.200.1.100/32'::inet, 'srv-raw-cidr.corp', 'linux', 'x86_64')
+		RETURNING id;
+	`, scope.ID).Scan(&rawTargetID)
+	if err != nil {
+		t.Fatalf("failed to raw insert CIDR target: %v", err)
+	}
+
+	fetchedRaw, err := repos.Targets.GetByID(ctx, rawTargetID)
+	if err != nil {
+		t.Fatalf("failed to scan raw CIDR target: %v", err)
+	}
+	expectedRawIP := net.ParseIP("10.200.1.100")
+	if !fetchedRaw.IPAddress.Equal(expectedRawIP) {
+		t.Fatalf("raw CIDR scanned IP mismatch: got %v, want %v", fetchedRaw.IPAddress, expectedRawIP)
+	}
+
+	// 4. GetByScopeID verification: should return all 4 targets for scope
+	scopeTargets, err := repos.Targets.GetByScopeID(ctx, scope.ID)
+	if err != nil {
+		t.Fatalf("failed to get targets by scope ID: %v", err)
+	}
+	if len(scopeTargets) != 4 {
+		t.Fatalf("GetByScopeID count mismatch: got %d, want 4", len(scopeTargets))
+	}
+
+	// 5. UpdateLastVerified timestamp update
 	verifiedTime := time.Now().UTC().Truncate(time.Microsecond)
 	if err := repos.Targets.UpdateLastVerified(ctx, targetV4.ID, verifiedTime); err != nil {
 		t.Fatalf("failed to update last_verified_at: %v", err)
@@ -303,7 +356,7 @@ func TestIntegration_TargetINETAndForeignKeyConstraints(t *testing.T) {
 		t.Fatalf("last_verified_at mismatch: got %v, want %v", updatedV4.LastVerifiedAt, verifiedTime)
 	}
 
-	// 3. Foreign key RESTRICT: Target referenced by ValidationRun cannot be deleted
+	// 6. Foreign key RESTRICT: Target referenced by ValidationRun cannot be deleted
 	campaign, err := repos.Campaigns.Create(ctx, &store.Campaign{
 		WorkspaceID:  ws.ID,
 		Name:         "Campaign Alpha",
@@ -333,12 +386,21 @@ func TestIntegration_TargetINETAndForeignKeyConstraints(t *testing.T) {
 		t.Fatalf("expected ErrForeignKeyViolation, got %v", err)
 	}
 
-	// Delete validation run, then delete target succeeds
+	// Delete validation run, then delete targets succeed
 	if err := repos.ValidationRuns.Delete(ctx, run.ID); err != nil {
 		t.Fatalf("failed to delete validation run: %v", err)
 	}
 	if err := repos.Targets.Delete(ctx, targetV4.ID); err != nil {
 		t.Fatalf("failed to delete target after removing reference: %v", err)
+	}
+	if err := repos.Targets.Delete(ctx, targetV6.ID); err != nil {
+		t.Fatalf("failed to delete targetV6: %v", err)
+	}
+	if err := repos.Targets.Delete(ctx, targetCIDR.ID); err != nil {
+		t.Fatalf("failed to delete targetCIDR: %v", err)
+	}
+	if err := repos.Targets.Delete(ctx, rawTargetID); err != nil {
+		t.Fatalf("failed to delete rawTargetID: %v", err)
 	}
 }
 
@@ -410,6 +472,51 @@ func TestIntegration_CampaignLifecycleAndConstraints(t *testing.T) {
 	_, rawErr := pool.Exec(ctx, "UPDATE campaigns SET status = 'INVALID_STATUS' WHERE id = $1", camp.ID)
 	if rawErr == nil {
 		t.Fatal("expected database CHECK constraint violation for invalid campaign status, got nil")
+	}
+
+	// 4. GetByWorkspaceID retrieval
+	camps, err := repos.Campaigns.GetByWorkspaceID(ctx, ws.ID)
+	if err != nil {
+		t.Fatalf("failed to get campaigns by workspace ID: %v", err)
+	}
+	if len(camps) != 1 || camps[0].ID != camp.ID {
+		t.Fatalf("unexpected campaigns returned: %+v", camps)
+	}
+
+	// 5. Explicit SetStarted and SetFinished updates
+	customStart := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Microsecond)
+	if err := repos.Campaigns.SetStarted(ctx, camp.ID, customStart); err != nil {
+		t.Fatalf("failed to execute SetStarted: %v", err)
+	}
+	campStarted, err := repos.Campaigns.GetByID(ctx, camp.ID)
+	if err != nil {
+		t.Fatalf("failed to get campaign after SetStarted: %v", err)
+	}
+	if campStarted.Status != store.CampaignStatusActive || campStarted.StartedAt == nil || !campStarted.StartedAt.Equal(customStart) {
+		t.Fatalf("SetStarted mismatch: got status=%s, startedAt=%v, want %v",
+			campStarted.Status, campStarted.StartedAt, customStart)
+	}
+
+	customFinish := time.Now().UTC().Truncate(time.Microsecond)
+	if err := repos.Campaigns.SetFinished(ctx, camp.ID, customFinish); err != nil {
+		t.Fatalf("failed to execute SetFinished: %v", err)
+	}
+	campFinished, err := repos.Campaigns.GetByID(ctx, camp.ID)
+	if err != nil {
+		t.Fatalf("failed to get campaign after SetFinished: %v", err)
+	}
+	if campFinished.Status != store.CampaignStatusCompleted || campFinished.FinishedAt == nil || !campFinished.FinishedAt.Equal(customFinish) {
+		t.Fatalf("SetFinished mismatch: got status=%s, finishedAt=%v, want %v",
+			campFinished.Status, campFinished.FinishedAt, customFinish)
+	}
+
+	// 6. Delete campaign and verify ErrNotFound
+	if err := repos.Campaigns.Delete(ctx, camp.ID); err != nil {
+		t.Fatalf("failed to delete campaign: %v", err)
+	}
+	_, err = repos.Campaigns.GetByID(ctx, camp.ID)
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound after campaign deletion, got %v", err)
 	}
 }
 
@@ -563,21 +670,89 @@ func TestIntegration_ValidationRunPessimisticLockAndStateTransitions(t *testing.
 		t.Fatalf("unexpected duration_ms: got %d, want 1420", refreshed.DurationMs)
 	}
 
-	// 7. Test SELECT FOR UPDATE pessimistic concurrency lock
-	// Start an explicit transaction holding lock on the row, second caller must wait or detect conflict
-	tx, err := pool.Begin(ctx)
+	// 7. GetByCampaignID verification
+	runs, err := repos.ValidationRuns.GetByCampaignID(ctx, camp.ID)
 	if err != nil {
-		t.Fatalf("failed to begin tx: %v", err)
+		t.Fatalf("failed to get validation runs by campaign ID: %v", err)
 	}
-	defer tx.Rollback(ctx)
+	if len(runs) != 1 || runs[0].ID != run.ID {
+		t.Fatalf("unexpected validation runs for campaign: %+v", runs)
+	}
+
+	// 8. Empirical SELECT FOR UPDATE pessimistic concurrency contention & state drift
+	runLock, err := repos.ValidationRuns.Create(ctx, &store.ValidationRun{
+		CampaignID:   camp.ID,
+		TargetID:     target.ID,
+		PluginID:     "t1003_pessimistic_lock_verification",
+		CurrentState: statemachine.StatePending,
+	})
+	if err != nil {
+		t.Fatalf("failed to create run for pessimistic lock test: %v", err)
+	}
+
+	// Step A: Transaction 1 begins and acquires an exclusive row lock
+	tx1, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("failed to begin tx1: %v", err)
+	}
 
 	var lockedState string
-	err = tx.QueryRow(ctx, "SELECT current_state FROM validation_runs WHERE id = $1 FOR UPDATE", run.ID).Scan(&lockedState)
+	err = tx1.QueryRow(ctx, "SELECT current_state FROM validation_runs WHERE id = $1 FOR UPDATE", runLock.ID).Scan(&lockedState)
 	if err != nil {
-		t.Fatalf("failed to acquire pessimistic lock in tx: %v", err)
+		_ = tx1.Rollback(ctx)
+		t.Fatalf("failed to acquire pessimistic lock in tx1: %v", err)
 	}
-	if lockedState != string(statemachine.StateCompleted) {
-		t.Fatalf("locked state mismatch: got %s, want %s", lockedState, statemachine.StateCompleted)
+	if lockedState != string(statemachine.StatePending) {
+		_ = tx1.Rollback(ctx)
+		t.Fatalf("locked state mismatch: got %s, want %s", lockedState, statemachine.StatePending)
+	}
+
+	// Step B: Concurrent caller attempts UpdateState while tx1 holds lock.
+	// Must block until context timeout expires.
+	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer timeoutCancel()
+
+	timeoutErr := repos.ValidationRuns.UpdateState(timeoutCtx, runLock.ID, statemachine.StatePending, statemachine.StateScopeValidating)
+	if timeoutErr == nil {
+		_ = tx1.Rollback(ctx)
+		t.Fatal("expected timeout error while row is locked by tx1, got nil")
+	}
+	if !errors.Is(timeoutErr, context.DeadlineExceeded) && !strings.Contains(timeoutErr.Error(), "context deadline exceeded") {
+		_ = tx1.Rollback(ctx)
+		t.Fatalf("expected context.DeadlineExceeded, got %v", timeoutErr)
+	}
+
+	// Step C: tx1 mutates state out-of-band to STATE_RUNNING and commits
+	_, err = tx1.Exec(ctx, "UPDATE validation_runs SET current_state = 'STATE_RUNNING' WHERE id = $1", runLock.ID)
+	if err != nil {
+		_ = tx1.Rollback(ctx)
+		t.Fatalf("failed to mutate state in tx1: %v", err)
+	}
+	if err := tx1.Commit(ctx); err != nil {
+		t.Fatalf("failed to commit tx1: %v", err)
+	}
+
+	// Step D: Lock is now released; competing caller attempts expected STATE_PENDING transition.
+	// Since tx1 changed state to STATE_RUNNING, UpdateState must detect state drift and reject with ErrStateConflict.
+	driftErr := repos.ValidationRuns.UpdateState(ctx, runLock.ID, statemachine.StatePending, statemachine.StateScopeValidating)
+	if driftErr == nil {
+		t.Fatal("expected ErrStateConflict on drifted state after tx1 commit, got nil")
+	}
+	if !errors.Is(driftErr, store.ErrStateConflict) {
+		t.Fatalf("expected ErrStateConflict, got %v", driftErr)
+	}
+
+	// Step E: Valid transition from drifted state STATE_RUNNING -> STATE_EVIDENCE_COLLECTED succeeds
+	if err := repos.ValidationRuns.UpdateState(ctx, runLock.ID, statemachine.StateRunning, statemachine.StateEvidenceCollected); err != nil {
+		t.Fatalf("failed valid transition after state drift resolution: %v", err)
+	}
+
+	finalState, err := repos.ValidationRuns.GetState(ctx, runLock.ID)
+	if err != nil {
+		t.Fatalf("failed to query final state: %v", err)
+	}
+	if finalState != statemachine.StateEvidenceCollected {
+		t.Fatalf("final state mismatch: got %s, want %s", finalState, statemachine.StateEvidenceCollected)
 	}
 }
 
