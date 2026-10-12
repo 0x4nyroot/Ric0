@@ -43,38 +43,41 @@ func (f *ValidationFSM) CurrentState() State {
 	return f.currentState
 }
 
+// IsValidTransition checks whether moving from current to next satisfies FSM invariants.
+func IsValidTransition(current, next State) bool {
+	switch current {
+	case StatePending:
+		return next == StateScopeValidating || next == StateAborted
+	case StateScopeValidating:
+		return next == StateQueued || next == StateAborted
+	case StateQueued:
+		return next == StateDispatched || next == StateAborted
+	case StateDispatched:
+		return next == StateRunning || next == StateError || next == StateTimeout || next == StateAborted
+	case StateRunning:
+		// Invariant: Running CANNOT directly complete; must produce evidence, error or timeout
+		return next == StateEvidenceCollected || next == StateTimeout || next == StateError || next == StateCleanupOrdered
+	case StateEvidenceCollected:
+		// Invariant: Must transition to cleanup before completing
+		return next == StateCleanupOrdered
+	case StateTimeout, StateError:
+		// Emergency cleanup must be ordered
+		return next == StateCleanupOrdered
+	case StateCleanupOrdered:
+		return next == StateCompleted || next == StateFailed
+	case StateCompleted, StateFailed, StateAborted:
+		// Terminal states cannot transition
+		return false
+	default:
+		return false
+	}
+}
+
 func (f *ValidationFSM) TransitionTo(next State) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	valid := false
-
-	switch f.currentState {
-	case StatePending:
-		valid = (next == StateScopeValidating || next == StateAborted)
-	case StateScopeValidating:
-		valid = (next == StateQueued || next == StateAborted)
-	case StateQueued:
-		valid = (next == StateDispatched || next == StateAborted)
-	case StateDispatched:
-		valid = (next == StateRunning || next == StateError || next == StateTimeout || next == StateAborted)
-	case StateRunning:
-		// Invariant: Running CANNOT directly complete; must produce evidence, error or timeout
-		valid = (next == StateEvidenceCollected || next == StateTimeout || next == StateError || next == StateCleanupOrdered)
-	case StateEvidenceCollected:
-		// Invariant: Must transition to cleanup before completing
-		valid = (next == StateCleanupOrdered)
-	case StateTimeout, StateError:
-		// Emergency cleanup must be ordered
-		valid = (next == StateCleanupOrdered)
-	case StateCleanupOrdered:
-		valid = (next == StateCompleted || next == StateFailed)
-	case StateCompleted, StateFailed, StateAborted:
-		// Terminal states cannot transition
-		valid = false
-	}
-
-	if !valid {
+	if !IsValidTransition(f.currentState, next) {
 		return fmt.Errorf("FSM_INVALID_TRANSITION: cannot transition from %s to %s for run %s",
 			f.currentState, next, f.runID)
 	}

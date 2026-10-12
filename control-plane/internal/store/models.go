@@ -110,13 +110,32 @@ type AuditLedgerEntry struct {
 	BlockTimestamp   time.Time `json:"block_timestamp"`
 }
 
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 // Validate performs basic integrity validation on workspace entity.
 func (w *Workspace) Validate() error {
 	if w.Name == "" {
 		return fmt.Errorf("workspace name cannot be empty")
 	}
+	if len(w.Name) > 128 {
+		return fmt.Errorf("workspace name cannot exceed 128 characters")
+	}
 	if w.ClientOrganization == "" {
 		return fmt.Errorf("client organization cannot be empty")
+	}
+	if len(w.ClientOrganization) > 128 {
+		return fmt.Errorf("client organization cannot exceed 128 characters")
 	}
 	return nil
 }
@@ -125,6 +144,9 @@ func (w *Workspace) Validate() error {
 func (s *Scope) Validate() error {
 	if s.Name == "" {
 		return fmt.Errorf("scope name cannot be empty")
+	}
+	if len(s.Name) > 128 {
+		return fmt.Errorf("scope name cannot exceed 128 characters")
 	}
 	if len(s.AllowedCIDRs) == 0 {
 		return fmt.Errorf("scope must configure at least one allowed CIDR")
@@ -139,16 +161,31 @@ func (s *Scope) Validate() error {
 			return fmt.Errorf("invalid IP in blacklisted_ips '%s'", ipStr)
 		}
 	}
-	if !s.WindowStart.IsZero() && !s.WindowEnd.IsZero() && !s.WindowEnd.After(s.WindowStart) {
+	if s.WindowStart.IsZero() || s.WindowEnd.IsZero() {
+		return fmt.Errorf("scope window_start and window_end must be non-zero timestamps")
+	}
+	if !s.WindowEnd.After(s.WindowStart) {
 		return fmt.Errorf("scope window_end must be strictly after window_start")
+	}
+	if s.SigningPubkey == "" {
+		return fmt.Errorf("scope signing_pubkey cannot be empty")
 	}
 	return nil
 }
 
 // Validate performs basic integrity validation on target entity.
 func (t *Target) Validate() error {
-	if t.IPAddress == nil {
-		return fmt.Errorf("target IP address cannot be nil")
+	if len(t.IPAddress) == 0 {
+		return fmt.Errorf("target IP address cannot be nil or empty")
+	}
+	if len(t.Hostname) > 256 {
+		return fmt.Errorf("target hostname cannot exceed 256 characters")
+	}
+	if len(t.OSType) > 64 {
+		return fmt.Errorf("target os_type cannot exceed 64 characters")
+	}
+	if len(t.Arch) > 32 {
+		return fmt.Errorf("target arch cannot exceed 32 characters")
 	}
 	return nil
 }
@@ -158,6 +195,12 @@ func (c *Campaign) Validate() error {
 	if c.Name == "" {
 		return fmt.Errorf("campaign name cannot be empty")
 	}
+	if len(c.Name) > 128 {
+		return fmt.Errorf("campaign name cannot exceed 128 characters")
+	}
+	if len(c.MitreProfile) > 128 {
+		return fmt.Errorf("mitre_profile cannot exceed 128 characters")
+	}
 	switch c.Status {
 	case CampaignStatusCreated, CampaignStatusActive, CampaignStatusPaused, CampaignStatusCompleted, CampaignStatusAborted:
 		return nil
@@ -166,13 +209,50 @@ func (c *Campaign) Validate() error {
 	}
 }
 
+// Validate performs basic integrity validation on validation run entity.
+func (v *ValidationRun) Validate() error {
+	if v.PluginID == "" {
+		return fmt.Errorf("plugin_id cannot be empty")
+	}
+	if len(v.PluginID) > 128 {
+		return fmt.Errorf("plugin_id cannot exceed 128 characters")
+	}
+	if v.DurationMs < 0 {
+		return fmt.Errorf("duration_ms cannot be negative")
+	}
+	switch v.CurrentState {
+	case "",
+		statemachine.StatePending,
+		statemachine.StateScopeValidating,
+		statemachine.StateQueued,
+		statemachine.StateDispatched,
+		statemachine.StateRunning,
+		statemachine.StateEvidenceCollected,
+		statemachine.StateTimeout,
+		statemachine.StateError,
+		statemachine.StateCleanupOrdered,
+		statemachine.StateCompleted,
+		statemachine.StateFailed,
+		statemachine.StateAborted:
+		return nil
+	default:
+		return fmt.Errorf("invalid current_state: %s", v.CurrentState)
+	}
+}
+
 // Validate performs basic integrity validation on evidence artifact entity.
 func (e *EvidenceArtifact) Validate() error {
-	if len(e.SHA256Digest) != 64 {
-		return fmt.Errorf("sha256_digest must be strictly 64 hex characters, got %d", len(e.SHA256Digest))
+	if !isHex64(e.SHA256Digest) {
+		return fmt.Errorf("sha256_digest must be strictly 64 hexadecimal characters, got '%s'", e.SHA256Digest)
 	}
 	if e.ArtifactType == "" {
 		return fmt.Errorf("artifact_type cannot be empty")
+	}
+	if len(e.ArtifactType) > 64 {
+		return fmt.Errorf("artifact_type cannot exceed 64 characters")
+	}
+	if len(e.Metadata) > 0 && !json.Valid(e.Metadata) {
+		return fmt.Errorf("metadata must be valid JSON")
 	}
 	return nil
 }

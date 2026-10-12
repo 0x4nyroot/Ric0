@@ -47,9 +47,31 @@ func TestScope_Validate(t *testing.T) {
 		BlacklistedIPs: []string{"10.200.10.1"},
 		WindowStart:    t0,
 		WindowEnd:      t1,
+		SigningPubkey:  "ed25519-valid-public-key",
 	}
 	if err := validScope.Validate(); err != nil {
 		t.Fatalf("expected valid scope, got: %v", err)
+	}
+
+	// Empty signing pubkey
+	noPubkey := validScope
+	noPubkey.SigningPubkey = ""
+	if err := noPubkey.Validate(); err == nil {
+		t.Errorf("expected error for empty signing pubkey")
+	}
+
+	// Zero window start
+	zeroStart := validScope
+	zeroStart.WindowStart = time.Time{}
+	if err := zeroStart.Validate(); err == nil {
+		t.Errorf("expected error for zero window start")
+	}
+
+	// Scope name too long
+	longScopeName := validScope
+	longScopeName.Name = string(make([]byte, 129))
+	if err := longScopeName.Validate(); err == nil {
+		t.Errorf("expected error for scope name exceeding 128 chars")
 	}
 
 	// Empty allowed CIDRs
@@ -97,6 +119,29 @@ func TestTarget_Validate(t *testing.T) {
 	if err := nilIP.Validate(); err == nil {
 		t.Errorf("expected error for nil IP address")
 	}
+
+	emptyIP := Target{IPAddress: net.IP{}, Hostname: "app-server-01"}
+	if err := emptyIP.Validate(); err == nil {
+		t.Errorf("expected error for empty net.IP{}")
+	}
+
+	longHost := validTarget
+	longHost.Hostname = string(make([]byte, 257))
+	if err := longHost.Validate(); err == nil {
+		t.Errorf("expected error for hostname exceeding 256 chars")
+	}
+
+	longOS := validTarget
+	longOS.OSType = string(make([]byte, 65))
+	if err := longOS.Validate(); err == nil {
+		t.Errorf("expected error for os_type exceeding 64 chars")
+	}
+
+	longArch := validTarget
+	longArch.Arch = string(make([]byte, 33))
+	if err := longArch.Validate(); err == nil {
+		t.Errorf("expected error for arch exceeding 32 chars")
+	}
 }
 
 func TestCampaign_Validate(t *testing.T) {
@@ -113,6 +158,53 @@ func TestCampaign_Validate(t *testing.T) {
 	emptyName := Campaign{Status: CampaignStatusCreated}
 	if err := emptyName.Validate(); err == nil {
 		t.Errorf("expected error for empty campaign name")
+	}
+
+	longName := validCamp
+	longName.Name = string(make([]byte, 129))
+	if err := longName.Validate(); err == nil {
+		t.Errorf("expected error for campaign name exceeding 128 chars")
+	}
+
+	longMitre := validCamp
+	longMitre.MitreProfile = string(make([]byte, 129))
+	if err := longMitre.Validate(); err == nil {
+		t.Errorf("expected error for mitre_profile exceeding 128 chars")
+	}
+}
+
+func TestValidationRun_Validate(t *testing.T) {
+	validRun := ValidationRun{
+		PluginID:     "plugin-t1082",
+		CurrentState: statemachine.StatePending,
+		DurationMs:   100,
+	}
+	if err := validRun.Validate(); err != nil {
+		t.Fatalf("expected valid run, got: %v", err)
+	}
+
+	noPlugin := validRun
+	noPlugin.PluginID = ""
+	if err := noPlugin.Validate(); err == nil {
+		t.Errorf("expected error for empty plugin_id")
+	}
+
+	longPlugin := validRun
+	longPlugin.PluginID = string(make([]byte, 129))
+	if err := longPlugin.Validate(); err == nil {
+		t.Errorf("expected error for plugin_id exceeding 128 chars")
+	}
+
+	negDuration := validRun
+	negDuration.DurationMs = -5
+	if err := negDuration.Validate(); err == nil {
+		t.Errorf("expected error for negative duration")
+	}
+
+	badState := validRun
+	badState.CurrentState = "INVALID_STATE_XYZ"
+	if err := badState.Validate(); err == nil {
+		t.Errorf("expected error for invalid current_state")
 	}
 }
 
@@ -134,6 +226,14 @@ func TestEvidenceArtifact_Validate(t *testing.T) {
 		t.Errorf("expected error for invalid sha256 length")
 	}
 
+	nonHexDigest := EvidenceArtifact{
+		ArtifactType: "stdout",
+		SHA256Digest: "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+	}
+	if err := nonHexDigest.Validate(); err == nil {
+		t.Errorf("expected error for non-hex sha256 digest")
+	}
+
 	noType := EvidenceArtifact{
 		ArtifactType: "",
 		SHA256Digest: sha256Digest,
@@ -141,14 +241,16 @@ func TestEvidenceArtifact_Validate(t *testing.T) {
 	if err := noType.Validate(); err == nil {
 		t.Errorf("expected error for empty artifact type")
 	}
-}
 
-func TestValidationRun_FSMIntegration(t *testing.T) {
-	run := ValidationRun{
-		ID:           "test-run-1",
-		CurrentState: statemachine.StatePending,
+	longType := validEvidence
+	longType.ArtifactType = string(make([]byte, 65))
+	if err := longType.Validate(); err == nil {
+		t.Errorf("expected error for artifact_type exceeding 64 chars")
 	}
-	if run.CurrentState != statemachine.StatePending {
-		t.Errorf("expected StatePending, got %s", run.CurrentState)
+
+	badMeta := validEvidence
+	badMeta.Metadata = []byte("{invalid-json")
+	if err := badMeta.Validate(); err == nil {
+		t.Errorf("expected error for invalid JSON metadata")
 	}
 }
