@@ -176,9 +176,9 @@ func (r *pgCampaignRepo) UpdateStatus(ctx context.Context, id string, status sto
 
 	query := `
 		UPDATE campaigns
-		SET status = $2,
-		    started_at = CASE WHEN $2 = 'ACTIVE' AND started_at IS NULL THEN NOW() ELSE started_at END,
-		    finished_at = CASE WHEN $2 IN ('COMPLETED', 'ABORTED') AND finished_at IS NULL THEN NOW() ELSE finished_at END
+		SET status = $2::varchar,
+		    started_at = CASE WHEN $2::varchar = 'ACTIVE' AND started_at IS NULL THEN NOW() ELSE started_at END,
+		    finished_at = CASE WHEN $2::varchar IN ('COMPLETED', 'ABORTED') AND finished_at IS NULL THEN NOW() ELSE finished_at END
 		WHERE id = $1;
 	`
 

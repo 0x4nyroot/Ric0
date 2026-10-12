@@ -253,9 +253,9 @@ func (r *pgValidationRunRepo) UpdateState(ctx context.Context, id string, expect
 	// 5. UPDATE state and manage finished_at for terminal states
 	updateQuery := `
 		UPDATE validation_runs
-		SET current_state = $2,
+		SET current_state = $2::varchar,
 		    finished_at = CASE 
-		        WHEN $2 IN ('STATE_COMPLETED', 'STATE_FAILED', 'STATE_ABORTED') AND finished_at IS NULL THEN NOW() 
+		        WHEN $2::varchar IN ('STATE_COMPLETED', 'STATE_FAILED', 'STATE_ABORTED') AND finished_at IS NULL THEN NOW() 
 		        ELSE finished_at 
 		    END
 		WHERE id = $1;
