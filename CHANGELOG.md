@@ -2,21 +2,58 @@
 
 > **Tarih:** 2026-10-12  
 > **Dal (Branch):** `refactor/production-readiness`  
-> **Aşama:** Faz 2 — Aşama 2.3: Repository Pattern & CRUD Katmanı (Tamamlandı ✅)  
+> **Aşama:** Faz 2 — Aşama 2.6: Entegrasyon Testleri ve Stres Doğrulaması (Tamamlandı ✅)  
 > **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md)  
 > **Co-Author:** `0x4nyroot <0x4nyroot@users.noreply.github.com>`
 
 ---
 
-## 1. Genel Durum ve Faz 2 Aşama 2.3 Kapanışı
+## 1. Genel Durum ve Faz 2 Aşama 2.6 Kapanışı
 
-Rric00 Master Mimari Planı ([`plan/STORAGE_AND_EVIDENCE.md`](file:///home/mehmet/Rric00/plan/STORAGE_AND_EVIDENCE.md), [`plan/ARCHITECTURE.md`](file:///home/mehmet/Rric00/plan/ARCHITECTURE.md), [`plan/CONTROL_PLANE.md`](file:///home/mehmet/Rric00/plan/CONTROL_PLANE.md)) doğrultusunda Faz 2 Aşama 2.3 kapsamındaki **Repository Pattern ve CRUD Katmanı** eksiksiz tamamlanmış, tüm veritabanı erişimi `DBTX` soyutlaması arkasına alınmıştır.
+Rric00 Master Mimari Planı ([`plan/STORAGE_AND_EVIDENCE.md`](file:///home/mehmet/Rric00/plan/STORAGE_AND_EVIDENCE.md), [`plan/ARCHITECTURE.md`](file:///home/mehmet/Rric00/plan/ARCHITECTURE.md)) ve [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) bağlayıcı mühendislik kuralları doğrultusunda Faz 2 Aşama 2.6 kapsamındaki **Gerçek PostgreSQL 16 Entegrasyon Testleri, Tip Sadakati (Fidelity) ve Bağlantı Havuzu Stres Doğrulaması** eksiksiz tamamlanmıştır.
 
-7 ardışık atomik commit ile gerçekleştirilen geliştirmeler aşağıda özetlenmiştir:
+Tüm entegrasyon testleri `//go:build integration` derleme etiketiyle izole edilmiş; normal birim testlerinin (`go test ./...`) harici PostgreSQL deamon'ı gerektirmeden saliseler içinde (%100 yeşil) çalışması korunmuştur.
+
+5 ardışık atomik commit ile gerçekleştirilen geliştirmeler aşağıda özetlenmiştir:
 
 ---
 
-## 2. Yedi Aşamalı Commit Detayları (Faz 2 Aşama 2.3)
+## 2. Beş Aşamalı Commit Detayları (Faz 2 Aşama 2.6)
+
+### 1. Commit: `test(store): add docker-compose test profile and integration test helper` (`8b9cf2e`)
+* **İzole Test Veritabanı Profili:** [`deployments/docker/docker-compose.test.yml`](file:///home/mehmet/Rric00/deployments/docker/docker-compose.test.yml) oluşturuldu. Konteyner adı `rric00_postgres_test`, veritabanı adı `rric00_test_db`, portu kesinlikle `5099` (GEMINI.md zorunluluğu) olarak ayarlandı. Testlerin disk I/O yerine RAM hızında koşması için `/var/lib/postgresql/data` alanı `tmpfs` ile yapılandırıldı.
+* **Test Yardımcısı (`SetupTestDB`):** [`control-plane/internal/store/testhelper_test.go`](file:///home/mehmet/Rric00/control-plane/internal/store/testhelper_test.go) (`//go:build integration`) yazıldı. Her testten önce `public` şemasını sıfırlayarak (`DROP SCHEMA public CASCADE; CREATE SCHEMA public;`) testler arası kalıntı bırakmama garantisi (Zero Residue) sağlandı; `migrator.go` ile tüm SQL göçleri (001, 002, 003) otomatik koşturularak şema sürümü doğrulandı.
+
+### 2. Commit: `test(store): implement repository CRUD integration tests` (`7e958a3`)
+* **Uçtan Uca Repository Doğrulaması:** [`control-plane/internal/store/integration_test.go`](file:///home/mehmet/Rric00/control-plane/internal/store/integration_test.go) içerisinde 7 tablo repository'sinin tamamı (`Workspace`, `Scope`, `Target`, `Campaign`, `ValidationRun`, `EvidenceArtifact`, `AuditLedger`) gerçek PostgreSQL 16 üzerinde test edildi.
+* **Kısıt ve Bütünlük Doğrulamaları:**
+  * `uq_workspaces_name` (23505) benzersizlik ihlali reddi.
+  * Bağımlı kayıtlar varken (Target -> Scope, ValidationRun -> Target) `ON DELETE RESTRICT` (23503) yabancı anahtar engeli.
+  * Scope zaman penceresi (`window_end > window_start`) doğrulaması.
+  * Campaign durumları için CHECK kısıtı (`chk_campaigns_status`) denetimi.
+  * `ValidationRunRepo.UpdateState` altında gerçek transaction içinde `SELECT FOR UPDATE` satır kilitleme (pessimistic lock) ve durum sapması (State Drift) durumunda otomatik geri alma (rollback).
+  * Evidence artifact SHA-256 aramasında `idx_evidence_sha256` indeksi doğrulaması.
+* **PostgreSQL 16 Planlayıcı Uyumluluğu:** Parametrik sorgularda ortaya çıkan `ERROR: inconsistent types deduced for parameter $2 (SQLSTATE 42P08)` hatası, `campaign.go` ve `validation_run.go` dosyalarında `$2::varchar` açık tip dönüşümü yapılarak düzeltildi.
+
+### 3. Commit: `test(store): add JSONB and INET round-trip verification tests` (`098e840`)
+* **JSONB Çift Yönlü Sadakat Testi (`TestIntegration_JSONBRoundTripFidelity`):** [`control-plane/internal/store/fidelity_test.go`](file:///home/mehmet/Rric00/control-plane/internal/store/fidelity_test.go) içerisinde Go `[]string` dilimleri ile PostgreSQL `JSONB` arasındaki serileştirme test edildi. Boş dilimler (`[]string{}`), 14 farklı alt ağ CIDR'ı (`/8`'den `/128`'e), Türkçe karakterler (`şçöğüIİ`), matematik sembolleri (`∑∏∫`), tırnak işaretleri ve derin iç içe geçmiş JSON adli metadata'ları bayt-bayt doğrulandı.
+* **INET Çift Yönlü Sadakat Testi (`TestIntegration_INETRoundTripFidelity`):** IPv4 loopback (`127.0.0.1`), özel A/B/C blokları (`10.0.0.1`, `172.16.0.1`, `192.168.1.1`), genel DNS (`8.8.8.8`, `1.1.1.1`), sıfır adres (`0.0.0.0`), broadcast (`255.255.255.255`), IPv6 loopback (`::1`), link-local (`fe80::1`) ve tam hex adresler üzerinde Go `net.IP` ile PostgreSQL `INET` tipi %100 eşitlikle doğrulandı.
+
+### 4. Commit: `test(store): add connection pool stress test with 100 goroutines` (`f7ab8d9`)
+* **Yüksek Eşzamanlılık Stres Testi (`TestIntegration_ConnectionPoolStressAndLeakVerification`):** [`control-plane/internal/store/stress_test.go`](file:///home/mehmet/Rric00/control-plane/internal/store/stress_test.go) içerisinde 100 eşzamanlı worker goroutine, maksimum 25 bağlantı ile sınırlandırılmış `pgxpool.Pool` havuzuna karşı serbest bırakıldı.
+* **Ölçülen Metrikler:**
+  * Toplam İşlem: **1000** (her worker 10 işlem: okuma, transaction yazma, WORM advisory lock ekleme, repository listeleme).
+  * Başarılı İşlem: **1000 / 1000 (%100)**.
+  * Hata / Zaman Aşımı: **0 / 1000 (%0.00)**.
+  * En Yüksek Eşzamanlı Edinilen Bağlantı: **25 / 25** (Havuz sınırı aşılmadı).
+  * **Sızıntı Denetimi (Zero Leak Guarantee):** Tüm goroutine'ler bittiğinde `pool.Stat().AcquiredConns() == 0` doğrulanarak bağlantı sızıntısı olmadığı kanıtlandı.
+
+### 5. Commit: `build(make): add test_db and test_db_down targets and update test_all` (`e9765c9`)
+* **Make Otomasyonu:** [`Makefile`](file:///home/mehmet/Rric00/Makefile) içerisine `test_db` (`docker compose -f deployments/docker/docker-compose.test.yml up -d && cd control-plane && go test -tags=integration -v ./internal/store/... -count=1`) ve `test_db_down` hedefleri eklendi; `test_all` hedefi ve `.PHONY` güncellendi.
+
+---
+
+## 3. Tarihsel Faz 2 Aşama 2.3 Kapanışı (Arşiv)
 
 ### 1. Commit: `feat(repo): define repository interfaces for all 7 tables` (`9e86ca3`)
 * **Repository Sözleşmeleri:** [`control-plane/internal/store/repository.go`](file:///home/mehmet/Rric00/control-plane/internal/store/repository.go) içerisinde 7 tablo için Go interface'leri (`WorkspaceRepository`, `ScopeRepository`, `TargetRepository`, `CampaignRepository`, `ValidationRunRepository`, `EvidenceArtifactRepository`, `AuditLedgerRepository`) tanımlandı. Tüm metodlar iptal ve zaman aşımı desteği için `context.Context` kabul eder.
