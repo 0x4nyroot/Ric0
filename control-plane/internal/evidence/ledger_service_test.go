@@ -162,3 +162,118 @@ func TestLedgerService_RecordEvent_ValidationErrors(t *testing.T) {
 		t.Errorf("expected ErrValidation for invalid run UUID, got %v", err)
 	}
 }
+
+func TestLedgerService_VerifyFullChain_Success(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemoryAuditLedgerRepo()
+	svc := NewLedgerService(repo)
+
+	// Empty chain should pass
+	if err := svc.VerifyFullChain(ctx, 10); err != nil {
+		t.Fatalf("expected empty chain to verify without error, got %v", err)
+	}
+
+	// Add 30 events
+	runID := "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	for i := 1; i <= 30; i++ {
+		eventType := fmt.Sprintf("EVENT_%d", i)
+		_, err := svc.RecordEvent(ctx, runID, eventType, "", nil)
+		if err != nil {
+			t.Fatalf("failed to record event %d: %v", i, err)
+		}
+	}
+
+	// Verify with small batch size to test batch pagination
+	if err := svc.VerifyFullChain(ctx, 7); err != nil {
+		t.Fatalf("expected VerifyFullChain to pass for valid 31 blocks, got %v", err)
+	}
+}
+
+func TestLedgerService_VerifyFullChain_TamperDetection_DataMutated(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemoryAuditLedgerRepo()
+	svc := NewLedgerService(repo)
+
+	runID := "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	for i := 1; i <= 10; i++ {
+		_, err := svc.RecordEvent(ctx, runID, fmt.Sprintf("EVENT_%d", i), "", nil)
+		if err != nil {
+			t.Fatalf("failed to record event %d: %v", i, err)
+		}
+	}
+
+	// Tamper block 5 in storage
+	repo.mu.Lock()
+	repo.blocks[4].EventType = "TAMPERED_EVENT"
+	repo.mu.Unlock()
+
+	err := svc.VerifyFullChain(ctx, 5)
+	if err == nil {
+		t.Fatalf("expected tamper detection to catch mutated event_type in block #5")
+	}
+	if !errors.Is(err, nil) && err.Error() == "" {
+		t.Errorf("expected descriptive tamper error")
+	}
+}
+
+func TestLedgerService_VerifyFullChain_TamperDetection_BrokenChain(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemoryAuditLedgerRepo()
+	svc := NewLedgerService(repo)
+
+	runID := "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	for i := 1; i <= 5; i++ {
+		_, err := svc.RecordEvent(ctx, runID, fmt.Sprintf("EVENT_%d", i), "", nil)
+		if err != nil {
+			t.Fatalf("failed to record event %d: %v", i, err)
+		}
+	}
+
+	// Break chain connection on block 3
+	repo.mu.Lock()
+	repo.blocks[2].PrevBlockHash = "0000000000000000000000000000000000000000000000000000000000000000"
+	repo.mu.Unlock()
+
+	err := svc.VerifyFullChain(ctx, 10)
+	if err == nil {
+		t.Fatalf("expected broken chain error on mutated prev_block_hash")
+	}
+}
+
+func TestLedgerService_ConcurrentRecordAndVerify(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemoryAuditLedgerRepo()
+	svc := NewLedgerService(repo)
+
+	runID := "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	var wg sync.WaitGroup
+	workers := 20
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(workerID int) {
+			defer wg.Done()
+			_, err := svc.RecordEvent(ctx, runID, fmt.Sprintf("CONCURRENT_EVENT_%d", workerID), "", nil)
+			if err != nil {
+				t.Errorf("worker %d failed to record event: %v", workerID, err)
+			}
+		}(i)
+	}
+
+	wg.Wait()
+
+	// 1 genesis + 20 concurrent events = 21 blocks
+	count, err := repo.CountBlocks(ctx)
+	if err != nil {
+		t.Fatalf("failed to count blocks: %v", err)
+	}
+	if count != int64(workers+1) {
+		t.Errorf("expected %d blocks, got %d", workers+1, count)
+	}
+
+	// Verify entire chain integrity
+	if err := svc.VerifyFullChain(ctx, 5); err != nil {
+		t.Fatalf("VerifyFullChain failed after concurrent writes: %v", err)
+	}
+}
+

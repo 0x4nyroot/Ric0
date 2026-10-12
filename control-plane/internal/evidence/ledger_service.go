@@ -142,6 +142,75 @@ func (s *LedgerService) InlineVerify(ctx context.Context, windowSize int) error 
 	return verifyChainSlice(blocks, fromSeq == 1)
 }
 
+// VerifyFullChain conducts an end-to-end audit scan from the genesis block to the latest block.
+// It retrieves blocks in contiguous batches to minimize memory overhead while mathematically
+// proving unbroken cryptographic continuity and tamper resistance.
+func (s *LedgerService) VerifyFullChain(ctx context.Context, batchSize int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if batchSize <= 0 {
+		batchSize = 1000
+	}
+
+	totalBlocks, err := s.repo.CountBlocks(ctx)
+	if err != nil {
+		return fmt.Errorf("verify full chain: failed to count blocks: %w", err)
+	}
+	if totalBlocks == 0 {
+		return nil
+	}
+
+	var fromSeq uint64 = 1
+	var prevBlock *LedgerBlock
+
+	for {
+		entries, err := s.repo.ReadChain(ctx, fromSeq, batchSize)
+		if err != nil {
+			return fmt.Errorf("verify full chain: failed to read batch starting at seq %d: %w", fromSeq, err)
+		}
+		if len(entries) == 0 {
+			break
+		}
+
+		blocks := entriesToBlocks(entries)
+		for i := range blocks {
+			b := &blocks[i]
+			if prevBlock == nil {
+				// Must be block #1 (Genesis)
+				if b.SequenceID != 1 {
+					return fmt.Errorf("LEDGER_BROKEN_CHAIN: first block sequence is %d, expected 1", b.SequenceID)
+				}
+				if b.PrevBlockHash != GenesisHash {
+					return fmt.Errorf("LEDGER_TAMPERED: genesis block prev_hash must be zeroed, got %s", b.PrevBlockHash)
+				}
+			} else {
+				if b.SequenceID != prevBlock.SequenceID+1 {
+					return fmt.Errorf("LEDGER_BROKEN_CHAIN: sequence gap detected between #%d and #%d", prevBlock.SequenceID, b.SequenceID)
+				}
+				if b.PrevBlockHash != prevBlock.CurrentHash {
+					return fmt.Errorf("LEDGER_BROKEN_CHAIN: block #%d prev_hash does not match block #%d current_hash", b.SequenceID, prevBlock.SequenceID)
+				}
+			}
+
+			expectedHash := ComputeNextLedgerHash(b.PrevBlockHash, b.RunID, b.EventType, b.ArtifactSHA, b.BlockTimestamp)
+			if b.CurrentHash != expectedHash {
+				return fmt.Errorf("LEDGER_DATA_MUTATED: block #%d hash mismatch (expected %s, got %s)", b.SequenceID, expectedHash, b.CurrentHash)
+			}
+
+			prevBlock = b
+		}
+
+		if len(entries) < batchSize {
+			break
+		}
+		fromSeq = entries[len(entries)-1].SequenceID + 1
+	}
+
+	return nil
+}
+
+
 func entriesToBlocks(entries []store.AuditLedgerEntry) []LedgerBlock {
 	blocks := make([]LedgerBlock, len(entries))
 	for i, e := range entries {
