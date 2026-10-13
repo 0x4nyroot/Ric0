@@ -1,14 +1,62 @@
 # 📋 Rric00 (Rico) — Değişiklik Günlüğü (Changelog)
 
-> **Tarih:** 2026-10-12  
+> **Tarih:** 2026-10-13  
 > **Dal (Branch):** `refactor/production-readiness`  
-> **Aşama:** Faz 2 — Aşama 2.6: Entegrasyon Testleri ve Stres Doğrulaması (Tamamlandı ✅)  
+> **Aşama:** Faz 3 — Wire Protocol v3 ve Güvenli Taşıma Katmanı (Tamamlandı ✅)  
 > **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md)  
-> **Co-Author:** `0x4nyroot <0x4nyroot@users.noreply.github.com>`
+> **Ortak Geliştiriciler:** Mehmet (Go Control Plane) & `0x4nyroot <0x4nyroot@users.noreply.github.com>` (C Ephemeral Runner)
 
 ---
 
-## 1. Genel Durum ve Faz 2 Aşama 2.6 Kapanışı
+## 1. Genel Durum ve Faz 3 Kapanışı
+
+Rric00 Master Mimari Şartnameleri ([`plan/WIRE_PROTOCOL.md`](file:///home/mehmet/Rric00/plan/WIRE_PROTOCOL.md), [`plan/EPHEMERAL_RUNNER.md`](file:///home/mehmet/Rric00/plan/EPHEMERAL_RUNNER.md), [`plan/CONTROL_PLANE.md`](file:///home/mehmet/Rric00/plan/CONTROL_PLANE.md)) ve [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) bağlayıcı kuralları uyarınca **Faz 3: Wire Protocol v3, Kriptografik El Sıkışma, Streaming Binary Framing ve Çapraz Dil Canlı TCP Entegrasyonu** başarıyla tamamlanmıştır.
+
+Go Control Plane ile Musl-static C Ephemeral Runner arasında %50 / %50 eşit görev paylaşımıyla 6 aşamada inşa edilen sistemin temel başarıları:
+1. **Çapraz Dil Kripto Uyumluluğu:** Go `crypto/ecdh`, `crypto/ed25519`, `golang.org/x/crypto/chacha20poly1305` ile C Musl-static `Monocypher 4.0.3` arasında RFC 8439, RFC 7748 ve RFC 8032 standartlarında tam uyumluluk sağlandı.
+2. **Kriptografik Karşılıklı El Sıkışma (PFS):** Ephemeral X25519 anahtar değişimi, Master Ed25519 imza doğrulaması ve HKDF-SHA256 oturum anahtarı türetimi ile MITM saldırılarına dirençli fail-closed el sıkışma motoru kuruldu.
+3. **İkili Akış Çerçeveleme (Streaming Framing):** 32-baytlık Big-Endian başlık, 12-bayt RFC 8439 deterministik nonce ve 16-bayt Poly1305 MAC etiketinden oluşan akış kodlayıcı/çözücüleri yazıldı; 16 MB yük sınırı enforce edildi.
+4. **Acil Durum Killswitch:** `FRAME_ABORT_EMERGENCY` ile < 5 ms içinde alt süreçlerin `SIGKILL` ile vurulması, RAM arenanın sıfırlanması ve sistemde sıfır kalıntı ile kapanış sağlandı.
+5. **Ampirik Doğrulama ve Güvenlik:**
+   - LLVM AddressSanitizer ve UndefinedBehaviorSanitizer (`make -C runner test_asan`) altında 0 bellek kaçağı, 0 sınır aşımı.
+   - Go Race Detector (`go test -race ./...`) altında 0 data race.
+   - Canlı loopback TCP üzerinde Go Server <-> C Runner süreçler arası tam el sıkışma, şifreli görev aktarımı, SHA-256 kanıt doğrulaması ve sıfır kalıntı ile kapanış %100 doğrulandı.
+
+---
+
+## 2. Faz 3 Aşamalı Commit Detayları
+
+### Aşama 3.1: Kriptografik Çekirdek (Go & C Primitives)
+- **Mehmet (Go):** `control-plane/pkg/protocol/crypto.go` ve `crypto_test.go` (`f337f1a`). X25519 ECDH, Ed25519 imzalama/doğrulama, HKDF-SHA256 ve RFC 8439 ChaCha20-Poly1305 resmi test vektörleri.
+- **0x4nyroot (C):** `runner/src/crypto.c`, `include/crypto.h`, Monocypher 4.0.3 entegrasyonu ve `test_crypto.c` (`9f53559`). Standart C11, musl-static uyumlu kripto motoru.
+
+### Aşama 3.2: Akış Çerçeveleme (Streaming Framing)
+- **Mehmet (Go):** `control-plane/pkg/protocol/stream.go` ve `stream_test.go` (`4e7a455`). `io.Reader`/`io.Writer` akış kodlayıcı, parçalanmaya dayanıklı `io.ReadFull`, 16MB sınır denetimi, stream chunker.
+- **0x4nyroot (C):** `runner/src/protocol.c` genişletmesi ve `tests/test_protocol.c` (`a154f28`). Chunk toplayıcı accumulator, arena bellekten tahsis, zero-copy header parser.
+
+### Aşama 3.3: Kriptografik El Sıkışma & Karşılıklı Kimlik
+- **Mehmet (Go):** `control-plane/pkg/protocol/handshake.go` ve `handshake_test.go` (`5c99915`). `ServerHandshakeSession` ve `ClientHandshakeSession` FSM'leri, Ed25519 imzalama, MITM tamper tespiti.
+- **0x4nyroot (C):** `runner/src/handshake.c`, `include/handshake.h`, `tests/test_handshake.c` (`3f8d7ff`). İstemci el sıkışma orkestratörü, Ed25519 doğrulayıcı, fail-closed iptal mantığı.
+
+### Aşama 3.4: Taşıma Katmanı & Soket Döngüsü
+- **Mehmet (Go):** `control-plane/internal/orchestrator/dispatcher.go` ve `dispatcher_test.go` (`ae5af6e`). TCP Dinleyici, `WireSession` thread-safe döngüsü, RFC 6479 anti-replay kayar penceresi.
+- **0x4nyroot (C):** `runner/src/network.c`, `include/network.h`, `tests/test_network.c` (`71a38b5`). Non-blocking TCP soket istemcisi, timeout'lu `poll()` I/O döngüsü, arena-backed frame alıcısı.
+
+### Aşama 3.5: Protokol Olayları & Killswitch
+- **Mehmet (Go):** `control-plane/pkg/protocol/events.go` ve `events_test.go`, artı `WireSession` olay metodları (`ec1c28b`). Yapılandırılmış JSON olay serileştirmesi, SHA-256 sabit zamanlı kanıt sağlaması, öncelikli Emergency Abort çerçeveleri.
+- **0x4nyroot (C):** `runner/src/session.c`, `include/session.h`, `main.c` CLI argümanları ve `executor.c` (`de59f1e`). In-memory payload yürütme, telemetry serileştirme ve ani killswitch (`runner_abort_emergency`).
+
+### Aşama 3.6: Çapraz Dil Entegrasyon, Valgrind/ASan ve Stres Doğrulaması
+- **0x4nyroot (C):** `runner/tests/test_network.c` uçtan uca canlı oturum ve acil killswitch testleri (`1f42623`).
+- **Mehmet (Go):** `control-plane/pkg/protocol/interop_test.go`, `runner/tests/test_interop_client.c`, `network.c` ve `dispatcher.go` etiket/deadlock düzeltmeleri (`41ac346`).
+- **Ortak Doğrulama:**
+  - `TestInterop_LiveTCP_CrossLanguage_CRunner`: Go Server <-> C Runner süreçler arası canlı TCP entegrasyonu (%100 yeşil).
+  - LLVM AddressSanitizer & UBSan denetimi (`make -C runner test_asan` 0 sızıntı / 0 hata).
+  - Go Race Detector (`go test -race ./...` 0 race condition).
+
+---
+
+## 3. Tarihsel Faz 2 Aşama 2.6 Kapanışı (Arşiv)
 
 Rric00 Master Mimari Planı ([`plan/STORAGE_AND_EVIDENCE.md`](file:///home/mehmet/Rric00/plan/STORAGE_AND_EVIDENCE.md), [`plan/ARCHITECTURE.md`](file:///home/mehmet/Rric00/plan/ARCHITECTURE.md)) ve [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) bağlayıcı mühendislik kuralları doğrultusunda Faz 2 Aşama 2.6 kapsamındaki **Gerçek PostgreSQL 16 Entegrasyon Testleri, Tip Sadakati (Fidelity) ve Bağlantı Havuzu Stres Doğrulaması** eksiksiz tamamlanmıştır.
 

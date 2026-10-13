@@ -364,11 +364,15 @@ func (d *WireDispatcher) Stop() error {
 		_ = d.listener.Close()
 	}
 
+	activeSessions := make([]*WireSession, 0, len(d.sessions))
 	for _, s := range d.sessions {
-		_ = s.SendTerminate()
-		_ = s.Close()
+		activeSessions = append(activeSessions, s)
 	}
 	d.mu.Unlock()
+
+	for _, s := range activeSessions {
+		_ = s.Close()
+	}
 
 	d.wg.Wait()
 	return nil
@@ -457,7 +461,11 @@ func (d *WireDispatcher) handleIncomingConn(conn net.Conn) {
 	}
 
 	// Oturum kapanışını izle
-	<-session.closeChan
+	select {
+	case <-session.closeChan:
+	case <-d.ctx.Done():
+		_ = session.Close()
+	}
 
 	d.mu.Lock()
 	delete(d.sessions, sessionID)

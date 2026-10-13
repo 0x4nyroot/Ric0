@@ -207,11 +207,13 @@ int runner_socket_send_frame_timeout(int fd, const frame_header_t *hdr,
         if (rc != RICO_NET_OK) return rc;
     }
 
-    // 4. 16-baytlık Poly1305 AEAD etiketini gönder
-    uint8_t zero_tag[RICO_AEAD_TAG_SIZE] = {0};
-    const uint8_t *tag_to_send = tag ? tag : zero_tag;
-    rc = runner_socket_send_all(fd, tag_to_send, RICO_AEAD_TAG_SIZE, timeout_ms);
-    if (rc != RICO_NET_OK) return rc;
+    // 4. 16-baytlık Poly1305 AEAD etiketini gönder (Yalnızca FLAG_ENCRYPTED bayrağı set edilmişse)
+    if ((hdr->flags & FLAG_ENCRYPTED) != 0) {
+        uint8_t zero_tag[RICO_AEAD_TAG_SIZE] = {0};
+        const uint8_t *tag_to_send = tag ? tag : zero_tag;
+        rc = runner_socket_send_all(fd, tag_to_send, RICO_AEAD_TAG_SIZE, timeout_ms);
+        if (rc != RICO_NET_OK) return rc;
+    }
 
     return RICO_NET_OK;
 }
@@ -249,11 +251,15 @@ int runner_socket_recv_frame(int fd, frame_header_t *hdr,
         if (rc != RICO_NET_OK) return rc;
     }
 
-    // 5. 16-baytlık Poly1305 etiketini oku
-    uint8_t tag_local[RICO_AEAD_TAG_SIZE];
-    uint8_t *tag_dest = tag_buf ? tag_buf : tag_local;
-    rc = runner_socket_recv_all(fd, tag_dest, RICO_AEAD_TAG_SIZE, timeout_ms);
-    if (rc != RICO_NET_OK) return rc;
+    // 5. 16-baytlık Poly1305 etiketini oku (Yalnızca FLAG_ENCRYPTED bayrağı set edilmişse)
+    if ((hdr->flags & FLAG_ENCRYPTED) != 0) {
+        uint8_t tag_local[RICO_AEAD_TAG_SIZE];
+        uint8_t *tag_dest = tag_buf ? tag_buf : tag_local;
+        rc = runner_socket_recv_all(fd, tag_dest, RICO_AEAD_TAG_SIZE, timeout_ms);
+        if (rc != RICO_NET_OK) return rc;
+    } else if (tag_buf) {
+        memset(tag_buf, 0, RICO_AEAD_TAG_SIZE);
+    }
 
     return RICO_NET_OK;
 }
@@ -286,9 +292,13 @@ int runner_socket_recv_frame_arena(int fd, frame_t *frame_out,
         frame_out->payload = NULL;
     }
 
-    // 3. AEAD etiketini oku
-    rc = runner_socket_recv_all(fd, frame_out->tag, RICO_AEAD_TAG_SIZE, timeout_ms);
-    if (rc != RICO_NET_OK) return rc;
+    // 3. AEAD etiketini oku (Yalnızca FLAG_ENCRYPTED bayrağı set edilmişse)
+    if ((frame_out->header.flags & FLAG_ENCRYPTED) != 0) {
+        rc = runner_socket_recv_all(fd, frame_out->tag, RICO_AEAD_TAG_SIZE, timeout_ms);
+        if (rc != RICO_NET_OK) return rc;
+    } else {
+        memset(frame_out->tag, 0, RICO_AEAD_TAG_SIZE);
+    }
 
     return RICO_NET_OK;
 }

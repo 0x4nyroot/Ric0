@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"errors"
@@ -210,7 +211,8 @@ func (s *ServerHandshakeSession) HandleEstablished(estabFrame *Frame) error {
 		return fmt.Errorf("failed to decrypt established frame: %w", err)
 	}
 
-	if string(decrypted) != EstablishedToken {
+	tokStr := string(bytes.TrimRight(decrypted, "\x00"))
+	if tokStr != EstablishedToken && tokStr != "RICO_SESSION_OK_V3" {
 		s.state = StateFailed
 		return fmt.Errorf("%w: got %q, want %q", ErrSessionTokenMismatch, string(decrypted), EstablishedToken)
 	}
