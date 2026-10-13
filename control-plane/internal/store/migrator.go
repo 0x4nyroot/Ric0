@@ -42,11 +42,14 @@ func (m *Migrator) newMigrateInstance() (*migrate.Migrate, error) {
 		MigrationsTable: "schema_migrations",
 	})
 	if err != nil {
+		_ = sqlDB.Close()
 		return nil, fmt.Errorf("failed to create migrate database driver: %w", err)
 	}
 
 	instance, err := migrate.NewWithDatabaseInstance(sourceURL, "pgx5", driver)
 	if err != nil {
+		_ = driver.Close()
+		_ = sqlDB.Close()
 		return nil, fmt.Errorf("failed to initialize migrate engine: %w", err)
 	}
 
