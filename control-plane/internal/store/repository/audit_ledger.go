@@ -83,12 +83,11 @@ func (r *pgAuditLedgerRepo) AppendBlock(ctx context.Context, entry *store.AuditL
 	}
 
 	query := `
-		WITH lock_barrier AS (
-			SELECT pg_advisory_xact_lock(hashtext('audit_ledger_chain'))
-		)
 		INSERT INTO audit_ledger (
 			run_id, event_type, prev_block_hash, current_block_hash, artifact_sha, payload_data, block_timestamp
-		) VALUES ($1, $2, $3, $4, $5, $6, $7)
+		)
+		SELECT $1, $2, $3, $4, $5, $6, $7
+		FROM (SELECT pg_advisory_xact_lock(hashtext('audit_ledger_chain'))) AS lock_barrier
 		RETURNING sequence_id, block_timestamp;
 	`
 
