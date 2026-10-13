@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include <unistd.h>
 
 #include "arena.h"
 #include "cleanup.h"
@@ -82,8 +83,8 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    /* 4. POSIX Watchdog ve Sinyal Yakalayıcıların Kurulması */
-    runner_setup_watchdog(timeout_seconds);
+    /* 4. POSIX Watchdog ve Sinyal Yakalayıcıların Kurulması (5s güvenlik payı) */
+    runner_setup_watchdog(timeout_seconds + 5);
 
     /* 5. Komut veya Eklentinin Güvenli Kovan İçinde Yürütülmesi */
     if (exec_index != -1) {
@@ -109,6 +110,7 @@ int main(int argc, char *argv[]) {
         bool ok = executor_run(&params, &arena, &result);
         if (!ok) {
             fprintf(stderr, "[ERROR] Execution failed: %s (timed_out=%d)\n", result.error_message, result.timed_out);
+            alarm(0);
             arena_destroy_and_wipe(&arena);
             return 1;
         }
@@ -124,6 +126,7 @@ int main(int argc, char *argv[]) {
         }
 
         int exit_code = result.exit_code;
+        alarm(0);
 
         /* 6. Sıfır Kalıntı İlkesi: Çıkmadan önce tüm RAM tamponlarını sıfırla */
         arena_destroy_and_wipe(&arena);
@@ -131,6 +134,7 @@ int main(int argc, char *argv[]) {
     }
 
     /* Çalıştırılacak komut belirtilmediyse temiz çıkış yap */
+    alarm(0);
     arena_destroy_and_wipe(&arena);
     return 0;
 }
