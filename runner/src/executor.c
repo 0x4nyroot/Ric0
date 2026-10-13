@@ -341,6 +341,15 @@ bool executor_run_memfd(const executor_memfd_params_t *params, memory_arena_t *a
         total_written += (size_t)n;
     }
 
+    /* Yürütme öncesi dosya imlecini başa sar */
+    if (lseek(memfd, 0, SEEK_SET) < 0) {
+        close(memfd);
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "Failed to rewind memfd offset: errno %d (%s)", errno, strerror(errno));
+        return false;
+    }
+
     /* 5. Standart Çıktı/Hata Boruları */
     int stdout_pipe[2] = {-1, -1};
     int stderr_pipe[2] = {-1, -1};
