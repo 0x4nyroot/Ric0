@@ -22,7 +22,7 @@ $(RUNNER_BIN): src/main.c $(COMMON_SRC) | bin
 bin/test_arena: tests/test_arena.c src/arena.c src/cleanup.c | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
-bin/test_protocol: tests/test_protocol.c src/protocol.c | bin
+bin/test_protocol: tests/test_protocol.c src/protocol.c src/arena.c src/cleanup.c | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
 bin/test_executor: tests/test_executor.c $(COMMON_SRC) | bin
