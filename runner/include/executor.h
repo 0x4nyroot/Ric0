@@ -107,4 +107,13 @@ bool executor_run(const executor_params_t *params, memory_arena_t *arena, execut
  */
 bool executor_run_memfd(const executor_memfd_params_t *params, memory_arena_t *arena, executor_result_t *result);
 
+/**
+ * executor_run_payload:
+ * Ağ üzerinden alınan dinamik komut veya script yükünü (payload) diske yazmadan
+ * doğrudan RAM (memfd) üzerinde güvenli kovan içinde çalıştırır.
+ */
+bool executor_run_payload(const uint8_t *payload, size_t payload_len,
+                          uint32_t timeout_sec, memory_arena_t *arena,
+                          executor_result_t *result);
+
 #endif // RUNNER_EXECUTOR_H

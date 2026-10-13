@@ -419,3 +419,54 @@ bool executor_run_memfd(const executor_memfd_params_t *params, memory_arena_t *a
     uint32_t timeout_sec = params->timeout_seconds > 0 ? params->timeout_seconds : EXECUTOR_DEFAULT_TIMEOUT;
     return executor_drain_and_reap(pid, stdout_pipe, stderr_pipe, timeout_sec, max_out, result);
 }
+
+bool executor_run_payload(const uint8_t *payload, size_t payload_len,
+                          uint32_t timeout_sec, memory_arena_t *arena,
+                          executor_result_t *result)
+{
+    if (!result) return false;
+    memset(result, 0, sizeof(*result));
+    result->exit_code = -1;
+
+    if (!payload || payload_len == 0 || !arena) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "Invalid null/empty payload or arena passed to executor_run_payload");
+        return false;
+    }
+
+    const uint8_t *run_data = payload;
+    size_t run_len = payload_len;
+
+    static const char SHEBANG[] = "#!/bin/sh\n";
+    size_t shebang_len = strlen(SHEBANG);
+
+    if (payload_len < 2 || payload[0] != '#' || payload[1] != '!') {
+        size_t total_sz = shebang_len + payload_len + 1;
+        uint8_t *wrapped = (uint8_t *)arena_alloc(arena, total_sz);
+        if (!wrapped) {
+            result->execution_failed = true;
+            snprintf(result->error_message, sizeof(result->error_message),
+                     "Arena capacity exceeded while wrapping payload");
+            return false;
+        }
+        memcpy(wrapped, SHEBANG, shebang_len);
+        memcpy(wrapped + shebang_len, payload, payload_len);
+        wrapped[shebang_len + payload_len] = '\n';
+        run_data = wrapped;
+        run_len = shebang_len + payload_len + 1;
+    }
+
+    char *argv[] = {"rico_task_exec", NULL};
+    executor_memfd_params_t m_params = {
+        .name = "rico_task_exec",
+        .payload_data = run_data,
+        .payload_len = run_len,
+        .argv = argv,
+        .envp = NULL,
+        .timeout_seconds = timeout_sec,
+        .max_output_bytes = 256 * 1024
+    };
+
+    return executor_run_memfd(&m_params, arena, result);
+}

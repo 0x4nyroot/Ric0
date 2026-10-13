@@ -2,7 +2,7 @@ CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O2 -Iinclude -Iinclude/crypto
 
 CRYPTO_SRC = src/crypto/monocypher.c src/crypto/monocypher-ed25519.c src/crypto.c
-COMMON_SRC = src/arena.c src/cleanup.c src/protocol.c src/handshake.c src/network.c src/executor.c $(CRYPTO_SRC)
+COMMON_SRC = src/arena.c src/cleanup.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c $(CRYPTO_SRC)
 COMMON_OBJ = $(COMMON_SRC:.c=.o)
 
 TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_crypto bin/test_handshake bin/test_network
@@ -34,7 +34,7 @@ bin/test_crypto: tests/test_crypto.c $(CRYPTO_SRC) | bin
 bin/test_handshake: tests/test_handshake.c src/handshake.c src/protocol.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
-bin/test_network: tests/test_network.c src/network.c src/protocol.c src/arena.c src/cleanup.c | bin
+bin/test_network: tests/test_network.c $(COMMON_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
 test: $(TEST_BINS)

@@ -44,6 +44,19 @@ void runner_emergency_cleanup(int sig) {
     _exit(128 + sig);
 }
 
+void runner_abort_emergency(void) {
+    if (g_tracked_child_pid > 0) {
+        kill(g_tracked_child_pid, SIGKILL);
+        waitpid(g_tracked_child_pid, NULL, WNOHANG);
+        g_tracked_child_pid = 0;
+    }
+    if (g_tracked_arena) {
+        arena_destroy_and_wipe(g_tracked_arena);
+        g_tracked_arena = NULL;
+    }
+    _exit(0);
+}
+
 void runner_setup_watchdog(unsigned int timeout_seconds) {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
