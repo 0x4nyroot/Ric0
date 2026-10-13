@@ -330,3 +330,147 @@ func TestWireSession_AntiReplayDetection(t *testing.T) {
 		t.Fatalf("Expected ErrReplayAttackDetected on replayed packet, got %v", err)
 	}
 }
+
+// TestWireSession_TypedEventLifecycleAndEvidenceFidelity, görev atama, kanıt akışı (SHA-256 doğrulama),
+// kanıt ACK, acil killswitch gerekçesi ve temizlik emri döngüsünü tam olarak test eder.
+func TestWireSession_TypedEventLifecycleAndEvidenceFidelity(t *testing.T) {
+	pub, priv, _ := protocol.GenerateEd25519KeyPair()
+	disp, _ := orchestrator.NewWireDispatcher(orchestrator.DispatcherConfig{
+		ListenAddr:    "127.0.0.1:0",
+		MasterPrivKey: priv,
+	})
+
+	sessionReady := make(chan *orchestrator.WireSession, 1)
+	disp.SetHooks(func(s *orchestrator.WireSession) {
+		sessionReady <- s
+	}, nil)
+
+	_ = disp.Start()
+	defer disp.Stop()
+
+	conn, _ := net.Dial("tcp", disp.Addr().String())
+	defer conn.Close()
+	codec := protocol.NewStreamCodec(conn)
+	client, _ := protocol.NewClientHandshakeSession(pub)
+
+	initFrame, _ := client.BuildInitFrame(1)
+	_ = codec.WriteFrame(initFrame)
+	respFrame, _ := codec.ReadFrame()
+	_ = client.HandleResp(respFrame)
+	estabFrame, _ := client.BuildEstablishedFrame(1)
+	_ = codec.WriteFrame(estabFrame)
+
+	serverSession := <-sessionReady
+
+	// 1. Görev Gönderimi (SendTaskAssign)
+	task := &protocol.TaskAssignPayload{
+		TaskID:         "task-test-42",
+		ScopeID:        "scope-dev",
+		PluginID:       "t1082",
+		PayloadType:    "script",
+		PayloadData:    []byte("id -u"),
+		TimeoutSeconds: 15,
+	}
+	if err := serverSession.SendTaskAssign(task); err != nil {
+		t.Fatalf("SendTaskAssign failed: %v", err)
+	}
+
+	taskFrame, err := codec.ReadFrame()
+	if err != nil {
+		t.Fatalf("Client read task frame failed: %v", err)
+	}
+	decryptedTaskData, _ := protocol.DecryptPayload(client.SessionKey(), taskFrame.Header.Nonce[:], taskFrame.Payload, taskFrame.Tag, nil)
+	decodedTask, _ := protocol.DecodeJSON[protocol.TaskAssignPayload](decryptedTaskData)
+	if decodedTask.TaskID != task.TaskID {
+		t.Fatalf("TaskID mismatch: %s", decodedTask.TaskID)
+	}
+
+	// 2. Meşru Kanıt Akışı ve SHA-256 Sağlama Doğrulaması (Evidence Fidelity)
+	evidenceData := []byte("0 (root)")
+	validChunk := &protocol.EvidenceChunkPayload{
+		TaskID:      task.TaskID,
+		ChunkIndex:  1,
+		TotalChunks: 1,
+		IsLastChunk: true,
+		Data:        evidenceData,
+	}
+	evidenceFrame, err := protocol.BuildEvidenceChunkFrame(1, 10, validChunk, client.SessionKey())
+	if err != nil {
+		t.Fatalf("BuildEvidenceChunkFrame failed: %v", err)
+	}
+	_ = codec.WriteFrame(evidenceFrame)
+
+	// Sunucu kanıtı alır ve SHA-256'yı doğrular
+	receivedChunk, err := serverSession.ReceiveEvidenceChunk()
+	if err != nil {
+		t.Fatalf("ReceiveEvidenceChunk failed: %v", err)
+	}
+	if !bytes.Equal(receivedChunk.Data, evidenceData) {
+		t.Fatalf("Received evidence data mismatch")
+	}
+
+	// Sunucu Evidence ACK iletir
+	ack := &protocol.EvidenceAckPayload{
+		TaskID:        task.TaskID,
+		ChunkIndex:    1,
+		Verified:      true,
+		LedgerEntryID: "ledger-block-101",
+	}
+	if err := serverSession.SendEvidenceAck(ack); err != nil {
+		t.Fatalf("SendEvidenceAck failed: %v", err)
+	}
+
+	ackFrame, _ := codec.ReadFrame()
+	decryptedAckData, _ := protocol.DecryptPayload(client.SessionKey(), ackFrame.Header.Nonce[:], ackFrame.Payload, ackFrame.Tag, nil)
+	decodedAck, _ := protocol.DecodeJSON[protocol.EvidenceAckPayload](decryptedAckData)
+	if !decodedAck.Verified || decodedAck.LedgerEntryID != "ledger-block-101" {
+		t.Fatalf("Evidence ACK verification failed")
+	}
+
+	// 3. Tahrif Edilmiş Kanıt: Sunucu ErrEvidenceChecksumMismatch ile reddetmelidir
+	corruptChunk := &protocol.EvidenceChunkPayload{
+		TaskID:         task.TaskID,
+		ChunkIndex:     2,
+		Data:           []byte("real data"),
+		SHA256Checksum: "0000000000000000000000000000000000000000000000000000000000000000",
+	}
+	corruptBytes, _ := protocol.EncodeJSON(corruptChunk)
+	nonce := protocol.ConstructRFC8439Nonce(1, true, 11)
+	cipher, tag, _ := protocol.EncryptPayload(client.SessionKey(), nonce[:], corruptBytes, nil)
+	badEvidenceFrame := protocol.NewEncryptedFrame(protocol.FrameEvidenceStream, 1, 11, nonce, cipher, tag, 0)
+	_ = codec.WriteFrame(badEvidenceFrame)
+
+	_, err = serverSession.ReceiveEvidenceChunk()
+	if !errors.Is(err, protocol.ErrEvidenceChecksumMismatch) {
+		t.Fatalf("Expected ErrEvidenceChecksumMismatch for corrupted evidence, got %v", err)
+	}
+
+	// 4. Gerekçeli Acil Durum Killswitch (SendAbortEmergencyWithReason)
+	reason := "SCOPE_TIME_WINDOW_EXPIRED"
+	if err := serverSession.SendAbortEmergencyWithReason(reason); err != nil {
+		t.Fatalf("SendAbortEmergencyWithReason failed: %v", err)
+	}
+
+	abortFrame, _ := codec.ReadFrame()
+	if (abortFrame.Header.Flags & protocol.FlagEmergencyAbort) == 0 {
+		t.Errorf("FlagEmergencyAbort must be set")
+	}
+	decryptedAbortData, _ := protocol.DecryptPayload(client.SessionKey(), abortFrame.Header.Nonce[:], abortFrame.Payload, abortFrame.Tag, nil)
+	decodedAbort, _ := protocol.DecodeJSON[protocol.EmergencyAbortPayload](decryptedAbortData)
+	if decodedAbort.Reason != reason {
+		t.Fatalf("Abort reason mismatch: got %q, want %q", decodedAbort.Reason, reason)
+	}
+
+	// 5. Temizlik Emri (SendCleanupOrderPayload)
+	cleanupOrder := &protocol.CleanupOrderPayload{TaskID: task.TaskID, Force: true}
+	if err := serverSession.SendCleanupOrderPayload(cleanupOrder); err != nil {
+		t.Fatalf("SendCleanupOrderPayload failed: %v", err)
+	}
+	cleanupFrame, _ := codec.ReadFrame()
+	decryptedCleanupData, _ := protocol.DecryptPayload(client.SessionKey(), cleanupFrame.Header.Nonce[:], cleanupFrame.Payload, cleanupFrame.Tag, nil)
+	decodedCleanup, _ := protocol.DecodeJSON[protocol.CleanupOrderPayload](decryptedCleanupData)
+	if !decodedCleanup.Force || decodedCleanup.TaskID != task.TaskID {
+		t.Fatalf("Cleanup order mismatch")
+	}
+}
+

@@ -176,14 +176,81 @@ func (s *WireSession) SendTask(payload []byte) error {
 	return s.SendEncrypted(protocol.FrameTaskAssign, payload, 0)
 }
 
+// SendTaskAssign, yapılandırılmış TaskAssignPayload nesnesini şifreleyerek Runner'a iletir.
+func (s *WireSession) SendTaskAssign(task *protocol.TaskAssignPayload) error {
+	if task == nil || task.TaskID == "" || task.PluginID == "" {
+		return protocol.ErrInvalidTaskPayload
+	}
+	data, err := protocol.EncodeJSON(task)
+	if err != nil {
+		return err
+	}
+	return s.SendEncrypted(protocol.FrameTaskAssign, data, 0)
+}
+
+// SendEvidenceAck, doğrulanmış kanıt parçasının onayını (`FRAME_EVIDENCE_ACK`) Runner'a iletir.
+func (s *WireSession) SendEvidenceAck(ack *protocol.EvidenceAckPayload) error {
+	data, err := protocol.EncodeJSON(ack)
+	if err != nil {
+		return err
+	}
+	return s.SendEncrypted(protocol.FrameEvidenceAck, data, 0)
+}
+
+// ReceiveEvidenceChunk, Runner'dan gelen şifreli kanıt parçasını çözer,
+// SHA-256 sağlama özetini sabit zamanlı doğrular ve geçerli yükü döner.
+func (s *WireSession) ReceiveEvidenceChunk() (*protocol.EvidenceChunkPayload, error) {
+	frame, plaintext, err := s.ReceiveEncrypted()
+	if err != nil {
+		return nil, err
+	}
+	if frame.Header.FrameType != protocol.FrameEvidenceStream {
+		return nil, fmt.Errorf("unexpected frame type 0x%02X (expected FRAME_EVIDENCE_STREAM)", frame.Header.FrameType)
+	}
+
+	chunk, err := protocol.DecodeJSON[protocol.EvidenceChunkPayload](plaintext)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode evidence chunk JSON: %w", err)
+	}
+
+	// Kriptografik kanıt kesinliği denetimi (Evidence Fidelity)
+	if !protocol.VerifyEvidenceChecksum(chunk.Data, chunk.SHA256Checksum) {
+		return nil, protocol.ErrEvidenceChecksumMismatch
+	}
+
+	return chunk, nil
+}
+
 // SendAbortEmergency, acil durdurma ve derhal imha emri (`FRAME_ABORT_EMERGENCY`) gönderir.
 func (s *WireSession) SendAbortEmergency() error {
 	return s.SendEncrypted(protocol.FrameAbortEmergency, nil, protocol.FlagEmergencyAbort)
 }
 
+// SendAbortEmergencyWithReason, gerekçe belirterek acil durum imha sinyali (`FRAME_ABORT_EMERGENCY`) iletir.
+func (s *WireSession) SendAbortEmergencyWithReason(reason string) error {
+	abortPayload := &protocol.EmergencyAbortPayload{
+		Reason:    reason,
+		Timestamp: time.Now().UnixMicro(),
+	}
+	data, err := protocol.EncodeJSON(abortPayload)
+	if err != nil {
+		return err
+	}
+	return s.SendEncrypted(protocol.FrameAbortEmergency, data, protocol.FlagEmergencyAbort)
+}
+
 // SendCleanupOrder, geri alma ve temizlik emri (`FRAME_CLEANUP_ORDER`) gönderir.
 func (s *WireSession) SendCleanupOrder() error {
 	return s.SendEncrypted(protocol.FrameCleanupOrder, nil, 0)
+}
+
+// SendCleanupOrderPayload, yapılandırılmış temizlik emrini Runner'a iletir.
+func (s *WireSession) SendCleanupOrderPayload(order *protocol.CleanupOrderPayload) error {
+	data, err := protocol.EncodeJSON(order)
+	if err != nil {
+		return err
+	}
+	return s.SendEncrypted(protocol.FrameCleanupOrder, data, 0)
 }
 
 // SendTerminate, planlı oturum kapatma çerçevesi (`FRAME_TERMINATE`) gönderir.
