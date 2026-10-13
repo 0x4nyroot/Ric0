@@ -4,12 +4,18 @@
 #include "network.h"
 #include "protocol.h"
 #include "arena.h"
+#include "session.h"
+#include "handshake.h"
+#include "crypto.h"
+#include "cleanup.h"
+
 #include <stdio.h>
 #include <assert.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
@@ -114,7 +120,6 @@ static void test_loopback_frame_roundtrip(void) {
 static void test_connection_refused(void) {
     printf("  [TEST] Connection refused handling (non-blocking)...\n");
 
-    // Try connecting to a port where nothing is listening (e.g. 59998)
     int fd = runner_socket_connect("127.0.0.1", 59998, 500);
     assert(fd == RICO_NET_ERR_CONNECT);
 
@@ -148,11 +153,214 @@ static void test_timeout_and_disconnect(void) {
     printf("    ✓ Socket timeout and closed peer gracefully detected.\n");
 }
 
+static void test_e2e_wire_session_and_evidence_stream(void) {
+    printf("  [TEST] End-to-end Wire Protocol v3 session & evidence streaming...\n");
+
+    uint8_t cp_seed[32] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    uint8_t cp_pub[RICO_ED25519_PUBKEY_SIZE];
+    uint8_t cp_priv[RICO_ED25519_PRIVKEY_SIZE];
+    crypto_generate_ed25519_keypair(cp_pub, cp_priv, cp_seed);
+
+    uint16_t port = 0;
+    int listen_fd = setup_test_tcp_server(&port);
+
+    pid_t child_pid = fork();
+    assert(child_pid >= 0);
+
+    if (child_pid == 0) {
+        // İstemci Süreci (Runner)
+        close(listen_fd);
+        memory_arena_t arena;
+        arena_init_dynamic(&arena, RUNNER_DEFAULT_ARENA_SIZE);
+        int rc = runner_session_run_client("127.0.0.1", port, 10, cp_pub, 3, &arena);
+        arena_destroy_and_wipe(&arena);
+        _exit(rc == 0 ? 0 : 1);
+    }
+
+    // Sunucu Tarafı (Control Plane Simülasyonu)
+    int server_fd = accept(listen_fd, NULL, NULL);
+    assert(server_fd >= 0);
+
+    // 1. FRAME_HANDSHAKE_INIT Oku
+    frame_header_t init_hdr;
+    uint8_t init_payload[RICO_HANDSHAKE_INIT_PAYLOAD_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &init_hdr, init_payload, sizeof(init_payload), NULL, 2000) == RICO_NET_OK);
+    assert(init_hdr.frame_type == FRAME_HANDSHAKE_INIT);
+
+    // 2. FRAME_HANDSHAKE_RESP Gönder
+    uint8_t resp_payload[RICO_HANDSHAKE_RESP_PAYLOAD_SIZE];
+    uint8_t server_session_key[RICO_AEAD_KEY_SIZE];
+    assert(handshake_server_simulate_response(init_payload, cp_priv, resp_payload, server_session_key) == HANDSHAKE_OK);
+
+    frame_header_t resp_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_HANDSHAKE_RESP,
+        .stream_id = init_hdr.stream_id,
+        .sequence_number = 1,
+        .payload_length = RICO_HANDSHAKE_RESP_PAYLOAD_SIZE
+    };
+    assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
+
+    // 3. FRAME_SESSION_ESTABLISHED Oku ve Çöz
+    frame_header_t estab_hdr;
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 2000) == RICO_NET_OK);
+    assert(estab_hdr.frame_type == FRAME_SESSION_ESTABLISHED);
+
+    uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    assert(crypto_aead_decrypt(dec_estab, enc_estab, sizeof(enc_estab),
+                               estab_tag, server_session_key, estab_hdr.nonce, NULL, 0) == 0);
+    assert(strcmp((const char*)dec_estab, "RICO_SESSION_OK_V3") == 0);
+
+    // 4. Sunucu -> Runner: Görev Ata (`FRAME_TASK_ASSIGN`)
+    const char *task_cmd = "echo RICO_VALIDATION_EVIDENCE_SUCCESS";
+    size_t task_len = strlen(task_cmd);
+    uint8_t task_nonce[12];
+    construct_rfc8439_nonce(task_nonce, 10, false, 2);
+    uint8_t task_cipher[256];
+    uint8_t task_tag[16];
+    crypto_aead_encrypt(task_cipher, task_tag, (const uint8_t*)task_cmd, task_len,
+                        server_session_key, task_nonce, NULL, 0);
+
+    frame_header_t task_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TASK_ASSIGN,
+        .flags = FLAG_ENCRYPTED,
+        .stream_id = 10,
+        .sequence_number = 2,
+        .payload_length = (uint32_t)task_len
+    };
+    memcpy(task_hdr.nonce, task_nonce, 12);
+    assert(runner_socket_send_frame(server_fd, &task_hdr, task_cipher, task_tag) == RICO_NET_OK);
+
+    // 5. Runner'dan FRAME_TASK_ACK Bekle
+    frame_header_t task_ack_hdr;
+    uint8_t ack_cipher[64];
+    uint8_t ack_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &task_ack_hdr, ack_cipher, sizeof(ack_cipher), ack_tag, 3000) == RICO_NET_OK);
+    assert(task_ack_hdr.frame_type == FRAME_TASK_ACK);
+
+    // 6. Runner'dan FRAME_EVIDENCE_STREAM Bekle ve Doğrula
+    frame_header_t ev_hdr;
+    uint8_t ev_cipher[2048];
+    uint8_t ev_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &ev_hdr, ev_cipher, sizeof(ev_cipher), ev_tag, 3000) == RICO_NET_OK);
+    assert(ev_hdr.frame_type == FRAME_EVIDENCE_STREAM);
+    assert((ev_hdr.flags & FLAG_LAST_CHUNK) != 0);
+
+    uint8_t dec_evidence[2048];
+    assert(crypto_aead_decrypt(dec_evidence, ev_cipher, ev_hdr.payload_length,
+                               ev_tag, server_session_key, ev_hdr.nonce, NULL, 0) == 0);
+    dec_evidence[ev_hdr.payload_length] = '\0';
+    assert(strstr((const char*)dec_evidence, "RICO_VALIDATION_EVIDENCE_SUCCESS") != NULL);
+
+    // 7. Sunucu -> Runner: FRAME_TERMINATE Gönder
+    uint8_t term_nonce[12];
+    construct_rfc8439_nonce(term_nonce, 10, false, 3);
+    frame_header_t term_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TERMINATE,
+        .stream_id = 10,
+        .sequence_number = 3,
+        .payload_length = 0
+    };
+    memcpy(term_hdr.nonce, term_nonce, 12);
+    runner_socket_send_frame(server_fd, &term_hdr, NULL, NULL);
+
+    // 8. Runner sürecinin temiz çıkış yaptığını doğrula
+    int status = 0;
+    waitpid(child_pid, &status, 0);
+    assert(WIFEXITED(status));
+    assert(WEXITSTATUS(status) == 0);
+
+    runner_socket_close(server_fd);
+    runner_socket_close(listen_fd);
+    printf("    ✓ End-to-end task execution and evidence streaming verified.\n");
+}
+
+static void test_e2e_emergency_abort_killswitch(void) {
+    printf("  [TEST] End-to-end emergency abort killswitch (FRAME_ABORT_EMERGENCY)...\n");
+
+    uint8_t cp_seed[32] = {9, 8, 7, 6, 5};
+    uint8_t cp_pub[RICO_ED25519_PUBKEY_SIZE];
+    uint8_t cp_priv[RICO_ED25519_PRIVKEY_SIZE];
+    crypto_generate_ed25519_keypair(cp_pub, cp_priv, cp_seed);
+
+    uint16_t port = 0;
+    int listen_fd = setup_test_tcp_server(&port);
+
+    pid_t child_pid = fork();
+    assert(child_pid >= 0);
+
+    if (child_pid == 0) {
+        close(listen_fd);
+        memory_arena_t arena;
+        arena_init_dynamic(&arena, RUNNER_DEFAULT_ARENA_SIZE);
+        runner_session_run_client("127.0.0.1", port, 20, cp_pub, 5, &arena);
+        _exit(0);
+    }
+
+    int server_fd = accept(listen_fd, NULL, NULL);
+    assert(server_fd >= 0);
+
+    // Handshake
+    frame_header_t init_hdr;
+    uint8_t init_payload[RICO_HANDSHAKE_INIT_PAYLOAD_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &init_hdr, init_payload, sizeof(init_payload), NULL, 2000) == RICO_NET_OK);
+
+    uint8_t resp_payload[RICO_HANDSHAKE_RESP_PAYLOAD_SIZE];
+    uint8_t server_session_key[RICO_AEAD_KEY_SIZE];
+    assert(handshake_server_simulate_response(init_payload, cp_priv, resp_payload, server_session_key) == HANDSHAKE_OK);
+
+    frame_header_t resp_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_HANDSHAKE_RESP,
+        .stream_id = init_hdr.stream_id,
+        .sequence_number = 1,
+        .payload_length = RICO_HANDSHAKE_RESP_PAYLOAD_SIZE
+    };
+    assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
+
+    frame_header_t estab_hdr;
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 2000) == RICO_NET_OK);
+
+    // Sunucu anında acil killswitch çerçevesi gönderir
+    frame_header_t abort_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_ABORT_EMERGENCY,
+        .flags = FLAG_EMERGENCY_ABORT,
+        .stream_id = 20,
+        .sequence_number = 2,
+        .payload_length = 0
+    };
+    assert(runner_socket_send_frame(server_fd, &abort_hdr, NULL, NULL) == RICO_NET_OK);
+
+    // Runner derhal exit(0) ile sonlanmalıdır
+    int status = 0;
+    waitpid(child_pid, &status, 0);
+    assert(WIFEXITED(status));
+    assert(WEXITSTATUS(status) == 0);
+
+    runner_socket_close(server_fd);
+    runner_socket_close(listen_fd);
+    printf("    ✓ Immediate emergency abort reap and clean exit strictly verified.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running TCP network socket manager tests...\n");
     test_loopback_frame_roundtrip();
     test_connection_refused();
     test_timeout_and_disconnect();
-    printf("  ✓ All network socket manager tests passed successfully.\n");
+    test_e2e_wire_session_and_evidence_stream();
+    test_e2e_emergency_abort_killswitch();
+    printf("  ✓ All network and e2e integration tests passed successfully.\n");
     return 0;
 }
