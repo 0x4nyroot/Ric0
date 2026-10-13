@@ -169,8 +169,9 @@ func main() {
 		mux.Handle("/healthz", HealthHandler(pool, migrator, cfg.Port))
 
 		httpServer = &http.Server{
-			Addr:    *httpAddr,
-			Handler: mux,
+			Addr:              *httpAddr,
+			Handler:           mux,
+			ReadHeaderTimeout: 5 * time.Second,
 		}
 
 		go func() {
