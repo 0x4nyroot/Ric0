@@ -236,11 +236,11 @@ func (w *ReplayWindow) CheckAndUpdate(seq uint32) bool {
 	}
 
 	// Paket daha önce işlenmiş mi bit haritasından kontrol et
-	if (w.windowBitmap & (1 << absDiff)) != 0 {
+	if (w.windowBitmap & (uint64(1) << absDiff)) != 0 {
 		return false // Tekrar saldırısı (Replay Attack) -> REDDET
 	}
 
 	// Pencere sınırları içinde gecikmeli gelen meşru paket -> Biti işaretle ve KABUL ET
-	w.windowBitmap |= (1 << absDiff)
+	w.windowBitmap |= (uint64(1) << absDiff)
 	return true
 }
