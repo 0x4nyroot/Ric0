@@ -43,7 +43,8 @@ plan/
 ├── STORAGE_AND_EVIDENCE.md     # PostgreSQL (Port 5099) Şeması, DDL, Kriptografik Kanıt Zinciri
 ├── TESTING_AND_VERIFICATION.md # Çok Katmanlı Test Stratejisi: Birim, Entegrasyon, Valgrind/ASan, Fuzzing
 ├── DIRECTORY_STRUCTURE.md      # Hedef Kod Tabanı Modüler Dizin ve Dosya Hiyerarşisi
-└── PHASE3_IMPLEMENTATION_PLAN.md # Faz 3: Wire Protocol v3 Eşit Görev Dağılımı ve Mühendislik Planı
+├── PHASE3_IMPLEMENTATION_PLAN.md # Faz 3: Wire Protocol v3 Eşit Görev Dağılımı ve Mühendislik Planı
+└── PHASE4_IMPLEMENTATION_PLAN.md # Faz 4: Orkestrasyon, Kapsam ve FSM Eşit Görev Dağılım Planı
 ```
 
 ### Hızlı Erişim Bağlantıları
@@ -59,6 +60,7 @@ plan/
 9. 🧪 [**`plan/TESTING_AND_VERIFICATION.md`**](file:///home/mehmet/Rric00/plan/TESTING_AND_VERIFICATION.md): ASan, Valgrind, netns, stres ve benchmarking metodolojisi.
 10. 📁 [**`plan/DIRECTORY_STRUCTURE.md`**](file:///home/mehmet/Rric00/plan/DIRECTORY_STRUCTURE.md): Refactor sonrası hedeflenen temiz, modüler dizin ve dosya mimarisi.
 11. 🚀 [**`plan/PHASE3_IMPLEMENTATION_PLAN.md`**](file:///home/mehmet/Rric00/plan/PHASE3_IMPLEMENTATION_PLAN.md): Faz 3 (Wire Protocol v3) detaylı mühendislik uygulama ve eşit görev paylaşım planı.
+12. 🔄 [**`plan/PHASE4_IMPLEMENTATION_PLAN.md`**](file:///home/mehmet/Rric00/plan/PHASE4_IMPLEMENTATION_PLAN.md): Faz 4 (Orkestrasyon, Kapsam Denetimi ve FSM) detaylı mühendislik uygulama ve eşit görev paylaşım planı.
 
 ---
 
