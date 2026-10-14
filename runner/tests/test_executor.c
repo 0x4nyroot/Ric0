@@ -254,6 +254,24 @@ static void test_memfd_in_memory_execution(void) {
     printf("    ✓ In-memory memfd script executed without any filesystem file.\n");
 }
 
+static void test_executor_run_payload_modes(void) {
+    printf("  [TEST] executor_run_payload shebang wrapping and direct execution...\n");
+    uint8_t buffer[64 * 1024];
+    memory_arena_t arena;
+    arena_init_static(&arena, buffer, sizeof(buffer));
+
+    // Plain command without shebang (should be wrapped with #!/bin/sh)
+    const char *plain_cmd = "echo 'WRAPPED_SHEBANG_SUCCESS'";
+    executor_result_t res1;
+    bool ok1 = executor_run_payload((const uint8_t *)plain_cmd, strlen(plain_cmd), 5, &arena, &res1);
+    assert(ok1 == true);
+    assert(res1.exit_code == 0);
+    assert(strstr(res1.stdout_buf, "WRAPPED_SHEBANG_SUCCESS") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    printf("    ✓ executor_run_payload wrapping and execution verified.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running executor harness tests...\n");
 
@@ -264,6 +282,7 @@ int main(void) {
     test_timeout_enforcement();
     test_arena_wipe_zero_residual();
     test_memfd_in_memory_execution();
+    test_executor_run_payload_modes();
 
     printf("  ✓ All executor harness tests passed successfully.\n");
     return 0;

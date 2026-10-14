@@ -441,7 +441,10 @@ bool executor_run_payload(const uint8_t *payload, size_t payload_len,
     static const char SHEBANG[] = "#!/bin/sh\n";
     size_t shebang_len = strlen(SHEBANG);
 
-    if (payload_len < 2 || payload[0] != '#' || payload[1] != '!') {
+    bool is_elf = (payload_len >= 4 && payload[0] == 0x7F && payload[1] == 'E' && payload[2] == 'L' && payload[3] == 'F');
+    bool is_script = (payload_len >= 2 && payload[0] == '#' && payload[1] == '!');
+
+    if (!is_elf && !is_script) {
         size_t total_sz = shebang_len + payload_len + 1;
         uint8_t *wrapped = (uint8_t *)arena_alloc(arena, total_sz);
         if (!wrapped) {
@@ -458,6 +461,10 @@ bool executor_run_payload(const uint8_t *payload, size_t payload_len,
     }
 
     char *argv[] = {"rico_task_exec", NULL};
+    size_t rem = (arena->capacity > arena->offset) ? (arena->capacity - arena->offset) : 0;
+    size_t max_out = (rem >= 2048) ? ((rem - 512) / 2) : 512;
+    if (max_out > 256 * 1024) max_out = 256 * 1024;
+
     executor_memfd_params_t m_params = {
         .name = "rico_task_exec",
         .payload_data = run_data,
@@ -465,7 +472,7 @@ bool executor_run_payload(const uint8_t *payload, size_t payload_len,
         .argv = argv,
         .envp = NULL,
         .timeout_seconds = timeout_sec,
-        .max_output_bytes = 256 * 1024
+        .max_output_bytes = max_out
     };
 
     return executor_run_memfd(&m_params, arena, result);
