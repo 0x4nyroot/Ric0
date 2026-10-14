@@ -73,6 +73,56 @@ Tüm yamalar uygulandıktan sonra aşağıdaki testler uçtan uca koşturulmuş 
 | 3 | `b36d44f` | `runner` | `fix(runner): add watchdog timeout grace period and disarm alarm on exit` |
 | 4 | `df74c15` | `control-plane` | `fix(server): configure ReadHeaderTimeout on healthcheck HTTP server` |
 | 5 | `6b70eb4` | `control-plane` | `fix(migrate): prevent sqlDB resource leak on migration driver initialization error` |
-| 6 | *HEAD* | `protocol & docs` | `fix(protocol): use explicit uint64 in replay window bit shifts and add code-review.md` |
+| 6 | `5759534` | `protocol & docs` | `fix(protocol): use explicit uint64 in replay window bit shifts and add code-review.md` |
+
+Tüm commit'ler `Co-authored-by: 0x4nyroot <0x4nyroot@users.noreply.github.com>` künyesi ile mühürlenmiştir.
+
+---
+
+## 5. Faz 3 Wire Protocol İncelemesi ve Uygulanan İkinci Dalga Yamalar
+
+> **Tarih:** 2026-10-14  
+> **Kapsam:** 13 Ekim 2026 tarihinde atılan Faz 3 (Wire Protocol v3, ChaCha20-Poly1305, Mutual Handshake, TCP Dispatcher ve Runner Network Event Loop) commit'lerinin detaylı mimari incelemesi.  
+> **Co-Author:** `0x4nyroot <0x4nyroot@users.noreply.github.com>`
+
+### İncelenen ve Düzeltilen Bulgular
+
+1. **`runner/src/crypto.c` (Kritiklik: KRİTİK)**:
+   - **Sorun:** `crypto_aead_encrypt` ve `crypto_aead_decrypt` fonksiyonlarında yük uzunluğu 0 (`len == 0`) olduğunda dahi `!ciphertext` veya `!plaintext` durumunda fail-closed ile `-1` dönülüyordu. Bu durum canlılık ve temizlik onaylarında (`FRAME_HEARTBEAT_ACK`, `FRAME_CLEANUP_ACK`) AEAD Poly1305 etiketinin üretilememesine yol açıyordu.
+   - **Çözüm:** `(len > 0 && !ciphertext)` ve `(len > 0 && !plaintext)` koşulları eklenerek 0-baytlık geçerli AEAD etiket üretimi güvenceye alındı.
+   - **Commit:** `7073649` — `fix(runner/crypto): allow null buffers on zero-length aead operations`
+
+2. **`runner/src/session.c` (Kritiklik: KRİTİK / YÜKSEK)**:
+   - **Sorun 1 (Acil Durum DoS Zafiyeti):** `FRAME_ABORT_EMERGENCY` çerçevesi ve `FLAG_EMERGENCY_ABORT` bayrağı, AEAD etiketi doğrulanmadan (`crypto_aead_decrypt`) önce denetleniyordu. Bu durum, oturum anahtarını bilmeyen sahte paket enjeksiyonlarına karşı zafiyet oluşturuyordu.
+   - **Sorun 2 (Yığın Bellek Sızıntısı):** `crypto_aead_encrypt` dönüş kodu kontrol edilmediğinden başlatılmamış yığın belleği ağa basılabiliyordu.
+   - **Sorun 3 (Bellek Arenası Tükenmesi):** Olay döngüsünde (`while (1)`) bump-pointer arena her pakette ilerletiliyor, sıfırlanmadığı için uzun süreli oturumlarda 4 MB arena taşarak OOM hatası veriyordu.
+   - **Sorun 4 (Protokol Şeması):** Kanıt çerçevesi Control Plane'in beklediği `EvidenceChunkPayload` (Base64 + SHA-256 digest) şemasıyla uyumlu hale getirildi.
+   - **Çözüm:** Acil durum killswitch denetimi Poly1305 doğrulamasının arkasına alındı, her döngü başında `arena->offset = 0` sıfırlandı, dönüş kodları zorunlu kılındı ve `EvidenceChunkPayload` şemasına geçildi.
+   - **Commit:** `1ab2f64` — `fix(runner/session): authenticate emergency abort, prevent stack leak and memory exhaustion`
+
+3. **`runner/src/executor.c` (Kritiklik: ORTA)**:
+   - **Sorun:** `executor_run_payload` fonksiyonu başında `#!` olmayan tüm yükleri kabuk betiği varsayıp `#!/bin/sh\n` ekliyordu; bu durum derlenmiş ELF ikili eklentilerinin (`\x7fELF`) başlığını bozuyordu.
+   - **Çözüm:** ELF sihirli baytları (`\x7fELF`) denetlenerek ikili dosyaların doğrudan çalıştırılması sağlandı, çıktı tamponları dinamik bütçelendi.
+   - **Commit:** `1160557` — `fix(runner/executor): preserve elf binary header in executor_run_payload`
+
+4. **`runner/src/main.c` (Kritiklik: YÜKSEK)**:
+   - **Sorun:** Ağ kipine girmeden önce `runner_setup_watchdog(timeout_seconds + 5)` ile 35 saniyelik süreç alarmı (`alarm(35)`) kuruluyordu. 35 saniyeden uzun süren bağlantılarda `SIGALRM` tüm süreci erken sonlandırıyordu.
+   - **Çözüm:** Ağ kipinde sinyal yakalayıcılar alarmsız kuruldu (`runner_setup_watchdog(0)`), alarm yalnızca yerel komut yürütme kipine tahsis edildi.
+   - **Commit:** `24e6ae6` — `fix(runner/main): disarm watchdog alarm in network mode`
+
+5. **`control-plane/internal/orchestrator/dispatcher.go` (Kritiklik: YÜKSEK / ORTA)**:
+   - **Sorun 1 (Şifreleme Düşürme):** Kurulmuş WireSession üzerinde `FlagEncrypted` taşımayan çerçeveler düz metin olarak kabul ediliyordu.
+   - **Sorun 2 (Oturum ID Çakışması):** Hızlı yeniden bağlanmalarda `RemoteAddr` ve `StreamID` aynı kaldığında eski oturumun silinmesi yeniyi haritadan düşürüyordu.
+   - **Sorun 3 (I/O Zaman Aşımları):** Yapılandırılan `ReadTimeout` ve `WriteTimeout` sokete uygulanmıyordu.
+   - **Çözüm:** Şifresiz paketler fail-closed ile reddedildi, nanosaniye zaman damgasıyla tekil oturum ID'si üretildi, I/O deadline'ları uygulandı ve accept döngüsüne geçici hata gecikmesi eklendi.
+   - **Commit:** `ede03bd` — `fix(orchestrator): enforce encryption, configure io deadlines, and prevent session id collision`
+
+| # | Commit SHA | Kapsam | Mesaj |
+| :---: | :---: | :--- | :--- |
+| 7 | `7073649` | `runner/crypto` | `fix(runner/crypto): allow null buffers on zero-length aead operations` |
+| 8 | `1ab2f64` | `runner/session` | `fix(runner/session): authenticate emergency abort, prevent stack leak and memory exhaustion` |
+| 9 | `1160557` | `runner/executor` | `fix(runner/executor): preserve elf binary header in executor_run_payload` |
+| 10 | `24e6ae6` | `runner/main` | `fix(runner/main): disarm watchdog alarm in network mode` |
+| 11 | `ede03bd` | `orchestrator` | `fix(orchestrator): enforce encryption, configure io deadlines, and prevent session id collision` |
 
 Tüm commit'ler `Co-authored-by: 0x4nyroot <0x4nyroot@users.noreply.github.com>` künyesi ile mühürlenmiştir.
