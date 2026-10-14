@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 /**
  * Test 1: Standart Çıktı Yakalama (stdout capture)
@@ -272,6 +273,53 @@ static void test_executor_run_payload_modes(void) {
     printf("    ✓ executor_run_payload wrapping and execution verified.\n");
 }
 
+static void test_zero_residual_verification(void) {
+    printf("  [TEST] runner_cleanup_verify_residual in-situ zero-residue check...\n");
+
+    // 1. Create a mock temp file with rico_ prefix in /tmp
+    const char *tmp_file = "/tmp/rico_test_temp_residue.txt";
+    FILE *f = fopen(tmp_file, "w");
+    assert(f != NULL);
+    fputs("residue_test_content", f);
+    fclose(f);
+    assert(access(tmp_file, F_OK) == 0);
+
+    // 2. Spawn a background child process and register it
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        sleep(10);
+        _exit(0);
+    }
+    runner_set_child_pid(child);
+
+    // 3. Register a memory arena
+    uint8_t buf[1024];
+    memset(buf, 0xAA, sizeof(buf));
+    memory_arena_t arena;
+    arena_init_static(&arena, buf, sizeof(buf));
+    runner_register_arena(&arena);
+
+    // 4. Run zero-residual cleanup
+    int rc = runner_cleanup_verify_residual();
+    assert(rc == 0);
+
+    // 5. Verify child process was killed and reaped
+    int status = 0;
+    pid_t wait_rc = waitpid(child, &status, WNOHANG);
+    assert(wait_rc == -1 || wait_rc == child);
+
+    // 6. Verify temp file was removed
+    assert(access(tmp_file, F_OK) != 0);
+
+    // 7. Verify arena memory was securely wiped
+    for (size_t i = 0; i < sizeof(buf); i++) {
+        assert(buf[i] == 0);
+    }
+
+    printf("    ✓ Zero residual in-situ verification passed.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running executor harness tests...\n");
 
@@ -283,6 +331,7 @@ int main(void) {
     test_arena_wipe_zero_residual();
     test_memfd_in_memory_execution();
     test_executor_run_payload_modes();
+    test_zero_residual_verification();
 
     printf("  ✓ All executor harness tests passed successfully.\n");
     return 0;

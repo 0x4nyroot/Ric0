@@ -11,6 +11,6 @@ void runner_register_arena(memory_arena_t *arena);
 void runner_emergency_cleanup(int sig);
 void runner_abort_emergency(void);
 void runner_setup_watchdog(unsigned int timeout_seconds);
+int runner_cleanup_verify_residual(void);
 
 #endif // RUNNER_CLEANUP_H
-

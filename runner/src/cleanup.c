@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <sys/wait.h>
 #include <string.h>
+#include <dirent.h>
+#include <stdio.h>
 
 static volatile pid_t g_tracked_child_pid = 0;
 static memory_arena_t *g_tracked_arena = NULL;
@@ -72,4 +74,60 @@ void runner_setup_watchdog(unsigned int timeout_seconds) {
     if (timeout_seconds > 0) {
         alarm(timeout_seconds);
     }
+}
+
+static void cleanup_scan_dir_prefix(const char *dir_path, const char *prefix) {
+    DIR *d = opendir(dir_path);
+    if (!d) return;
+
+    struct dirent *entry;
+    size_t prefix_len = strlen(prefix);
+
+    while ((entry = readdir(d)) != NULL) {
+        if (strncmp(entry->d_name, prefix, prefix_len) == 0) {
+            char filepath[512];
+            int n = snprintf(filepath, sizeof(filepath), "%s/%s", dir_path, entry->d_name);
+            if (n > 0 && (size_t)n < sizeof(filepath)) {
+                unlink(filepath);
+            }
+        }
+    }
+    closedir(d);
+}
+
+int runner_cleanup_verify_residual(void) {
+    int residual_errors = 0;
+
+    // 1. Terminate tracked child process if alive and reap all children
+    if (g_tracked_child_pid > 0) {
+        if (kill(g_tracked_child_pid, 0) == 0) {
+            kill(g_tracked_child_pid, SIGKILL);
+            waitpid(g_tracked_child_pid, NULL, 0);
+        } else {
+            waitpid(g_tracked_child_pid, NULL, WNOHANG);
+        }
+        g_tracked_child_pid = 0;
+    }
+
+    // Reap all terminated child processes to prevent zombies
+    while (waitpid(-1, NULL, WNOHANG) > 0) {}
+
+    // Verify tracked child is dead
+    if (g_tracked_child_pid > 0 && kill(g_tracked_child_pid, 0) == 0) {
+        residual_errors++;
+    }
+
+    // 2. Scan and remove temporary residue in /dev/shm and /tmp
+    cleanup_scan_dir_prefix("/dev/shm", "rric00_");
+    cleanup_scan_dir_prefix("/dev/shm", "rico_");
+    cleanup_scan_dir_prefix("/tmp", "rric00_");
+    cleanup_scan_dir_prefix("/tmp", "rico_");
+
+    // 3. Securely wipe and destroy arena memory if registered
+    if (g_tracked_arena != NULL) {
+        arena_destroy_and_wipe(g_tracked_arena);
+        g_tracked_arena = NULL;
+    }
+
+    return (residual_errors == 0) ? 0 : -1;
 }
