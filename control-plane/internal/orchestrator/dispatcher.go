@@ -251,6 +251,18 @@ func (s *WireSession) ReceiveTaskAck() (*protocol.TaskAckPayload, error) {
 	return protocol.DecodeJSON[protocol.TaskAckPayload](plaintext)
 }
 
+// ReceiveCleanupAck, Runner'dan gelen şifreli FRAME_CLEANUP_ACK çerçevesini çözer ve doğrular.
+func (s *WireSession) ReceiveCleanupAck() (*protocol.CleanupAckPayload, error) {
+	frame, plaintext, err := s.ReceiveEncrypted()
+	if err != nil {
+		return nil, err
+	}
+	if frame.Header.FrameType != protocol.FrameCleanupAck {
+		return nil, fmt.Errorf("unexpected frame type 0x%02X (expected FRAME_CLEANUP_ACK)", frame.Header.FrameType)
+	}
+	return protocol.DecodeJSON[protocol.CleanupAckPayload](plaintext)
+}
+
 // SendAbortEmergency, acil durdurma ve derhal imha emri (`FRAME_ABORT_EMERGENCY`) gönderir.
 func (s *WireSession) SendAbortEmergency() error {
 	return s.SendEncrypted(protocol.FrameAbortEmergency, nil, protocol.FlagEmergencyAbort)
