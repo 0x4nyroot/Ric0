@@ -127,8 +127,8 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    /* 4. POSIX Watchdog ve Sinyal Yakalayıcıların Kurulması */
-    runner_setup_watchdog(timeout_seconds + 5);
+    /* 4. POSIX Acil Sinyal Yakalayıcıların Kurulması (alarm kurulmaz) */
+    runner_setup_watchdog(0);
 
     /* 5. Ağ Kipi: Control Plane ile Şifreli Wire Protocol v3 Oturumu */
     if (server_host != NULL) {
@@ -144,6 +144,8 @@ int main(int argc, char *argv[]) {
 
     /* 6. Yerel Kovan Kipi: Komut veya Eklentinin Doğrudan Yürütülmesi */
     if (exec_index != -1) {
+        /* Yerel yürütme için watchdog alarmını kur */
+        runner_setup_watchdog(timeout_seconds + 5);
         char *exec_argv[EXECUTOR_MAX_ARGS];
         int exec_argc = 0;
         for (int i = exec_index; i < argc && exec_argc < EXECUTOR_MAX_ARGS - 1; i++) {
