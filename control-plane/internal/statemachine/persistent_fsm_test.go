@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rric00/control-plane/internal/statemachine"
 	"github.com/rric00/control-plane/internal/store"
@@ -352,3 +353,112 @@ func TestPersistentFSM_ConcurrentTransitions(t *testing.T) {
 		t.Errorf("expected state %s, got %s", statemachine.StateScopeValidating, pfsm.CurrentState())
 	}
 }
+
+func TestPersistentFSM_WatchdogTimeout(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockValidationRunRepo()
+	runID := "watchdog-run-1"
+	repo.states[runID] = statemachine.StateRunning
+
+	pfsm, err := statemachine.LoadPersistentFSM(ctx, runID, repo)
+	if err != nil {
+		t.Fatalf("failed to load FSM: %v", err)
+	}
+
+	timeoutFired := make(chan string, 1)
+	pfsm.StartWatchdog(ctx, 30*time.Millisecond, func(id string) {
+		timeoutFired <- id
+	})
+
+	select {
+	case id := <-timeoutFired:
+		if id != runID {
+			t.Fatalf("expected timeout for run %s, got %s", runID, id)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("watchdog timeout did not fire in time")
+	}
+
+	// Verify state advanced through STATE_TIMEOUT to STATE_CLEANUP_ORDERED
+	if pfsm.CurrentState() != statemachine.StateCleanupOrdered {
+		t.Fatalf("expected state %s after watchdog timeout, got %s", statemachine.StateCleanupOrdered, pfsm.CurrentState())
+	}
+	if repo.states[runID] != statemachine.StateCleanupOrdered {
+		t.Fatalf("expected DB state %s, got %s", statemachine.StateCleanupOrdered, repo.states[runID])
+	}
+}
+
+func TestPersistentFSM_WatchdogCancelledOnTransition(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockValidationRunRepo()
+	runID := "watchdog-run-cancel"
+	repo.states[runID] = statemachine.StateRunning
+
+	pfsm, err := statemachine.LoadPersistentFSM(ctx, runID, repo)
+	if err != nil {
+		t.Fatalf("failed to load FSM: %v", err)
+	}
+
+	timeoutFired := make(chan string, 1)
+	pfsm.StartWatchdog(ctx, 100*time.Millisecond, func(id string) {
+		timeoutFired <- id
+	})
+
+	// Normal task completion: transition to EVIDENCE_COLLECTED
+	if err := pfsm.TransitionTo(ctx, statemachine.StateEvidenceCollected); err != nil {
+		t.Fatalf("failed transition to evidence collected: %v", err)
+	}
+
+	// Watchdog should be cancelled
+	select {
+	case id := <-timeoutFired:
+		t.Fatalf("watchdog fired unexpectedly for %s after transition", id)
+	case <-time.After(150 * time.Millisecond):
+		// Success: watchdog did not fire
+	}
+
+	if pfsm.CurrentState() != statemachine.StateEvidenceCollected {
+		t.Fatalf("expected state %s, got %s", statemachine.StateEvidenceCollected, pfsm.CurrentState())
+	}
+}
+
+func TestPersistentFSM_RecoverOrphanRuns(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockValidationRunRepo()
+
+	repo.states["run-running"] = statemachine.StateRunning
+	repo.states["run-dispatched"] = statemachine.StateDispatched
+	repo.states["run-pending"] = statemachine.StatePending
+	repo.states["run-completed"] = statemachine.StateCompleted
+
+	runIDs := []string{"run-running", "run-dispatched", "run-pending", "run-completed"}
+	recovered, err := statemachine.RecoverOrphanRuns(ctx, repo, runIDs)
+	if err != nil {
+		t.Fatalf("RecoverOrphanRuns failed: %v", err)
+	}
+
+	if len(recovered) != 4 {
+		t.Fatalf("expected 4 recovered FSMs, got %d", len(recovered))
+	}
+
+	// run-running should be advanced to STATE_CLEANUP_ORDERED
+	if repo.states["run-running"] != statemachine.StateCleanupOrdered {
+		t.Errorf("expected run-running state %s, got %s", statemachine.StateCleanupOrdered, repo.states["run-running"])
+	}
+
+	// run-dispatched should be advanced to STATE_CLEANUP_ORDERED
+	if repo.states["run-dispatched"] != statemachine.StateCleanupOrdered {
+		t.Errorf("expected run-dispatched state %s, got %s", statemachine.StateCleanupOrdered, repo.states["run-dispatched"])
+	}
+
+	// run-pending should be advanced to STATE_ABORTED
+	if repo.states["run-pending"] != statemachine.StateAborted {
+		t.Errorf("expected run-pending state %s, got %s", statemachine.StateAborted, repo.states["run-pending"])
+	}
+
+	// run-completed should remain unchanged
+	if repo.states["run-completed"] != statemachine.StateCompleted {
+		t.Errorf("expected run-completed state %s, got %s", statemachine.StateCompleted, repo.states["run-completed"])
+	}
+}
+

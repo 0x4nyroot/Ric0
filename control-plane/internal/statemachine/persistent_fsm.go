@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 )
 
 var (
@@ -16,6 +17,9 @@ var (
 
 	// ErrEmptyRunID is returned when an empty run ID is provided.
 	ErrEmptyRunID = errors.New("run ID cannot be empty")
+
+	// ErrInvalidStateForTimeout is returned when triggering timeout on a run not in STATE_RUNNING.
+	ErrInvalidStateForTimeout = errors.New("cannot trigger timeout: FSM is not in STATE_RUNNING")
 )
 
 // ValidationRunRepository defines the persistence contract required by PersistentFSM.
@@ -28,11 +32,16 @@ type ValidationRunRepository interface {
 
 // PersistentFSM wraps an in-memory ValidationFSM and synchronizes state transitions
 // to PostgreSQL via ValidationRunRepository with row-level pessimistic locking (SELECT FOR UPDATE).
-// It maintains dual consistency: fast in-memory validation and ACID durability.
+// It maintains dual consistency: fast in-memory validation and ACID durability,
+// with built-in watchdog timer and crash recovery capabilities.
 type PersistentFSM struct {
-	mu    sync.RWMutex
-	inner *ValidationFSM
-	repo  ValidationRunRepository
+	mu             sync.RWMutex
+	inner          *ValidationFSM
+	repo           ValidationRunRepository
+	enforcer       *GuardEnforcer
+	watchdogMu     sync.Mutex
+	watchdogTimer  *time.Timer
+	watchdogCancel context.CancelFunc
 }
 
 // NewPersistentFSM wraps an existing ValidationFSM with database persistence.
@@ -45,8 +54,9 @@ func NewPersistentFSM(inner *ValidationFSM, repo ValidationRunRepository) (*Pers
 	}
 
 	return &PersistentFSM{
-		inner: inner,
-		repo:  repo,
+		inner:    inner,
+		repo:     repo,
+		enforcer: NewGuardEnforcer(),
 	}, nil
 }
 
@@ -119,6 +129,13 @@ func (p *PersistentFSM) Repo() ValidationRunRepository {
 	return p.repo
 }
 
+// SetEnforcer configures a custom GuardEnforcer.
+func (p *PersistentFSM) SetEnforcer(e *GuardEnforcer) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.enforcer = e
+}
+
 // SyncFromDB queries PostgreSQL for the latest state and aligns the in-memory state,
 // useful for synchronizing state after external updates or process recovery.
 func (p *PersistentFSM) SyncFromDB(ctx context.Context) error {
@@ -170,5 +187,135 @@ func (p *PersistentFSM) TransitionTo(ctx context.Context, next State) error {
 		return fmt.Errorf("in-memory transition sync failed: %w", err)
 	}
 
+	// If transitioning away from STATE_RUNNING, cancel any running watchdog timer
+	if current == StateRunning && next != StateRunning {
+		p.CancelWatchdog()
+	}
+
 	return nil
+}
+
+// StartWatchdog arms a timer for a task in STATE_RUNNING.
+// If the task remains in STATE_RUNNING beyond the timeout duration, the watchdog automatically
+// executes the timeout transition sequence: STATE_RUNNING -> STATE_TIMEOUT -> STATE_CLEANUP_ORDERED,
+// ensuring the target machine is never left with lingering execution residue.
+func (p *PersistentFSM) StartWatchdog(ctx context.Context, timeout time.Duration, onTimeout func(runID string)) {
+	p.watchdogMu.Lock()
+	defer p.watchdogMu.Unlock()
+
+	p.cancelWatchdogInternal()
+
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+
+	watchCtx, cancel := context.WithCancel(ctx)
+	p.watchdogCancel = cancel
+
+	p.watchdogTimer = time.AfterFunc(timeout, func() {
+		select {
+		case <-watchCtx.Done():
+			return
+		default:
+		}
+
+		_ = p.TriggerTimeout(context.Background())
+
+		if onTimeout != nil {
+			onTimeout(p.RunID())
+		}
+	})
+}
+
+// CancelWatchdog stops and disarms any active watchdog timer.
+func (p *PersistentFSM) CancelWatchdog() {
+	p.watchdogMu.Lock()
+	defer p.watchdogMu.Unlock()
+	p.cancelWatchdogInternal()
+}
+
+func (p *PersistentFSM) cancelWatchdogInternal() {
+	if p.watchdogTimer != nil {
+		p.watchdogTimer.Stop()
+		p.watchdogTimer = nil
+	}
+	if p.watchdogCancel != nil {
+		p.watchdogCancel()
+		p.watchdogCancel = nil
+	}
+}
+
+// TriggerTimeout executes the atomic two-step watchdog transition:
+// STATE_RUNNING -> STATE_TIMEOUT -> STATE_CLEANUP_ORDERED.
+// Uses row-level locking via repository UpdateState.
+func (p *PersistentFSM) TriggerTimeout(ctx context.Context) error {
+	p.mu.Lock()
+	current := p.inner.CurrentState()
+	p.mu.Unlock()
+
+	if current != StateRunning {
+		return ErrInvalidStateForTimeout
+	}
+
+	// Step 1: STATE_RUNNING -> STATE_TIMEOUT
+	if err := p.TransitionTo(ctx, StateTimeout); err != nil {
+		return fmt.Errorf("watchdog failed transitioning to timeout: %w", err)
+	}
+
+	// Step 2: STATE_TIMEOUT -> STATE_CLEANUP_ORDERED (enforces cleanup order)
+	if err := p.TransitionTo(ctx, StateCleanupOrdered); err != nil {
+		return fmt.Errorf("watchdog failed transitioning to cleanup ordered: %w", err)
+	}
+
+	return nil
+}
+
+// RecoverOrphanRuns scans provided run IDs after an unexpected crash or server restart.
+// Any run stranded in an active, non-terminal state is transitioned to safe terminal/recovery states:
+// - STATE_RUNNING / STATE_DISPATCHED -> STATE_TIMEOUT -> STATE_CLEANUP_ORDERED
+// - STATE_PENDING / STATE_SCOPE_VALIDATING / STATE_QUEUED -> STATE_ABORTED
+// - STATE_EVIDENCE_COLLECTED -> STATE_CLEANUP_ORDERED
+// Already terminal runs (COMPLETED, FAILED, ABORTED) are left untouched.
+func RecoverOrphanRuns(ctx context.Context, repo ValidationRunRepository, runIDs []string) ([]*PersistentFSM, error) {
+	if repo == nil {
+		return nil, ErrNilRepository
+	}
+
+	var recovered []*PersistentFSM
+
+	for _, runID := range runIDs {
+		if runID == "" {
+			continue
+		}
+
+		pfsm, err := LoadPersistentFSM(ctx, runID, repo)
+		if err != nil {
+			return nil, fmt.Errorf("failed to recover run %s: %w", runID, err)
+		}
+
+		state := pfsm.CurrentState()
+		switch state {
+		case StateRunning, StateDispatched:
+			// Runner may have terminated or host crashed: advance to TIMEOUT -> CLEANUP_ORDERED
+			if state == StateDispatched {
+				_ = pfsm.TransitionTo(ctx, StateTimeout)
+				_ = pfsm.TransitionTo(ctx, StateCleanupOrdered)
+			} else {
+				_ = pfsm.TriggerTimeout(ctx)
+			}
+		case StateEvidenceCollected:
+			_ = pfsm.TransitionTo(ctx, StateCleanupOrdered)
+		case StatePending, StateScopeValidating, StateQueued:
+			_ = pfsm.TransitionTo(ctx, StateAborted)
+		case StateCleanupOrdered, StateTimeout, StateError:
+			// Cleanup was ordered or in error; advance to failed if orphaned
+			_ = pfsm.TransitionTo(ctx, StateFailed)
+		case StateCompleted, StateFailed, StateAborted:
+			// Terminal states remain unchanged
+		}
+
+		recovered = append(recovered, pfsm)
+	}
+
+	return recovered, nil
 }
