@@ -252,3 +252,76 @@ func TestEvidenceIngester_DuplicateChunk(t *testing.T) {
 		t.Fatal("expected duplicate chunk error")
 	}
 }
+
+func TestEvidenceIngester_LedgerIntegration(t *testing.T) {
+	ctx := context.Background()
+	evidenceRepo := newMockEvidenceArtifactRepo()
+	ledgerRepo := newMemoryAuditLedgerRepo()
+	ledgerSvc := NewLedgerService(ledgerRepo)
+	ingester := NewEvidenceIngester(evidenceRepo, ledgerSvc)
+
+	runUUID := "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	evidenceData := []byte("COMMAND_EVIDENCE_FOR_WORM_LEDGER")
+	checksum := protocol.ComputeEvidenceChecksum(evidenceData)
+
+	chunk := &protocol.EvidenceChunkPayload{
+		TaskID:         runUUID,
+		ChunkIndex:     0,
+		TotalChunks:    1,
+		IsLastChunk:    true,
+		SHA256Checksum: checksum,
+		Data:           evidenceData,
+	}
+
+	// 1. Ingest evidence chunk -> should record genesis + EVIDENCE_CAPTURED block
+	res, err := ingester.IngestChunk(ctx, runUUID, chunk)
+	if err != nil {
+		t.Fatalf("IngestChunk failed: %v", err)
+	}
+	if !res.IsComplete {
+		t.Fatal("expected IsComplete true")
+	}
+
+	// 2. Record CLEANUP_VERIFIED
+	entry1, err := ingester.RecordCleanupVerified(ctx, runUUID, true)
+	if err != nil {
+		t.Fatalf("RecordCleanupVerified failed: %v", err)
+	}
+	if entry1.EventType != "CLEANUP_VERIFIED" {
+		t.Errorf("expected CLEANUP_VERIFIED, got %s", entry1.EventType)
+	}
+
+	// 3. Record RUN_COMPLETED
+	entry2, err := ingester.RecordRunCompleted(ctx, runUUID, 150)
+	if err != nil {
+		t.Fatalf("RecordRunCompleted failed: %v", err)
+	}
+	if entry2.EventType != "RUN_COMPLETED" {
+		t.Errorf("expected RUN_COMPLETED, got %s", entry2.EventType)
+	}
+
+	// 4. Record SCOPE_VIOLATION
+	entry3, err := ingester.RecordScopeViolation(ctx, runUUID, "10.20.30.40", "out of bounds CIDR")
+	if err != nil {
+		t.Fatalf("RecordScopeViolation failed: %v", err)
+	}
+	if entry3.EventType != "SCOPE_VIOLATION" {
+		t.Errorf("expected SCOPE_VIOLATION, got %s", entry3.EventType)
+	}
+
+	// 5. Verify entire ledger chain integrity
+	if err := ingester.VerifyLedgerChain(ctx); err != nil {
+		t.Fatalf("VerifyLedgerChain failed: %v", err)
+	}
+
+	// 6. Verify inline sliding window
+	if err := ingester.VerifyInline(ctx, 10); err != nil {
+		t.Fatalf("VerifyInline failed: %v", err)
+	}
+
+	// Genesis + Evidence + Cleanup + Completed + ScopeViolation = 5 blocks total
+	count, err := ledgerRepo.CountBlocks(ctx)
+	if err != nil || count != 5 {
+		t.Fatalf("expected 5 total blocks in WORM ledger, got %d (err: %v)", count, err)
+	}
+}

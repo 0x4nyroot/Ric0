@@ -100,6 +100,17 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 			return nil, fmt.Errorf("failed saving single-chunk evidence artifact: %w", err)
 		}
 
+		if e.ledgerSvc != nil {
+			var runIDForLedger string
+			if store.IsValidUUID(effectiveRunID) {
+				runIDForLedger = effectiveRunID
+			}
+			payloadStr := art.RawOutput
+			if _, err := e.ledgerSvc.RecordEvent(ctx, runIDForLedger, "EVIDENCE_CAPTURED", art.SHA256Digest, &payloadStr); err != nil {
+				return nil, fmt.Errorf("failed recording evidence in WORM ledger: %w", err)
+			}
+		}
+
 		return &IngestionResult{
 			IsComplete: true,
 			Artifact:   created,
@@ -177,10 +188,89 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 		return nil, fmt.Errorf("failed saving reassembled evidence artifact: %w", err)
 	}
 
+	if e.ledgerSvc != nil {
+		var runIDForLedger string
+		if store.IsValidUUID(effectiveRunID) {
+			runIDForLedger = effectiveRunID
+		}
+		payloadStr := art.RawOutput
+		if _, err := e.ledgerSvc.RecordEvent(ctx, runIDForLedger, "EVIDENCE_CAPTURED", art.SHA256Digest, &payloadStr); err != nil {
+			return nil, fmt.Errorf("failed recording reassembled evidence in WORM ledger: %w", err)
+		}
+	}
+
 	return &IngestionResult{
 		IsComplete: true,
 		Artifact:   created,
 		Received:   buf.TotalChunks,
 		Total:      buf.TotalChunks,
 	}, nil
+}
+
+// RecordLifecycleEvent writes an immutable audit block for validation milestones
+// (e.g., EVIDENCE_CAPTURED, CLEANUP_VERIFIED, RUN_COMPLETED, SCOPE_VIOLATION).
+func (e *EvidenceIngester) RecordLifecycleEvent(ctx context.Context, runID string, eventType string, artifactSHA string, payloadData *string) (*store.AuditLedgerEntry, error) {
+	if e.ledgerSvc == nil {
+		return nil, nil
+	}
+	var runIDForLedger string
+	if store.IsValidUUID(runID) {
+		runIDForLedger = runID
+	}
+	return e.ledgerSvc.RecordEvent(ctx, runIDForLedger, eventType, artifactSHA, payloadData)
+}
+
+// RecordCleanupVerified logs successful cleanup receipt into the WORM ledger.
+func (e *EvidenceIngester) RecordCleanupVerified(ctx context.Context, runID string, residualZero bool) (*store.AuditLedgerEntry, error) {
+	if e.ledgerSvc == nil {
+		return nil, nil
+	}
+	var runIDForLedger string
+	if store.IsValidUUID(runID) {
+		runIDForLedger = runID
+	}
+	msg := fmt.Sprintf("CLEANUP_VERIFIED: zero_residue=%t", residualZero)
+	return e.ledgerSvc.RecordEvent(ctx, runIDForLedger, "CLEANUP_VERIFIED", "", &msg)
+}
+
+// RecordRunCompleted logs completed run status into the WORM ledger.
+func (e *EvidenceIngester) RecordRunCompleted(ctx context.Context, runID string, durationMs int) (*store.AuditLedgerEntry, error) {
+	if e.ledgerSvc == nil {
+		return nil, nil
+	}
+	var runIDForLedger string
+	if store.IsValidUUID(runID) {
+		runIDForLedger = runID
+	}
+	msg := fmt.Sprintf("RUN_COMPLETED: duration_ms=%d", durationMs)
+	return e.ledgerSvc.RecordEvent(ctx, runIDForLedger, "RUN_COMPLETED", "", &msg)
+}
+
+// RecordScopeViolation logs fail-closed scope rejection into the WORM ledger.
+func (e *EvidenceIngester) RecordScopeViolation(ctx context.Context, runID string, targetIP string, reason string) (*store.AuditLedgerEntry, error) {
+	if e.ledgerSvc == nil {
+		return nil, nil
+	}
+	var runIDForLedger string
+	if store.IsValidUUID(runID) {
+		runIDForLedger = runID
+	}
+	msg := fmt.Sprintf("SCOPE_VIOLATION: target=%s reason=%s", targetIP, reason)
+	return e.ledgerSvc.RecordEvent(ctx, runIDForLedger, "SCOPE_VIOLATION", "", &msg)
+}
+
+// VerifyLedgerChain delegates cryptographic verification of the complete ledger chain to LedgerService.
+func (e *EvidenceIngester) VerifyLedgerChain(ctx context.Context) error {
+	if e.ledgerSvc == nil {
+		return errors.New("ledger service is not configured")
+	}
+	return e.ledgerSvc.VerifyFullChain(ctx, 1000)
+}
+
+// VerifyInline executes an inline sliding window verification of the latest ledger blocks.
+func (e *EvidenceIngester) VerifyInline(ctx context.Context, windowSize int) error {
+	if e.ledgerSvc == nil {
+		return errors.New("ledger service is not configured")
+	}
+	return e.ledgerSvc.InlineVerify(ctx, windowSize)
 }
