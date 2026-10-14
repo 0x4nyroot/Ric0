@@ -1,16 +1,17 @@
-# ⚙️ Rric00 (Rico) — Faz 4: Orkestrasyon, Kapsam Denetimi ve Sonlu Durum Makinesi
+# ⚙️ Rric00 (Rico) — Faz 4: Orkestrasyon, Kapsam Denetimi, FSM ve Eklenti Manifest Şartnamesi
 
-## Detaylı Mühendislik Uygulama ve Eşit Görev Paylaşım Planı (50% / 50%)
+## Bütünleşik Mühendislik Uygulama ve Eşit Görev Paylaşım Planı (24 Atomik Commit / %50 - %50)
 
 > **Tarih:** 2026-10-14  
 > **Branch:** `refactor/production-readiness`  
-> **Aşama:** Faz 4 — Orkestrasyon Çekirdeği, Fail-Closed Scope Gatekeeper Token İmzalama, Öncelikli İş Kuyruğu & Worker Havuzu, Sonlu Durum Makinesi (FSM) Entegrasyonu, Kanıt Alma ve C Runner Kapsam Doğrulaması  
+> **Aşama:** Faz 4 — Orkestrasyon Çekirdeği, Fail-Closed Scope Gatekeeper, YAML Manifest Şeması, Öncelikli İş Kuyruğu & Worker Havuzu, Token Bucket Hız Sınırlayıcı, Sonlu Durum Makinesi (FSM) Muhafızları, Kanıt Alma (Ingest) ve C Runner Kapsam Doğrulaması  
 > **Geliştirici Ekip:**  
-> - **Geliştirici 1 (Mehmet):** Control Plane Orkestrasyon, Öncelikli İş Kuyruğu, Worker Havuzu, FSM Koordinasyonu & REST API  
-> - **Geliştirici 2 (0x4nyroot):** Kriptografik Kapsam Token İmzalayıcı, C Runner Kapsam Doğrulayıcı, Kanıt Ayrıştırıcı (Ingester) & Sıfır Kalıntı Denetimi  
-> **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) (PostgreSQL Port 5099, Sıfır Kalıntı, Fail-Closed Scope, Mühendislik Dürüstlüğü)  
+> - **Geliştirici 1 (Mehmet):** Control Plane Orkestrasyon, Öncelikli İş Kuyruğu, Worker Havuzu, FSM Kilit Muhafızları, REST API & Eşzamanlılık Testleri  
+> - **Geliştirici 2 (0x4nyroot):** Scope Gatekeeper & Token İmzalayıcı, YAML Manifest Şeması & Doğrulayıcı, Kanıt Ayrıştırıcı (Ingester), C Runner Kapsam & Sıfır Kalıntı Denetimi  
+> **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) (PostgreSQL Port 5099, Sıfır Kalıntı / Zero-Residue, Fail-Closed Kapsam, Mühendislik Dürüstlüğü)  
 > **Referans Şartnameler:**  
 > - [`plan/CONTROL_PLANE.md`](file:///home/mehmet/Rric00/plan/CONTROL_PLANE.md)  
+> - [`plan/PLUGIN_SPECIFICATION.md`](file:///home/mehmet/Rric00/plan/PLUGIN_SPECIFICATION.md)  
 > - [`plan/ARCHITECTURE.md`](file:///home/mehmet/Rric00/plan/ARCHITECTURE.md)  
 > - [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md)  
 > - [`plan/EPHEMERAL_RUNNER.md`](file:///home/mehmet/Rric00/plan/EPHEMERAL_RUNNER.md)  
@@ -21,432 +22,352 @@
 
 ---
 
-## 1. Hedef ve Kapsam Açıklaması (Executive Summary)
+## 1. Faz 4 Kapsamının Genişliği ve Mimari Zorunluluklar
 
-Faz 1'de C Ephemeral Runner çekirdeği (arena, executor, memfd, watchdog), Faz 2'de PostgreSQL 5099 tabanlı ACID 7 tablolu depolama katmanı ve WORM kanıt defteri, Faz 3'te ise Wire Protocol v3 (X25519 + Ed25519 el sıkışması, ChaCha20-Poly1305 AEAD ve TCP Dispatcher) tamamlanmıştır.
+Faz 4, Rric00 platformunun "hareketsiz durumdaki parçalarını (depolama, wire protokolü ve ham C çalıştırıcısı)" yaşayan, güvenli, kurumsal seviyede orkestre edilen bir doğrulama fabrikasına dönüştürür.
 
-Şu an sistemdeki durum:
-- TCP soketi üzerinde el sıkışıp şifreli paket alıp verebilen bir `WireDispatcher` ve `WireSession` mevcuttur.
-- Bağımsız çalışan bir `ValidationFSM` ve `PersistentFSM` vardır.
-- Temel CIDR ve zaman kontrolü yapan bir `Gatekeeper` ve `ScopeService` mevcuttur.
-- Alt ağ başına hız sınırlayıcı `TargetLimiter` (Token Bucket) mevcuttur.
-- WORM denetim defterini yöneten `LedgerService` hazırdır.
+Bu faz yalnızca basit bir iş dağıtıcısı değildir; bünyesinde 6 kritik alt sistemi barındırır:
+1. **Scope Gatekeeper & Cryptographic Token Signer:** Ağ sınırlarını (CIDR), karalisteleri, zaman pencerelerini denetleyen ve Control Plane Ed25519 master anahtarıyla imzalanmış `signed_scope_token` üreten fail-closed güvenlik bekçisi.
+2. **YAML Manifest Şeması & Doğrulayıcı:** [`plan/PLUGIN_SPECIFICATION.md`](file:///home/mehmet/Rric00/plan/PLUGIN_SPECIFICATION.md) standardında belirtilen eklenti sözleşmesini (MITRE ATT&CK taksonomisi, OS/Arch gereksinimleri, yetki seviyesi, güvenlik kontratı, zorunlu temizlik kuralları ve beklenen kanıt şeması) statik ve dinamik olarak doğrulayan motor.
+3. **Öncelikli İş Kuyruğu (Priority Job Queue) & Bounded Worker Pool:** Acil durum ve yüksek öncelikli görevleri sıralayan, eşzamanlılığı sınırlayan (bounded goroutine pool) ve backpressure sağlayan kuyruk mimarisi.
+4. **Token Bucket Hız Sınırlayıcı (Rate Limiter):** Hedef kurumsal ağların güvenlik testleri sırasında çökmesini veya DoS durumuna düşmesini engelleyen, IPv4 (/24) ve IPv6 (/64) alt ağ başına hız sınırlarını denetleyen mekanizma.
+5. **FSM Yaşam Döngüsü ve Kalıcılık Güvenliği:** `PENDING` -> `SCOPE_VALIDATING` -> `QUEUED` -> `DISPATCHED` -> `RUNNING` -> `EVIDENCE_COLLECTED` -> `CLEANED_UP` -> `COMPLETED` geçişlerini PostgreSQL 5099 üzerinde satır düzeyinde kilitle (`SELECT FOR UPDATE`) yöneten durum makinesi muhafızları (`guards`).
+6. **C Ephemeral Runner Kapsam & Sıfır Kalıntı Doğrulaması:** Hedef sistemde çalışan C probe'un imzalanmamış görevleri derhal reddetmesi, bellek alanını sıfırlaması (`explicit_bzero`), alt süreçleri reap etmesi ve `/tmp` artıklarını denetleyip temizlik kanıtı üretmesi.
 
-**Eksik Olan ve Faz 4'ün İnşa Edeceği Omurga:**
-Tüm bu bağımsız parçaları uçtan uca bağlayan, görevleri kabul eden, önceliklendiren, hız sınırına tabi tutan, kriptografik yetki tokenı üreten, C Runner tarafında bu tokenı doğrulatan, görev icrasını FSM ile adım adım izleyen, kanıtı WORM defterine yazan ve temizlik onayını alıp süreci kapatan **Merkezi Orkestratör (Validation Orchestrator)** bulunmamaktadır.
-
-Faz 4'ün hedefleri:
-1. **Öncelikli İş Kuyruğu & Bounded Worker Havuzu:** Görevleri aciliyetine (`Emergency`, `High`, `Normal`, `Low`) göre sıralayan, eşzamanlılığı ve backpressure mekanizmasını yöneten, hedef IP/CIDR başına Token Bucket sınırını denetleyen kuyruk motoru.
-2. **Kriptografik Görev & Kapsam Tokenı (Signed Scope Token):** Control Plane'in Ed25519 anahtarıyla imzalanan, hedef IP, görev ID, izinli plugin ve geçerlilik süresini içeren değiştirilemez yetki bileti.
-3. **C Ephemeral Runner Kapsam Doğrulaması:** Runner'ın Control Plane anahtarıyla imzalanmamış veya süresi geçmiş tek bir görevi dahi çalıştırmadan `SCOPE_VIOLATION` ile fail-closed durması.
-4. **Bütünleşik Orkestratör Motoru:** Bir doğrulama talebini alıp FSM durumlarını (`PENDING` -> `SCOPE_VALIDATING` -> `QUEUED` -> `DISPATCHED` -> `RUNNING` -> `EVIDENCE_COLLECTED` -> `CLEANED_UP` -> `COMPLETED`) PostgreSQL 5099 üzerinde satır düzeyinde kilitle (`SELECT FOR UPDATE`) yürüten merkezi koordinatör.
-5. **Kanıt Ayrıştırma & Defter Kaydı:** Gelen kanıt parçalarını doğrulayıp `evidence_artifacts` tablosuna ve WORM `audit_ledger` defterine zincirleyen `EvidenceIngester`.
-6. **C Runner Sıfır Kalıntı Denetimi (Zero-Residual Audit):** Runner'ın alt süreç, `/tmp`, `/dev/shm` artıklarını kontrol edip kalıntı durumunu `FRAME_CLEANUP_ACK` içinde raporlaması.
-7. **REST / HTTP Yönetim API Uç Noktaları:** Doğrulama başlatma, durum sorgulama ve acil abort tetikleme uç noktaları.
+Bu devasa mimari sorumluluk, **12 commit'lik dar bir planla geçiştirilemez**. Kod kalitesi, test edilebilirlik, modülerlik ve atomik izlenebilirlik için Faz 4 **toplam 24 atomik commit** olarak tasarlanmıştır.
 
 ---
 
-## 2. Kullanıcı Onayı Gerektiren Tasarım Kararları (Design Invariants)
-
-> [!IMPORTANT]
-> **1. Fail-Closed Kapsam İhlali Protokolü:**  
-> Kapsam denetimi iki aşamalıdır:  
-> - **Aşama A (Control Plane Gatekeeper):** İstek API'ye geldiğinde hedefin izinli CIDR içinde olup olmadığı, karalistede yer alıp almadığı ve zaman penceresi kontrol edilir. İhlal varsa görev **asla kuyruğa alınmaz**, FSM `STATE_ABORTED` durumuna geçer ve 403 Forbidden döner.  
-> - **Aşama B (Runner In-Situ Verification):** Runner, `FRAME_TASK_ASSIGN` aldığında payload içindeki Ed25519 imzalı tokenı doğrular. İmza geçersizse veya token süresi dolmuşsa Runner **hiçbir komut çalıştırmaz**, bellek alanını `explicit_bzero` ile sıfırlar ve `FRAME_TASK_ACK` içine `SCOPE_VIOLATION` hatası basarak durur.
->
-> **2. PostgreSQL Port 5099 ve ACID Kilitleme Kuralı:**  
-> FSM geçişleri sırasında eşzamanlı yarış koşullarını (race conditions) önlemek için `validation_runs` satırı `SELECT FOR UPDATE` ile kilitlenir. Tüm veritabanı işlemleri istisnasız **5099** portu üzerinden yürütülür.
->
-> **3. Zorunlu Temizlik (Mandatory Cleanup Invariant):**  
-> Test başarılı da olsa, zaman aşımına da uğrasa, hata da alsa sistem `STATE_RUNNING` veya `STATE_EVIDENCE_COLLECTED` durumundan doğrudan `STATE_COMPLETED` durumuna geçemez. Mutlaka `STATE_CLEANUP_ORDERED` adımından geçip Runner'dan kalıntısızlık teyidi almalıdır.
-
----
-
-## 3. Uçtan Uca Faz 4 Mimari Akış Şeması
+## 2. Sistem Mimarisi ve Uçtan Uca Doğrulama Akışı
 
 ```mermaid
-sequenceDiagram
-    autonumber
-    actor Analist as 🧑‍💻 Güvenlik Analisti / REST API
-    participant Orch as ⚙️ Orchestrator (Mehmet)
-    participant Scope as 🛡️ Scope & Token Signer (0x4nyroot)
-    participant Queue as 📋 Job Queue & Worker Pool (Mehmet)
-    participant FSM as 🔄 Persistent FSM (Postgres :5099)
-    participant Disp as 📡 Wire Dispatcher (Mehmet)
-    participant C as ⚡ C Ephemeral Runner (0x4nyroot)
-    participant Ingest as 📦 Evidence Ingester & Ledger (0x4nyroot)
-
-    Analist->>Orch: POST /api/v1/validations (Campaign, Target, Plugin)
-    Orch->>FSM: Create Run (STATE_PENDING)
-    Orch->>FSM: TransitionTo(STATE_SCOPE_VALIDATING)
-    
-    Orch->>Scope: EvaluateTarget(ScopeID, TargetIP)
-    alt Kapsam Dışı / İhlal (Fail-Closed)
-        Scope-->>Orch: SCOPE_VIOLATION Error
-        Orch->>FSM: TransitionTo(STATE_ABORTED)
-        Orch->>Ingest: RecordAuditLedger(EVENT_SCOPE_REJECTED)
-        Orch-->>Analist: 403 Forbidden (SCOPE_VIOLATION)
-    else Kapsam Geçerli
-        Scope->>Scope: Ed25519 İmzalı Scope Token Üret
-        Orch->>FSM: TransitionTo(STATE_QUEUED)
-        Orch->>Queue: EnqueueJob(ValidationJob + SignedToken)
-        Orch-->>Analist: 202 Accepted (RunID, Status=QUEUED)
+flowchart TD
+    subgraph Ingress ["1. API & Doğrulama Kabul"]
+        API["REST / gRPC Gateway<br/>(cmd/rico-server/api.go)"]
+        ManifestVal["YAML Manifest Doğrulayıcı<br/>(internal/manifest/validator.go)"]
+        API --> ManifestVal
     end
 
-    Note over Queue, Orch: Worker Havuzu Görevi Çeker & Hız Denetimi Yapar
-    Queue->>Queue: TargetLimiter.Allow(TargetSubnet)?
-    Queue->>Orch: DispatchWorkerJob(Job)
-    
-    Orch->>Disp: GetActiveSession(TargetIP)
-    Orch->>FSM: TransitionTo(STATE_DISPATCHED)
-    Disp->>C: FRAME_TASK_ASSIGN (SignedScopeToken + Payload)
+    subgraph ScopeBoundary ["2. Fail-Closed Kapsam & İmzalama"]
+        Gatekeeper["Scope Gatekeeper<br/>(internal/scope/gatekeeper.go)"]
+        TokenSigner["Ed25519 Token Signer<br/>(internal/scope/token_signer.go)"]
+        ManifestVal --> Gatekeeper
+        Gatekeeper -->|"Kapsam Onaylandı"| TokenSigner
+        Gatekeeper -->|"İhlal (Fail-Closed)"| AbortEarly["🛑 403 Forbidden<br/>SCOPE_VIOLATION"]
+    end
 
-    Note over C: Runner Görevi ve İmzalı Tokenı Doğrular
-    C->>C: Ed25519_Verify(ScopeToken, CP_Master_Pubkey)
-    alt Token Geçersiz / Süresi Bitmiş
-        C->>Disp: FRAME_TASK_ACK (Status=ERR_SCOPE_VIOLATION)
-        Disp->>Orch: Scope Rejected Event
-        Orch->>FSM: TransitionTo(STATE_ABORTED)
-    else Token Doğrulandı
-        C->>Disp: FRAME_TASK_ACK (Status=ACK_OK)
-        Disp->>Orch: Task Started Event
-        Orch->>FSM: TransitionTo(STATE_RUNNING)
-        
-        C->>C: memfd_create üzerinden izole yürütme & çıktı toplama
-        C->>Disp: FRAME_EVIDENCE_STREAM (JSON Chunk + SHA256)
-        
-        Disp->>Ingest: IngestEvidence(Chunk)
-        Ingest->>Ingest: Checksum Doğrula & DB'ye Kaydet
-        Ingest->>Ingest: WORM Ledger Zincirine Blok Ekle (5099)
-        Orch->>FSM: TransitionTo(STATE_EVIDENCE_COLLECTED)
-        Disp->>C: FRAME_EVIDENCE_ACK
+    subgraph QueueLayer ["3. Öncelikli Kuyruk & Hız Denetimi"]
+        JobQueue["Priority Job Queue<br/>(internal/jobqueue/queue.go)"]
+        RateLimiter["Subnet Token Bucket<br/>(internal/jobqueue/rate_limiter.go)"]
+        WorkerPool["Bounded Worker Pool (N=32)<br/>(internal/jobqueue/worker_pool.go)"]
+        TokenSigner --> JobQueue
+        JobQueue --> RateLimiter
+        RateLimiter --> WorkerPool
+    end
 
-        Orch->>FSM: TransitionTo(STATE_CLEANUP_ORDERED)
-        Disp->>C: FRAME_CLEANUP_ORDER
-        
-        C->>C: Alt süreçleri reap et, /tmp artıklarını temizle
-        C->>C: explicit_bzero ile belleği sıfırla
-        C->>Disp: FRAME_CLEANUP_ACK (Residue=0, Clean=True)
-        
-        Orch->>FSM: TransitionTo(STATE_COMPLETED)
-        Disp->>C: FRAME_TERMINATE
-        C->>C: exit(0)
+    subgraph Orchestration ["4. FSM & Durum Senkronizasyonu (Port 5099)"]
+        FSM["Persistent FSM & Guards<br/>(internal/statemachine)"]
+        OrchestratorCore["Orchestrator Engine<br/>(internal/orchestrator)"]
+        PostgresDB[("🗄️ PostgreSQL (Port 5099)<br/>ACID Durum & WORM Defteri")]
+        WorkerPool --> OrchestratorCore
+        OrchestratorCore <--> FSM
+        FSM <-->|"SELECT FOR UPDATE"| PostgresDB
+    end
+
+    subgraph TransportLayer ["5. Wire Protocol v3 İletişimi"]
+        Dispatcher["Wire Protocol v3 Dispatcher<br/>(internal/orchestrator/dispatcher.go)"]
+        CRunner["⚡ C Ephemeral Runner<br/>(runner/src)"]
+        OrchestratorCore --> Dispatcher
+        Dispatcher ==>|"FRAME_TASK_ASSIGN (Signed Token)"| CRunner
+    end
+
+    subgraph IngestionLayer ["6. Kanıt Toplama & Defter Kaydı"]
+        EvIngester["Evidence Ingester & Validator<br/>(internal/evidence)"]
+        WORM["WORM Audit Ledger Service<br/>(internal/evidence/ledger_service.go)"]
+        CRunner ==>|"FRAME_EVIDENCE_STREAM (JSON + SHA256)"| Dispatcher
+        Dispatcher --> EvIngester
+        EvIngester --> WORM
+        WORM --> PostgresDB
+        CRunner ==>|"FRAME_CLEANUP_ACK (Zero Residue)"| Dispatcher
     end
 ```
 
 ---
 
-## 4. Mühendisler Arası Eşit Görev Dağılım Matrisi (%50 / %50)
+## 3. Mühendisler Arası Eşit Görev Dağılım Matrisi (50% / 50%)
 
-Faz 4, toplam **6 mantıksal aşamaya** ayrılmıştır. Her aşamada iki mühendis birbirini tamamlayan, bağımlılıkları net tanımlanmış modülleri geliştirir:
+Her iki mühendis 12'şer atomik commit ile tam paralel çalışır. Görevler mantıksal bağımlılıklarına göre eşleştirilmiştir:
 
-| Aşama | Mehmet (Geliştirici 1)<br>Control Plane & Concurrency | 0x4nyroot (Geliştirici 2)<br>Scope Crypto, Ingest & C Probe | İş Yükü & Eşitlik Dengesi |
-| :--- | :--- | :--- | :--- |
-| **Aşama 4.1**<br>Kuyruk ve İmzalı Yetki Çekirdeği | `internal/jobqueue/queue.go` & `queue_test.go`:<br>Öncelikli iş kuyruğu (Heap/Channel Priority Queue), iptal context'i, thread-safe deduplication ve kapasite sınırları. | `internal/scope/token_signer.go` & `token_signer_test.go`:<br>Ed25519 kriptografik görev ve kapsam tokenı imzalayıcı, JSON/Binary token şeması ve süre aşım denetimi. | Kuyruk mimarisi vs Kriptografik token motoru |
-| **Aşama 4.2**<br>Worker Havuzu ve C Kapsam Doğrulama | `internal/jobqueue/worker_pool.go` & `worker_pool_test.go`:<br>Bounded goroutine worker havuzu, backpressure, TargetLimiter hız kısıtı entegrasyonu, worker retry/backoff. | `runner/include/scope.h`, `runner/src/scope.c` & `test_scope.c`:<br>C Runner Ed25519 scope token doğrulayıcı, geçerlilik süresi kontrolü, fail-closed iptal mekanizması. | Go Worker Concurrency vs C Runner İmza Doğrulama |
-| **Aşama 4.3**<br>Merkezi Orkestratör ve Kanıt Alımı | `internal/orchestrator/orchestrator.go`:<br>Orchestrator koordinatör motoru, `StartValidation`, `ExecuteJob`, FSM durum geçişleri ve Dispatcher oturum eşleştirmesi. | `internal/evidence/ingester.go`, `validator.go` & `ingester_test.go`:<br>Kanıt ayrıştırıcı, şema doğrulayıcı, chunk birleştirici, `evidence_artifacts` ve WORM ledger kaydı. | Orkestrasyon akışı vs Kanıt akışı ve adli kayıt |
-| **Aşama 4.4**<br>Kalıntı Denetimi ve FSM Güvenliği | `internal/statemachine/guards.go` & `persistent_fsm.go` iyileştirmesi:<br>FSM durum geçiş güvenlik koşulları, zaman aşımı bekçisi (watchdog timer goroutine), fail-closed kilit yönetimi. | `runner/src/cleanup.c`, `runner/include/cleanup.h` genişletmesi & `session.c` entegrasyonu:<br>Kalıntısızlık denetimi (`/tmp`, `/dev/shm`, zombi süreç taraması), `FRAME_CLEANUP_ACK` telemetrisi. | Durum makinesi kilitleri vs C süreç kalıntı denetimi |
-| **Aşama 4.5**<br>REST API ve Runner Yaşam Döngüsü | `cmd/rico-server/api.go` & `api_test.go`:<br>`POST /api/v1/validations`, `GET /api/v1/validations/{id}`, `POST /abort` HTTP handler'ları, JSON DTO'lar, graceful shutdown. | `runner/src/session.c` & `main.c` Faz 4 entegrasyonu:<br>İmzalı token doğrulama adımı, görev ve temizlik durum kodları yayılımı, canlı ağ hata yönetimi. | REST HTTP arayüzü vs C istemci tam entegrasyonu |
-| **Aşama 4.6**<br>Uçtan Uca Entegrasyon & Stres | `internal/orchestrator/e2e_test.go`:<br>Orchestrator + WorkerPool + Scope + FSM + PostgreSQL 5099 uçtan uca entegrasyon testi, `go test -race` (0 data race). | `runner/tests/test_e2e_lifecycle.c` & Valgrind/ASan doğrulama:<br>C Runner'ın canlı TCP üzerinden imzalı görevi alıp, doğrulayıp, temizlenip sıfır sızıntıyla çıktığının Valgrind ile ispatı. | Go E2E testi vs C Valgrind/ASan bellek testi |
-
----
-
-## 5. Ayrıntılı Dosya ve Kod Spesifikasyonları
-
-### A. Mehmet (Geliştirici 1) — Control Plane Orkestrasyon, Kuyruk ve API
-
-#### 1. `control-plane/internal/jobqueue/queue.go`
-Öncelikli iş kuyruğu tasarımı:
-```go
-package jobqueue
-
-import (
-	"container/heap"
-	"context"
-	"errors"
-	"sync"
-	"time"
-)
-
-type Priority int
-
-const (
-	PriorityEmergency Priority = 0 // En yüksek öncelik (Acil kontroller / killswitch)
-	PriorityHigh      Priority = 1
-	PriorityNormal    Priority = 2
-	PriorityLow       Priority = 3
-)
-
-type ValidationJob struct {
-	RunID            string
-	CampaignID       string
-	TargetID         string
-	ScopeID          string
-	TargetIP         string
-	PluginID         string
-	Priority         Priority
-	SignedScopeToken []byte
-	Payload          []byte
-	Timeout          time.Duration
-	CreatedAt        time.Time
-	index            int // heap.Interface için dahili indeks
-}
-
-type PriorityJobQueue struct {
-	mu         sync.Mutex
-	items      priorityHeap
-	jobMap     map[string]*ValidationJob // RunID ile tekilleştirme
-	notifyChan chan struct{}
-	closed     bool
-	capacity   int
-}
-
-func NewPriorityJobQueue(capacity int) *PriorityJobQueue
-func (q *PriorityJobQueue) Push(job *ValidationJob) error
-func (q *PriorityJobQueue) Pop(ctx context.Context) (*ValidationJob, error)
-func (q *PriorityJobQueue) Remove(runID string) bool
-func (q *PriorityJobQueue) Len() int
-func (q *PriorityJobQueue) Close()
 ```
-
-#### 2. `control-plane/internal/jobqueue/worker_pool.go`
-Eşzamanlı worker havuzu ve Token Bucket entegrasyonu:
-```go
-package jobqueue
-
-import (
-	"context"
-	"net"
-	"sync"
-	"time"
-)
-
-type JobHandler interface {
-	ExecuteJob(ctx context.Context, job *ValidationJob) error
-}
-
-type WorkerPool struct {
-	workers    int
-	queue      *PriorityJobQueue
-	limiter    *TargetLimiter
-	handler    JobHandler
-	wg         sync.WaitGroup
-	ctx        context.Context
-	cancel     context.CancelFunc
-}
-
-func NewWorkerPool(workers int, queue *PriorityJobQueue, limiter *TargetLimiter, handler JobHandler) *WorkerPool
-func (wp *WorkerPool) Start()
-func (wp *WorkerPool) Stop()
-```
-*Mühendislik Garantisi:* Hedef IP için Token Bucket (`limiter.Allow(net.ParseIP(job.TargetIP))`) izin vermezse iş üstel geri çekilme (`exponential backoff`) ile kuyruk başına geri bırakılır; hedef ağın saturasyona uğratılması engellenir.
-
-#### 3. `control-plane/internal/orchestrator/orchestrator.go`
-Merkezi orkestratör bileşeni:
-```go
-package orchestrator
-
-import (
-	"context"
-	"time"
-	"github.com/rric00/control-plane/internal/evidence"
-	"github.com/rric00/control-plane/internal/jobqueue"
-	"github.com/rric00/control-plane/internal/scope"
-	"github.com/rric00/control-plane/internal/statemachine"
-	"github.com/rric00/control-plane/internal/store"
-	"github.com/rric00/control-plane/internal/store/repository"
-)
-
-type ValidationRequest struct {
-	CampaignID string
-	TargetID   string
-	PluginID   string
-	Priority   jobqueue.Priority
-	Parameters map[string]string
-	Timeout    time.Duration
-}
-
-type Orchestrator struct {
-	repos       *repository.Repositories
-	scopeSvc    *scope.ScopeService
-	tokenSigner *scope.TokenSigner
-	limiter     *jobqueue.TargetLimiter
-	queue       *jobqueue.PriorityJobQueue
-	workerPool  *jobqueue.WorkerPool
-	dispatcher  *WireDispatcher
-	ledgerSvc   *evidence.LedgerService
-	ingester    *evidence.EvidenceIngester
-}
-
-func NewOrchestrator(cfg OrchestratorConfig) (*Orchestrator, error)
-func (o *Orchestrator) Start(ctx context.Context) error
-func (o *Orchestrator) Stop() error
-func (o *Orchestrator) StartValidation(ctx context.Context, req ValidationRequest) (string, error)
-func (o *Orchestrator) AbortValidation(ctx context.Context, runID string, reason string) error
-func (o *Orchestrator) ExecuteJob(ctx context.Context, job *jobqueue.ValidationJob) error
-```
-
-#### 4. `control-plane/cmd/rico-server/api.go`
-REST API Uç Noktaları:
-- `POST /api/v1/validations`: JSON formatında kampanya, hedef ve eklenti parametrelerini alır, `StartValidation` çağırır ve HTTP 202 Accepted döner.
-- `GET /api/v1/validations/{id}`: Durum makinesi durumunu (`current_state`), geçen süreyi ve hata mesajını döner.
-- `POST /api/v1/validations/{id}/abort`: `AbortValidation` tetikleyerek ilgili runner oturumuna acil killswitch sinyali gönderir.
-- `GET /api/v1/evidence/{run_id}`: Doğrulama çıktısını ve defter SHA-256 özetini döner.
-
----
-
-### B. 0x4nyroot (Geliştirici 2) — Kapsam Token Kriptografisi, C Runner ve Kanıt Alımı
-
-#### 1. `control-plane/internal/scope/token_signer.go`
-Ed25519 Kriptografik Kapsam Yetki Belgesi Üreticisi:
-```go
-package scope
-
-import (
-	"crypto/ed25519"
-	"time"
-)
-
-type ScopeTokenPayload struct {
-	TaskID      string `json:"task_id"`
-	ScopeID     string `json:"scope_id"`
-	TargetIP    string `json:"target_ip"`
-	PluginID    string `json:"plugin_id"`
-	ValidUntil  int64  `json:"valid_until"` // Unix timestamp (saniye)
-	Nonce       string `json:"nonce"`
-}
-
-type SignedScopeToken struct {
-	Payload   ScopeTokenPayload `json:"payload"`
-	RawJSON   []byte            `json:"raw_json"`
-	Signature []byte            `json:"signature"` // 64-bayt Ed25519 imza
-}
-
-type TokenSigner struct {
-	masterPrivKey ed25519.PrivateKey
-	masterPubKey  ed25519.PublicKey
-}
-
-func NewTokenSigner(privKey ed25519.PrivateKey) (*TokenSigner, error)
-func (s *TokenSigner) IssueToken(taskID, scopeID, targetIP, pluginID string, validity time.Duration) (*SignedScopeToken, []byte, error)
-func (s *TokenSigner) VerifyToken(rawJSON []byte, signature []byte) (*ScopeTokenPayload, error)
-```
-
-#### 2. `runner/include/scope.h` & `runner/src/scope.c`
-C Ephemeral Runner İmzalı Kapsam Doğrulayıcı:
-```c
-#ifndef RICO_RUNNER_SCOPE_H
-#define RICO_RUNNER_SCOPE_H
-
-#include <stdint.h>
-#include <stdbool.h>
-#include <time.h>
-#include "crypto.h"
-
-#define RICO_SCOPE_OK              0
-#define RICO_SCOPE_ERR_INVALID_SIG -1
-#define RICO_SCOPE_ERR_EXPIRED     -2
-#define RICO_SCOPE_ERR_IP_MISMATCH -3
-#define RICO_SCOPE_ERR_MALFORMED   -4
-
-typedef struct {
-    char task_id[64];
-    char scope_id[64];
-    char target_ip[48];
-    char plugin_id[64];
-    int64_t valid_until;
-} runner_scope_token_t;
-
-int runner_scope_verify_and_parse(
-    const uint8_t *token_json,
-    size_t token_json_len,
-    const uint8_t signature[RICO_ED25519_SIG_SIZE],
-    const uint8_t master_pubkey[RICO_ED25519_PUBKEY_SIZE],
-    time_t current_time,
-    runner_scope_token_t *out_token
-);
-
-#endif
-```
-*Mühendislik Kuralı:* İmza denetimi başarısız olursa fonksiyon `-1` döner; `session.c` görevi kesinlikle çalıştırmaz ve arenayı sıfırlar (`Fail-Closed`).
-
-#### 3. `control-plane/internal/evidence/ingester.go` & `validator.go`
-Kanıt Ayrıştırıcı ve Doğrulama Motoru:
-```go
-package evidence
-
-import (
-	"context"
-	"github.com/rric00/control-plane/internal/store"
-	"github.com/rric00/control-plane/pkg/protocol"
-)
-
-type EvidenceIngester struct {
-	evidenceRepo store.EvidenceRepository
-	ledgerSvc    *LedgerService
-}
-
-func NewEvidenceIngester(evRepo store.EvidenceRepository, ledger *LedgerService) *EvidenceIngester
-func (ei *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk *protocol.EvidenceChunkPayload) (*store.EvidenceArtifact, error)
-```
-- Chunk verisini Base64'ten çözer.
-- SHA-256 özetini sabit zamanlı (`subtle.ConstantTimeCompare`) doğrular.
-- `evidence_artifacts` tablosuna INSERT eder.
-- `ledgerSvc.RecordEvent` çağırarak adli deftere hash zinciri ekler.
-
-#### 4. `runner/src/cleanup.c` (Kalıntısızlık Denetimi Genişletmesi)
-Hedef makinede iz kalmadığını denetleyen fonksiyonlar:
-```c
-int runner_cleanup_verify_residual(void) {
-    // 1. Zombi veya yetim alt süreç kontrolü
-    if (g_child_pid > 0) {
-        kill(g_child_pid, SIGKILL);
-        waitpid(g_child_pid, NULL, WNOHANG);
-        g_child_pid = 0;
-    }
-    // 2. /dev/shm ve /tmp geçici dosya denetimi
-    // 3. Bellek alanını explicit_bzero ile sıfırla
-    return 0; // 0 = Temiz, kalıntı yok
-}
+┌──────────────────────────────────────────────┬──────────────────────────────────────────────┐
+│        Mehmet (Geliştirici 1)                │        0x4nyroot (Geliştirici 2)             │
+│   Control Plane, Concurrency & API           │  Scope Crypto, Manifest, Ingest & C Probe    │
+├──────────────────────────────────────────────┼──────────────────────────────────────────────┤
+│ 1. Priority Job Queue Core                   │ 2. Ed25519 Scope Token Signer & DTO          │
+│ 3. Subnet Token Bucket Rate Limiter          │ 4. YAML Manifest Parser & Schema Spec        │
+│ 5. Bounded Worker Pool & Backpressure        │ 6. Manifest Safety Contract Validator        │
+│ 7. FSM Invariant Guards & State Rules        │ 8. C Runner Ed25519 Token Verifier           │
+│ 9. FSM Watchdog Timer & DB Synchronization   │ 10. C Runner Scope Violation Test Harness    │
+│ 11. Orchestrator Engine Core (Start/Abort)   │ 12. Evidence JSON Schema Validator           │
+│ 13. Orchestrator Job Execution Pipeline      │ 14. Evidence Ingester & Multi-Chunk Reasm    │
+│ 15. Orchestrator Dispatcher Session Bridge   │ 16. WORM Audit Ledger Pipeline Bridge        │
+│ 17. REST API Handlers (/validations)         │ 18. C Runner Zero-Residual Cleanup Audit     │
+│ 19. REST API Emergency Abort & Evidence      │ 20. C Runner Cleanup Report Framing          │
+│ 21. HTTP Rate Limit & Audit Middleware       │ 22. C Runner Session Event Loop Integration  │
+│ 23. Concurrency Race & Stress Suite (-race)  │ 24. End-to-End Interop & Valgrind Zero-Leak  │
+└──────────────────────────────────────────────┴──────────────────────────────────────────────┘
 ```
 
 ---
 
-## 6. Doğrulama ve Test Matrisi (Test Matrix)
+## 4. 24 Atomik Commit Ayrıntılı Mühendislik Şartnamesi
 
-Uygulama sonrasında her iki mühendisin birlikte koşacağı kalite ve güvenlik testleri:
+### [BLOK 1] Kapsam Tokenı ve Öncelikli Kuyruk Temeli
 
-| Test Alanı | Komut | Hedef Kriter | Sorumlu |
-| :--- | :--- | :--- | :---: |
-| **Kapsam İhlali (Fail-Closed)** | `go test -v ./internal/scope -run TestGatekeeper_Violation` | Geçersiz IP/CIDR anında `SCOPE_VIOLATION` ile durdurulmalı. | 0x4nyroot |
-| **İmzalı Token Sahteciliği** | `make -C runner test_scope` | Sahte imza veya tahrif edilmiş JSON kesinlikle reddedilmeli. | 0x4nyroot |
-| **Kuyruk Öncelik Sıralaması** | `go test -v ./internal/jobqueue -run TestPriorityQueue` | `PriorityEmergency` işleri `Normal` işlerin önüne geçmeli. | Mehmet |
-| **Token Bucket Hız Denetimi** | `go test -v ./internal/jobqueue -run TestWorkerPool_RateLimit` | Subnet limiti aşıldığında worker'lar backoff yapmalı. | Mehmet |
-| **E2E Orkestrasyon Döngüsü** | `go test -v ./internal/orchestrator -run TestE2E_Validation` | `PENDING`'den `COMPLETED`'e 8 durum eksiksiz tamamlanmalı. | Ortak |
-| **WORM Defter Bütünlüğü** | `go test -v ./internal/evidence -run TestLedgerChain` | Tüm blokların SHA-256 zinciri %100 doğrulanmalı. | 0x4nyroot |
-| **Bellek Kaçak Denetimi** | `valgrind --leak-check=full ./runner/bin/test_e2e_lifecycle` | Kesinlikle 0 bayt sızıntı (`definitely lost: 0`). | 0x4nyroot |
-| **Go Race Detector** | `cd control-plane && go test -race ./...` | 0 Data Race. | Mehmet |
+#### Commit 1: `feat(jobqueue): implement thread-safe priority job queue with deduplication` (Mehmet)
+- **Dosyalar:** `control-plane/internal/jobqueue/queue.go`, `queue_test.go`
+- **Sorumluluk:**
+  - `Priority` enum: `PriorityEmergency (0)`, `PriorityHigh (1)`, `PriorityNormal (2)`, `PriorityLow (3)`.
+  - `ValidationJob` struct: `RunID`, `CampaignID`, `TargetID`, `ScopeID`, `TargetIP`, `PluginID`, `Priority`, `SignedScopeToken`, `Payload`, `Timeout`, `CreatedAt`.
+  - `container/heap` tabanlı minimum-heap öncelik kuyruğu.
+  - `jobMap map[string]*ValidationJob` ile tekilleştirme (deduplication) ve $O(1)$ indeksleme.
+  - Bounded kapasite denetimi (`capacity` aşımında `ErrQueueFull` hatası).
+  - İptal edilebilir `Pop(ctx context.Context)` ve `notifyChan` sinyal mekanizması.
+
+#### Commit 2: `feat(scope): implement Ed25519 cryptographic scope token signer and verifier` (0x4nyroot)
+- **Dosyalar:** `control-plane/internal/scope/token_signer.go`, `token_signer_test.go`
+- **Sorumluluk:**
+  - `ScopeTokenPayload`: `TaskID`, `ScopeID`, `TargetIP`, `PluginID`, `ValidUntil (Unix timestamp)`, `Nonce`.
+  - `SignedScopeToken`: `Payload`, `RawJSON`, `Signature (64-byte Ed25519)`.
+  - `TokenSigner` struct: `masterPrivKey`, `masterPubKey`.
+  - `IssueToken(taskID, scopeID, targetIP, pluginID string, validity time.Duration) (*SignedScopeToken, []byte, error)`.
+  - `VerifyToken(rawJSON []byte, signature []byte) (*ScopeTokenPayload, error)` (sabit zamanlı imza ve zaman aşımı denetimi).
 
 ---
 
-## 7. Commit ve İş Akış Stratejisi
+### [BLOK 2] Hız Sınırlayıcı ve YAML Manifest Şeması
 
-Tüm geliştirmeler atomik parçalar halinde commit edilecek ve her commit'e zorunlu künye eklenecektir:
-```text
-Co-authored-by: 0x4nyroot <0x4nyroot@users.noreply.github.com>
-```
+#### Commit 3: `feat(jobqueue): enhance subnet token bucket rate limiter with backoff calculations` (Mehmet)
+- **Dosyalar:** `control-plane/internal/jobqueue/rate_limiter.go`, `rate_limiter_test.go`
+- **Sorumluluk:**
+  - IPv4 (`/24`) ve IPv6 (`/64`) alt ağ ayrıştırmasını (`SubnetKey`) güçlendirme.
+  - Token tükenmesi durumunda bir sonraki tokenın ne zaman hazır olacağını mikrosaniye cinsinden hesaplayan `RetryAfter(ip net.IP) time.Duration` fonksiyonu.
+  - Eşzamanlı okuma/yazma kilitlerinin optimizasyonu (RWMutex double-checked locking).
 
-### Önerilen 12 Atomik Commit Planı (Eşit Dağılım):
+#### Commit 4: `feat(manifest): define YAML manifest model and JSON schema specification` (0x4nyroot)
+- **Dosyalar:** `control-plane/internal/manifest/manifest.go`, `manifest/schema.go`, `manifest/manifest_test.go`
+- **Sorumluluk:**
+  - [`plan/PLUGIN_SPECIFICATION.md`](file:///home/mehmet/Rric00/plan/PLUGIN_SPECIFICATION.md) YAML spesifikasyonuna birebir uyan Go veri modelleri:
+    - `Manifest`: `SchemaVersion`, `Metadata`, `MitreAttack`, `Requirements`, `SafetyContract`, `Parameters`, `Cleanup`, `EvidenceContract`.
+  - Gömülü JSON şeması (`schema_v3.json`) üzerinden strict YAML ayrıştırma (`gopkg.in/yaml.v3` veya `sigs.k8s.io/yaml`).
+  - Bilinmeyen alanların katı reddi (`KnownFields(true)`).
 
-1. `feat(jobqueue): implement thread-safe priority job queue with deduplication` (Mehmet)
-2. `feat(scope): implement Ed25519 cryptographic scope token signer and verifier` (0x4nyroot)
-3. `feat(jobqueue): implement bounded worker pool with subnet token bucket rate limiting` (Mehmet)
-4. `feat(runner/scope): implement in-situ Ed25519 scope token verification harness` (0x4nyroot)
-5. `feat(evidence): implement evidence ingester, schema validator, and artifact ledger bridge` (0x4nyroot)
-6. `feat(orchestrator): implement validation orchestrator core with persistent FSM binding` (Mehmet)
-7. `feat(runner/cleanup): implement zero-residual verification and cleanup report framing` (0x4nyroot)
-8. `feat(orchestrator): implement full execution loop and dispatcher wire session coordination` (Mehmet)
-9. `feat(server/api): implement validation management REST endpoints and DTO handlers` (Mehmet)
-10. `feat(runner): wire signed scope token and cleanup telemetry into session event loop` (0x4nyroot)
-11. `test(e2e): implement cross-language end-to-end validation orchestration test suite` (Ortak)
-12. `docs(phase4): update architecture blueprint and record Phase 4 milestones` (Ortak)
+---
+
+### [BLOK 3] Worker Havuzu ve Güvenlik Sözleşmesi Doğrulayıcısı
+
+#### Commit 5: `feat(jobqueue): implement bounded worker pool with subnet backpressure` (Mehmet)
+- **Dosyalar:** `control-plane/internal/jobqueue/worker_pool.go`, `worker_pool_test.go`
+- **Sorumluluk:**
+  - Yapılandırılabilir $N$ goroutine'lik `WorkerPool` (varsayılan: 16).
+  - Kuyruktan iş çeken ve `TargetLimiter.Allow(targetIP)` kontrolü yapan dağıtıcı döngü.
+  - Token yoksa işi üstel geri çekilme (`backoff`) ile kuyrukta tutma; hedef ağ saturasyonunu önleme.
+  - `Stop()` ile aktif işlerin tamamlanmasını bekleyen (graceful drain) `sync.WaitGroup` koordinasyonu.
+
+#### Commit 6: `feat(manifest): implement safety contract and system requirements validator` (0x4nyroot)
+- **Dosyalar:** `control-plane/internal/manifest/validator.go`, `validator_test.go`
+- **Sorumluluk:**
+  - `SafetyContract` denetleyicisi: `timeout_seconds` sınırları (5s - 300s), `reversibility` ('full' | 'partial' | 'read_only'), `impact_level` ('low' | 'medium' | 'high').
+  - `MitreAttack` geçerlilik denetimi (Taktik TAxxxx, Teknik Txxxx format denetimi).
+  - `Requirements` denetimi: Hedef OS (`linux`), Mimari (`x86_64`, `aarch64`), `privileges_required` ('user' | 'root').
+  - `Cleanup` zorunluluk denetimi (`mandatory: true` olmayan eklentileri derhal reddetme).
+
+---
+
+### [BLOK 4] FSM Muhafızları ve C Runner Kapsam Doğrulayıcısı
+
+#### Commit 7: `feat(statemachine): implement state transition guards and invariant enforcers` (Mehmet)
+- **Dosyalar:** `control-plane/internal/statemachine/guards.go`, `guards_test.go`
+- **Sorumluluk:**
+  - FSM durum kurallarını doğrulayan kesin koşul denetleyicileri:
+    - `GuardScopeValidated`: Görevin onaylı bir `SignedScopeToken` taşıdığını denetler.
+    - `GuardDispatched`: Görevin aktif bir `WireSession` üzerinden gönderildiğini denetler.
+    - `GuardCleanupMandatory`: `STATE_RUNNING` veya `STATE_EVIDENCE_COLLECTED` durumundan doğrudan `STATE_COMPLETED`'e geçişi engeller (`ErrCleanupRequired`).
+    - `GuardTerminal`: Terminal durumların (`COMPLETED`, `FAILED`, `ABORTED`) geri döndürülemezliğini garanti eder.
+
+#### Commit 8: `feat(runner/scope): implement in-situ Ed25519 scope token verification in C` (0x4nyroot)
+- **Dosyalar:** `runner/include/scope.h`, `runner/src/scope.c`
+- **Sorumluluk:**
+  - C Ephemeral Runner için `runner_scope_verify_and_parse()` fonksiyonu.
+  - JSON içindeki `valid_until` zaman damgasını yerel sistem saati ile karşılaştırma.
+  - Token yükü üzerindeki 64-baytlık Ed25519 imzasını `crypto_verify_ed25519()` ile doğrulama.
+  - Fail-Closed: İmza hatası veya zaman aşımında anında `-1` dönerek yürütmeyi durdurma.
+
+---
+
+### [BLOK 5] FSM Watchdog ve C Runner Kapsam Testleri
+
+#### Commit 9: `feat(statemachine): implement persistent FSM watchdog timer and crash recovery` (Mehmet)
+- **Dosyalar:** `control-plane/internal/statemachine/persistent_fsm.go`, `persistent_fsm_test.go`
+- **Sorumluluk:**
+  - `STATE_RUNNING` durumunda kalan görevler için yapılandırılabilir zaman aşımı (watchdog) mekanizması.
+  - Zaman aşımı dolduğunda veritabanında satır kilidi (`SELECT FOR UPDATE`) alarak durumu otomatik `STATE_TIMEOUT` -> `STATE_CLEANUP_ORDERED` adımlarına taşıma.
+  - Süreç çöküşü (crash) sonrası veritabanından son bilinen durumu kurtaran `RecoverOrphanRuns` metodu.
+
+#### Commit 10: `test(runner/scope): add C scope token verification and tamper rejection test harness` (0x4nyroot)
+- **Dosyalar:** `runner/tests/test_scope.c`, `runner/Makefile`
+- **Sorumluluk:**
+  - Geçerli imzalı token doğrulama testi.
+  - Tahrif edilmiş JSON payload reddi testi (1 bayt değiştirildiğinde fail-closed kontrolü).
+  - Yanlış public key ile imza reddi testi.
+  - Süresi dolmuş token (`valid_until < now`) zaman aşımı testi.
+  - Bellek arenası sızıntı denetimi.
+
+---
+
+### [BLOK 6] Orkestratör Çekirdeği ve Kanıt Şema Doğrulayıcısı
+
+#### Commit 11: `feat(orchestrator): implement validation orchestrator core lifecycle (start/abort)` (Mehmet)
+- **Dosyalar:** `control-plane/internal/orchestrator/orchestrator.go`, `orchestrator_test.go`
+- **Sorumluluk:**
+  - `Orchestrator` struct tanımı ve kurucu fonksiyonu (`NewOrchestrator`).
+  - `StartValidation(ctx, req)` metodu:
+    1. Veritabanında `validation_runs` kaydı oluşturur (`STATE_PENDING`).
+    2. `ScopeService.EvaluateTarget` ile CIDR/Zaman kontrolü yapar. İhlalde `STATE_ABORTED`'e geçer ve hata döner.
+    3. `TokenSigner.IssueToken` ile imzalı token üretir.
+    4. FSM durumunu `STATE_QUEUED` yapar ve `PriorityJobQueue`'ya ekler.
+  - `AbortValidation(ctx, runID, reason)`: Acil durum killswitch tetiği.
+
+#### Commit 12: `feat(evidence): implement evidence JSON schema and checksum validator` (0x4nyroot)
+- **Dosyalar:** `control-plane/internal/evidence/validator.go`, `validator_test.go`
+- **Sorumluluk:**
+  - Runner'dan gelen `EvidenceChunkPayload` JSON formatını denetleme.
+  - Base64 kodlu çıktıyı çözme ve çözülen verinin SHA-256 özetini sabit zamanlı (`subtle.ConstantTimeCompare`) doğrulama.
+  - Bozuk sağlama özeti veya hatalı JSON durumunda `ErrEvidenceChecksumMismatch` hatası üretme.
+
+---
+
+### [BLOK 7] Görev Yürütme Hattı ve Kanıt Ayrıştırıcı (Ingester)
+
+#### Commit 13: `feat(orchestrator): implement worker execution pipeline with active wire session binding` (Mehmet)
+- **Dosyalar:** `control-plane/internal/orchestrator/orchestrator.go`
+- **Sorumluluk:**
+  - `JobHandler` arayüzünü gerçekleştiren `ExecuteJob(ctx, job)` metodu.
+  - Hedef IP'ye ait bağlı ve kimliği doğrulanmış `WireSession`'ı bulma.
+  - FSM durumunu `STATE_DISPATCHED` yapma.
+  - `WireSession.SendTaskAssign` ile imzalı token ve yükü iletme.
+  - `FRAME_TASK_ACK` yanıtını bekleme ve FSM'yi `STATE_RUNNING` durumuna geçirme.
+
+#### Commit 14: `feat(evidence): implement evidence ingester and multi-chunk reassembly` (0x4nyroot)
+- **Dosyalar:** `control-plane/internal/evidence/ingester.go`, `ingester_test.go`
+- **Sorumluluk:**
+  - `EvidenceIngester` struct tanımı (`evidenceRepo`, `ledgerSvc`).
+  - `IngestChunk(ctx, runID, chunk)` metodu:
+    - Çok parçalı (multi-chunk) kanıt akışlarını birleştirme (`total_chunks` denetimi).
+    - `evidence_artifacts` tablosuna INSERT işlemi yapma (`raw_output`, `sha256_digest`, `metadata`).
+
+---
+
+### [BLOK 8] Oturum Köprüsü ve WORM Defter Entegrasyonu
+
+#### Commit 15: `feat(orchestrator): integrate wire session events and cleanup ordering loop` (Mehmet)
+- **Dosyalar:** `control-plane/internal/orchestrator/session_bridge.go`
+- **Sorumluluk:**
+  - Kanıt alındıktan sonra FSM durumunu `STATE_EVIDENCE_COLLECTED` yapma.
+  - Runner'a `FRAME_CLEANUP_ORDER` çerçevesini gönderme ve FSM'yi `STATE_CLEANUP_ORDERED` yapma.
+  - `FRAME_CLEANUP_ACK` yanıtını bekleme; temizlik başarılıysa FSM'yi `STATE_COMPLETED` yapıp oturumu sonlandırma (`FRAME_TERMINATE`).
+  - Hata veya zaman aşımında acil temizlik protokolünü işletme.
+
+#### Commit 16: `feat(evidence): link evidence ingestion and validation events to WORM audit ledger` (0x4nyroot)
+- **Dosyalar:** `control-plane/internal/evidence/ingester.go`
+- **Sorumluluk:**
+  - Her onaylanan kanıt parçası için `LedgerService.RecordEvent` çağrısı yaparak PostgreSQL 5099 WORM defterine mikrosaniye zaman damgalı blok ekleme.
+  - Olay tipleri: `EVIDENCE_CAPTURED`, `CLEANUP_VERIFIED`, `RUN_COMPLETED`, `SCOPE_VIOLATION`.
+  - Blok hash zincirleme bütünlüğünü anlık teyit etme (`InlineVerify`).
+
+---
+
+### [BLOK 9] REST API Doğrulama Başlatma ve C Sıfır Kalıntı Denetimi
+
+#### Commit 17: `feat(server/api): implement validation creation and status query REST endpoints` (Mehmet)
+- **Dosyalar:** `control-plane/cmd/rico-server/api.go`, `api_test.go`
+- **Sorumluluk:**
+  - `POST /api/v1/validations`: Kampanya ID, Hedef ID ve Eklenti parametrelerini alıp `Orchestrator.StartValidation` çağıran handler.
+  - `GET /api/v1/validations/{id}`: Doğrulama koşumunun güncel durumunu, süre bilgisini ve hata detayını dönen JSON API.
+  - Giriş DTO'ları ve JSON şema doğrulama katmanı.
+
+#### Commit 18: `feat(runner/cleanup): implement in-situ zero-residual verification in C` (0x4nyroot)
+- **Dosyalar:** `runner/include/cleanup.h`, `runner/src/cleanup.c`
+- **Sorumluluk:**
+  - `runner_cleanup_verify_residual()` fonksiyonu:
+    1. Alt süreç tablosunu kontrol etme; zombi veya yetim süreç varsa `SIGKILL` ile temizleme (`waitpid`).
+    2. `/dev/shm` ve `/tmp` dizinlerinde test esnasında açılmış geçici dosyaları tarama ve yok etme.
+    3. Bellek arenasını `explicit_bzero` ile sıfırlama.
+  - Kalıntı durumunu `0 (temiz)` veya hata kodu olarak raporlama.
+
+---
+
+### [BLOK 10] REST API İptal/Kanıt Uç Noktaları ve C Temizlik Raporu
+
+#### Commit 19: `feat(server/api): implement emergency abort and evidence download REST endpoints` (Mehmet)
+- **Dosyalar:** `control-plane/cmd/rico-server/api.go`
+- **Sorumluluk:**
+  - `POST /api/v1/validations/{id}/abort`: Çalışan bir doğrulamayı derhal durduran ve killswitch sinyali gönderen handler.
+  - `GET /api/v1/evidence/{run_id}`: Doğrulama sırasında toplanan kanıt artifact'larını ve WORM defter hash özetini dönen handler.
+
+#### Commit 20: `feat(runner/cleanup): format structured cleanup report in FRAME_CLEANUP_ACK` (0x4nyroot)
+- **Dosyalar:** `runner/src/cleanup.c`, `runner/src/session.c`
+- **Sorumluluk:**
+  - `FRAME_CLEANUP_ACK` çerçevesi içine yapılandırılmış JSON raporu ekleme:
+    `{"task_id":"...","cleanup_success":true,"system_residue_detected":false,"duration_ms":4}`.
+  - ChaCha20-Poly1305 ile şifreleyerek Control Plane'e iletme.
+
+---
+
+### [BLOK 11] API Middleware ve C Runner Olay Döngüsü Entegrasyonu
+
+#### Commit 21: `feat(server/api): implement rate limiting, panic recovery, and audit log middleware` (Mehmet)
+- **Dosyalar:** `control-plane/cmd/rico-server/middleware.go`, `middleware_test.go`
+- **Sorumluluk:**
+  - API uç noktalarına gelen istekleri koruyan Token Bucket HTTP middleware'i.
+  - HTTP panik kurtarma (`recover()`) ve yapılandırılmış JSON hata yanıtları.
+  - Her gelen API çağrısını WORM defter formatında loglayan denetim middleware'i.
+
+#### Commit 22: `feat(runner): wire signed scope validation and cleanup telemetry into session loop` (0x4nyroot)
+- **Dosyalar:** `runner/src/session.c`, `runner/src/main.c`
+- **Sorumluluk:**
+  - `runner_session_run_client` içinde `FRAME_TASK_ASSIGN` alındığında:
+    1. Yük içindeki `signed_scope_token` ayrıştırılır ve `runner_scope_verify_and_parse` ile Ed25519 doğrulaması yapılır.
+    2. Geçersizse `FRAME_TASK_ACK` içine `SCOPE_VIOLATION` hatası yazılarak yürütme engellenir.
+    3. Geçerliyse `memfd` üzerinden yürütülür, kanıt basılır ve ardından temizlik onayı (`FRAME_CLEANUP_ACK`) gönderilerek süreç temiz kapatılır.
+
+---
+
+### [BLOK 12] Entegrasyon, Yarış Koşulu ve Bellek Sızıntısı Doğrulaması
+
+#### Commit 23: `test(orchestrator): implement concurrent stress and data race verification suite` (Mehmet)
+- **Dosyalar:** `control-plane/internal/orchestrator/stress_test.go`
+- **Sorumluluk:**
+  - 100 eşzamanlı doğrulama isteği ile `PriorityJobQueue`, `WorkerPool` ve `TargetLimiter` stres testi.
+  - `go test -race ./...` ile sıfır data race garantisi.
+  - PostgreSQL 5099 üzerinde eşzamanlı FSM durum geçişlerinde satır kilidi (`SELECT FOR UPDATE`) çakışmasızlık doğrulaması.
+
+#### Commit 24: `test(interop): add end-to-end TCP validation lifecycle test and Valgrind verification` (0x4nyroot)
+- **Dosyalar:** `control-plane/internal/orchestrator/e2e_test.go`, `runner/tests/test_e2e_lifecycle.c`, `runner/Makefile`
+- **Sorumluluk:**
+  - Canlı TCP soketi ve PostgreSQL 5099 üzerinde uçtan uca doğrulama: REST API -> Gatekeeper -> Token Signer -> Queue -> Worker -> Wire Protocol v3 -> C Runner (Scope Doğrulama + memfd + Cleanup) -> Ingester -> WORM Ledger.
+  - `valgrind --leak-check=full` ile C Runner sürecinde 0 bayt sızıntı (`definitely lost: 0`) doğrulaması.
+  - CI/CD Makefile hedeflerinin güncellenmesi.
+
+---
+
+## 5. Başarı ve Kabul Kriterleri (Doğrulama Standartları)
+
+[`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) kuralları gereğince Faz 4'ün tamamlanmış sayılması için aşağıdaki kriterlerin ampirik olarak kanıtlanması zorunludur:
+
+1. **Kapsam İhlali Toleransı:** **%0.00 (Sıfır Tolerans)**. Kapsam dışı veya imzasız tek bir görev dahi ne Control Plane'de kuyruğa girebilir ne de Runner üzerinde yürütülebilir.
+2. **Kalıntısızlık (Zero Residue):** Test sonrası hedef makinede hiçbir dosya (`/tmp`, `/dev/shm`) ve hiçbir yetim süreç bırakılamaz.
+3. **Bellek Güvenliği:** Valgrind çıktısında `definitely lost: 0`, `indirectly lost: 0` olmalıdır.
+4. **Veri Yarışması:** `go test -race ./...` komutu sıfır uyarı ile geçmelidir.
+5. **Veritabanı Uyumu:** Tüm bağlantılar kesinlikle **`5099`** portu üzerinden PostgreSQL'e bağlanmalıdır.
+6. **Kanıt Kesinliği (Evidence Fidelity):** Üretilen tüm kanıtların SHA-256 sağlama özetleri PostgreSQL 5099 WORM defterinde zincirleme olarak doğrulanabilmelidir.
