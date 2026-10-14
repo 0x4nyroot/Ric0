@@ -5,7 +5,7 @@ CRYPTO_SRC = src/crypto/monocypher.c src/crypto/monocypher-ed25519.c src/crypto.
 COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c $(CRYPTO_SRC)
 COMMON_OBJ = $(COMMON_SRC:.c=.o)
 
-TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope
+TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_e2e_lifecycle
 RUNNER_BIN = bin/rico-runner
 
 all: $(RUNNER_BIN)
@@ -43,6 +43,9 @@ bin/test_interop_client: tests/test_interop_client.c src/network.c src/handshake
 bin/test_scope: tests/test_scope.c src/scope.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
+bin/test_e2e_lifecycle: tests/test_e2e_lifecycle.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
 test: $(TEST_BINS)
 	./bin/test_arena
 	./bin/test_protocol
@@ -52,9 +55,22 @@ test: $(TEST_BINS)
 	./bin/test_network
 	./bin/test_interop_client
 	./bin/test_scope
+	./bin/test_e2e_lifecycle
 
 test_asan: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto
 test_asan: clean test
+
+valgrind: $(TEST_BINS)
+	@if command -v valgrind > /dev/null 2>&1; then \
+		for t in $(TEST_BINS); do \
+			echo "[VALGRIND] Testing $$t..."; \
+			valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./$$t || exit 1; \
+		done; \
+		echo "✓ Valgrind 0-byte memory leak check passed on all test suites."; \
+	else \
+		echo "[INFO] Valgrind not found in path; executing AddressSanitizer leak check (test_asan)..."; \
+		$(MAKE) test_asan; \
+	fi
 
 static: CFLAGS += -static
 static: clean $(RUNNER_BIN)
@@ -68,5 +84,5 @@ musl: clean $(RUNNER_BIN)
 clean:
 	rm -rf src/*.o bin
 
-.PHONY: all test test_asan static musl clean
+.PHONY: all test test_asan valgrind static musl clean
 
