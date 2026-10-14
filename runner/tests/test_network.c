@@ -18,6 +18,7 @@
 #include <sys/wait.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <time.h>
 
 static int setup_test_tcp_server(uint16_t *port_out) {
     int listen_fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -238,7 +239,7 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
 
     // 5. Runner'dan FRAME_TASK_ACK Bekle
     frame_header_t task_ack_hdr;
-    uint8_t ack_cipher[64];
+    uint8_t ack_cipher[256];
     uint8_t ack_tag[16];
     assert(runner_socket_recv_frame(server_fd, &task_ack_hdr, ack_cipher, sizeof(ack_cipher), ack_tag, 3000) == RICO_NET_OK);
     assert(task_ack_hdr.frame_type == FRAME_TASK_ACK);
@@ -401,6 +402,230 @@ static void test_e2e_emergency_abort_killswitch(void) {
     printf("    ✓ Immediate emergency abort reap and clean exit strictly verified.\n");
 }
 
+static void test_e2e_signed_scope_validation_and_violation(void) {
+    printf("  [TEST] End-to-end signed scope token verification & fail-closed rejection...\n");
+
+    uint8_t cp_seed[32] = {0x42, 0x42, 0x42, 0x42, 0x01, 0x02, 0x03, 0x04};
+    uint8_t cp_pub[RICO_ED25519_PUBKEY_SIZE];
+    uint8_t cp_priv[RICO_ED25519_PRIVKEY_SIZE];
+    crypto_generate_ed25519_keypair(cp_pub, cp_priv, cp_seed);
+
+    uint16_t port = 0;
+    int listen_fd = setup_test_tcp_server(&port);
+
+    pid_t child_pid = fork();
+    assert(child_pid >= 0);
+
+    if (child_pid == 0) {
+        close(listen_fd);
+        memory_arena_t arena;
+        arena_init_dynamic(&arena, RUNNER_DEFAULT_ARENA_SIZE);
+        int rc = runner_session_run_client("127.0.0.1", port, 30, cp_pub, 5, &arena);
+        arena_destroy_and_wipe(&arena);
+        _exit(rc == 0 ? 0 : 1);
+    }
+
+    int server_fd = accept(listen_fd, NULL, NULL);
+    assert(server_fd >= 0);
+
+    // 1. Handshake
+    frame_header_t init_hdr;
+    uint8_t init_payload[RICO_HANDSHAKE_INIT_PAYLOAD_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &init_hdr, init_payload, sizeof(init_payload), NULL, 2000) == RICO_NET_OK);
+
+    uint8_t resp_payload[RICO_HANDSHAKE_RESP_PAYLOAD_SIZE];
+    uint8_t server_session_key[RICO_AEAD_KEY_SIZE];
+    assert(handshake_server_simulate_response(init_payload, cp_priv, resp_payload, server_session_key) == HANDSHAKE_OK);
+
+    frame_header_t resp_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_HANDSHAKE_RESP,
+        .stream_id = init_hdr.stream_id,
+        .sequence_number = 1,
+        .payload_length = RICO_HANDSHAKE_RESP_PAYLOAD_SIZE
+    };
+    assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
+
+    frame_header_t estab_hdr;
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 2000) == RICO_NET_OK);
+
+    // 2. PART A: Kapsam İhlali (Tampered Scope Token) Testi
+    // Sahte imza ile görev ata
+    const char *tampered_json = "{\"task_id\":\"task-violation-01\",\"signature_hex\":\"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\",\"raw_json\":\"{\\\"task_id\\\":\\\"task-violation-01\\\",\\\"scope_id\\\":\\\"sc-0\\\",\\\"target_ip\\\":\\\"127.0.0.1\\\",\\\"plugin_id\\\":\\\"plg\\\",\\\"valid_until\\\":2000000000,\\\"nonce\\\":\\\"1122\\\"}\",\"command\":\"echo MUST_NOT_EXECUTE\"}";
+    size_t tampered_len = strlen(tampered_json);
+
+    uint8_t t_nonce[12];
+    construct_rfc8439_nonce(t_nonce, 30, false, 2);
+    uint8_t t_cipher[1024];
+    uint8_t t_tag[16];
+    crypto_aead_encrypt(t_cipher, t_tag, (const uint8_t*)tampered_json, tampered_len, server_session_key, t_nonce, NULL, 0);
+
+    frame_header_t t_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TASK_ASSIGN,
+        .flags = FLAG_ENCRYPTED,
+        .stream_id = 30,
+        .sequence_number = 2,
+        .payload_length = (uint32_t)tampered_len
+    };
+    memcpy(t_hdr.nonce, t_nonce, 12);
+    assert(runner_socket_send_frame(server_fd, &t_hdr, t_cipher, t_tag) == RICO_NET_OK);
+
+    // Runner'dan FRAME_TASK_ACK beklenir (REJECTED & SCOPE_VIOLATION olmalı)
+    frame_header_t t_ack_hdr;
+    uint8_t t_ack_cipher[512];
+    uint8_t t_ack_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &t_ack_hdr, t_ack_cipher, sizeof(t_ack_cipher), t_ack_tag, 3000) == RICO_NET_OK);
+    assert(t_ack_hdr.frame_type == FRAME_TASK_ACK);
+
+    uint8_t dec_t_ack[512];
+    assert(crypto_aead_decrypt(dec_t_ack, t_ack_cipher, t_ack_hdr.payload_length,
+                               t_ack_tag, server_session_key, t_ack_hdr.nonce, NULL, 0) == 0);
+    dec_t_ack[t_ack_hdr.payload_length] = '\0';
+    assert(strstr((const char*)dec_t_ack, "\"status\":\"REJECTED\"") != NULL);
+    assert(strstr((const char*)dec_t_ack, "SCOPE_VIOLATION") != NULL);
+    printf("    ✓ Fail-closed scope violation rejected cleanly with FRAME_TASK_ACK.\n");
+
+    // 3. PART B: Geçerli İmzalı Scope Token Testi
+    time_t now = time(NULL);
+    time_t valid_until = now + 600; // 10 dakika geçerli
+    char raw_scope_json[512];
+    int r_n = snprintf(raw_scope_json, sizeof(raw_scope_json),
+                       "{\"task_id\":\"task-valid-99\",\"scope_id\":\"scope-prod-alpha\",\"target_ip\":\"127.0.0.1\",\"plugin_id\":\"plugin-audit\",\"valid_until\":%lld,\"nonce\":\"crypto-nonce-888\"}",
+                       (long long)valid_until);
+    assert(r_n > 0);
+
+    uint8_t valid_sig[RICO_ED25519_SIG_SIZE];
+    crypto_sign_ed25519(valid_sig, cp_priv, (const uint8_t*)raw_scope_json, (size_t)r_n);
+
+    char valid_sig_hex[129];
+    for (int i = 0; i < 64; i++) {
+        snprintf(valid_sig_hex + (i * 2), 3, "%02x", valid_sig[i]);
+    }
+
+    char escaped_raw[1024];
+    size_t e_idx = 0;
+    for (size_t i = 0; i < (size_t)r_n; i++) {
+        if (raw_scope_json[i] == '"') {
+            escaped_raw[e_idx++] = '\\';
+        }
+        escaped_raw[e_idx++] = raw_scope_json[i];
+    }
+    escaped_raw[e_idx] = '\0';
+
+    char valid_task_json[2048];
+    int v_n = snprintf(valid_task_json, sizeof(valid_task_json),
+                      "{\"task_id\":\"task-valid-99\",\"signature_hex\":\"%s\",\"raw_json\":\"%s\",\"command\":\"echo VALID_SCOPE_EXECUTION_SUCCESS\"}",
+                      valid_sig_hex, escaped_raw);
+    assert(v_n > 0);
+    size_t valid_task_len = (size_t)v_n;
+
+    uint8_t v_nonce[12];
+    construct_rfc8439_nonce(v_nonce, 30, false, 3);
+    uint8_t v_cipher[2048];
+    uint8_t v_tag[16];
+    crypto_aead_encrypt(v_cipher, v_tag, (const uint8_t*)valid_task_json, valid_task_len, server_session_key, v_nonce, NULL, 0);
+
+    frame_header_t v_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TASK_ASSIGN,
+        .flags = FLAG_ENCRYPTED,
+        .stream_id = 30,
+        .sequence_number = 3,
+        .payload_length = (uint32_t)valid_task_len
+    };
+    memcpy(v_hdr.nonce, v_nonce, 12);
+    assert(runner_socket_send_frame(server_fd, &v_hdr, v_cipher, v_tag) == RICO_NET_OK);
+
+    // Runner'dan ACCEPTED FRAME_TASK_ACK al
+    frame_header_t v_ack_hdr;
+    uint8_t v_ack_cipher[512];
+    uint8_t v_ack_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &v_ack_hdr, v_ack_cipher, sizeof(v_ack_cipher), v_ack_tag, 3000) == RICO_NET_OK);
+    assert(v_ack_hdr.frame_type == FRAME_TASK_ACK);
+
+    uint8_t dec_v_ack[512];
+    assert(crypto_aead_decrypt(dec_v_ack, v_ack_cipher, v_ack_hdr.payload_length,
+                               v_ack_tag, server_session_key, v_ack_hdr.nonce, NULL, 0) == 0);
+    dec_v_ack[v_ack_hdr.payload_length] = '\0';
+    assert(strstr((const char*)dec_v_ack, "\"status\":\"ACCEPTED\"") != NULL);
+
+    // Runner'dan FRAME_EVIDENCE_STREAM al ve doğrula
+    frame_header_t ev_hdr;
+    uint8_t ev_cipher[2048];
+    uint8_t ev_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &ev_hdr, ev_cipher, sizeof(ev_cipher), ev_tag, 3000) == RICO_NET_OK);
+    assert(ev_hdr.frame_type == FRAME_EVIDENCE_STREAM);
+
+    uint8_t dec_ev[2048];
+    assert(crypto_aead_decrypt(dec_ev, ev_cipher, ev_hdr.payload_length,
+                               ev_tag, server_session_key, ev_hdr.nonce, NULL, 0) == 0);
+    dec_ev[ev_hdr.payload_length] = '\0';
+    assert(strstr((const char*)dec_ev, "VALID_SCOPE_EXECUTION_SUCCESS") != NULL);
+    assert(strstr((const char*)dec_ev, "task-valid-99") != NULL);
+
+    // Sunucu -> Runner: FRAME_CLEANUP_ORDER Gönder
+    uint8_t cln_nonce[12];
+    construct_rfc8439_nonce(cln_nonce, 30, false, 4);
+    uint8_t cln_tag[16] = {0};
+    assert(crypto_aead_encrypt(NULL, cln_tag, NULL, 0, server_session_key, cln_nonce, NULL, 0) == 0);
+    frame_header_t cln_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_CLEANUP_ORDER,
+        .flags = FLAG_ENCRYPTED,
+        .stream_id = 30,
+        .sequence_number = 4,
+        .payload_length = 0
+    };
+    memcpy(cln_hdr.nonce, cln_nonce, 12);
+    assert(runner_socket_send_frame(server_fd, &cln_hdr, NULL, cln_tag) == RICO_NET_OK);
+
+    // Runner -> Sunucu: FRAME_CLEANUP_ACK Al
+    frame_header_t cln_ack_hdr;
+    uint8_t cln_ack_cipher[512];
+    uint8_t cln_ack_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &cln_ack_hdr, cln_ack_cipher, sizeof(cln_ack_cipher), cln_ack_tag, 3000) == RICO_NET_OK);
+    assert(cln_ack_hdr.frame_type == FRAME_CLEANUP_ACK);
+
+    uint8_t dec_cln_ack[512];
+    assert(crypto_aead_decrypt(dec_cln_ack, cln_ack_cipher, cln_ack_hdr.payload_length,
+                               cln_ack_tag, server_session_key, cln_ack_hdr.nonce, NULL, 0) == 0);
+    dec_cln_ack[cln_ack_hdr.payload_length] = '\0';
+    assert(strstr((const char*)dec_cln_ack, "\"residual_zero\":true") != NULL);
+
+    // Sunucu -> Runner: FRAME_TERMINATE
+    uint8_t term_nonce[12];
+    construct_rfc8439_nonce(term_nonce, 30, false, 5);
+    uint8_t term_tag[16] = {0};
+    assert(crypto_aead_encrypt(NULL, term_tag, NULL, 0, server_session_key, term_nonce, NULL, 0) == 0);
+    frame_header_t term_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TERMINATE,
+        .flags = FLAG_ENCRYPTED,
+        .stream_id = 30,
+        .sequence_number = 5,
+        .payload_length = 0
+    };
+    memcpy(term_hdr.nonce, term_nonce, 12);
+    assert(runner_socket_send_frame(server_fd, &term_hdr, NULL, term_tag) == RICO_NET_OK);
+
+    int status = 0;
+    waitpid(child_pid, &status, 0);
+    assert(WIFEXITED(status));
+    assert(WEXITSTATUS(status) == 0);
+
+    runner_socket_close(server_fd);
+    runner_socket_close(listen_fd);
+    printf("    ✓ Valid signed scope token verified, evidence collected, cleanup verified.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running TCP network socket manager tests...\n");
     test_loopback_frame_roundtrip();
@@ -408,6 +633,7 @@ int main(void) {
     test_timeout_and_disconnect();
     test_e2e_wire_session_and_evidence_stream();
     test_e2e_emergency_abort_killswitch();
+    test_e2e_signed_scope_validation_and_violation();
     printf("  ✓ All network and e2e integration tests passed successfully.\n");
     return 0;
 }

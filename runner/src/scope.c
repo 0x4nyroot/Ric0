@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <ctype.h>
 
-static const char *find_json_key(const char *json, size_t len, const char *key) {
+const char *runner_find_json_key(const char *json, size_t len, const char *key) {
     if (!json || !key || len == 0) return NULL;
     size_t key_len = strlen(key);
 
@@ -22,7 +22,11 @@ static const char *find_json_key(const char *json, size_t len, const char *key) 
     return NULL;
 }
 
-static int extract_json_string(const char *val_start, const char *json_end, char *out_buf, size_t max_len) {
+static const char *find_json_key(const char *json, size_t len, const char *key) {
+    return runner_find_json_key(json, len, key);
+}
+
+int runner_extract_json_string(const char *val_start, const char *json_end, char *out_buf, size_t max_len) {
     if (!val_start || val_start >= json_end || *val_start != '"' || !out_buf || max_len == 0) {
         return -1;
     }
@@ -65,7 +69,11 @@ static int extract_json_string(const char *val_start, const char *json_end, char
     return 0;
 }
 
-static int extract_json_int64(const char *val_start, const char *json_end, int64_t *out_val) {
+static int extract_json_string(const char *val_start, const char *json_end, char *out_buf, size_t max_len) {
+    return runner_extract_json_string(val_start, json_end, out_buf, max_len);
+}
+
+int runner_extract_json_int64(const char *val_start, const char *json_end, int64_t *out_val) {
     if (!val_start || val_start >= json_end || !out_val) {
         return -1;
     }
@@ -90,6 +98,10 @@ static int extract_json_int64(const char *val_start, const char *json_end, int64
 
     *out_val = is_neg ? -val : val;
     return 0;
+}
+
+static int extract_json_int64(const char *val_start, const char *json_end, int64_t *out_val) {
+    return runner_extract_json_int64(val_start, json_end, out_val);
 }
 
 int runner_scope_verify_and_parse_at_time(

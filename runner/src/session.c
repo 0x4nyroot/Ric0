@@ -2,11 +2,13 @@
 #include "session.h"
 #include "cleanup.h"
 #include "crypto.h"
+#include "scope.h"
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
 #include <ctype.h>
+#include <stdlib.h>
 
 static size_t base64_encode(const uint8_t *in, size_t in_len, char *out, size_t out_max) {
     static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -26,6 +28,204 @@ static size_t base64_encode(const uint8_t *in, size_t in_len, char *out, size_t 
     }
     out[j] = '\0';
     return j;
+}
+
+static int base64_decode(const char *in, size_t in_len, uint8_t *out, size_t out_max) {
+    static const int8_t tbl[256] = {
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,
+        52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+        -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
+        15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
+        41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1
+    };
+
+    size_t out_idx = 0;
+    uint32_t buf = 0;
+    int bits = 0;
+
+    for (size_t i = 0; i < in_len; i++) {
+        unsigned char c = (unsigned char)in[i];
+        if (c == '=') break;
+        int val = tbl[c];
+        if (val < 0) continue;
+        buf = (buf << 6) | (uint32_t)val;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (out_idx >= out_max) return -1;
+            out[out_idx++] = (uint8_t)((buf >> bits) & 0xFF);
+        }
+    }
+    return (int)out_idx;
+}
+
+static int hex_decode(const char *hex_str, size_t hex_len, uint8_t *out, size_t out_max) {
+    if (hex_len % 2 != 0 || out_max < hex_len / 2) return -1;
+    for (size_t i = 0; i < hex_len / 2; i++) {
+        char byte_hex[3] = {hex_str[i * 2], hex_str[i * 2 + 1], '\0'};
+        char *endptr = NULL;
+        unsigned long val = strtoul(byte_hex, &endptr, 16);
+        if (endptr != byte_hex + 2) return -1;
+        out[i] = (uint8_t)val;
+    }
+    return (int)(hex_len / 2);
+}
+
+static const char *scope_err_to_string(int err) {
+    switch (err) {
+        case RICO_SCOPE_ERR_SIG_FAIL:
+            return "SCOPE_VIOLATION: Ed25519 signature verification failed";
+        case RICO_SCOPE_ERR_EXPIRED:
+            return "SCOPE_VIOLATION: scope token has expired";
+        case RICO_SCOPE_ERR_MALFORMED:
+            return "SCOPE_VIOLATION: malformed scope token payload";
+        case RICO_SCOPE_ERR_INVALID_ARGS:
+            return "SCOPE_VIOLATION: invalid arguments";
+        default:
+            return "SCOPE_VIOLATION: unauthorized target or plugin";
+    }
+}
+
+static int verify_incoming_task_scope(
+    const char *task_json,
+    size_t task_json_len,
+    const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+    char *verified_task_id,
+    size_t verified_task_id_max
+) {
+    uint8_t sig[RICO_ED25519_SIG_SIZE];
+    bool has_sig = false;
+    char raw_json_buf[2048] = {0};
+    bool has_raw_json = false;
+
+    // Check if task payload contains any scope/signature keys
+    const char *p_sig_hex = runner_find_json_key(task_json, task_json_len, "signature_hex");
+    const char *p_sig = runner_find_json_key(task_json, task_json_len, "signature");
+    const char *p_sst = runner_find_json_key(task_json, task_json_len, "signed_scope_token");
+
+    // If neither signature nor signed_scope_token is present, return 1 (none present)
+    if (!p_sig_hex && !p_sig && !p_sst) {
+        return 1;
+    }
+
+    if (p_sig_hex) {
+        char hex_buf[256];
+        if (runner_extract_json_string(p_sig_hex, task_json + task_json_len, hex_buf, sizeof(hex_buf)) == 0 && strlen(hex_buf) == 128) {
+            if (hex_decode(hex_buf, 128, sig, sizeof(sig)) == 64) {
+                has_sig = true;
+            }
+        }
+    }
+
+    if (!has_sig && p_sig) {
+        char sig_buf[256];
+        if (runner_extract_json_string(p_sig, task_json + task_json_len, sig_buf, sizeof(sig_buf)) == 0) {
+            size_t slen = strlen(sig_buf);
+            if (slen == 128 && hex_decode(sig_buf, 128, sig, sizeof(sig)) == 64) {
+                has_sig = true;
+            } else if (slen >= 86 && base64_decode(sig_buf, slen, sig, sizeof(sig)) == 64) {
+                has_sig = true;
+            }
+        }
+    }
+
+    const char *p_raw = runner_find_json_key(task_json, task_json_len, "raw_json");
+    if (p_raw) {
+        char raw_extracted[2048];
+        if (runner_extract_json_string(p_raw, task_json + task_json_len, raw_extracted, sizeof(raw_extracted)) == 0) {
+            if (strncmp(raw_extracted, "ey", 2) == 0) {
+                int dec_len = base64_decode(raw_extracted, strlen(raw_extracted), (uint8_t*)raw_json_buf, sizeof(raw_json_buf) - 1);
+                if (dec_len > 0) {
+                    raw_json_buf[dec_len] = '\0';
+                    has_raw_json = true;
+                }
+            } else {
+                snprintf(raw_json_buf, sizeof(raw_json_buf), "%s", raw_extracted);
+                has_raw_json = true;
+            }
+        }
+    }
+
+    // Also check if signed_scope_token was provided as a base64 string or JSON string
+    if ((!has_sig || !has_raw_json) && p_sst) {
+        char sst_buf[4096];
+        if (runner_extract_json_string(p_sst, task_json + task_json_len, sst_buf, sizeof(sst_buf)) == 0) {
+            uint8_t decoded_blob[4096];
+            int dec_len = base64_decode(sst_buf, strlen(sst_buf), decoded_blob, sizeof(decoded_blob) - 1);
+            if (dec_len > 0) {
+                decoded_blob[dec_len] = '\0';
+                const char *b_sig_hex = runner_find_json_key((const char *)decoded_blob, dec_len, "signature_hex");
+                if (b_sig_hex && !has_sig) {
+                    char hex_buf[256];
+                    if (runner_extract_json_string(b_sig_hex, (const char *)decoded_blob + dec_len, hex_buf, sizeof(hex_buf)) == 0 && strlen(hex_buf) == 128) {
+                        if (hex_decode(hex_buf, 128, sig, sizeof(sig)) == 64) has_sig = true;
+                    }
+                }
+                const char *b_sig = runner_find_json_key((const char *)decoded_blob, dec_len, "signature");
+                if (b_sig && !has_sig) {
+                    char sig_buf[256];
+                    if (runner_extract_json_string(b_sig, (const char *)decoded_blob + dec_len, sig_buf, sizeof(sig_buf)) == 0) {
+                        size_t slen = strlen(sig_buf);
+                        if (slen == 128 && hex_decode(sig_buf, 128, sig, sizeof(sig)) == 64) has_sig = true;
+                        else if (slen >= 86 && base64_decode(sig_buf, slen, sig, sizeof(sig)) == 64) has_sig = true;
+                    }
+                }
+                const char *b_raw = runner_find_json_key((const char *)decoded_blob, dec_len, "raw_json");
+                if (b_raw && !has_raw_json) {
+                    char raw_extracted[2048];
+                    if (runner_extract_json_string(b_raw, (const char *)decoded_blob + dec_len, raw_extracted, sizeof(raw_extracted)) == 0) {
+                        if (strncmp(raw_extracted, "ey", 2) == 0) {
+                            int dl = base64_decode(raw_extracted, strlen(raw_extracted), (uint8_t*)raw_json_buf, sizeof(raw_json_buf) - 1);
+                            if (dl > 0) {
+                                raw_json_buf[dl] = '\0';
+                                has_raw_json = true;
+                            }
+                        } else {
+                            snprintf(raw_json_buf, sizeof(raw_json_buf), "%s", raw_extracted);
+                            has_raw_json = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (!has_sig || !has_raw_json) {
+        return RICO_SCOPE_ERR_MALFORMED;
+    }
+
+    runner_scope_payload_t scope_payload;
+    int res = runner_scope_verify_and_parse(
+        (const uint8_t*)raw_json_buf,
+        strlen(raw_json_buf),
+        sig,
+        cp_master_pubkey,
+        &scope_payload
+    );
+
+    if (res != RICO_SCOPE_OK) {
+        return res;
+    }
+
+    if (verified_task_id && verified_task_id_max > 0 && scope_payload.task_id[0] != '\0') {
+        size_t cplen = strlen(scope_payload.task_id);
+        if (cplen >= verified_task_id_max) cplen = verified_task_id_max - 1;
+        memcpy(verified_task_id, scope_payload.task_id, cplen);
+        verified_task_id[cplen] = '\0';
+    }
+
+    return 0; // Verified OK!
 }
 
 int runner_session_run_client(const char *server_host,
@@ -108,7 +308,7 @@ int runner_session_run_client(const char *server_host,
     replay_window_t replay_win;
     replay_window_init(&replay_win);
     uint64_t packet_counter = 10;
-    char current_task_id[64] = "task-ephemeral";
+    char current_task_id[RICO_SCOPE_MAX_ID_LEN] = "task-ephemeral";
 
     int exit_status = 0;
 
@@ -189,30 +389,60 @@ int runner_session_run_client(const char *server_host,
             }
         } else if (rx_frame.header.frame_type == FRAME_TASK_ASSIGN) {
             // task_id'yi gelen JSON'dan ayrıştır (varsa)
-            const char *p_tid = strstr((const char *)decrypted, "\"task_id\"");
+            const char *p_tid = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "task_id");
             if (p_tid) {
-                p_tid = strchr(p_tid, ':');
-                if (p_tid) {
-                    p_tid++;
-                    while (*p_tid && (*p_tid == ' ' || *p_tid == '\t' || *p_tid == '\r' || *p_tid == '\n')) p_tid++;
-                    if (*p_tid == '"') {
-                        p_tid++;
-                        size_t tid_idx = 0;
-                        while (*p_tid && *p_tid != '"' && tid_idx + 1 < sizeof(current_task_id)) {
-                            current_task_id[tid_idx++] = *p_tid++;
-                        }
-                        current_task_id[tid_idx] = '\0';
-                    }
-                }
+                runner_extract_json_string(p_tid, (const char *)decrypted + rx_frame.payload_len, current_task_id, sizeof(current_task_id));
             }
 
-            // 1. Görevin alındığını ve doğrulandığını bildir (FRAME_TASK_ACK)
+            // 1. Kapsam ve İmzalı Token Doğrulaması (Fail-Closed Scope Validation)
+            int scope_res = verify_incoming_task_scope((const char *)decrypted, rx_frame.payload_len,
+                                                       cp_master_pubkey, current_task_id, sizeof(current_task_id));
+            if (scope_res < 0) {
+                fprintf(stderr, "[SECURITY] Scope violation detected on task [%s]: %s (code %d)\n",
+                        current_task_id, scope_err_to_string(scope_res), scope_res);
+
+                uint8_t ack_nonce[12];
+                construct_rfc8439_nonce(ack_nonce, stream_id, true, ++packet_counter);
+                char ack_err[256];
+                int err_n = snprintf(ack_err, sizeof(ack_err),
+                                     "{\"task_id\":\"%s\",\"status\":\"REJECTED\",\"timestamp\":%lld,\"error_message\":\"%s\"}",
+                                     current_task_id, (long long)time(NULL), scope_err_to_string(scope_res));
+                size_t ack_err_len = (err_n > 0 && (size_t)err_n < sizeof(ack_err)) ? (size_t)err_n : strlen(ack_err);
+
+                uint8_t ack_cipher[256];
+                uint8_t ack_tag[16];
+                if (crypto_aead_encrypt(ack_cipher, ack_tag, (const uint8_t*)ack_err, ack_err_len,
+                                        hs_ctx.session_key, ack_nonce, NULL, 0) == 0) {
+                    frame_header_t task_ack_hdr = {
+                        .magic = RICO_PROTO_MAGIC,
+                        .version = RICO_PROTO_VERSION,
+                        .frame_type = FRAME_TASK_ACK,
+                        .flags = FLAG_ENCRYPTED,
+                        .reserved = 0,
+                        .stream_id = (uint16_t)(stream_id & 0xFFFF),
+                        .padding = 0,
+                        .sequence_number = (uint32_t)packet_counter,
+                        .payload_length = (uint32_t)ack_err_len
+                    };
+                    memcpy(task_ack_hdr.nonce, ack_nonce, 12);
+                    runner_socket_send_frame(fd, &task_ack_hdr, ack_cipher, ack_tag);
+                }
+                // Fail-Closed: Yürütmeden bir sonraki çerçeveye geç (Zero residue)
+                continue;
+            }
+
+            // 2. Görevin kabul edildiğini bildir (FRAME_TASK_ACK with ACCEPTED)
             uint8_t ack_nonce[12];
             construct_rfc8439_nonce(ack_nonce, stream_id, true, ++packet_counter);
-            static const char ACK_MSG[] = "ACK_TASK_RECEIVED_AND_VALIDATED";
-            uint8_t ack_cipher[64];
+            char ack_ok[256];
+            int ok_n = snprintf(ack_ok, sizeof(ack_ok),
+                                "{\"task_id\":\"%s\",\"status\":\"ACCEPTED\",\"timestamp\":%lld}",
+                                current_task_id, (long long)time(NULL));
+            size_t ack_ok_len = (ok_n > 0 && (size_t)ok_n < sizeof(ack_ok)) ? (size_t)ok_n : strlen(ack_ok);
+
+            uint8_t ack_cipher[256];
             uint8_t ack_tag[16] = {0};
-            if (crypto_aead_encrypt(ack_cipher, ack_tag, (const uint8_t*)ACK_MSG, strlen(ACK_MSG),
+            if (crypto_aead_encrypt(ack_cipher, ack_tag, (const uint8_t*)ack_ok, ack_ok_len,
                                     hs_ctx.session_key, ack_nonce, NULL, 0) == 0) {
                 frame_header_t task_ack_hdr = {
                     .magic = RICO_PROTO_MAGIC,
@@ -223,15 +453,45 @@ int runner_session_run_client(const char *server_host,
                     .stream_id = (uint16_t)(stream_id & 0xFFFF),
                     .padding = 0,
                     .sequence_number = (uint32_t)packet_counter,
-                    .payload_length = (uint32_t)strlen(ACK_MSG)
+                    .payload_length = (uint32_t)ack_ok_len
                 };
                 memcpy(task_ack_hdr.nonce, ack_nonce, 12);
                 runner_socket_send_frame(fd, &task_ack_hdr, ack_cipher, ack_tag);
             }
 
-            // 2. Görevi tamamen RAM üzerinde memfd ile çalıştır
+            // 3. Çalıştırılacak komut veya betiği memfd ile RAM üzerinde yürüt
+            const uint8_t *exec_payload = decrypted;
+            size_t exec_len = rx_frame.payload_len;
+            uint8_t decoded_payload[8192];
+
+            const char *p_pdata = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "payload_data");
+            if (p_pdata) {
+                char pdata_str[8192];
+                if (runner_extract_json_string(p_pdata, (const char *)decrypted + rx_frame.payload_len, pdata_str, sizeof(pdata_str)) == 0) {
+                    int p_len = base64_decode(pdata_str, strlen(pdata_str), decoded_payload, sizeof(decoded_payload) - 1);
+                    if (p_len > 0) {
+                        decoded_payload[p_len] = '\0';
+                        exec_payload = decoded_payload;
+                        exec_len = (size_t)p_len;
+                    } else if (strlen(pdata_str) > 0) {
+                        exec_payload = (const uint8_t*)pdata_str;
+                        exec_len = strlen(pdata_str);
+                    }
+                }
+            } else {
+                const char *p_cmd = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "command");
+                if (p_cmd) {
+                    char cmd_str[2048];
+                    if (runner_extract_json_string(p_cmd, (const char *)decrypted + rx_frame.payload_len, cmd_str, sizeof(cmd_str)) == 0) {
+                        memcpy(decoded_payload, cmd_str, strlen(cmd_str) + 1);
+                        exec_payload = decoded_payload;
+                        exec_len = strlen(cmd_str);
+                    }
+                }
+            }
+
             executor_result_t exec_res;
-            executor_run_payload(decrypted, rx_frame.payload_len, timeout_sec, arena, &exec_res);
+            executor_run_payload(exec_payload, exec_len, timeout_sec, arena, &exec_res);
 
             // 3. Kanıt yükünü EvidenceChunkPayload uyumlu JSON olarak formatla
             const char *out_str = exec_res.stdout_buf ? exec_res.stdout_buf : "";

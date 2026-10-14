@@ -12,7 +12,7 @@
 #include "session.h"
 
 /* Rric00 Ephemeral Runner Sürüm Bilgisi */
-#define RICO_RUNNER_VERSION "3.0.0-phase3"
+#define RICO_RUNNER_VERSION "3.0.0-phase4"
 
 /**
  * Varsayılan Gömülü Control Plane Master Ed25519 Açık Anahtarı

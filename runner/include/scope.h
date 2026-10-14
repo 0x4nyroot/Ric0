@@ -60,4 +60,8 @@ int runner_scope_verify_and_parse_at_time(
     runner_scope_payload_t *out_payload
 );
 
+const char *runner_find_json_key(const char *json, size_t len, const char *key);
+int runner_extract_json_string(const char *val_start, const char *json_end, char *out_buf, size_t max_len);
+int runner_extract_json_int64(const char *val_start, const char *json_end, int64_t *out_val);
+
 #endif // RUNNER_SCOPE_H
