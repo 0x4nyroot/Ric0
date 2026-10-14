@@ -320,6 +320,39 @@ static void test_zero_residual_verification(void) {
     printf("    ✓ Zero residual in-situ verification passed.\n");
 }
 
+static void test_cleanup_format_report(void) {
+    printf("  [TEST] Cleanup report JSON formatting...\n");
+    char buf[512];
+
+    // Success scenario
+    int n = runner_cleanup_format_report("task-42-test", 1, 1, 15, NULL, buf, sizeof(buf));
+    assert(n > 0);
+    assert(strstr(buf, "\"task_id\":\"task-42-test\"") != NULL);
+    assert(strstr(buf, "\"success\":true") != NULL);
+    assert(strstr(buf, "\"residual_zero\":true") != NULL);
+    assert(strstr(buf, "\"cleanup_success\":true") != NULL);
+    assert(strstr(buf, "\"system_residue_detected\":false") != NULL);
+    assert(strstr(buf, "\"duration_ms\":15") != NULL);
+
+    // Failure / residual detected scenario
+    n = runner_cleanup_format_report("task-residual-err", 0, 0, 8, "zombie process found", buf, sizeof(buf));
+    assert(n > 0);
+    assert(strstr(buf, "\"task_id\":\"task-residual-err\"") != NULL);
+    assert(strstr(buf, "\"success\":false") != NULL);
+    assert(strstr(buf, "\"residual_zero\":false") != NULL);
+    assert(strstr(buf, "\"cleanup_success\":false") != NULL);
+    assert(strstr(buf, "\"system_residue_detected\":true") != NULL);
+    assert(strstr(buf, "\"duration_ms\":8") != NULL);
+    assert(strstr(buf, "\"error_message\":\"zombie process found\"") != NULL);
+
+    // Default task_id fallback
+    n = runner_cleanup_format_report(NULL, 1, 1, 0, NULL, buf, sizeof(buf));
+    assert(n > 0);
+    assert(strstr(buf, "\"task_id\":\"task-ephemeral\"") != NULL);
+
+    printf("    ✓ Cleanup report JSON formatting verified.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running executor harness tests...\n");
 
@@ -332,6 +365,7 @@ int main(void) {
     test_memfd_in_memory_execution();
     test_executor_run_payload_modes();
     test_zero_residual_verification();
+    test_cleanup_format_report();
 
     printf("  ✓ All executor harness tests passed successfully.\n");
     return 0;

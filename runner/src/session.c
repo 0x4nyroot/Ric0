@@ -1,9 +1,12 @@
+#define _POSIX_C_SOURCE 200809L
 #include "session.h"
 #include "cleanup.h"
 #include "crypto.h"
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
+#include <ctype.h>
 
 static size_t base64_encode(const uint8_t *in, size_t in_len, char *out, size_t out_max) {
     static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -105,6 +108,7 @@ int runner_session_run_client(const char *server_host,
     replay_window_t replay_win;
     replay_window_init(&replay_win);
     uint64_t packet_counter = 10;
+    char current_task_id[64] = "task-ephemeral";
 
     int exit_status = 0;
 
@@ -184,6 +188,24 @@ int runner_session_run_client(const char *server_host,
                 runner_socket_send_frame(fd, &ack_hdr, NULL, tag);
             }
         } else if (rx_frame.header.frame_type == FRAME_TASK_ASSIGN) {
+            // task_id'yi gelen JSON'dan ayrıştır (varsa)
+            const char *p_tid = strstr((const char *)decrypted, "\"task_id\"");
+            if (p_tid) {
+                p_tid = strchr(p_tid, ':');
+                if (p_tid) {
+                    p_tid++;
+                    while (*p_tid && (*p_tid == ' ' || *p_tid == '\t' || *p_tid == '\r' || *p_tid == '\n')) p_tid++;
+                    if (*p_tid == '"') {
+                        p_tid++;
+                        size_t tid_idx = 0;
+                        while (*p_tid && *p_tid != '"' && tid_idx + 1 < sizeof(current_task_id)) {
+                            current_task_id[tid_idx++] = *p_tid++;
+                        }
+                        current_task_id[tid_idx] = '\0';
+                    }
+                }
+            }
+
             // 1. Görevin alındığını ve doğrulandığını bildir (FRAME_TASK_ACK)
             uint8_t ack_nonce[12];
             construct_rfc8439_nonce(ack_nonce, stream_id, true, ++packet_counter);
@@ -227,8 +249,8 @@ int runner_session_run_client(const char *server_host,
 
             char ev_json[8192];
             int n = snprintf(ev_json, sizeof(ev_json),
-                             "{\"task_id\":\"task-ephemeral\",\"chunk_index\":0,\"total_chunks\":1,\"is_last_chunk\":true,\"sha256_checksum\":\"%s\",\"data\":\"%s\",\"stdout\":\"%s\"}",
-                             sha_hex, ev_b64, out_str);
+                             "{\"task_id\":\"%s\",\"chunk_index\":0,\"total_chunks\":1,\"is_last_chunk\":true,\"sha256_checksum\":\"%s\",\"data\":\"%s\",\"stdout\":\"%s\"}",
+                             current_task_id, sha_hex, ev_b64, out_str);
             size_t ev_len = (n > 0 && (size_t)n < sizeof(ev_json)) ? (size_t)n : strlen(ev_json);
 
             // 4. Şifreli kanıt akışını Control Plane'e ilet (FRAME_EVIDENCE_STREAM + FLAG_LAST_CHUNK)
@@ -255,9 +277,39 @@ int runner_session_run_client(const char *server_host,
                 }
             }
         } else if (rx_frame.header.frame_type == FRAME_CLEANUP_ORDER) {
-            // Temizlik onayını gönder (FRAME_CLEANUP_ACK)
+            // 1. Sıfır kalıntı temizliğini doğrula ve süresini ölç
+            struct timespec t_start, t_end;
+            clock_gettime(CLOCK_MONOTONIC, &t_start);
+            int residual_res = runner_cleanup_verify_residual();
+            clock_gettime(CLOCK_MONOTONIC, &t_end);
+            uint64_t duration_ms = (uint64_t)((t_end.tv_sec - t_start.tv_sec) * 1000 +
+                                              (t_end.tv_nsec - t_start.tv_nsec) / 1000000);
+
+            int success = (residual_res == 0) ? 1 : 0;
+            int residual_zero = (residual_res == 0) ? 1 : 0;
+            const char *err_msg = (residual_res == 0) ? "" : "residual processes or files detected";
+
+            // 2. Yapılandırılmış temizlik raporunu oluştur
+            char report_buf[512];
+            int report_len = runner_cleanup_format_report(current_task_id, success, residual_zero,
+                                                          duration_ms, err_msg, report_buf, sizeof(report_buf));
+            if (report_len <= 0) {
+                report_len = 0;
+            }
+
+            // 3. Şifreli FRAME_CLEANUP_ACK çerçevesini ilet
             uint8_t cln_nonce[12];
             construct_rfc8439_nonce(cln_nonce, stream_id, true, ++packet_counter);
+
+            uint8_t cln_cipher[512];
+            uint8_t cln_tag[16] = {0};
+            if (report_len > 0) {
+                crypto_aead_encrypt(cln_cipher, cln_tag, (const uint8_t*)report_buf, (size_t)report_len,
+                                    hs_ctx.session_key, cln_nonce, NULL, 0);
+            } else {
+                crypto_aead_encrypt(NULL, cln_tag, NULL, 0, hs_ctx.session_key, cln_nonce, NULL, 0);
+            }
+
             frame_header_t cln_hdr = {
                 .magic = RICO_PROTO_MAGIC,
                 .version = RICO_PROTO_VERSION,
@@ -267,13 +319,10 @@ int runner_session_run_client(const char *server_host,
                 .stream_id = (uint16_t)(stream_id & 0xFFFF),
                 .padding = 0,
                 .sequence_number = (uint32_t)packet_counter,
-                .payload_length = 0
+                .payload_length = (uint32_t)report_len
             };
             memcpy(cln_hdr.nonce, cln_nonce, 12);
-            uint8_t cln_tag[16] = {0};
-            if (crypto_aead_encrypt(NULL, cln_tag, NULL, 0, hs_ctx.session_key, cln_nonce, NULL, 0) == 0) {
-                runner_socket_send_frame(fd, &cln_hdr, NULL, cln_tag);
-            }
+            runner_socket_send_frame(fd, &cln_hdr, report_len > 0 ? cln_cipher : NULL, cln_tag);
         }
     }
 

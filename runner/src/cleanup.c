@@ -131,3 +131,28 @@ int runner_cleanup_verify_residual(void) {
 
     return (residual_errors == 0) ? 0 : -1;
 }
+
+int runner_cleanup_format_report(const char *task_id,
+                                 int success,
+                                 int residual_zero,
+                                 uint64_t duration_ms,
+                                 const char *error_message,
+                                 char *out_buf,
+                                 size_t out_max)
+{
+    if (!out_buf || out_max == 0) return -1;
+    const char *tid = (task_id && task_id[0] != '\0') ? task_id : "task-ephemeral";
+    const char *err = error_message ? error_message : "";
+    const char *s_str = success ? "true" : "false";
+    const char *rz_str = residual_zero ? "true" : "false";
+    const char *srd_str = residual_zero ? "false" : "true";
+
+    int n = snprintf(out_buf, out_max,
+        "{\"task_id\":\"%s\",\"success\":%s,\"residual_zero\":%s,\"cleanup_success\":%s,\"system_residue_detected\":%s,\"duration_ms\":%llu,\"error_message\":\"%s\"}",
+        tid, s_str, rz_str, s_str, srd_str, (unsigned long long)duration_ms, err);
+
+    if (n < 0 || (size_t)n >= out_max) {
+        return -1;
+    }
+    return n;
+}

@@ -257,9 +257,43 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
     dec_evidence[ev_hdr.payload_length] = '\0';
     assert(strstr((const char*)dec_evidence, "RICO_VALIDATION_EVIDENCE_SUCCESS") != NULL);
 
+    // 6b. Sunucu -> Runner: FRAME_CLEANUP_ORDER Gönder (Şifreli)
+    uint8_t cln_order_nonce[12];
+    construct_rfc8439_nonce(cln_order_nonce, 10, false, 3);
+    uint8_t cln_order_tag[16] = {0};
+    assert(crypto_aead_encrypt(NULL, cln_order_tag, NULL, 0, server_session_key, cln_order_nonce, NULL, 0) == 0);
+    frame_header_t cln_order_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_CLEANUP_ORDER,
+        .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
+        .stream_id = 10,
+        .padding = 0,
+        .sequence_number = 3,
+        .payload_length = 0
+    };
+    memcpy(cln_order_hdr.nonce, cln_order_nonce, 12);
+    assert(runner_socket_send_frame(server_fd, &cln_order_hdr, NULL, cln_order_tag) == RICO_NET_OK);
+
+    // 6c. Runner -> Sunucu: FRAME_CLEANUP_ACK Al ve Doğrula
+    frame_header_t cln_ack_hdr;
+    uint8_t cln_ack_cipher[512];
+    uint8_t cln_ack_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &cln_ack_hdr, cln_ack_cipher, sizeof(cln_ack_cipher), cln_ack_tag, 3000) == RICO_NET_OK);
+    assert(cln_ack_hdr.frame_type == FRAME_CLEANUP_ACK);
+    assert(cln_ack_hdr.payload_length > 0);
+
+    uint8_t dec_cln_ack[512];
+    assert(crypto_aead_decrypt(dec_cln_ack, cln_ack_cipher, cln_ack_hdr.payload_length,
+                               cln_ack_tag, server_session_key, cln_ack_hdr.nonce, NULL, 0) == 0);
+    dec_cln_ack[cln_ack_hdr.payload_length] = '\0';
+    assert(strstr((const char*)dec_cln_ack, "\"residual_zero\":true") != NULL);
+    assert(strstr((const char*)dec_cln_ack, "\"cleanup_success\":true") != NULL);
+
     // 7. Sunucu -> Runner: FRAME_TERMINATE Gönder (Şifreli)
     uint8_t term_nonce[12];
-    construct_rfc8439_nonce(term_nonce, 10, false, 3);
+    construct_rfc8439_nonce(term_nonce, 10, false, 4);
     uint8_t term_tag[16] = {0};
     assert(crypto_aead_encrypt(NULL, term_tag, NULL, 0, server_session_key, term_nonce, NULL, 0) == 0);
     frame_header_t term_hdr = {
@@ -270,7 +304,7 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
         .reserved = 0,
         .stream_id = 10,
         .padding = 0,
-        .sequence_number = 3,
+        .sequence_number = 4,
         .payload_length = 0
     };
     memcpy(term_hdr.nonce, term_nonce, 12);
