@@ -12,15 +12,19 @@ import (
 	"github.com/rric00/control-plane/internal/scope"
 	"github.com/rric00/control-plane/internal/statemachine"
 	"github.com/rric00/control-plane/internal/store"
+	"github.com/rric00/control-plane/pkg/protocol"
 )
 
 var (
-	ErrNilScopeService  = errors.New("orchestrator: scope service cannot be nil")
-	ErrNilTokenSigner   = errors.New("orchestrator: token signer cannot be nil")
-	ErrNilJobQueue      = errors.New("orchestrator: job queue cannot be nil")
-	ErrNilRunRepository = errors.New("orchestrator: validation run repository cannot be nil")
-	ErrInvalidRequest   = errors.New("orchestrator: validation request is invalid")
-	ErrRunNotFound      = errors.New("orchestrator: validation run not found")
+	ErrNilScopeService     = errors.New("orchestrator: scope service cannot be nil")
+	ErrNilTokenSigner      = errors.New("orchestrator: token signer cannot be nil")
+	ErrNilJobQueue         = errors.New("orchestrator: job queue cannot be nil")
+	ErrNilRunRepository    = errors.New("orchestrator: validation run repository cannot be nil")
+	ErrInvalidRequest      = errors.New("orchestrator: validation request is invalid")
+	ErrRunNotFound         = errors.New("orchestrator: validation run not found")
+	ErrNoSessionForTarget  = errors.New("orchestrator: no active wire session found for target")
+	ErrNilDispatcher       = errors.New("orchestrator: dispatcher cannot be nil")
+	ErrTaskRejected        = errors.New("orchestrator: task execution rejected by runner")
 )
 
 // StartValidationRequest encapsulates parameters required to schedule a validation run.
@@ -244,3 +248,93 @@ func (o *Orchestrator) GetRunFSM(runID string) (*statemachine.PersistentFSM, boo
 	fsm, exists := o.activeFSMs[runID]
 	return fsm, exists
 }
+
+// ExecuteJob dispatches a ValidationJob to the connected Runner via active Wire Protocol v3 session:
+// 1. Locates active WireSession for job.TargetIP.
+// 2. Advances FSM to STATE_DISPATCHED.
+// 3. Encrypts and transmits FRAME_TASK_ASSIGN with signed scope token and payload.
+// 4. Awaits FRAME_TASK_ACK and advances FSM to STATE_RUNNING (or STATE_ABORTED on rejection).
+func (o *Orchestrator) ExecuteJob(ctx context.Context, job *jobqueue.ValidationJob) error {
+	if job == nil || job.RunID == "" {
+		return fmt.Errorf("%w: job or run ID is empty", ErrInvalidRequest)
+	}
+
+	if o.dispatcher == nil {
+		return ErrNilDispatcher
+	}
+
+	// 1. Locate active wire session for target IP
+	session, ok := o.dispatcher.FindSessionByIP(job.TargetIP)
+	if !ok {
+		return fmt.Errorf("%w: target %s has no active runner connection", ErrNoSessionForTarget, job.TargetIP)
+	}
+
+	// Get or load FSM
+	o.mu.RLock()
+	pfsm, exists := o.activeFSMs[job.RunID]
+	o.mu.RUnlock()
+
+	var err error
+	if !exists {
+		pfsm, err = statemachine.LoadPersistentFSM(ctx, job.RunID, o.runRepo)
+		if err != nil {
+			return fmt.Errorf("%w: %s (%v)", ErrRunNotFound, job.RunID, err)
+		}
+		o.mu.Lock()
+		o.activeFSMs[job.RunID] = pfsm
+		o.mu.Unlock()
+	}
+
+	// 2. Advance FSM to STATE_DISPATCHED
+	if err := pfsm.TransitionTo(ctx, statemachine.StateDispatched); err != nil {
+		return fmt.Errorf("failed transition to dispatched: %w", err)
+	}
+
+	// 3. Send TaskAssign
+	taskPayload := &protocol.TaskAssignPayload{
+		TaskID:           job.RunID,
+		ScopeID:          job.ScopeID,
+		PluginID:         job.PluginID,
+		PayloadType:      "script",
+		PayloadData:      job.Payload,
+		TimeoutSeconds:   int64(job.Timeout.Seconds()),
+		SignedScopeToken: job.SignedScopeToken,
+	}
+
+	if err := session.SendTaskAssign(taskPayload); err != nil {
+		_ = o.runRepo.SetError(ctx, job.RunID, fmt.Sprintf("failed sending task assign: %v", err))
+		_ = pfsm.TransitionTo(ctx, statemachine.StateAborted)
+		return fmt.Errorf("failed to send task assign frame: %w", err)
+	}
+
+	// 4. Await FRAME_TASK_ACK
+	ack, err := session.ReceiveTaskAck()
+	if err != nil {
+		_ = o.runRepo.SetError(ctx, job.RunID, fmt.Sprintf("failed receiving task ack: %v", err))
+		_ = pfsm.TransitionTo(ctx, statemachine.StateAborted)
+		return fmt.Errorf("failed receiving task ack from runner: %w", err)
+	}
+
+	if ack.Status != "ACCEPTED" {
+		errMsg := ack.ErrorMessage
+		if errMsg == "" {
+			errMsg = "task execution rejected by runner without error message"
+		}
+		_ = o.runRepo.SetError(ctx, job.RunID, errMsg)
+		_ = pfsm.TransitionTo(ctx, statemachine.StateAborted)
+		return fmt.Errorf("%w: %s", ErrTaskRejected, errMsg)
+	}
+
+	// 5. Advance FSM to STATE_RUNNING
+	if err := pfsm.TransitionTo(ctx, statemachine.StateRunning); err != nil {
+		return fmt.Errorf("failed transition to running: %w", err)
+	}
+
+	return nil
+}
+
+// HandleJob satisfies the jobqueue.JobHandler interface, forwarding jobs to ExecuteJob.
+func (o *Orchestrator) HandleJob(ctx context.Context, job *jobqueue.ValidationJob) error {
+	return o.ExecuteJob(ctx, job)
+}
+

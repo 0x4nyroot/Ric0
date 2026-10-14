@@ -88,6 +88,11 @@ func newWireSession(id string, conn net.Conn, codec *protocol.StreamCodec, sessi
 	}
 }
 
+// NewWireSession creates an active WireSession instance.
+func NewWireSession(id string, conn net.Conn, codec *protocol.StreamCodec, sessionKey []byte, streamID uint16, readTimeout, writeTimeout time.Duration) *WireSession {
+	return newWireSession(id, conn, codec, sessionKey, streamID, readTimeout, writeTimeout)
+}
+
 // ID, oturumun tekil tanımlayıcısını döner.
 func (s *WireSession) ID() string {
 	return s.id
@@ -234,6 +239,18 @@ func (s *WireSession) ReceiveEvidenceChunk() (*protocol.EvidenceChunkPayload, er
 	return chunk, nil
 }
 
+// ReceiveTaskAck, Runner'dan gelen şifreli FRAME_TASK_ACK çerçevesini çözer ve doğrular.
+func (s *WireSession) ReceiveTaskAck() (*protocol.TaskAckPayload, error) {
+	frame, plaintext, err := s.ReceiveEncrypted()
+	if err != nil {
+		return nil, err
+	}
+	if frame.Header.FrameType != protocol.FrameTaskAck {
+		return nil, fmt.Errorf("unexpected frame type 0x%02X (expected FRAME_TASK_ACK)", frame.Header.FrameType)
+	}
+	return protocol.DecodeJSON[protocol.TaskAckPayload](plaintext)
+}
+
 // SendAbortEmergency, acil durdurma ve derhal imha emri (`FRAME_ABORT_EMERGENCY`) gönderir.
 func (s *WireSession) SendAbortEmergency() error {
 	return s.SendEncrypted(protocol.FrameAbortEmergency, nil, protocol.FlagEmergencyAbort)
@@ -356,6 +373,33 @@ func (d *WireDispatcher) GetSession(id string) (*WireSession, bool) {
 	defer d.mu.RUnlock()
 	s, ok := d.sessions[id]
 	return s, ok
+}
+
+// FindSessionByIP searches for an active WireSession whose remote address matches the given target IP.
+func (d *WireDispatcher) FindSessionByIP(targetIP string) (*WireSession, bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	for _, s := range d.sessions {
+		if s.conn == nil || s.conn.RemoteAddr() == nil {
+			continue
+		}
+		host, _, err := net.SplitHostPort(s.conn.RemoteAddr().String())
+		if err == nil && host == targetIP {
+			return s, true
+		}
+		if s.conn.RemoteAddr().String() == targetIP {
+			return s, true
+		}
+	}
+	return nil, false
+}
+
+// RegisterSession explicitly registers a WireSession with the dispatcher (used in testing and session bridging).
+func (d *WireDispatcher) RegisterSession(session *WireSession) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.sessions[session.ID()] = session
 }
 
 // BroadcastAbortEmergency, bağlı olan tüm Runner'lara anında acil durum imha sinyali iletir.

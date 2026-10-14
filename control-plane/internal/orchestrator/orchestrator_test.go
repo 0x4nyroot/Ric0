@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"net"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/rric00/control-plane/internal/scope"
 	"github.com/rric00/control-plane/internal/statemachine"
 	"github.com/rric00/control-plane/internal/store"
+	"github.com/rric00/control-plane/pkg/protocol"
 )
 
 // mockScopeRepo implements store.ScopeRepository for testing
@@ -158,11 +160,23 @@ func setupTestOrchestrator(t *testing.T) (*Orchestrator, *mockScopeRepo, *mockVa
 	queue := jobqueue.NewPriorityJobQueue(100)
 	runRepo := newMockValidationRunRepo()
 
+	_, priv, err := protocol.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatalf("failed generating master key: %v", err)
+	}
+	dispatcher, err := NewWireDispatcher(DispatcherConfig{
+		MasterPrivKey: priv,
+	})
+	if err != nil {
+		t.Fatalf("failed initializing dispatcher: %v", err)
+	}
+
 	orch, err := NewOrchestrator(OrchestratorConfig{
 		ScopeService: scopeSvc,
 		TokenSigner:  signer,
 		JobQueue:     queue,
 		RunRepo:      runRepo,
+		Dispatcher:   dispatcher,
 	})
 	if err != nil {
 		t.Fatalf("failed to initialize orchestrator: %v", err)
@@ -298,3 +312,193 @@ func TestOrchestrator_DependencyValidation(t *testing.T) {
 		t.Fatalf("expected ErrNilScopeService, got %v", err)
 	}
 }
+
+type addrOverrideConn struct {
+	net.Conn
+	remoteAddr net.Addr
+}
+
+func (c *addrOverrideConn) RemoteAddr() net.Addr {
+	return c.remoteAddr
+}
+
+func createTestSessionPair(t *testing.T, targetIP string) (*WireSession, *protocol.StreamCodec, []byte) {
+	t.Helper()
+	serverConn, clientConn := net.Pipe()
+	sessionKey := make([]byte, 32)
+	for i := range sessionKey {
+		sessionKey[i] = byte(i + 1)
+	}
+
+	serverCodec := protocol.NewStreamCodec(serverConn)
+	clientCodec := protocol.NewStreamCodec(clientConn)
+
+	sAddr, _ := net.ResolveTCPAddr("tcp", targetIP+":12345")
+	pipeWrapper := &addrOverrideConn{Conn: serverConn, remoteAddr: sAddr}
+
+	sess := NewWireSession("sess-test-"+targetIP, pipeWrapper, serverCodec, sessionKey, 10, time.Second, time.Second)
+	return sess, clientCodec, sessionKey
+}
+
+func TestOrchestrator_ExecuteJob_Success(t *testing.T) {
+	ctx := context.Background()
+	orch, _, runRepo := setupTestOrchestrator(t)
+
+	targetIP := "192.168.1.50"
+	sess, clientCodec, sessionKey := createTestSessionPair(t, targetIP)
+	orch.dispatcher.RegisterSession(sess)
+
+	// Stage validation run
+	res, err := orch.StartValidation(ctx, StartValidationRequest{
+		CampaignID: "camp-01",
+		TargetID:   "target-01",
+		ScopeID:    "scope-vlan-1",
+		TargetIP:   targetIP,
+		PluginID:   "plugin-mitre-t1082",
+		Priority:   jobqueue.PriorityHigh,
+		Payload:    []byte("echo test"),
+		Timeout:    10 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("StartValidation failed: %v", err)
+	}
+
+	job, found := orch.queue.Get(res.RunID)
+	if !found {
+		t.Fatalf("expected queued job for %s", res.RunID)
+	}
+
+	// Runner simulation goroutine
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// 1. Read FrameTaskAssign
+		frame, err := clientCodec.ReadFrame()
+		if err != nil {
+			t.Errorf("runner failed to read task assign frame: %v", err)
+			return
+		}
+		if frame.Header.FrameType != protocol.FrameTaskAssign {
+			t.Errorf("expected FrameTaskAssign, got 0x%02x", frame.Header.FrameType)
+			return
+		}
+
+		// Decrypt payload
+		plaintext, err := protocol.DecryptPayload(sessionKey, frame.Header.Nonce[:], frame.Payload, frame.Tag, nil)
+		if err != nil {
+			t.Errorf("runner failed to decrypt task: %v", err)
+			return
+		}
+		task, err := protocol.DecodeJSON[protocol.TaskAssignPayload](plaintext)
+		if err != nil {
+			t.Errorf("runner failed to decode task: %v", err)
+			return
+		}
+
+		// 2. Respond with FrameTaskAck ACCEPTED
+		ack := &protocol.TaskAckPayload{
+			TaskID:    task.TaskID,
+			Status:    "ACCEPTED",
+			Timestamp: time.Now().UnixMicro(),
+		}
+		ackBytes, _ := protocol.EncodeJSON(ack)
+		ackNonce := protocol.ConstructRFC8439Nonce(uint32(frame.Header.StreamID), true, 1)
+		cipher, tag, _ := protocol.EncryptPayload(sessionKey, ackNonce[:], ackBytes, nil)
+		ackFrame := protocol.NewEncryptedFrame(protocol.FrameTaskAck, frame.Header.StreamID, 1, ackNonce, cipher, tag, 0)
+		if err := clientCodec.WriteFrame(ackFrame); err != nil {
+			t.Errorf("runner failed to send ack frame: %v", err)
+		}
+	}()
+
+	// Execute job
+	if err := orch.ExecuteJob(ctx, job); err != nil {
+		t.Fatalf("ExecuteJob failed: %v", err)
+	}
+
+	<-done
+
+	// Verify state in DB and FSM is STATE_RUNNING
+	if runRepo.states[res.RunID] != statemachine.StateRunning {
+		t.Fatalf("expected state in DB to be STATE_RUNNING, got %s", runRepo.states[res.RunID])
+	}
+	fsm, exists := orch.GetRunFSM(res.RunID)
+	if !exists || fsm.CurrentState() != statemachine.StateRunning {
+		t.Fatalf("expected FSM to be STATE_RUNNING, got %v", fsm.CurrentState())
+	}
+}
+
+func TestOrchestrator_ExecuteJob_RunnerRejected(t *testing.T) {
+	ctx := context.Background()
+	orch, _, runRepo := setupTestOrchestrator(t)
+
+	targetIP := "192.168.1.50"
+	sess, clientCodec, sessionKey := createTestSessionPair(t, targetIP)
+	orch.dispatcher.RegisterSession(sess)
+
+	res, err := orch.StartValidation(ctx, StartValidationRequest{
+		CampaignID: "camp-01",
+		TargetID:   "target-01",
+		ScopeID:    "scope-vlan-1",
+		TargetIP:   targetIP,
+		PluginID:   "plugin-mitre-t1082",
+		Priority:   jobqueue.PriorityNormal,
+	})
+	if err != nil {
+		t.Fatalf("StartValidation failed: %v", err)
+	}
+
+	job, _ := orch.queue.Get(res.RunID)
+
+	go func() {
+		frame, _ := clientCodec.ReadFrame()
+		plaintext, _ := protocol.DecryptPayload(sessionKey, frame.Header.Nonce[:], frame.Payload, frame.Tag, nil)
+		task, _ := protocol.DecodeJSON[protocol.TaskAssignPayload](plaintext)
+
+		ack := &protocol.TaskAckPayload{
+			TaskID:       task.TaskID,
+			Status:       "REJECTED",
+			ErrorMessage: "OS not supported: windows",
+			Timestamp:    time.Now().UnixMicro(),
+		}
+		ackBytes, _ := protocol.EncodeJSON(ack)
+		ackNonce := protocol.ConstructRFC8439Nonce(uint32(frame.Header.StreamID), true, 1)
+		cipher, tag, _ := protocol.EncryptPayload(sessionKey, ackNonce[:], ackBytes, nil)
+		ackFrame := protocol.NewEncryptedFrame(protocol.FrameTaskAck, frame.Header.StreamID, 1, ackNonce, cipher, tag, 0)
+		_ = clientCodec.WriteFrame(ackFrame)
+	}()
+
+	err = orch.ExecuteJob(ctx, job)
+	if err == nil {
+		t.Fatal("expected ExecuteJob to return error when runner rejects")
+	}
+
+	// Should transition to STATE_ABORTED
+	if runRepo.states[res.RunID] != statemachine.StateAborted {
+		t.Fatalf("expected state in DB to be STATE_ABORTED, got %s", runRepo.states[res.RunID])
+	}
+}
+
+func TestOrchestrator_ExecuteJob_NoSession(t *testing.T) {
+	ctx := context.Background()
+	orch, _, _ := setupTestOrchestrator(t)
+
+	targetIP := "192.168.1.99" // no runner connected
+	res, err := orch.StartValidation(ctx, StartValidationRequest{
+		CampaignID: "camp-01",
+		TargetID:   "target-01",
+		ScopeID:    "scope-vlan-1",
+		TargetIP:   targetIP,
+		PluginID:   "plugin-mitre-t1082",
+		Priority:   jobqueue.PriorityNormal,
+	})
+	if err != nil {
+		t.Fatalf("StartValidation failed: %v", err)
+	}
+
+	job, _ := orch.queue.Get(res.RunID)
+	err = orch.ExecuteJob(ctx, job)
+	if err == nil {
+		t.Fatal("expected error when no session is found")
+	}
+}
+
