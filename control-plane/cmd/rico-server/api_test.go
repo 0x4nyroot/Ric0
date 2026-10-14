@@ -150,7 +150,81 @@ func (m *mockAPIRunRepo) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-func setupTestAPI(t *testing.T) (*ValidationAPI, *mockAPIRunRepo, *http.ServeMux) {
+type mockAPIEvidenceRepo struct {
+	mu        sync.Mutex
+	artifacts map[string]*store.EvidenceArtifact
+	byRunID   map[string][]*store.EvidenceArtifact
+	seq       int
+}
+
+func newMockAPIEvidenceRepo() *mockAPIEvidenceRepo {
+	return &mockAPIEvidenceRepo{
+		artifacts: make(map[string]*store.EvidenceArtifact),
+		byRunID:   make(map[string][]*store.EvidenceArtifact),
+	}
+}
+
+func (m *mockAPIEvidenceRepo) Create(ctx context.Context, artifact *store.EvidenceArtifact) (*store.EvidenceArtifact, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.seq++
+	cp := *artifact
+	cp.ID = fmt.Sprintf("art-%04d", m.seq)
+	if cp.CapturedAt.IsZero() {
+		cp.CapturedAt = time.Now()
+	}
+	m.artifacts[cp.ID] = &cp
+	m.byRunID[cp.RunID] = append(m.byRunID[cp.RunID], &cp)
+	return &cp, nil
+}
+
+func (m *mockAPIEvidenceRepo) GetByID(ctx context.Context, id string) (*store.EvidenceArtifact, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.artifacts[id]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return a, nil
+}
+
+func (m *mockAPIEvidenceRepo) GetByRunID(ctx context.Context, runID string) ([]store.EvidenceArtifact, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list := m.byRunID[runID]
+	res := make([]store.EvidenceArtifact, len(list))
+	for i, a := range list {
+		res[i] = *a
+	}
+	return res, nil
+}
+
+func (m *mockAPIEvidenceRepo) GetBySHA256(ctx context.Context, digest string) ([]store.EvidenceArtifact, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var res []store.EvidenceArtifact
+	for _, a := range m.artifacts {
+		if a.SHA256Digest == digest {
+			res = append(res, *a)
+		}
+	}
+	return res, nil
+}
+
+func (m *mockAPIEvidenceRepo) CountByRunID(ctx context.Context, runID string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return int64(len(m.byRunID[runID])), nil
+}
+
+func (m *mockAPIEvidenceRepo) Delete(ctx context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.artifacts, id)
+	return nil
+}
+
+func setupTestAPI(t *testing.T) (*ValidationAPI, *mockAPIRunRepo, *mockAPIEvidenceRepo, *http.ServeMux) {
 	t.Helper()
 	scopeRepo := &mockAPIScopeRepo{scopes: make(map[string]*store.Scope)}
 	scopeRepo.scopes["scope-1"] = &store.Scope{
@@ -166,6 +240,7 @@ func setupTestAPI(t *testing.T) (*ValidationAPI, *mockAPIRunRepo, *http.ServeMux
 
 	queue := jobqueue.NewPriorityJobQueue(100)
 	runRepo := newMockAPIRunRepo()
+	evidenceRepo := newMockAPIEvidenceRepo()
 
 	_, priv, err := protocol.GenerateEd25519KeyPair()
 	if err != nil {
@@ -186,15 +261,15 @@ func setupTestAPI(t *testing.T) (*ValidationAPI, *mockAPIRunRepo, *http.ServeMux
 		t.Fatalf("failed initializing orchestrator: %v", err)
 	}
 
-	api := NewValidationAPI(orch, runRepo)
+	api := NewValidationAPI(orch, runRepo, evidenceRepo)
 	mux := http.NewServeMux()
 	api.RegisterRoutes(mux)
 
-	return api, runRepo, mux
+	return api, runRepo, evidenceRepo, mux
 }
 
 func TestValidationAPI_CreateValidation_Success(t *testing.T) {
-	_, _, mux := setupTestAPI(t)
+	_, _, _, mux := setupTestAPI(t)
 
 	reqBody := CreateValidationRequest{
 		CampaignID:     "camp-01",
@@ -235,7 +310,7 @@ func TestValidationAPI_CreateValidation_Success(t *testing.T) {
 }
 
 func TestValidationAPI_CreateValidation_ScopeViolation(t *testing.T) {
-	_, _, mux := setupTestAPI(t)
+	_, _, _, mux := setupTestAPI(t)
 
 	reqBody := CreateValidationRequest{
 		CampaignID: "camp-01",
@@ -264,7 +339,7 @@ func TestValidationAPI_CreateValidation_ScopeViolation(t *testing.T) {
 }
 
 func TestValidationAPI_CreateValidation_InvalidInput(t *testing.T) {
-	_, _, mux := setupTestAPI(t)
+	_, _, _, mux := setupTestAPI(t)
 
 	// Missing mandatory fields
 	reqBody := CreateValidationRequest{
@@ -284,7 +359,7 @@ func TestValidationAPI_CreateValidation_InvalidInput(t *testing.T) {
 }
 
 func TestValidationAPI_GetValidation_Found(t *testing.T) {
-	_, runRepo, mux := setupTestAPI(t)
+	_, runRepo, _, mux := setupTestAPI(t)
 
 	runRepo.runs["run-test-123"] = &store.ValidationRun{
 		ID:           "run-test-123",
@@ -318,9 +393,122 @@ func TestValidationAPI_GetValidation_Found(t *testing.T) {
 }
 
 func TestValidationAPI_GetValidation_NotFound(t *testing.T) {
-	_, _, mux := setupTestAPI(t)
+	_, _, _, mux := setupTestAPI(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/validations/non-existent-id", nil)
+	rec := httptest.NewRecorder()
+
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected HTTP 404 Not Found, got %d", rec.Code)
+	}
+}
+
+func TestValidationAPI_AbortValidation_Success(t *testing.T) {
+	api, runRepo, _, mux := setupTestAPI(t)
+
+	// Create and schedule run
+	res, err := api.orch.StartValidation(context.Background(), orchestrator.StartValidationRequest{
+		CampaignID: "camp-01",
+		TargetID:   "target-01",
+		ScopeID:    "scope-1",
+		TargetIP:   "192.168.10.55",
+		PluginID:   "mitre-t1082",
+		Priority:   jobqueue.PriorityNormal,
+	})
+	if err != nil {
+		t.Fatalf("StartValidation failed: %v", err)
+	}
+
+	abortBody := AbortValidationRequest{
+		Reason: "security operator killswitch trigger",
+	}
+	bodyBytes, _ := json.Marshal(abortBody)
+
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/validations/%s/abort", res.RunID), bytes.NewReader(bodyBytes))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	var resp AbortValidationResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed decoding abort response: %v", err)
+	}
+	if resp.Status != "ABORTED" {
+		t.Fatalf("expected status ABORTED, got %s", resp.Status)
+	}
+
+	// Verify DB state is STATE_ABORTED
+	if runRepo.states[res.RunID] != statemachine.StateAborted {
+		t.Fatalf("expected DB state to be STATE_ABORTED, got %s", runRepo.states[res.RunID])
+	}
+}
+
+func TestValidationAPI_AbortValidation_NotFound(t *testing.T) {
+	_, _, _, mux := setupTestAPI(t)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/validations/non-existent-id/abort", nil)
+	rec := httptest.NewRecorder()
+
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected HTTP 404 Not Found, got %d", rec.Code)
+	}
+}
+
+func TestValidationAPI_GetEvidence_Success(t *testing.T) {
+	_, _, evRepo, mux := setupTestAPI(t)
+
+	runID := "run-evidence-01"
+	digest := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+	_, err := evRepo.Create(context.Background(), &store.EvidenceArtifact{
+		RunID:        runID,
+		ArtifactType: "stdout",
+		RawOutput:    "SYSTEM_EVIDENCE_OUTPUT",
+		SHA256Digest: digest,
+		CapturedAt:   time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("failed creating evidence in mock repo: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/evidence/%s", runID), nil)
+	rec := httptest.NewRecorder()
+
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	var resp EvidenceDownloadResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed decoding evidence response: %v", err)
+	}
+
+	if resp.RunID != runID {
+		t.Fatalf("expected run ID '%s', got '%s'", runID, resp.RunID)
+	}
+	if resp.TotalArtifacts != 1 {
+		t.Fatalf("expected 1 artifact, got %d", resp.TotalArtifacts)
+	}
+	if resp.Artifacts[0].RawOutput != "SYSTEM_EVIDENCE_OUTPUT" {
+		t.Fatalf("expected artifact raw output, got '%s'", resp.Artifacts[0].RawOutput)
+	}
+}
+
+func TestValidationAPI_GetEvidence_NotFound(t *testing.T) {
+	_, _, _, mux := setupTestAPI(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/evidence/non-existent-run", nil)
 	rec := httptest.NewRecorder()
 
 	mux.ServeHTTP(rec, req)

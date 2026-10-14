@@ -69,24 +69,47 @@ func writeError(w http.ResponseWriter, status int, errCode, message string) {
 	})
 }
 
+// AbortValidationRequest encapsulates the optional reason for aborting a validation run.
+type AbortValidationRequest struct {
+	Reason string `json:"reason"`
+}
+
+// AbortValidationResponse confirms successful abort signaling.
+type AbortValidationResponse struct {
+	RunID  string `json:"run_id"`
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// EvidenceDownloadResponse models the collection of evidence artifacts captured during a run.
+type EvidenceDownloadResponse struct {
+	RunID          string                   `json:"run_id"`
+	TotalArtifacts int                      `json:"total_artifacts"`
+	Artifacts      []store.EvidenceArtifact `json:"artifacts"`
+}
+
 // ValidationAPI exposes REST endpoints for validation scheduling and querying.
 type ValidationAPI struct {
-	orch    *orchestrator.Orchestrator
-	runRepo store.ValidationRunRepository
+	orch         *orchestrator.Orchestrator
+	runRepo      store.ValidationRunRepository
+	evidenceRepo store.EvidenceArtifactRepository
 }
 
 // NewValidationAPI instantiates a new ValidationAPI.
-func NewValidationAPI(orch *orchestrator.Orchestrator, runRepo store.ValidationRunRepository) *ValidationAPI {
+func NewValidationAPI(orch *orchestrator.Orchestrator, runRepo store.ValidationRunRepository, evidenceRepo store.EvidenceArtifactRepository) *ValidationAPI {
 	return &ValidationAPI{
-		orch:    orch,
-		runRepo: runRepo,
+		orch:         orch,
+		runRepo:      runRepo,
+		evidenceRepo: evidenceRepo,
 	}
 }
 
 // RegisterRoutes mounts validation API endpoints onto the HTTP router.
 func (api *ValidationAPI) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/validations", api.HandleCreateValidation)
+	mux.HandleFunc("POST /api/v1/validations/{id}/abort", api.HandleAbortValidation)
 	mux.HandleFunc("GET /api/v1/validations/{id}", api.HandleGetValidation)
+	mux.HandleFunc("GET /api/v1/evidence/{run_id}", api.HandleGetEvidence)
 }
 
 // HandleCreateValidation handles POST /api/v1/validations:
@@ -209,4 +232,90 @@ func (api *ValidationAPI) HandleGetValidation(w http.ResponseWriter, r *http.Req
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// HandleAbortValidation handles POST /api/v1/validations/{id}/abort:
+// Executes emergency killswitch, stopping the active job and transitioning FSM to terminal abort.
+func (api *ValidationAPI) HandleAbortValidation(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "Method not allowed")
+		return
+	}
+
+	runID := r.PathValue("id")
+	if runID == "" {
+		path := strings.TrimPrefix(r.URL.Path, "/api/v1/validations/")
+		runID = strings.TrimSuffix(path, "/abort")
+	}
+	runID = strings.TrimSpace(runID)
+
+	if runID == "" {
+		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "run ID cannot be empty")
+		return
+	}
+
+	var req AbortValidationRequest
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	if req.Reason == "" {
+		req.Reason = "operator emergency abort"
+	}
+
+	if err := api.orch.AbortValidation(r.Context(), runID, req.Reason); err != nil {
+		if errors.Is(err, orchestrator.ErrRunNotFound) {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", fmt.Sprintf("validation run '%s' not found", runID))
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", fmt.Sprintf("failed aborting validation: %v", err))
+		return
+	}
+
+	writeJSON(w, http.StatusOK, AbortValidationResponse{
+		RunID:  runID,
+		Status: "ABORTED",
+		Reason: req.Reason,
+	})
+}
+
+// HandleGetEvidence handles GET /api/v1/evidence/{run_id}:
+// Returns the forensic evidence artifacts and SHA-256 digests associated with a validation run.
+func (api *ValidationAPI) HandleGetEvidence(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "Method not allowed")
+		return
+	}
+
+	runID := r.PathValue("run_id")
+	if runID == "" {
+		runID = strings.TrimPrefix(r.URL.Path, "/api/v1/evidence/")
+	}
+	runID = strings.TrimSpace(runID)
+
+	if runID == "" {
+		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", "run ID cannot be empty")
+		return
+	}
+
+	if api.evidenceRepo == nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "evidence repository not configured")
+		return
+	}
+
+	artifacts, err := api.evidenceRepo.GetByRunID(r.Context(), runID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", fmt.Sprintf("failed querying evidence: %v", err))
+		return
+	}
+
+	if len(artifacts) == 0 {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", fmt.Sprintf("no evidence artifacts found for run '%s'", runID))
+		return
+	}
+
+	writeJSON(w, http.StatusOK, EvidenceDownloadResponse{
+		RunID:          runID,
+		TotalArtifacts: len(artifacts),
+		Artifacts:      artifacts,
+	})
 }
