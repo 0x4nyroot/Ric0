@@ -56,12 +56,14 @@ func (c *DispatcherConfig) setDefaults() {
 // WireSession, Control Plane ile bağlanan bir Ephemeral Runner arasındaki
 // kimliği doğrulanmış ve ChaCha20-Poly1305 ile şifrelenmiş TCP oturumunu modeller.
 type WireSession struct {
-	id          string
-	conn        net.Conn
-	codec       *protocol.StreamCodec
-	sessionKey  []byte
-	streamID    uint16
-	sendCounter uint64
+	id           string
+	conn         net.Conn
+	codec        *protocol.StreamCodec
+	sessionKey   []byte
+	streamID     uint16
+	sendCounter  uint64
+	readTimeout  time.Duration
+	writeTimeout time.Duration
 
 	replayWindow *protocol.ReplayWindow
 	writeMu      sync.Mutex
@@ -72,13 +74,15 @@ type WireSession struct {
 	closeChan chan struct{}
 }
 
-func newWireSession(id string, conn net.Conn, codec *protocol.StreamCodec, sessionKey []byte, streamID uint16) *WireSession {
+func newWireSession(id string, conn net.Conn, codec *protocol.StreamCodec, sessionKey []byte, streamID uint16, readTimeout, writeTimeout time.Duration) *WireSession {
 	return &WireSession{
 		id:           id,
 		conn:         conn,
 		codec:        codec,
 		sessionKey:   sessionKey,
 		streamID:     streamID,
+		readTimeout:  readTimeout,
+		writeTimeout: writeTimeout,
 		replayWindow: protocol.NewReplayWindow(),
 		closeChan:    make(chan struct{}),
 	}
@@ -135,6 +139,10 @@ func (s *WireSession) SendEncrypted(frameType protocol.FrameType, plaintext []by
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
+	if s.writeTimeout > 0 {
+		_ = s.conn.SetWriteDeadline(time.Now().Add(s.writeTimeout))
+	}
+
 	return s.codec.WriteFrame(frame)
 }
 
@@ -148,8 +156,13 @@ func (s *WireSession) ReceiveEncrypted() (*protocol.Frame, []byte, error) {
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
 
+	if s.readTimeout > 0 {
+		_ = s.conn.SetReadDeadline(time.Now().Add(s.readTimeout))
+	}
+
 	frame, err := s.codec.ReadFrame()
 	if err != nil {
+		_ = s.Close()
 		return nil, nil, err
 	}
 
@@ -160,7 +173,7 @@ func (s *WireSession) ReceiveEncrypted() (*protocol.Frame, []byte, error) {
 
 	// 2. Şifreli Yükü Çöz ve Doğrula
 	if (frame.Header.Flags & protocol.FlagEncrypted) == 0 {
-		return frame, frame.Payload, nil // Şifresiz çerçeve (varsa)
+		return nil, nil, errors.New("dispatcher: unencrypted frame rejected on established session")
 	}
 
 	plaintext, err := protocol.DecryptPayload(s.sessionKey, frame.Header.Nonce[:], frame.Payload, frame.Tag, nil)
@@ -388,7 +401,7 @@ func (d *WireDispatcher) acceptLoop() {
 			case <-d.ctx.Done():
 				return // Normal durdurma
 			default:
-				// Geçici ağ hatası, döngü devam eder
+				time.Sleep(10 * time.Millisecond)
 				continue
 			}
 		}
@@ -444,11 +457,11 @@ func (d *WireDispatcher) handleIncomingConn(conn net.Conn) {
 		return
 	}
 
-	// 5. El sıkışma başarılı -> Zaman aşımı sınırını kaldır
+	// 5. El sıkışma başarılı -> Başlangıç el sıkışma zaman aşımı sınırını kaldır
 	_ = conn.SetDeadline(time.Time{})
 
-	sessionID := fmt.Sprintf("runner-%s-%d", conn.RemoteAddr().String(), initFrame.Header.StreamID)
-	session := newWireSession(sessionID, conn, codec, handshakeSession.SessionKey(), initFrame.Header.StreamID)
+	sessionID := fmt.Sprintf("runner-%s-%d-%d", conn.RemoteAddr().String(), initFrame.Header.StreamID, time.Now().UnixNano())
+	session := newWireSession(sessionID, conn, codec, handshakeSession.SessionKey(), initFrame.Header.StreamID, d.cfg.ReadTimeout, d.cfg.WriteTimeout)
 
 	// Oturumu kaydet
 	d.mu.Lock()

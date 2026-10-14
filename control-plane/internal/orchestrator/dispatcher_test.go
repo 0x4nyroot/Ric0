@@ -474,3 +474,64 @@ func TestWireSession_TypedEventLifecycleAndEvidenceFidelity(t *testing.T) {
 	}
 }
 
+// TestWireSession_RejectUnencryptedFrame, kurulmuş bir WireSession üzerinde
+// bayrağında FlagEncrypted bulunmayan şifresiz paketlerin fail-closed prensibiyle
+// derhal reddedildiğini (şifreleme düşürme koruması) doğrular.
+func TestWireSession_RejectUnencryptedFrame(t *testing.T) {
+	pub, priv, err := protocol.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatalf("Failed to generate master key: %v", err)
+	}
+
+	disp, err := orchestrator.NewWireDispatcher(orchestrator.DispatcherConfig{
+		ListenAddr:       "127.0.0.1:0",
+		MasterPrivKey:    priv,
+		HandshakeTimeout: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewWireDispatcher failed: %v", err)
+	}
+
+	sessionEstChan := make(chan *orchestrator.WireSession, 1)
+	disp.SetHooks(func(s *orchestrator.WireSession) {
+		sessionEstChan <- s
+	}, nil)
+
+	if err := disp.Start(); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer disp.Stop()
+
+	conn, err := net.Dial("tcp", disp.Addr().String())
+	if err != nil {
+		t.Fatalf("Dial failed: %v", err)
+	}
+	defer conn.Close()
+
+	codec := protocol.NewStreamCodec(conn)
+	client, err := protocol.NewClientHandshakeSession(pub)
+	if err != nil {
+		t.Fatalf("NewClientHandshakeSession failed: %v", err)
+	}
+
+	initFrame, _ := client.BuildInitFrame(1)
+	_ = codec.WriteFrame(initFrame)
+	respFrame, _ := codec.ReadFrame()
+	_ = client.HandleResp(respFrame)
+	estabFrame, _ := client.BuildEstablishedFrame(1)
+	_ = codec.WriteFrame(estabFrame)
+
+	serverSession := <-sessionEstChan
+
+	// Şifresiz sahte paket gönder
+	unencryptedFrame := protocol.NewPlainFrame(protocol.FrameHeartbeat, 1, 10, []byte("ping"), 0)
+	if err := codec.WriteFrame(unencryptedFrame); err != nil {
+		t.Fatalf("WriteFrame failed: %v", err)
+	}
+
+	_, _, err = serverSession.ReceiveEncrypted()
+	if err == nil {
+		t.Fatalf("Expected unencrypted frame to be rejected on established session, got nil error")
+	}
+}
+
