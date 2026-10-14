@@ -366,7 +366,7 @@ int crypto_aead_encrypt(uint8_t *ciphertext,
                         const uint8_t nonce[RICO_AEAD_NONCE_SIZE],
                         const uint8_t *ad, size_t ad_len)
 {
-    if (!ciphertext || !tag || !key || !nonce) return -1;
+    if ((len > 0 && !ciphertext) || !tag || !key || !nonce) return -1;
     if (len > 0 && !plaintext) return -1;
     if (ad_len > 0 && !ad) return -1;
 
@@ -384,7 +384,7 @@ int crypto_aead_decrypt(uint8_t *plaintext,
                         const uint8_t nonce[RICO_AEAD_NONCE_SIZE],
                         const uint8_t *ad, size_t ad_len)
 {
-    if (!plaintext || !tag || !key || !nonce) return -1;
+    if ((len > 0 && !plaintext) || !tag || !key || !nonce) return -1;
     if (len > 0 && !ciphertext) return -1;
     if (ad_len > 0 && !ad) return -1;
 

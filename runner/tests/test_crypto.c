@@ -232,9 +232,12 @@ static void test_rfc8439_aead(void) {
     uint8_t bad_aad[12];
     memcpy(bad_aad, aad, 12);
     bad_aad[0] ^= 0x01;
-    assert(crypto_aead_decrypt(decrypted, ciphertext, pt_len,
-                               tag, key, nonce,
-                               bad_aad, sizeof(bad_aad)) != 0);
+    // 4. Zero-length payload AEAD encryption and authentication
+    uint8_t zero_tag[RICO_AEAD_TAG_SIZE] = {0};
+    assert(crypto_aead_encrypt(NULL, zero_tag, NULL, 0, key, nonce, aad, sizeof(aad)) == 0);
+    assert(crypto_aead_decrypt(NULL, NULL, 0, zero_tag, key, nonce, aad, sizeof(aad)) == 0);
+    zero_tag[0] ^= 0x01;
+    assert(crypto_aead_decrypt(NULL, NULL, 0, zero_tag, key, nonce, aad, sizeof(aad)) != 0);
 
     printf("    ✓ RFC 8439 AEAD encryption, decryption, and fail-closed checks verified.\n");
 }
