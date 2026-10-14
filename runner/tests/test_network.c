@@ -257,19 +257,24 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
     dec_evidence[ev_hdr.payload_length] = '\0';
     assert(strstr((const char*)dec_evidence, "RICO_VALIDATION_EVIDENCE_SUCCESS") != NULL);
 
-    // 7. Sunucu -> Runner: FRAME_TERMINATE Gönder
+    // 7. Sunucu -> Runner: FRAME_TERMINATE Gönder (Şifreli)
     uint8_t term_nonce[12];
     construct_rfc8439_nonce(term_nonce, 10, false, 3);
+    uint8_t term_tag[16] = {0};
+    assert(crypto_aead_encrypt(NULL, term_tag, NULL, 0, server_session_key, term_nonce, NULL, 0) == 0);
     frame_header_t term_hdr = {
         .magic = RICO_PROTO_MAGIC,
         .version = RICO_PROTO_VERSION,
         .frame_type = FRAME_TERMINATE,
+        .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
         .stream_id = 10,
+        .padding = 0,
         .sequence_number = 3,
         .payload_length = 0
     };
     memcpy(term_hdr.nonce, term_nonce, 12);
-    runner_socket_send_frame(server_fd, &term_hdr, NULL, NULL);
+    assert(runner_socket_send_frame(server_fd, &term_hdr, NULL, term_tag) == RICO_NET_OK);
 
     // 8. Runner sürecinin temiz çıkış yaptığını doğrula
     int status = 0;
@@ -331,17 +336,25 @@ static void test_e2e_emergency_abort_killswitch(void) {
     uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
     assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 2000) == RICO_NET_OK);
 
-    // Sunucu anında acil killswitch çerçevesi gönderir
+    // Sunucu anında şifreli ve kimliği doğrulanmış acil killswitch çerçevesi gönderir
+    uint8_t abort_nonce[12];
+    construct_rfc8439_nonce(abort_nonce, 20, false, 2);
+    uint8_t abort_tag[16] = {0};
+    assert(crypto_aead_encrypt(NULL, abort_tag, NULL, 0, server_session_key, abort_nonce, NULL, 0) == 0);
+
     frame_header_t abort_hdr = {
         .magic = RICO_PROTO_MAGIC,
         .version = RICO_PROTO_VERSION,
         .frame_type = FRAME_ABORT_EMERGENCY,
-        .flags = FLAG_EMERGENCY_ABORT,
+        .flags = FLAG_ENCRYPTED | FLAG_EMERGENCY_ABORT,
+        .reserved = 0,
         .stream_id = 20,
+        .padding = 0,
         .sequence_number = 2,
         .payload_length = 0
     };
-    assert(runner_socket_send_frame(server_fd, &abort_hdr, NULL, NULL) == RICO_NET_OK);
+    memcpy(abort_hdr.nonce, abort_nonce, 12);
+    assert(runner_socket_send_frame(server_fd, &abort_hdr, NULL, abort_tag) == RICO_NET_OK);
 
     // Runner derhal exit(0) ile sonlanmalıdır
     int status = 0;

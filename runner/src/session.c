@@ -5,6 +5,26 @@
 #include <string.h>
 #include <unistd.h>
 
+static size_t base64_encode(const uint8_t *in, size_t in_len, char *out, size_t out_max) {
+    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t out_len = 4 * ((in_len + 2) / 3);
+    if (out_max < out_len + 1) return 0;
+    size_t i = 0, j = 0;
+    while (i < in_len) {
+        size_t rem = in_len - i;
+        uint32_t oct_a = in[i++];
+        uint32_t oct_b = (rem > 1) ? in[i++] : 0;
+        uint32_t oct_c = (rem > 2) ? in[i++] : 0;
+        uint32_t triple = (oct_a << 16) | (oct_b << 8) | oct_c;
+        out[j++] = tbl[(triple >> 18) & 0x3F];
+        out[j++] = tbl[(triple >> 12) & 0x3F];
+        out[j++] = (rem > 1) ? tbl[(triple >> 6) & 0x3F] : '=';
+        out[j++] = (rem > 2) ? tbl[triple & 0x3F] : '=';
+    }
+    out[j] = '\0';
+    return j;
+}
+
 int runner_session_run_client(const char *server_host,
                               uint16_t server_port,
                               uint32_t stream_id,
@@ -89,6 +109,9 @@ int runner_session_run_client(const char *server_host,
     int exit_status = 0;
 
     while (1) {
+        // Her döngü başında geçici bellek arenamızı sıfırlayarak bellek tükenmesini önle
+        arena->offset = 0;
+
         frame_t rx_frame;
         int rc = runner_socket_recv_frame_arena(fd, &rx_frame, arena, timeout_ms);
         if (rc == RICO_NET_ERR_TIMEOUT) {
@@ -109,7 +132,27 @@ int runner_session_run_client(const char *server_host,
             continue;
         }
 
-        // B. Öncelikli Acil Killswitch Denetimi
+        // B. Kurulmuş oturumda şifresiz çerçeveleri kesinlikle reddet (Fail-Closed)
+        if ((rx_frame.header.flags & FLAG_ENCRYPTED) == 0) {
+            fprintf(stderr, "[SECURITY ERROR] Unencrypted frame rejected on established wire session\n");
+            continue;
+        }
+
+        // C. Şifreli Yükü Çöz ve Poly1305 MAC ile Doğrula (ChaCha20-Poly1305)
+        uint8_t *decrypted = (uint8_t *)arena_alloc(arena, rx_frame.payload_len + 1);
+        if (!decrypted) {
+            fprintf(stderr, "[ERROR] Arena OOM decrypting incoming frame\n");
+            exit_status = -1;
+            break;
+        }
+        if (crypto_aead_decrypt(decrypted, rx_frame.payload, rx_frame.payload_len,
+                                rx_frame.tag, hs_ctx.session_key, rx_frame.header.nonce, NULL, 0) != 0) {
+            fprintf(stderr, "[SECURITY ERROR] Poly1305 MAC tag failed! Frame dropped.\n");
+            continue;
+        }
+        decrypted[rx_frame.payload_len] = '\0';
+
+        // D. Kriptografik Olarak Doğrulanmış Öncelikli Acil Killswitch Denetimi
         if (rx_frame.header.frame_type == FRAME_ABORT_EMERGENCY ||
             (rx_frame.header.flags & FLAG_EMERGENCY_ABORT)) {
             handshake_client_wipe(&hs_ctx);
@@ -117,26 +160,7 @@ int runner_session_run_client(const char *server_host,
             runner_abort_emergency(); // Alt süreci öldürür, RAM'i sıfırlar, exit(0) yapar
         }
 
-        // C. Şifreli Yükü Çöz (ChaCha20-Poly1305)
-        uint8_t *decrypted = NULL;
-        if (rx_frame.header.flags & FLAG_ENCRYPTED) {
-            decrypted = (uint8_t *)arena_alloc(arena, rx_frame.payload_len + 1);
-            if (!decrypted) {
-                fprintf(stderr, "[ERROR] Arena OOM decrypting incoming frame\n");
-                exit_status = -1;
-                break;
-            }
-            if (crypto_aead_decrypt(decrypted, rx_frame.payload, rx_frame.payload_len,
-                                    rx_frame.tag, hs_ctx.session_key, rx_frame.header.nonce, NULL, 0) != 0) {
-                fprintf(stderr, "[SECURITY ERROR] Poly1305 MAC tag failed! Frame dropped.\n");
-                continue;
-            }
-            decrypted[rx_frame.payload_len] = '\0';
-        } else {
-            decrypted = rx_frame.payload;
-        }
-
-        // D. Çerçeve Tipi Olay Ayrıştırıcı
+        // E. Çerçeve Tipi Olay Ayrıştırıcı
         if (rx_frame.header.frame_type == FRAME_TERMINATE) {
             break; // Normal planlı kapanış
         } else if (rx_frame.header.frame_type == FRAME_HEARTBEAT) {
@@ -155,45 +179,57 @@ int runner_session_run_client(const char *server_host,
                 .payload_length = 0
             };
             memcpy(ack_hdr.nonce, nonce, 12);
-            uint8_t tag[16];
-            crypto_aead_encrypt(NULL, tag, NULL, 0, hs_ctx.session_key, nonce, NULL, 0);
-            runner_socket_send_frame(fd, &ack_hdr, NULL, tag);
+            uint8_t tag[16] = {0};
+            if (crypto_aead_encrypt(NULL, tag, NULL, 0, hs_ctx.session_key, nonce, NULL, 0) == 0) {
+                runner_socket_send_frame(fd, &ack_hdr, NULL, tag);
+            }
         } else if (rx_frame.header.frame_type == FRAME_TASK_ASSIGN) {
             // 1. Görevin alındığını ve doğrulandığını bildir (FRAME_TASK_ACK)
             uint8_t ack_nonce[12];
             construct_rfc8439_nonce(ack_nonce, stream_id, true, ++packet_counter);
             static const char ACK_MSG[] = "ACK_TASK_RECEIVED_AND_VALIDATED";
             uint8_t ack_cipher[64];
-            uint8_t ack_tag[16];
-            crypto_aead_encrypt(ack_cipher, ack_tag, (const uint8_t*)ACK_MSG, strlen(ACK_MSG),
-                                hs_ctx.session_key, ack_nonce, NULL, 0);
-
-            frame_header_t task_ack_hdr = {
-                .magic = RICO_PROTO_MAGIC,
-                .version = RICO_PROTO_VERSION,
-                .frame_type = FRAME_TASK_ACK,
-                .flags = FLAG_ENCRYPTED,
-                .reserved = 0,
-                .stream_id = (uint16_t)(stream_id & 0xFFFF),
-                .padding = 0,
-                .sequence_number = (uint32_t)packet_counter,
-                .payload_length = (uint32_t)strlen(ACK_MSG)
-            };
-            memcpy(task_ack_hdr.nonce, ack_nonce, 12);
-            runner_socket_send_frame(fd, &task_ack_hdr, ack_cipher, ack_tag);
+            uint8_t ack_tag[16] = {0};
+            if (crypto_aead_encrypt(ack_cipher, ack_tag, (const uint8_t*)ACK_MSG, strlen(ACK_MSG),
+                                    hs_ctx.session_key, ack_nonce, NULL, 0) == 0) {
+                frame_header_t task_ack_hdr = {
+                    .magic = RICO_PROTO_MAGIC,
+                    .version = RICO_PROTO_VERSION,
+                    .frame_type = FRAME_TASK_ACK,
+                    .flags = FLAG_ENCRYPTED,
+                    .reserved = 0,
+                    .stream_id = (uint16_t)(stream_id & 0xFFFF),
+                    .padding = 0,
+                    .sequence_number = (uint32_t)packet_counter,
+                    .payload_length = (uint32_t)strlen(ACK_MSG)
+                };
+                memcpy(task_ack_hdr.nonce, ack_nonce, 12);
+                runner_socket_send_frame(fd, &task_ack_hdr, ack_cipher, ack_tag);
+            }
 
             // 2. Görevi tamamen RAM üzerinde memfd ile çalıştır
             executor_result_t exec_res;
             executor_run_payload(decrypted, rx_frame.payload_len, timeout_sec, arena, &exec_res);
 
-            // 3. Kanıt yükünü JSON olarak formatla
-            char ev_json[4096];
-            snprintf(ev_json, sizeof(ev_json),
-                     "{\"exit_code\":%d,\"term_signal\":%d,\"timed_out\":%s,\"stdout\":\"%s\",\"stderr\":\"%s\"}",
-                     exec_res.exit_code, exec_res.term_signal, exec_res.timed_out ? "true" : "false",
-                     exec_res.stdout_buf ? exec_res.stdout_buf : "",
-                     exec_res.stderr_buf ? exec_res.stderr_buf : "");
-            size_t ev_len = strlen(ev_json);
+            // 3. Kanıt yükünü EvidenceChunkPayload uyumlu JSON olarak formatla
+            const char *out_str = exec_res.stdout_buf ? exec_res.stdout_buf : "";
+            size_t raw_len = strlen(out_str);
+
+            uint8_t ev_sha[RICO_SHA256_DIGEST_SIZE];
+            crypto_sha256(ev_sha, (const uint8_t*)out_str, raw_len);
+            char sha_hex[65];
+            for (int i = 0; i < 32; i++) {
+                snprintf(sha_hex + (i * 2), 3, "%02x", ev_sha[i]);
+            }
+
+            char ev_b64[2048];
+            base64_encode((const uint8_t*)out_str, raw_len > 1024 ? 1024 : raw_len, ev_b64, sizeof(ev_b64));
+
+            char ev_json[8192];
+            int n = snprintf(ev_json, sizeof(ev_json),
+                             "{\"task_id\":\"task-ephemeral\",\"chunk_index\":0,\"total_chunks\":1,\"is_last_chunk\":true,\"sha256_checksum\":\"%s\",\"data\":\"%s\",\"stdout\":\"%s\"}",
+                             sha_hex, ev_b64, out_str);
+            size_t ev_len = (n > 0 && (size_t)n < sizeof(ev_json)) ? (size_t)n : strlen(ev_json);
 
             // 4. Şifreli kanıt akışını Control Plane'e ilet (FRAME_EVIDENCE_STREAM + FLAG_LAST_CHUNK)
             uint8_t ev_nonce[12];
@@ -201,22 +237,22 @@ int runner_session_run_client(const char *server_host,
             uint8_t *ev_cipher = (uint8_t *)arena_alloc(arena, ev_len + 1);
             if (ev_cipher) {
                 uint8_t ev_tag[16];
-                crypto_aead_encrypt(ev_cipher, ev_tag, (const uint8_t*)ev_json, ev_len,
-                                    hs_ctx.session_key, ev_nonce, NULL, 0);
-
-                frame_header_t ev_hdr = {
-                    .magic = RICO_PROTO_MAGIC,
-                    .version = RICO_PROTO_VERSION,
-                    .frame_type = FRAME_EVIDENCE_STREAM,
-                    .flags = FLAG_ENCRYPTED | FLAG_LAST_CHUNK,
-                    .reserved = 0,
-                    .stream_id = (uint16_t)(stream_id & 0xFFFF),
-                    .padding = 0,
-                    .sequence_number = (uint32_t)packet_counter,
-                    .payload_length = (uint32_t)ev_len
-                };
-                memcpy(ev_hdr.nonce, ev_nonce, 12);
-                runner_socket_send_frame(fd, &ev_hdr, ev_cipher, ev_tag);
+                if (crypto_aead_encrypt(ev_cipher, ev_tag, (const uint8_t*)ev_json, ev_len,
+                                        hs_ctx.session_key, ev_nonce, NULL, 0) == 0) {
+                    frame_header_t ev_hdr = {
+                        .magic = RICO_PROTO_MAGIC,
+                        .version = RICO_PROTO_VERSION,
+                        .frame_type = FRAME_EVIDENCE_STREAM,
+                        .flags = FLAG_ENCRYPTED | FLAG_LAST_CHUNK,
+                        .reserved = 0,
+                        .stream_id = (uint16_t)(stream_id & 0xFFFF),
+                        .padding = 0,
+                        .sequence_number = (uint32_t)packet_counter,
+                        .payload_length = (uint32_t)ev_len
+                    };
+                    memcpy(ev_hdr.nonce, ev_nonce, 12);
+                    runner_socket_send_frame(fd, &ev_hdr, ev_cipher, ev_tag);
+                }
             }
         } else if (rx_frame.header.frame_type == FRAME_CLEANUP_ORDER) {
             // Temizlik onayını gönder (FRAME_CLEANUP_ACK)
@@ -234,9 +270,10 @@ int runner_session_run_client(const char *server_host,
                 .payload_length = 0
             };
             memcpy(cln_hdr.nonce, cln_nonce, 12);
-            uint8_t cln_tag[16];
-            crypto_aead_encrypt(NULL, cln_tag, NULL, 0, hs_ctx.session_key, cln_nonce, NULL, 0);
-            runner_socket_send_frame(fd, &cln_hdr, NULL, cln_tag);
+            uint8_t cln_tag[16] = {0};
+            if (crypto_aead_encrypt(NULL, cln_tag, NULL, 0, hs_ctx.session_key, cln_nonce, NULL, 0) == 0) {
+                runner_socket_send_frame(fd, &cln_hdr, NULL, cln_tag);
+            }
         }
     }
 
