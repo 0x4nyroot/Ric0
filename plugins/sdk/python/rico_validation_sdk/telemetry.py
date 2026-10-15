@@ -70,11 +70,12 @@ class SystemTelemetryCollector:
         elapsed = max(end_time - self._start_time, 0.0001)
 
         # 1. Process CPU Delta Calculation
-        user_delta = end_cpu_times[0] - self._start_cpu_times[0]
-        sys_delta = end_cpu_times[1] - self._start_cpu_times[1]
+        user_delta = max(end_cpu_times[0] - self._start_cpu_times[0], 0.0)
+        sys_delta = max(end_cpu_times[1] - self._start_cpu_times[1], 0.0)
         cpu_time_total = user_delta + sys_delta
-        # Normalized CPU percent across duration
-        cpu_percent = round((cpu_time_total / elapsed) * 100.0, 2)
+        # Normalized CPU percent across duration and available cores
+        cpu_count = os.cpu_count() or 1
+        cpu_percent = round((cpu_time_total / (elapsed * cpu_count)) * 100.0, 2)
 
         # 2. Process Memory (RSS) Delta
         # ru_maxrss is in KB on Linux
@@ -108,7 +109,8 @@ class SystemTelemetryCollector:
 
         # 5. Evaluate Operational Degradation Thresholds (GEMINI.md Rule 4)
         reasons = []
-        if cpu_percent > self.CPU_DEGRADATION_THRESHOLD_PERCENT:
+        # Minimum CPU time threshold (50ms) to avoid sampling quantization false positives on micro tasks
+        if cpu_time_total >= 0.05 and cpu_percent > self.CPU_DEGRADATION_THRESHOLD_PERCENT:
             reasons.append(
                 f"CPU utilization spike detected: {cpu_percent}% > {self.CPU_DEGRADATION_THRESHOLD_PERCENT}%"
             )

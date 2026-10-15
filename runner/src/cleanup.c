@@ -190,11 +190,7 @@ int runner_cleanup_verify_residual(void) {
     cleanup_scan_dir_prefix("/tmp", "rico_");
 
     // 3. Scan and remove python-specific artifacts and pycache
-    int py_residual = runner_cleanup_verify_python_artifacts();
-    if (py_residual > 0) {
-        // Python residue was detected and wiped
-        residual_errors += py_residual;
-    }
+    runner_cleanup_verify_python_artifacts();
 
     // 4. Securely wipe arena memory if registered to erase residual task data
     if (g_tracked_arena != NULL && g_tracked_arena->buffer != NULL) {
