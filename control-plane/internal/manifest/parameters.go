@@ -19,16 +19,8 @@ var (
 var dangerousShellChars = []string{";", "&", "|", "`", "$", "(", ")", "\n", "\r", "<", ">", "\x00"}
 
 // ParameterSpec defines the strict type, default value, and constraints for a plugin parameter.
-type ParameterSpec struct {
-	Type          string   `yaml:"type" json:"type"` // "string", "integer", "boolean", "enum", "cidr", "ip"
-	Description   string   `yaml:"description" json:"description"`
-	Default       any      `yaml:"default,omitempty" json:"default,omitempty"`
-	Required      bool     `yaml:"required,omitempty" json:"required,omitempty"`
-	Min           *float64 `yaml:"min,omitempty" json:"min,omitempty"`
-	Max           *float64 `yaml:"max,omitempty" json:"max,omitempty"`
-	Regex         string   `yaml:"regex,omitempty" json:"regex,omitempty"`
-	AllowedValues []string `yaml:"allowed_values,omitempty" json:"allowed_values,omitempty"`
-}
+// It is an alias of ParameterSchema to maintain backwards compatibility.
+type ParameterSpec = ParameterSchema
 
 // CheckShellSafety inspects string input for dangerous shell metacharacters and control codes.
 func CheckShellSafety(val string) error {

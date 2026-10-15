@@ -66,9 +66,14 @@ type SafetyContract struct {
 
 // ParameterSchema describes a configurable parameter accepted by the plugin.
 type ParameterSchema struct {
-	Type        string `yaml:"type" json:"type"`
-	Default     any    `yaml:"default,omitempty" json:"default,omitempty"`
-	Description string `yaml:"description" json:"description"`
+	Type          string   `yaml:"type" json:"type"`
+	Description   string   `yaml:"description" json:"description"`
+	Default       any      `yaml:"default,omitempty" json:"default,omitempty"`
+	Required      bool     `yaml:"required,omitempty" json:"required,omitempty"`
+	Min           *float64 `yaml:"min,omitempty" json:"min,omitempty"`
+	Max           *float64 `yaml:"max,omitempty" json:"max,omitempty"`
+	Regex         string   `yaml:"regex,omitempty" json:"regex,omitempty"`
+	AllowedValues []string `yaml:"allowed_values,omitempty" json:"allowed_values,omitempty"`
 }
 
 // Cleanup dictates the in-situ zero-residual cleanup actions required post-test.

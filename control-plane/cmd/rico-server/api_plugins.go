@@ -63,6 +63,7 @@ func NewPluginAPI(registry *pluginengine.PluginRegistry) *PluginAPI {
 func (api *PluginAPI) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/plugins", api.HandleListPlugins)
 	mux.HandleFunc("GET /api/v1/plugins/{id}", api.HandleGetPlugin)
+	mux.HandleFunc("POST /api/v1/plugins/{id}/validate", api.HandleValidatePluginParameters)
 }
 
 // HandleListPlugins handles GET /api/v1/plugins with optional query filters.
