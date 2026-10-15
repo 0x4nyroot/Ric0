@@ -6,6 +6,7 @@ import sys
 import time
 from typing import Any, Dict, List, Optional
 from .evidence import EvidenceArtifact, ValidationResult
+from .telemetry import SystemTelemetryCollector
 
 
 class PluginStatus:
@@ -156,7 +157,12 @@ class SecurityValidationPlugin:
             # Running in a worker thread where signal.signal is not allowed
             pass
 
-        # 3. Lifecycle Execution Loop
+        # 3. Telemetry and Lifecycle Execution Loop
+        telemetry_collector = SystemTelemetryCollector()
+        telemetry_collector.start()
+        telemetry: Dict[str, Any] = {}
+        degradation_report: Optional[Dict[str, Any]] = None
+
         try:
             if not self.pre_check():
                 status = PluginStatus.PRECHECK_FAILED
@@ -201,7 +207,15 @@ class SecurityValidationPlugin:
                 cleanup_ok = False
                 msg += f" [Cleanup error: {ex}]"
 
+            # Capture telemetry and degradation metrics
+            try:
+                telemetry, degradation_report = telemetry_collector.stop()
+            except Exception:
+                telemetry = {}
+                degradation_report = None
+
         end = time.time()
+        residue_detected = bool(degradation_report and degradation_report.get("operational_degradation_detected"))
         result = ValidationResult(
             plugin_id=plugin_id,
             status=status,
@@ -210,7 +224,10 @@ class SecurityValidationPlugin:
             duration_ms=(end - start) * 1000.0,
             evidence=evidence,
             cleanup_success=cleanup_ok,
-            system_residue_detected=False,
+            system_residue_detected=residue_detected,
             message=msg,
+            telemetry=telemetry,
+            degradation_report=degradation_report,
         )
         return json.dumps(dataclasses.asdict(result), indent=2)
+

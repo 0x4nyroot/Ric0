@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 @dataclass
@@ -13,7 +13,7 @@ class EvidenceArtifact:
 @dataclass
 class ValidationResult:
     plugin_id: str
-    status: str  # 'SUCCESS', 'FAILED', 'PRECHECK_FAILED', 'BLOCKED_BY_DEFENSE', 'ERROR'
+    status: str  # 'SUCCESS', 'FAILED', 'PRECHECK_FAILED', 'BLOCKED_BY_DEFENSE', 'ERROR', 'TIMEOUT'
     start_time: float
     end_time: float
     duration_ms: float
@@ -21,3 +21,6 @@ class ValidationResult:
     cleanup_success: bool = False
     system_residue_detected: bool = False
     message: str = ""
+    telemetry: Dict[str, Any] = field(default_factory=dict)
+    degradation_report: Optional[Dict[str, Any]] = None
+
