@@ -152,6 +152,11 @@ int runner_scope_verify_and_parse_at_time(
         (void)extract_json_string(p_nonce, json_end, payload.nonce, sizeof(payload.nonce));
     }
 
+    const char *p_bsha = find_json_key(json_str, json_len, "bundle_sha256");
+    if (p_bsha) {
+        (void)extract_json_string(p_bsha, json_end, payload.bundle_sha256, sizeof(payload.bundle_sha256));
+    }
+
     // Mandatory fields check
     if (payload.task_id[0] == '\0' || payload.scope_id[0] == '\0' ||
         payload.target_ip[0] == '\0' || payload.plugin_id[0] == '\0')

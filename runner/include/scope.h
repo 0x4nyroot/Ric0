@@ -26,6 +26,7 @@ typedef struct {
     char plugin_id[RICO_SCOPE_MAX_ID_LEN];
     int64_t valid_until;
     char nonce[RICO_SCOPE_NONCE_LEN];
+    char bundle_sha256[65];
 } runner_scope_payload_t;
 
 /**

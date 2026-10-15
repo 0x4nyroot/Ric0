@@ -187,9 +187,40 @@ static void test_scope_arena_and_malformed(void) {
     printf("    ✓ Malformed JSON rejected and arena memory clean.\n");
 }
 
+static void test_scope_bundle_sha256(void) {
+    printf("  [TEST] Scope token with bundle_sha256 integrity binding...\n");
+
+    uint8_t seed[32] = {0x07, 0x08, 0x09, 0x0a};
+    uint8_t pub[32];
+    uint8_t priv[64];
+    crypto_generate_ed25519_keypair(pub, priv, seed);
+
+    time_t valid_until = time(NULL) + 300;
+    const char *expected_bsha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    char json_buf[512];
+    int n = snprintf(json_buf, sizeof(json_buf),
+                     "{\"task_id\":\"task-bundle-01\",\"scope_id\":\"scope-bundle\",\"target_ip\":\"10.0.0.1\",\"plugin_id\":\"plugin-t1082\",\"valid_until\":%lld,\"nonce\":\"n1\",\"bundle_sha256\":\"%s\"}",
+                     (long long)valid_until, expected_bsha);
+    assert(n > 0);
+    size_t json_len = (size_t)n;
+
+    uint8_t sig[64];
+    crypto_sign_ed25519(sig, priv, (const uint8_t*)json_buf, json_len);
+
+    runner_scope_payload_t payload;
+    int res = runner_scope_verify_and_parse((const uint8_t*)json_buf, json_len, sig, pub, &payload);
+    assert(res == RICO_SCOPE_OK);
+    assert(strcmp(payload.bundle_sha256, expected_bsha) == 0);
+
+    crypto_secure_wipe(priv, sizeof(priv));
+    printf("    ✓ Scope token bundle_sha256 parsed and verified.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Scope Token Verification Tests...\n");
     test_scope_valid_token();
+    test_scope_bundle_sha256();
     test_scope_tamper_rejection();
     test_scope_wrong_pubkey_rejection();
     test_scope_expiry_rejection();

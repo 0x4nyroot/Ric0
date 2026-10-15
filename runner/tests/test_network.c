@@ -655,6 +655,203 @@ static void test_e2e_signed_scope_validation_and_violation(void) {
     printf("    ✓ Valid signed scope token verified, evidence collected, cleanup verified.\n");
 }
 
+static void test_e2e_plugin_bundle_execution_and_hash_verification(void) {
+    printf("  [TEST] End-to-end plugin bundle dispatch, hash binding & memfd execution...\n");
+
+    uint8_t cp_seed[32] = {0x55, 0x55, 0x55, 0x55, 0x11, 0x22, 0x33, 0x44};
+    uint8_t cp_pub[RICO_ED25519_PUBKEY_SIZE];
+    uint8_t cp_priv[RICO_ED25519_PRIVKEY_SIZE];
+    crypto_generate_ed25519_keypair(cp_pub, cp_priv, cp_seed);
+
+    uint16_t port = 0;
+    int listen_fd = setup_test_tcp_server(&port);
+
+    pid_t child_pid = fork();
+    assert(child_pid >= 0);
+
+    if (child_pid == 0) {
+        close(listen_fd);
+        memory_arena_t arena;
+        arena_init_dynamic(&arena, RUNNER_DEFAULT_ARENA_SIZE);
+        int rc = runner_session_run_client("127.0.0.1", port, 40, cp_pub, 5, &arena);
+        arena_destroy_and_wipe(&arena);
+        _exit(rc == 0 ? 0 : 1);
+    }
+
+    int server_fd = accept(listen_fd, NULL, NULL);
+    assert(server_fd >= 0);
+
+    // 1. Handshake
+    frame_header_t init_hdr;
+    uint8_t init_payload[RICO_HANDSHAKE_INIT_PAYLOAD_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &init_hdr, init_payload, sizeof(init_payload), NULL, 2000) == RICO_NET_OK);
+
+    uint8_t resp_payload[RICO_HANDSHAKE_RESP_PAYLOAD_SIZE];
+    uint8_t server_session_key[RICO_AEAD_KEY_SIZE];
+    assert(handshake_server_simulate_response(init_payload, cp_priv, resp_payload, server_session_key) == HANDSHAKE_OK);
+
+    frame_header_t resp_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_HANDSHAKE_RESP,
+        .stream_id = init_hdr.stream_id,
+        .sequence_number = 1,
+        .payload_length = RICO_HANDSHAKE_RESP_PAYLOAD_SIZE
+    };
+    assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
+
+    frame_header_t estab_hdr;
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 2000) == RICO_NET_OK);
+
+    const char *expected_bsha = "a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0";
+
+    // 2. PART A: Bundle SHA-256 Hash Mismatch (Fail-Closed Rejection)
+    time_t now = time(NULL);
+    time_t valid_until = now + 600;
+    char raw_scope_json[512];
+    int r_n = snprintf(raw_scope_json, sizeof(raw_scope_json),
+                       "{\"task_id\":\"task-bundle-sec\",\"scope_id\":\"scope-prod\",\"target_ip\":\"127.0.0.1\",\"plugin_id\":\"plugin-t1082\",\"valid_until\":%lld,\"nonce\":\"rnd-99\",\"bundle_sha256\":\"%s\"}",
+                       (long long)valid_until, expected_bsha);
+    assert(r_n > 0);
+
+    uint8_t sig_a[RICO_ED25519_SIG_SIZE];
+    crypto_sign_ed25519(sig_a, cp_priv, (const uint8_t*)raw_scope_json, (size_t)r_n);
+    char sig_hex_a[129];
+    for (int i = 0; i < 64; i++) snprintf(sig_hex_a + (i * 2), 3, "%02x", sig_a[i]);
+
+    char escaped_raw[1024];
+    size_t e_idx = 0;
+    for (size_t i = 0; i < (size_t)r_n; i++) {
+        if (raw_scope_json[i] == '"') escaped_raw[e_idx++] = '\\';
+        escaped_raw[e_idx++] = raw_scope_json[i];
+    }
+    escaped_raw[e_idx] = '\0';
+
+    // Tampered bundle with DIFFERENT hash
+    char tampered_bundle_json[2048];
+    int tb_n = snprintf(tampered_bundle_json, sizeof(tampered_bundle_json),
+                        "{\"task_id\":\"task-bundle-sec\",\"signature_hex\":\"%s\",\"raw_json\":\"%s\",\"bundle_sha256\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"entrypoint\":\"plugin.py\",\"files\":{\"plugin.py\":\"cHJpbnQoJ1RPVEFMTFlfVEFNUEVSRUQnKQo=\"}}",
+                        sig_hex_a, escaped_raw);
+    assert(tb_n > 0);
+    size_t tb_len = (size_t)tb_n;
+
+    uint8_t tb_nonce[12];
+    construct_rfc8439_nonce(tb_nonce, 40, false, 2);
+    uint8_t tb_cipher[2048];
+    uint8_t tb_tag[16];
+    crypto_aead_encrypt(tb_cipher, tb_tag, (const uint8_t*)tampered_bundle_json, tb_len, server_session_key, tb_nonce, NULL, 0);
+
+    frame_header_t tb_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TASK_ASSIGN,
+        .flags = FLAG_ENCRYPTED,
+        .stream_id = 40,
+        .sequence_number = 2,
+        .payload_length = (uint32_t)tb_len
+    };
+    memcpy(tb_hdr.nonce, tb_nonce, 12);
+    assert(runner_socket_send_frame(server_fd, &tb_hdr, tb_cipher, tb_tag) == RICO_NET_OK);
+
+    // Expect REJECTED: BUNDLE_HASH_MISMATCH
+    frame_header_t tb_ack_hdr;
+    uint8_t tb_ack_cipher[512];
+    uint8_t tb_ack_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &tb_ack_hdr, tb_ack_cipher, sizeof(tb_ack_cipher), tb_ack_tag, 3000) == RICO_NET_OK);
+    assert(tb_ack_hdr.frame_type == FRAME_TASK_ACK);
+
+    uint8_t dec_tb_ack[512];
+    assert(crypto_aead_decrypt(dec_tb_ack, tb_ack_cipher, tb_ack_hdr.payload_length,
+                               tb_ack_tag, server_session_key, tb_ack_hdr.nonce, NULL, 0) == 0);
+    dec_tb_ack[tb_ack_hdr.payload_length] = '\0';
+    assert(strstr((const char*)dec_tb_ack, "\"status\":\"REJECTED\"") != NULL);
+    assert(strstr((const char*)dec_tb_ack, "BUNDLE_HASH_MISMATCH") != NULL);
+    printf("    ✓ Tampered bundle hash rejected cleanly with BUNDLE_HASH_MISMATCH.\n");
+
+    // 3. PART B: Valid Bundle with Matching Hash & Structured Parameters
+    const char *py_b64 = "aW1wb3J0IHN5cywganNvbgpkYXRhID0gc3lzLnN0ZGluLnJlYWQoKQpwID0ganNvbi5sb2FkcyhkYXRhKSBpZiBkYXRhIGVsc2Uge30KcHJpbnQoIlBZX1BMVUdJTl9PVVRQVVQ6IiArIHAuZ2V0KCJtc2ciLCAibm9uZSIpKQo=";
+
+    char valid_bundle_json[4096];
+    int vb_n = snprintf(valid_bundle_json, sizeof(valid_bundle_json),
+                        "{\"task_id\":\"task-bundle-sec\",\"signature_hex\":\"%s\",\"raw_json\":\"%s\",\"bundle_sha256\":\"%s\",\"entrypoint\":\"plugin.py\",\"files\":{\"plugin.py\":\"%s\"},\"parameters\":{\"msg\":\"BUNDLE_EXEC_SUCCESS\"},\"timeout\":10}",
+                        sig_hex_a, escaped_raw, expected_bsha, py_b64);
+    assert(vb_n > 0);
+    size_t vb_len = (size_t)vb_n;
+
+    uint8_t vb_nonce[12];
+    construct_rfc8439_nonce(vb_nonce, 40, false, 3);
+    uint8_t vb_cipher[4096];
+    uint8_t vb_tag[16];
+    crypto_aead_encrypt(vb_cipher, vb_tag, (const uint8_t*)valid_bundle_json, vb_len, server_session_key, vb_nonce, NULL, 0);
+
+    frame_header_t vb_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TASK_ASSIGN,
+        .flags = FLAG_ENCRYPTED,
+        .stream_id = 40,
+        .sequence_number = 3,
+        .payload_length = (uint32_t)vb_len
+    };
+    memcpy(vb_hdr.nonce, vb_nonce, 12);
+    assert(runner_socket_send_frame(server_fd, &vb_hdr, vb_cipher, vb_tag) == RICO_NET_OK);
+
+    // Expect ACCEPTED ACK
+    frame_header_t vb_ack_hdr;
+    uint8_t vb_ack_cipher[512];
+    uint8_t vb_ack_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &vb_ack_hdr, vb_ack_cipher, sizeof(vb_ack_cipher), vb_ack_tag, 3000) == RICO_NET_OK);
+    assert(vb_ack_hdr.frame_type == FRAME_TASK_ACK);
+
+    uint8_t dec_vb_ack[512];
+    assert(crypto_aead_decrypt(dec_vb_ack, vb_ack_cipher, vb_ack_hdr.payload_length,
+                               vb_ack_tag, server_session_key, vb_ack_hdr.nonce, NULL, 0) == 0);
+    dec_vb_ack[vb_ack_hdr.payload_length] = '\0';
+    assert(strstr((const char*)dec_vb_ack, "\"status\":\"ACCEPTED\"") != NULL);
+
+    // Expect FRAME_EVIDENCE_STREAM with python memfd output
+    frame_header_t ev_hdr;
+    uint8_t ev_cipher[4096];
+    uint8_t ev_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &ev_hdr, ev_cipher, sizeof(ev_cipher), ev_tag, 5000) == RICO_NET_OK);
+    assert(ev_hdr.frame_type == FRAME_EVIDENCE_STREAM);
+
+    uint8_t dec_ev[4096];
+    assert(crypto_aead_decrypt(dec_ev, ev_cipher, ev_hdr.payload_length,
+                               ev_tag, server_session_key, ev_hdr.nonce, NULL, 0) == 0);
+    dec_ev[ev_hdr.payload_length] = '\0';
+    assert(strstr((const char*)dec_ev, "PY_PLUGIN_OUTPUT:BUNDLE_EXEC_SUCCESS") != NULL);
+    printf("    ✓ Python plugin executed in memfd and streamed evidence successfully.\n");
+
+    // Clean termination
+    uint8_t term_nonce[12];
+    construct_rfc8439_nonce(term_nonce, 40, false, 4);
+    uint8_t term_tag[16] = {0};
+    assert(crypto_aead_encrypt(NULL, term_tag, NULL, 0, server_session_key, term_nonce, NULL, 0) == 0);
+    frame_header_t term_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TERMINATE,
+        .flags = FLAG_ENCRYPTED,
+        .stream_id = 40,
+        .sequence_number = 4,
+        .payload_length = 0
+    };
+    memcpy(term_hdr.nonce, term_nonce, 12);
+    assert(runner_socket_send_frame(server_fd, &term_hdr, NULL, term_tag) == RICO_NET_OK);
+
+    int status = 0;
+    waitpid(child_pid, &status, 0);
+    assert(WIFEXITED(status));
+    assert(WEXITSTATUS(status) == 0);
+
+    runner_socket_close(server_fd);
+    runner_socket_close(listen_fd);
+    printf("    ✓ Plugin bundle lifecycle completed cleanly.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running TCP network socket manager tests...\n");
     test_loopback_frame_roundtrip();
@@ -663,6 +860,7 @@ int main(void) {
     test_e2e_wire_session_and_evidence_stream();
     test_e2e_emergency_abort_killswitch();
     test_e2e_signed_scope_validation_and_violation();
+    test_e2e_plugin_bundle_execution_and_hash_verification();
     printf("  ✓ All network and e2e integration tests passed successfully.\n");
     return 0;
 }
