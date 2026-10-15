@@ -116,4 +116,12 @@ bool executor_run_payload(const uint8_t *payload, size_t payload_len,
                           uint32_t timeout_sec, memory_arena_t *arena,
                           executor_result_t *result);
 
+/**
+ * executor_drain_and_reap:
+ * Non-blocking polling drain of stdout and stderr pipes with watchdog reaper.
+ */
+bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
+                            uint32_t timeout_sec, size_t max_out,
+                            executor_result_t *result);
+
 #endif // RUNNER_EXECUTOR_H

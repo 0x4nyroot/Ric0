@@ -38,9 +38,9 @@ extern char **environ;
  * 3. Yetim Süreç (Orphan/Zombie) İtlafı: Watchdog süresi aştığında alt sürece anında
  *    SIGKILL gönderilir ve waitpid ile süreç tablosundan temizlenir.
  */
-static bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
-                                   uint32_t timeout_sec, size_t max_out,
-                                   executor_result_t *result) {
+bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
+                            uint32_t timeout_sec, size_t max_out,
+                            executor_result_t *result) {
     /* Ana süreç boruların yazma uçlarını derhal kapatır; böylece alt süreç çıktıyı
      * tamamlayıp kapattığında okuma ucunda EOF (0 bayt veya POLLHUP) düzgün algılanır. */
     close(stdout_pipe[1]);

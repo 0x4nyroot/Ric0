@@ -2,11 +2,23 @@
 #define _GNU_SOURCE
 
 #include "executor_python.h"
+#include "cleanup.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <errno.h>
+#include <sys/types.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+
+#ifdef __linux__
+#include <sys/prctl.h>
+#include <signal.h>
+#endif
+
+extern char **environ;
 
 static const char *const STANDARD_PYTHON_PATHS[] = {
     "/usr/bin/python3",
@@ -101,16 +113,177 @@ int runner_execute_python_plugin(const uint8_t *code,
                                  memory_arena_t *arena,
                                  executor_result_t *result)
 {
-    (void)code;
-    (void)code_len;
-    (void)stdin_params;
-    (void)timeout_sec;
-    (void)arena;
-    if (result) {
-        memset(result, 0, sizeof(*result));
+    if (!result) return ERR_PYTHON_INVALID_ARG;
+    memset(result, 0, sizeof(*result));
+    result->exit_code = -1;
+
+    if (!code || code_len == 0 || !arena) {
         result->execution_failed = true;
         snprintf(result->error_message, sizeof(result->error_message),
-                 "runner_execute_python_plugin stub");
+                 "Invalid null arguments to runner_execute_python_plugin");
+        return ERR_PYTHON_INVALID_ARG;
     }
-    return ERR_PYTHON_EXEC_FAILED;
+
+    char python_path[512];
+    int det = runner_detect_python3(python_path, sizeof(python_path));
+    if (det != 0) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "Python 3 runtime missing on host");
+        return ERR_PYTHON_RUNTIME_MISSING;
+    }
+
+    /* 1. Allocate output buffers in memory arena (Zero-Disk Footprint) */
+    size_t rem = (arena->capacity > arena->offset) ? (arena->capacity - arena->offset) : 0;
+    size_t max_out = (rem >= 2048) ? ((rem - 512) / 2) : 512;
+    if (max_out > EXECUTOR_MAX_OUTPUT_BYTES) {
+        max_out = EXECUTOR_MAX_OUTPUT_BYTES;
+    }
+
+    result->stdout_buf = (char *)arena_alloc(arena, max_out + 1);
+    result->stderr_buf = (char *)arena_alloc(arena, max_out + 1);
+    if (!result->stdout_buf || !result->stderr_buf) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "Arena capacity exceeded when allocating python output buffers");
+        return ERR_PYTHON_EXEC_FAILED;
+    }
+    result->stdout_buf[0] = '\0';
+    result->stderr_buf[0] = '\0';
+
+    /* 2. Create anonymous memfd descriptor for Python code */
+    int memfd = memfd_create("rico_py_plugin", 0);
+    if (memfd < 0) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "memfd_create failed: %s", strerror(errno));
+        return ERR_PYTHON_MEMFD_FAILED;
+    }
+
+    /* Write code into memfd */
+    size_t written = 0;
+    while (written < code_len) {
+        ssize_t n = write(memfd, code + written, code_len - written);
+        if (n < 0) {
+            close(memfd);
+            result->execution_failed = true;
+            snprintf(result->error_message, sizeof(result->error_message),
+                     "write to memfd failed: %s", strerror(errno));
+            return ERR_PYTHON_MEMFD_FAILED;
+        }
+        written += (size_t)n;
+    }
+
+    if (lseek(memfd, 0, SEEK_SET) < 0) {
+        close(memfd);
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "lseek memfd failed: %s", strerror(errno));
+        return ERR_PYTHON_MEMFD_FAILED;
+    }
+
+    /* 3. Create stdout, stderr, and stdin pipes */
+    int stdout_pipe[2] = {-1, -1};
+    int stderr_pipe[2] = {-1, -1};
+    int stdin_pipe[2] = {-1, -1};
+
+    if (pipe(stdout_pipe) != 0 || pipe(stderr_pipe) != 0 || pipe(stdin_pipe) != 0) {
+        close(memfd);
+        if (stdout_pipe[0] >= 0) { close(stdout_pipe[0]); close(stdout_pipe[1]); }
+        if (stderr_pipe[0] >= 0) { close(stderr_pipe[0]); close(stderr_pipe[1]); }
+        if (stdin_pipe[0] >= 0) { close(stdin_pipe[0]); close(stdin_pipe[1]); }
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "pipe() creation failed: %s", strerror(errno));
+        return ERR_PYTHON_PIPE_FAILED;
+    }
+
+    /* Feed stdin params if provided */
+    if (stdin_params != NULL) {
+        size_t slen = strlen(stdin_params);
+        size_t swritten = 0;
+        while (swritten < slen) {
+            ssize_t n = write(stdin_pipe[1], stdin_params + swritten, slen - swritten);
+            if (n <= 0) break;
+            swritten += (size_t)n;
+        }
+    }
+    /* Close stdin write end so child receives EOF immediately upon reading all input */
+    close(stdin_pipe[1]);
+    stdin_pipe[1] = -1;
+
+    /* Set non-blocking on stdout/stderr read pipes */
+    int flags = fcntl(stdout_pipe[0], F_GETFL, 0);
+    if (flags >= 0) fcntl(stdout_pipe[0], F_SETFL, flags | O_NONBLOCK);
+    flags = fcntl(stderr_pipe[0], F_GETFL, 0);
+    if (flags >= 0) fcntl(stderr_pipe[0], F_SETFL, flags | O_NONBLOCK);
+
+    /* 4. Prepare /proc/self/fd/<memfd> and argv */
+    char procfd[64];
+    snprintf(procfd, sizeof(procfd), "/proc/self/fd/%d", memfd);
+
+    char *argv[16];
+    int argc = runner_build_python_argv(python_path, procfd, NULL, argv, 16);
+    if (argc < 0) {
+        close(memfd);
+        close(stdin_pipe[0]);
+        close(stdout_pipe[0]); close(stdout_pipe[1]);
+        close(stderr_pipe[0]); close(stderr_pipe[1]);
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "runner_build_python_argv failed");
+        return ERR_PYTHON_EXEC_FAILED;
+    }
+
+    /* 5. Fork child process */
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(memfd);
+        close(stdin_pipe[0]);
+        close(stdout_pipe[0]); close(stdout_pipe[1]);
+        close(stderr_pipe[0]); close(stderr_pipe[1]);
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "fork() failed: %s", strerror(errno));
+        return ERR_PYTHON_FORK_FAILED;
+    }
+
+    if (pid == 0) {
+        /* CHILD PROCESS */
+        if (dup2(stdin_pipe[0], STDIN_FILENO) < 0) _exit(127);
+        close(stdin_pipe[0]);
+
+        close(stdout_pipe[0]);
+        if (dup2(stdout_pipe[1], STDOUT_FILENO) < 0) _exit(127);
+        close(stdout_pipe[1]);
+
+        close(stderr_pipe[0]);
+        if (dup2(stderr_pipe[1], STDERR_FILENO) < 0) _exit(127);
+        close(stderr_pipe[1]);
+
+#ifdef __linux__
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+#endif
+
+        /* memfd descriptor remains open in child for /proc/self/fd/<memfd> access */
+        execve(python_path, argv, environ);
+
+        _exit(127);
+    }
+
+    /* PARENT PROCESS: Close memfd and unneeded pipe ends */
+    close(memfd);
+    close(stdin_pipe[0]);
+
+    uint32_t t_sec = timeout_sec > 0 ? timeout_sec : EXECUTOR_DEFAULT_TIMEOUT;
+    bool drain_ok = executor_drain_and_reap(pid, stdout_pipe, stderr_pipe, t_sec, max_out, result);
+
+    if (result->timed_out) {
+        return ERR_PYTHON_TIMEOUT;
+    }
+    if (!drain_ok || result->execution_failed) {
+        return ERR_PYTHON_EXEC_FAILED;
+    }
+
+    return 0;
 }

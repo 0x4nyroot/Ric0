@@ -1,4 +1,5 @@
 #include "executor_python.h"
+#include "arena.h"
 #include <stdio.h>
 #include <string.h>
 #include <assert.h>
@@ -52,10 +53,100 @@ static void test_python_argv_builder(void) {
     printf("    ✓ Python isolated argv flags verified.\n");
 }
 
+static void test_python_memfd_execution(void) {
+    printf("  [TEST] Python execution via memfd with stdout capture...\n");
+    memory_arena_t arena;
+    bool ok = arena_init_dynamic(&arena, 256 * 1024);
+    assert(ok);
+
+    const char *py_code = "print('RICO_PYTHON_MEMFD_OK')\n";
+    executor_result_t res;
+    int rc = runner_execute_python_plugin((const uint8_t*)py_code, strlen(py_code), NULL, 10, &arena, &res);
+    assert(rc == 0);
+    assert(res.exit_code == 0);
+    assert(!res.execution_failed);
+    assert(!res.timed_out);
+    assert(res.stdout_buf != NULL);
+    assert(strstr(res.stdout_buf, "RICO_PYTHON_MEMFD_OK") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    printf("    ✓ Python executed via memfd successfully.\n");
+}
+
+static void test_python_stdin_params(void) {
+    printf("  [TEST] Python stdin parameter injection via anonymous pipe...\n");
+    memory_arena_t arena;
+    bool ok = arena_init_dynamic(&arena, 256 * 1024);
+    assert(ok);
+
+    const char *py_code =
+        "import sys, json\n"
+        "data = sys.stdin.read()\n"
+        "parsed = json.loads(data)\n"
+        "print('PARAM_VAL:' + str(parsed.get('test_key')))\n";
+
+    const char *stdin_json = "{\"test_key\":\"evidence_test_42\"}";
+    executor_result_t res;
+    int rc = runner_execute_python_plugin((const uint8_t*)py_code, strlen(py_code), stdin_json, 10, &arena, &res);
+    assert(rc == 0);
+    assert(res.exit_code == 0);
+    assert(res.stdout_buf != NULL);
+    assert(strstr(res.stdout_buf, "PARAM_VAL:evidence_test_42") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    printf("    ✓ Python stdin parameter injection verified.\n");
+}
+
+static void test_python_exit_code_and_stderr(void) {
+    printf("  [TEST] Python exit code and stderr capture...\n");
+    memory_arena_t arena;
+    bool ok = arena_init_dynamic(&arena, 256 * 1024);
+    assert(ok);
+
+    const char *py_code =
+        "import sys\n"
+        "sys.stderr.write('CRITICAL_FAIL_TELEMETRY\\n')\n"
+        "sys.exit(3)\n";
+
+    executor_result_t res;
+    int rc = runner_execute_python_plugin((const uint8_t*)py_code, strlen(py_code), NULL, 10, &arena, &res);
+    assert(rc == 0);
+    assert(res.exit_code == 3);
+    assert(res.stderr_buf != NULL);
+    assert(strstr(res.stderr_buf, "CRITICAL_FAIL_TELEMETRY") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    printf("    ✓ Non-zero exit code and stderr captured correctly.\n");
+}
+
+static void test_python_timeout_watchdog(void) {
+    printf("  [TEST] Python execution timeout watchdog enforcement...\n");
+    memory_arena_t arena;
+    bool ok = arena_init_dynamic(&arena, 256 * 1024);
+    assert(ok);
+
+    const char *py_code =
+        "import time\n"
+        "time.sleep(10)\n";
+
+    executor_result_t res;
+    int rc = runner_execute_python_plugin((const uint8_t*)py_code, strlen(py_code), NULL, 1, &arena, &res);
+    assert(rc == ERR_PYTHON_TIMEOUT);
+    assert(res.timed_out);
+    assert(res.execution_failed);
+
+    arena_destroy_and_wipe(&arena);
+    printf("    ✓ Python watchdog killed hanging execution on timeout.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running executor python unit tests...\n");
     test_python_detection();
     test_python_argv_builder();
-    printf("  ✓ All executor python basic tests passed successfully.\n");
+    test_python_memfd_execution();
+    test_python_stdin_params();
+    test_python_exit_code_and_stderr();
+    test_python_timeout_watchdog();
+    printf("  ✓ All executor python tests passed successfully.\n");
     return 0;
 }
