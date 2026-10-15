@@ -5,7 +5,7 @@ CRYPTO_SRC = src/crypto/monocypher.c src/crypto/monocypher-ed25519.c src/crypto.
 COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c $(CRYPTO_SRC)
 COMMON_OBJ = $(COMMON_SRC:.c=.o)
 
-TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_e2e_lifecycle
+TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_e2e_lifecycle
 RUNNER_BIN = bin/rico-runner
 
 all: $(RUNNER_BIN)
@@ -31,6 +31,9 @@ bin/test_executor: tests/test_executor.c $(COMMON_SRC) | bin
 bin/test_executor_python: tests/test_executor_python.c $(COMMON_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
+bin/test_cleanup_python: tests/test_cleanup_python.c src/cleanup.c src/arena.c | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
 bin/test_crypto: tests/test_crypto.c $(CRYPTO_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
@@ -54,6 +57,7 @@ test: $(TEST_BINS)
 	./bin/test_protocol
 	./bin/test_executor
 	./bin/test_executor_python
+	./bin/test_cleanup_python
 	./bin/test_crypto
 	./bin/test_handshake
 	./bin/test_network
