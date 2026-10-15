@@ -114,9 +114,9 @@ static int verify_incoming_task_scope(
     const char *p_sig = runner_find_json_key(task_json, task_json_len, "signature");
     const char *p_sst = runner_find_json_key(task_json, task_json_len, "signed_scope_token");
 
-    // If neither signature nor signed_scope_token is present, return 1 (none present)
+    // If neither signature nor signed_scope_token is present, reject immediately (Fail-Closed)
     if (!p_sig_hex && !p_sig && !p_sst) {
-        return 1;
+        return RICO_SCOPE_ERR_MALFORMED;
     }
 
     if (p_sig_hex) {
@@ -397,7 +397,7 @@ int runner_session_run_client(const char *server_host,
             // 1. Kapsam ve İmzalı Token Doğrulaması (Fail-Closed Scope Validation)
             int scope_res = verify_incoming_task_scope((const char *)decrypted, rx_frame.payload_len,
                                                        cp_master_pubkey, current_task_id, sizeof(current_task_id));
-            if (scope_res < 0) {
+            if (scope_res != 0) {
                 fprintf(stderr, "[SECURITY] Scope violation detected on task [%s]: %s (code %d)\n",
                         current_task_id, scope_err_to_string(scope_res), scope_res);
 
@@ -474,7 +474,8 @@ int runner_session_run_client(const char *server_host,
                         exec_payload = decoded_payload;
                         exec_len = (size_t)p_len;
                     } else if (strlen(pdata_str) > 0) {
-                        exec_payload = (const uint8_t*)pdata_str;
+                        memcpy(decoded_payload, pdata_str, strlen(pdata_str) + 1);
+                        exec_payload = decoded_payload;
                         exec_len = strlen(pdata_str);
                     }
                 }

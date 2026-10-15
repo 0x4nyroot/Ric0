@@ -123,10 +123,10 @@ int runner_cleanup_verify_residual(void) {
     cleanup_scan_dir_prefix("/tmp", "rric00_");
     cleanup_scan_dir_prefix("/tmp", "rico_");
 
-    // 3. Securely wipe and destroy arena memory if registered
-    if (g_tracked_arena != NULL) {
-        arena_destroy_and_wipe(g_tracked_arena);
-        g_tracked_arena = NULL;
+    // 3. Securely wipe arena memory if registered to erase residual task data
+    if (g_tracked_arena != NULL && g_tracked_arena->buffer != NULL) {
+        secure_wipe(g_tracked_arena->buffer, g_tracked_arena->capacity);
+        g_tracked_arena->offset = 0;
     }
 
     return (residual_errors == 0) ? 0 : -1;

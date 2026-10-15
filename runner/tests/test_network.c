@@ -216,13 +216,42 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
     assert(strcmp((const char*)dec_estab, "RICO_SESSION_OK_V3") == 0);
 
     // 4. Sunucu -> Runner: Görev Ata (`FRAME_TASK_ASSIGN`)
-    const char *task_cmd = "echo RICO_VALIDATION_EVIDENCE_SUCCESS";
-    size_t task_len = strlen(task_cmd);
+    time_t now = time(NULL);
+    time_t valid_until = now + 900;
+    char raw_scope[512];
+    int scope_len = snprintf(raw_scope, sizeof(raw_scope),
+        "{\"task_id\":\"task-ephemeral\",\"scope_id\":\"scope-net-1\",\"target_ip\":\"127.0.0.1\",\"plugin_id\":\"plugin-net\",\"valid_until\":%lld,\"nonce\":\"nonce-10\"}",
+        (long long)valid_until);
+    assert(scope_len > 0);
+
+    uint8_t sig[RICO_ED25519_SIG_SIZE];
+    crypto_sign_ed25519(sig, cp_priv, (const uint8_t*)raw_scope, (size_t)scope_len);
+
+    char sig_hex[129];
+    for (int i = 0; i < 64; i++) {
+        snprintf(sig_hex + (i * 2), 3, "%02x", sig[i]);
+    }
+
+    char escaped_scope[1024];
+    size_t e_idx = 0;
+    for (size_t i = 0; i < (size_t)scope_len; i++) {
+        if (raw_scope[i] == '"') escaped_scope[e_idx++] = '\\';
+        escaped_scope[e_idx++] = raw_scope[i];
+    }
+    escaped_scope[e_idx] = '\0';
+
+    char task_json[2048];
+    int t_len = snprintf(task_json, sizeof(task_json),
+        "{\"task_id\":\"task-ephemeral\",\"signature_hex\":\"%s\",\"raw_json\":\"%s\",\"command\":\"echo RICO_VALIDATION_EVIDENCE_SUCCESS\"}",
+        sig_hex, escaped_scope);
+    assert(t_len > 0);
+    size_t task_len = (size_t)t_len;
+
     uint8_t task_nonce[12];
     construct_rfc8439_nonce(task_nonce, 10, false, 2);
-    uint8_t task_cipher[256];
+    uint8_t task_cipher[2048];
     uint8_t task_tag[16];
-    crypto_aead_encrypt(task_cipher, task_tag, (const uint8_t*)task_cmd, task_len,
+    crypto_aead_encrypt(task_cipher, task_tag, (const uint8_t*)task_json, task_len,
                         server_session_key, task_nonce, NULL, 0);
 
     frame_header_t task_hdr = {
