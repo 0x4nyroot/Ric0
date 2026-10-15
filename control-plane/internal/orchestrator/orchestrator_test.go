@@ -500,5 +500,10 @@ func TestOrchestrator_ExecuteJob_NoSession(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when no session is found")
 	}
+
+	pfsm, ok := orch.GetRunFSM(res.RunID)
+	if !ok || pfsm.CurrentState() != statemachine.StateAborted {
+		t.Fatalf("expected FSM to be STATE_ABORTED on missing session, got: %v", pfsm.CurrentState())
+	}
 }
 

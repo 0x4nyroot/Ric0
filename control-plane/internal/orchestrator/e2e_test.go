@@ -269,7 +269,10 @@ func TestE2E_FullLifecycle_LiveTCP_WithWORMVerification(t *testing.T) {
 
 		// Verify scope token JSON
 		var tokenClaim scope.ScopeTokenPayload
-		if err := json.Unmarshal(assignPayload.SignedScopeToken, &tokenClaim); err != nil {
+		var sst scope.SignedScopeToken
+		if err := json.Unmarshal(assignPayload.SignedScopeToken, &sst); err == nil && sst.Payload.TaskID != "" {
+			tokenClaim = sst.Payload
+		} else if err := json.Unmarshal(assignPayload.SignedScopeToken, &tokenClaim); err != nil {
 			t.Errorf("runner: invalid scope token JSON: %v", err)
 			return
 		}

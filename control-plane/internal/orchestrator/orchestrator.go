@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -54,16 +55,18 @@ type OrchestratorConfig struct {
 	JobQueue     *jobqueue.PriorityJobQueue
 	RunRepo      store.ValidationRunRepository
 	Dispatcher   *WireDispatcher
+	LifecycleMgr *SessionLifecycleManager
 }
 
 // Orchestrator coordinates the lifecycle of atomic security validation runs:
 // Fail-Closed Scope Evaluation -> Ed25519 Token Signing -> Priority Queueing -> Dispatching -> Ingestion.
 type Orchestrator struct {
-	scopeSvc    *scope.ScopeService
-	tokenSigner *scope.TokenSigner
-	queue       *jobqueue.PriorityJobQueue
-	runRepo     store.ValidationRunRepository
-	dispatcher  *WireDispatcher
+	scopeSvc     *scope.ScopeService
+	tokenSigner  *scope.TokenSigner
+	queue        *jobqueue.PriorityJobQueue
+	runRepo      store.ValidationRunRepository
+	dispatcher   *WireDispatcher
+	lifecycleMgr *SessionLifecycleManager
 
 	mu         sync.RWMutex
 	activeFSMs map[string]*statemachine.PersistentFSM
@@ -85,13 +88,21 @@ func NewOrchestrator(cfg OrchestratorConfig) (*Orchestrator, error) {
 	}
 
 	return &Orchestrator{
-		scopeSvc:    cfg.ScopeService,
-		tokenSigner: cfg.TokenSigner,
-		queue:       cfg.JobQueue,
-		runRepo:     cfg.RunRepo,
-		dispatcher:  cfg.Dispatcher,
-		activeFSMs:  make(map[string]*statemachine.PersistentFSM),
+		scopeSvc:     cfg.ScopeService,
+		tokenSigner:  cfg.TokenSigner,
+		queue:        cfg.JobQueue,
+		runRepo:      cfg.RunRepo,
+		dispatcher:   cfg.Dispatcher,
+		lifecycleMgr: cfg.LifecycleMgr,
+		activeFSMs:   make(map[string]*statemachine.PersistentFSM),
 	}, nil
+}
+
+// SetLifecycleManager configures or updates the session lifecycle coordinator.
+func (o *Orchestrator) SetLifecycleManager(mgr *SessionLifecycleManager) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.lifecycleMgr = mgr
 }
 
 // StartValidation handles the admission and staging of a new validation task:
@@ -151,11 +162,18 @@ func (o *Orchestrator) StartValidation(ctx context.Context, req StartValidationR
 
 	// 3. Issue cryptographic Ed25519 scope token
 	validityDuration := req.Timeout + 5*time.Minute
-	signedToken, rawJSON, err := o.tokenSigner.IssueToken(runID, req.ScopeID, req.TargetIP, req.PluginID, validityDuration)
+	signedToken, _, err := o.tokenSigner.IssueToken(runID, req.ScopeID, req.TargetIP, req.PluginID, validityDuration)
 	if err != nil {
 		_ = o.runRepo.SetError(ctx, runID, err.Error())
 		_ = pfsm.TransitionTo(ctx, statemachine.StateAborted)
 		return nil, fmt.Errorf("failed to issue cryptographic scope token: %w", err)
+	}
+
+	tokenBytes, err := json.Marshal(signedToken)
+	if err != nil {
+		_ = o.runRepo.SetError(ctx, runID, err.Error())
+		_ = pfsm.TransitionTo(ctx, statemachine.StateAborted)
+		return nil, fmt.Errorf("failed to marshal signed scope token: %w", err)
 	}
 
 	// 4. Transition to STATE_QUEUED and submit to PriorityJobQueue
@@ -171,7 +189,7 @@ func (o *Orchestrator) StartValidation(ctx context.Context, req StartValidationR
 		TargetIP:         req.TargetIP,
 		PluginID:         req.PluginID,
 		Priority:         req.Priority,
-		SignedScopeToken: rawJSON,
+		SignedScopeToken: tokenBytes,
 		Payload:          req.Payload,
 		Timeout:          req.Timeout,
 		CreatedAt:        created.CreatedAt,
@@ -266,6 +284,15 @@ func (o *Orchestrator) ExecuteJob(ctx context.Context, job *jobqueue.ValidationJ
 	// 1. Locate active wire session for target IP
 	session, ok := o.dispatcher.FindSessionByIP(job.TargetIP)
 	if !ok {
+		o.mu.RLock()
+		pfsm, exists := o.activeFSMs[job.RunID]
+		o.mu.RUnlock()
+		if exists {
+			_ = pfsm.TransitionTo(ctx, statemachine.StateAborted)
+		} else if loaded, err := statemachine.LoadPersistentFSM(ctx, job.RunID, o.runRepo); err == nil {
+			_ = loaded.TransitionTo(ctx, statemachine.StateAborted)
+		}
+		_ = o.runRepo.SetError(ctx, job.RunID, fmt.Sprintf("target %s has no active runner connection", job.TargetIP))
 		return fmt.Errorf("%w: target %s has no active runner connection", ErrNoSessionForTarget, job.TargetIP)
 	}
 
@@ -328,6 +355,16 @@ func (o *Orchestrator) ExecuteJob(ctx context.Context, job *jobqueue.ValidationJ
 	// 5. Advance FSM to STATE_RUNNING
 	if err := pfsm.TransitionTo(ctx, statemachine.StateRunning); err != nil {
 		return fmt.Errorf("failed transition to running: %w", err)
+	}
+
+	o.mu.RLock()
+	mgr := o.lifecycleMgr
+	o.mu.RUnlock()
+
+	if mgr != nil {
+		if _, err := mgr.CoordinateRunLifecycle(ctx, job.RunID, pfsm, session); err != nil {
+			return fmt.Errorf("session lifecycle coordination failed: %w", err)
+		}
 	}
 
 	return nil
