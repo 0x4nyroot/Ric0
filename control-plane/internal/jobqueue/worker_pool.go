@@ -119,29 +119,28 @@ func (p *WorkerPool) dispatcherLoop() {
 		// Check subnet rate limiter if configured
 		if p.cfg.Limiter != nil && job.TargetIP != "" {
 			ip := net.ParseIP(job.TargetIP)
-			if ip != nil {
-				for !p.cfg.Limiter.Allow(ip) {
-					// Subnet is saturated; calculate backoff wait
-					retryAfter := p.cfg.Limiter.RetryAfter(ip)
-					if retryAfter <= 0 || retryAfter > p.cfg.MaxBackoff {
-						retryAfter = backoff
-						backoff *= 2
-						if backoff > p.cfg.MaxBackoff {
-							backoff = p.cfg.MaxBackoff
-						}
-					}
-
-					select {
-					case <-p.ctx.Done():
-						// On shutdown, attempt to re-enqueue job or drain
-						_ = p.cfg.Queue.Push(job)
-						return
-					case <-time.After(retryAfter):
+			if ip != nil && !p.cfg.Limiter.Allow(ip) {
+				// Subnet is saturated; calculate backoff wait and re-enqueue to prevent HoL blocking
+				retryAfter := p.cfg.Limiter.RetryAfter(ip)
+				if retryAfter <= 0 || retryAfter > p.cfg.MaxBackoff {
+					retryAfter = backoff
+					backoff *= 2
+					if backoff > p.cfg.MaxBackoff {
+						backoff = p.cfg.MaxBackoff
 					}
 				}
-				// Reset exponential backoff after successful rate check
-				backoff = 5 * time.Millisecond
+
+				_ = p.cfg.Queue.Push(job)
+
+				select {
+				case <-p.ctx.Done():
+					return
+				case <-time.After(retryAfter):
+				}
+				continue
 			}
+			// Reset exponential backoff after successful rate check
+			backoff = 5 * time.Millisecond
 		}
 
 		// Dispatch job to bounded worker channel with backpressure

@@ -187,8 +187,10 @@ func (q *PriorityJobQueue) Pop(ctx context.Context) (*ValidationJob, error) {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-q.notifyChan:
-			// Woken up, loop and check queue under mutex
+		case _, ok := <-q.notifyChan:
+			if !ok {
+				// Channel closed: loop back to check queue under mutex and return ErrQueueClosed
+			}
 		}
 	}
 }
@@ -262,9 +264,6 @@ func (q *PriorityJobQueue) Close() {
 	}
 	q.closed = true
 
-	// Broadcast wake-up
-	select {
-	case q.notifyChan <- struct{}{}:
-	default:
-	}
+	// Broadcast wake-up to all waiting Pop callers
+	close(q.notifyChan)
 }

@@ -147,22 +147,27 @@ func TestRemoveAndGet(t *testing.T) {
 func TestClose(t *testing.T) {
 	q := NewPriorityJobQueue(10)
 
-	done := make(chan error, 1)
-	go func() {
-		_, err := q.Pop(context.Background())
-		done <- err
-	}()
+	const numWaiters = 5
+	errs := make(chan error, numWaiters)
+	for i := 0; i < numWaiters; i++ {
+		go func() {
+			_, err := q.Pop(context.Background())
+			errs <- err
+		}()
+	}
 
 	time.Sleep(20 * time.Millisecond)
 	q.Close()
 
-	select {
-	case err := <-done:
-		if !errors.Is(err, ErrQueueClosed) {
-			t.Fatalf("expected ErrQueueClosed, got %v", err)
+	for i := 0; i < numWaiters; i++ {
+		select {
+		case err := <-errs:
+			if !errors.Is(err, ErrQueueClosed) {
+				t.Fatalf("waiter %d: expected ErrQueueClosed, got %v", i, err)
+			}
+		case <-time.After(500 * time.Millisecond):
+			t.Fatalf("waiter %d did not unblock on queue Close (deadlock)", i)
 		}
-	case <-time.After(200 * time.Millisecond):
-		t.Fatalf("Pop did not unblock on queue Close")
 	}
 
 	// Subsequent push should also fail
