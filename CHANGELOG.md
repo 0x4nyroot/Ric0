@@ -1,14 +1,91 @@
 # 📋 Rric00 (Rico) — Değişiklik Günlüğü (Changelog)
 
-> **Tarih:** 2026-10-13  
+> **Tarih:** 2026-10-15  
 > **Dal (Branch):** `refactor/production-readiness`  
-> **Aşama:** Faz 3 — Wire Protocol v3 ve Güvenli Taşıma Katmanı (Tamamlandı ✅)  
+> **Aşama:** Faz 5 — Eklenti Sistemi ve MITRE ATT&CK Doğrulama Süiti (Tamamlandı ✅)  
 > **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md)  
-> **Ortak Geliştiriciler:** Mehmet (Go Control Plane) & `0x4nyroot <0x4nyroot@users.noreply.github.com>` (C Ephemeral Runner)
+> **Ortak Geliştiriciler:** Mehmet (Go Control Plane & Pipeline) & `0x4nyroot <sefakocyigit10@gmail.com>` (Python SDK & C Runner)
 
 ---
 
-## 1. Genel Durum ve Faz 3 Kapanışı
+## 1. Genel Durum ve Faz 5 Kapanışı
+
+Rric00 Master Mimari Şartnameleri ([`plan/PLUGIN_SYSTEM.md`](file:///home/mehmet/Rric00/plan/PLUGIN_SYSTEM.md), [`plan/EPHEMERAL_RUNNER.md`](file:///home/mehmet/Rric00/plan/EPHEMERAL_RUNNER.md), [`plan/CONTROL_PLANE.md`](file:///home/mehmet/Rric00/plan/CONTROL_PLANE.md)) ve [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) bağlayıcı kuralları uyarınca **Faz 5: Eklenti Sistemi ve MITRE ATT&CK Doğrulama Süiti** %100 başarıyla tamamlanmıştır.
+
+Arkadaşımız **0x4nyroot (Sefa)** ile eşit iş paylaşımı (%50 / %50, 30 atomik commit) prensibiyle geliştirilen bu fazın temel başarıları:
+
+1. **Python Validation SDK (`rico_validation_sdk`):**
+   - Bildirimsel ve nesnel `SecurityValidationPlugin` temel sınıfı, yaşam döngüsü denetimi (`pre_check`, `execute`, `gather_evidence`, `cleanup`).
+   - Zorunlu ve istisnalara dayanıklı Idempotent Cleanup garantisi (`cleanup.mandatory: true`). Test çöktüğünde dahi cleanup garantisi sağlanır.
+   - [GEMINI.md Kural 4](file:///home/mehmet/Rric00/GEMINI.md) uyumlu Sistem Telemetrisi (`SystemTelemetryCollector`): CPU/RAM kullanım artışı ve operasyonel degradation durumunun başarı gibi gösterilmeyip `system_residue_detected: true` ve `operational_degradation_detected` olarak açıkça raporlanması.
+   - Sıkılaştırılmış çalışma alanı kum havuzu (`PluginSandbox`): Network deklarasyonu olmayan eklentilerde socket çağrılarının engellenmesi ve Linux `PR_SET_NO_NEW_PRIVS` zırhı.
+2. **Saf C In-Situ Python Çalıştırma Kovanı (`runner/src/executor_python.c`):**
+   - Hedef sistemde hiçbir `.py` veya `.pyc` dosyası diske yazılmadan doğrudan Linux `memfd_create` üzerinden RAM'de Python betiği yürütme.
+   - `-I` (izole mod) ve `-B` (bayt kodu yazmama) bayraklarıyla sıfır kalıntı garantisi.
+   - Python stdin parametre enjeksiyonu ve stdout/stderr bellek arenasına aktarımı.
+   - [runner/src/cleanup.c](file:///home/mehmet/Rric00/runner/src/cleanup.c) ile olası `.pyc` ve `__pycache__` kalıntılarının otomatik tespiti ve in-situ imhası.
+3. **8 Adet MITRE ATT&CK Doğrulama Eklentisi:**
+   - **T1082 (System Information Discovery):** Donanım UUID, CPU mimarisi, kernel flagleri.
+   - **T1057 (Process Discovery):** `/proc` tabanlı işlem ağacı, PPID hiyerarşisi, kernel thread filtreleme.
+   - **T1016 (System Network Configuration Discovery):** Ağ arayüzleri, IP/MAC, routing table ve DNS sunucuları.
+   - **T1083 (File and Directory Discovery):** Hassas konfigürasyon yolları ve SUID ikili dosya haritası.
+   - **T1059.004 (Unix Shell Execution):** Sıkılaştırılmış kabuk yürütmesi, tehlikeli komut kara listesi engeli.
+   - **T1053.003 (Cron Scheduled Task):** Cron zamanlanmış görev denetimi ve zorunlu idempotent temizlik.
+   - **T1070.004 (File Deletion):** Geçici güvenlik dosyasının adli silinmesi ve inode kontrolü.
+   - **T1562.001 (Impair Defenses):** `auditctl` kernel kuralları denetimi ve EDR sensör varlık testi.
+4. **Control Plane REST API & Manifest Denetimi:**
+   - `GET /api/v1/plugins`: Katalog listeleme, MITRE ve taktik filtreleme.
+   - `GET /api/v1/plugins/{id}`: Manifest ve parametre şeması inceleme.
+   - `POST /api/v1/plugins/validate`: Görev öncesi komut enjeksiyonu korumalı dry-run denetleyici.
+5. **Orchestrator Pipeline & WORM Audit Ledger (PostgreSQL 5099):**
+   - Eklenti dizinlerinin taranması, bellekte `tar.gz` olarak paketlenmesi, SHA-256 hash'inin `ScopeToken`'a kriptografik olarak bağlanması ve Wire Protocol v3 üzerinden dağıtımı.
+   - Ajan tarafından akıtılan JSON kanıtlarının parse edilerek PostgreSQL 5099 üzerindeki WORM Audit Ledger tablosuna SHA-256 hash zinciri (`prev_hash -> entry_hash`) ile mühürlenmesi.
+6. **Ampirik Doğrulama ve Bellek Sızıntısı Güvencesi:**
+   - LLVM AddressSanitizer & UndefinedBehaviorSanitizer altında 12 C test süitinin tamamı: **0 bayt sızıntı, 0 tanımsız davranış**.
+   - Pytest regresyon süiti ([`plugins/tests/test_all_plugins.py`](file:///home/mehmet/Rric00/plugins/tests/test_all_plugins.py)): 8 eklentinin ardışık ve çift döngülü çalışmasında **16/16 %100 PASS**.
+   - Uçtan Uca Entegrasyon ([`tests/integration/test_plugin_e2e.sh`](file:///home/mehmet/Rric00/tests/integration/test_plugin_e2e.sh)): Canlı TCP üzerinde tam el sıkışma, memfd Python çalıştırma, kanıt akışı ve veritabanı hash zinciri doğrulaması.
+
+---
+
+## 2. Faz 5 Aşamalı Commit Detayları (30 Atomik Commit)
+
+### 2.1. İlk Yarı (Commit 1 – 15, Geliştirici: 0x4nyroot)
+1. `82bf9a4` - `feat(plugins/manifest): add yaml manifest validator and json schema definitions`
+2. `ef2f170` - `feat(plugins/sdk): scaffold python validation sdk with base class and uniform schema`
+3. `a9b16ea` - `feat(plugins/sdk): implement mandatory idempotent cleanup contract and test fixtures`
+4. `3a6fa18` - `feat(plugins/sdk): add evidence collector with sha256 hashing and stdout stderr capture`
+5. `ff2ee1b` - `feat(plugins/sdk): implement process isolation and no-new-privs sandboxing`
+6. `f31481d` - `feat(plugins/sdk): implement system telemetry collector and degradation detection`
+7. `47c50a1` - `feat(plugins/sdk): implement unified cli entrypoint and parameter parser`
+8. `ffc00c7` - `feat(runner/executor): add python3 runtime detector and secure execution path probe`
+9. `2eec7d7` - `feat(runner/executor): implement memfd in-memory python execution without disk writes`
+10. `e57b98a` - `feat(runner/executor): add parameter passing via stdin pipe to python runner`
+11. `06db6a5` - `feat(server/plugins): implement manifest loader and strict yaml parser in control-plane`
+12. `80509a7` - `feat(server/plugins): implement in-memory plugin registry and parameter schema validator`
+13. `11ee40a` - `feat(server/plugins): implement in-memory plugin bundler with tar gz and sha256 checksums`
+14. `27931c8` - `feat(server/plugins): bind bundle sha256 into signed scope token authorization claims`
+15. `b7efcfd` - `feat(runner/session): parse plugin bundle payload and pass structured parameters in FRAME_TASK_ASSIGN`
+
+### 2.2. İkinci Yarı (Commit 16 – 30, Geliştirici: Mehmet)
+16. `8e259ac` - `feat(runner/cleanup): extend zero-residue verifier for python pycache and temporary file artifacts`
+17. `625b859` - `feat(plugins/discovery): refactor T1082 system info discovery with hardware and kernel evidence`
+18. `45c5e0f` - `feat(plugins/discovery): implement T1057 process discovery validation plugin`
+19. `69655da` - `feat(plugins/discovery): implement T1016 network configuration discovery plugin`
+20. `bd13003` - `feat(plugins/discovery): implement T1083 file and directory sensitive path discovery plugin`
+21. `f0ff504` - `feat(plugins/execution): implement T1059.004 unix shell execution validation plugin`
+22. `ffe3447` - `feat(plugins/execution): implement T1053.003 cron scheduled task validation plugin with idempotent cleanup`
+23. `136e171` - `feat(plugins/defense_evasion): implement T1070.004 indicator removal file deletion plugin`
+24. `59f3500` - `feat(plugins/defense_evasion): implement T1562.001 impair defenses simulation plugin`
+25. `3f52a6f` - `feat(server/api): implement plugin catalog query and manifest inspection REST endpoints`
+26. `2ee5b54` - `feat(server/api): implement plugin validation dry-run and parameters validator endpoint`
+27. `c71f4c5` - `feat(orchestrator): bind plugin engine bundle dispatch to validation run lifecycle`
+28. `c9e5f85` - `feat(evidence): parse and store structured plugin evidence in PostgreSQL 5099 with WORM hash chaining`
+29. `9676cc7` - `test(interop): add end-to-end Python plugin execution test over Wire Protocol v3 and Postgres 5099`
+30. `a96b81f` - `test(valgrind): verify zero-residue and zero-leak on Python plugin runner lifecycle`
+
+---
+
+## 3. Tarihsel Faz 3 Kapanışı (Arşiv)
 
 Rric00 Master Mimari Şartnameleri ([`plan/WIRE_PROTOCOL.md`](file:///home/mehmet/Rric00/plan/WIRE_PROTOCOL.md), [`plan/EPHEMERAL_RUNNER.md`](file:///home/mehmet/Rric00/plan/EPHEMERAL_RUNNER.md), [`plan/CONTROL_PLANE.md`](file:///home/mehmet/Rric00/plan/CONTROL_PLANE.md)) ve [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) bağlayıcı kuralları uyarınca **Faz 3: Wire Protocol v3, Kriptografik El Sıkışma, Streaming Binary Framing ve Çapraz Dil Canlı TCP Entegrasyonu** başarıyla tamamlanmıştır.
 
