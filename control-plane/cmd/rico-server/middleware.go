@@ -140,7 +140,7 @@ func ExtractClientIP(r *http.Request) string {
 	if xff != "" {
 		parts := strings.Split(xff, ",")
 		ip := strings.TrimSpace(parts[0])
-		if ip != "" {
+		if ip != "" && net.ParseIP(ip) != nil {
 			return ip
 		}
 	}
@@ -214,10 +214,11 @@ func AuditLogMiddleware(ledgerSvc *evidence.LedgerService) func(http.Handler) ht
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 
-			// Capture request SHA-256 for audit fidelity
+			// Capture request SHA-256 for audit fidelity (bounded to 10MB to prevent memory exhaustion)
 			var reqSHA string
 			if r.Body != nil {
-				bodyBytes, err := io.ReadAll(r.Body)
+				limitedReader := io.LimitReader(r.Body, 10<<20)
+				bodyBytes, err := io.ReadAll(limitedReader)
 				if err == nil && len(bodyBytes) > 0 {
 					sum := sha256.Sum256(bodyBytes)
 					reqSHA = hex.EncodeToString(sum[:])

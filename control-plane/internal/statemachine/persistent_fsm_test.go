@@ -462,3 +462,59 @@ func TestPersistentFSM_RecoverOrphanRuns(t *testing.T) {
 	}
 }
 
+func TestPersistentFSM_TransitionWithContext_Guards(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockValidationRunRepo()
+	runID := "run-guard-test-1"
+	repo.states[runID] = statemachine.StateScopeValidating
+
+	pfsm, err := statemachine.LoadPersistentFSM(ctx, runID, repo)
+	if err != nil {
+		t.Fatalf("unexpected initialization error: %v", err)
+	}
+
+	// Transition to STATE_QUEUED without signed scope token -> should be rejected by GuardScopeValidated
+	err = pfsm.TransitionWithContext(ctx, statemachine.TransitionContext{
+		TargetState: statemachine.StateQueued,
+	})
+	if !errors.Is(err, statemachine.ErrScopeTokenRequired) {
+		t.Fatalf("expected ErrScopeTokenRequired, got: %v", err)
+	}
+
+	// Transition with valid token -> should succeed
+	err = pfsm.TransitionWithContext(ctx, statemachine.TransitionContext{
+		TargetState:      statemachine.StateQueued,
+		SignedScopeToken: []byte("ed25519-valid-token"),
+	})
+	if err != nil {
+		t.Fatalf("expected valid token transition to succeed, got: %v", err)
+	}
+	if pfsm.CurrentState() != statemachine.StateQueued {
+		t.Fatalf("expected state %s, got %s", statemachine.StateQueued, pfsm.CurrentState())
+	}
+}
+
+func TestPersistentFSM_TerminalStateImmutable(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockValidationRunRepo()
+	runID := "run-terminal-test-1"
+	repo.states[runID] = statemachine.StatePending
+
+	pfsm, err := statemachine.NewPersistentFSMForRun(runID, repo)
+	if err != nil {
+		t.Fatalf("unexpected initialization error: %v", err)
+	}
+
+	// Advance to STATE_ABORTED
+	if err := pfsm.TransitionTo(ctx, statemachine.StateAborted); err != nil {
+		t.Fatalf("failed transition to aborted: %v", err)
+	}
+
+	// Attempting to transition out of terminal state must fail
+	err = pfsm.TransitionTo(ctx, statemachine.StatePending)
+	if err == nil {
+		t.Fatal("expected error transitioning out of terminal state")
+	}
+}
+
+

@@ -162,6 +162,48 @@ func (p *PersistentFSM) SyncFromDB(ctx context.Context) error {
 // Following Section 3.1 of Phase 2 architecture:
 // 1. Fast in-memory validation of transition rules (fast rejection).
 // 2. Row-level pessimistic lock (SELECT FOR UPDATE) and state update in PostgreSQL.
+// TransitionWithContext executes a state transition with explicit TransitionContext,
+// evaluating all configured invariant guards with the GuardEnforcer before persisting.
+func (p *PersistentFSM) TransitionWithContext(ctx context.Context, tc TransitionContext) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	current := p.inner.CurrentState()
+	tc.RunID = p.inner.runID
+	tc.CurrentState = current
+
+	// 1. Fast in-memory guard evaluation
+	if p.enforcer != nil {
+		if err := p.enforcer.Enforce(ctx, tc); err != nil {
+			return err
+		}
+	} else if !IsValidTransition(current, tc.TargetState) {
+		return fmt.Errorf("FSM_INVALID_TRANSITION: cannot transition from %s to %s for run %s",
+			current, tc.TargetState, p.inner.runID)
+	}
+
+	// 2. Synchronize state to PostgreSQL with pessimistic row lock (SELECT FOR UPDATE)
+	if err := p.repo.UpdateState(ctx, p.inner.runID, current, tc.TargetState); err != nil {
+		return fmt.Errorf("persistent transition failed: %w", err)
+	}
+
+	// 3. DB transaction succeeded; update in-memory state and history
+	if err := p.inner.TransitionTo(tc.TargetState); err != nil {
+		return fmt.Errorf("in-memory transition sync failed: %w", err)
+	}
+
+	// If transitioning away from STATE_RUNNING, cancel any running watchdog timer
+	if current == StateRunning && tc.TargetState != StateRunning {
+		p.CancelWatchdog()
+	}
+
+	return nil
+}
+
+// TransitionTo executes a synchronized state transition.
+// Following Section 3.1 of Phase 2 architecture:
+// 1. Fast in-memory validation of transition rules (fast rejection).
+// 2. Row-level pessimistic lock (SELECT FOR UPDATE) and state update in PostgreSQL.
 // 3. Upon successful DB transaction, update in-memory state and history.
 // If the DB transaction fails (due to state drift, lock timeout, or DB error),
 // the in-memory state remains completely unchanged.
@@ -175,6 +217,16 @@ func (p *PersistentFSM) TransitionTo(ctx context.Context, next State) error {
 	if !IsValidTransition(current, next) {
 		return fmt.Errorf("FSM_INVALID_TRANSITION: cannot transition from %s to %s for run %s",
 			current, next, p.inner.runID)
+	}
+
+	// Terminal states immutability guard (fail-closed)
+	tc := TransitionContext{
+		RunID:        p.inner.runID,
+		CurrentState: current,
+		TargetState:  next,
+	}
+	if err := GuardTerminal(ctx, tc); err != nil {
+		return err
 	}
 
 	// 2. Synchronize state to PostgreSQL with pessimistic row lock (SELECT FOR UPDATE)
