@@ -105,7 +105,15 @@ type AuditLedgerRepository interface {
 	CountBlocks(ctx context.Context) (int64, error)
 }
 
-// Repositories aggregates all 7 table repository contracts into a unified access container.
+// PluginRepository defines operations for plugin catalog persistence.
+type PluginRepository interface {
+	UpsertPlugin(ctx context.Context, plugin *Plugin) error
+	GetPluginByID(ctx context.Context, id string) (*Plugin, error)
+	ListPlugins(ctx context.Context, activeOnly bool) ([]Plugin, error)
+	DeactivatePlugin(ctx context.Context, id string) error
+}
+
+// Repositories aggregates all table repository contracts into a unified access container.
 type Repositories struct {
 	Workspaces     WorkspaceRepository
 	Scopes         ScopeRepository
@@ -114,4 +122,6 @@ type Repositories struct {
 	ValidationRuns ValidationRunRepository
 	Evidence       EvidenceArtifactRepository
 	AuditLedger    AuditLedgerRepository
+	Plugins        PluginRepository
 }
+

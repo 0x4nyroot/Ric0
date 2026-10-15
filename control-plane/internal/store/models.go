@@ -256,3 +256,57 @@ func (e *EvidenceArtifact) Validate() error {
 	}
 	return nil
 }
+
+// Plugin represents a registered validation plugin metadata and catalog entry.
+type Plugin struct {
+	ID                 string    `json:"id"`
+	Name               string    `json:"name"`
+	Version            string    `json:"version"`
+	Category           string    `json:"category"`
+	MitreTactic        string    `json:"mitre_tactic"`
+	MitreTechniqueID   string    `json:"mitre_technique_id"`
+	PrivilegesRequired string    `json:"privileges_required"`
+	Reversibility      string    `json:"reversibility"`
+	ImpactLevel        string    `json:"impact_level"`
+	ManifestYAML       string    `json:"manifest_yaml"`
+	SHA256Checksum     string    `json:"sha256_checksum"`
+	IsActive           bool      `json:"is_active"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+}
+
+// Validate performs basic integrity validation on plugin entity.
+func (p *Plugin) Validate() error {
+	if p.ID == "" {
+		return fmt.Errorf("plugin id cannot be empty")
+	}
+	if len(p.ID) > 64 {
+		return fmt.Errorf("plugin id cannot exceed 64 characters")
+	}
+	if p.Name == "" {
+		return fmt.Errorf("plugin name cannot be empty")
+	}
+	if len(p.Name) > 255 {
+		return fmt.Errorf("plugin name cannot exceed 255 characters")
+	}
+	if p.Version == "" {
+		return fmt.Errorf("plugin version cannot be empty")
+	}
+	if len(p.Version) > 32 {
+		return fmt.Errorf("plugin version cannot exceed 32 characters")
+	}
+	if p.Category == "" {
+		return fmt.Errorf("plugin category cannot be empty")
+	}
+	if p.MitreTactic == "" {
+		return fmt.Errorf("plugin mitre_tactic cannot be empty")
+	}
+	if p.MitreTechniqueID == "" {
+		return fmt.Errorf("plugin mitre_technique_id cannot be empty")
+	}
+	if !isHex64(p.SHA256Checksum) {
+		return fmt.Errorf("sha256_checksum must be strictly 64 hexadecimal characters, got '%s'", p.SHA256Checksum)
+	}
+	return nil
+}
+
