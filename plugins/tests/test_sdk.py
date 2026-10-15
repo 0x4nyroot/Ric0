@@ -33,7 +33,7 @@ def test_t1082_plugin_run_safe():
     assert data["status"] == "SUCCESS"
     assert data["cleanup_success"] is True
     assert data["system_residue_detected"] is False
-    assert len(data["evidence"]) == 1
+    assert len(data["evidence"]) >= 1
     assert data["evidence"][0]["identifier"] == "uname_enumeration"
     assert len(data["evidence"][0]["sha256"]) == 64
 

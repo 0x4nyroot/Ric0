@@ -19,6 +19,8 @@ requirements:
     - "x86_64"
     - "aarch64"
   privileges_required: "user"
+  binaries_required:
+    - "uname"
 
 safety_contract:
   timeout_seconds: 15
@@ -26,7 +28,24 @@ safety_contract:
   impact_level: "low"
   requires_network: false
 
+parameters:
+  inspect_cpu_info:
+    type: "boolean"
+    default: true
+    description: "Whether to collect CPU model and architecture details from /proc/cpuinfo"
+  inspect_os_release:
+    type: "boolean"
+    default: true
+    description: "Whether to collect OS release and distribution details from /etc/os-release"
+
 cleanup:
   mandatory: true
   action_type: "in_situ"
   description: "Read-only enumeration. Clears in-memory buffers."
+
+evidence_contract:
+  expected_keys:
+    - "uname_enumeration"
+    - "cpu_info"
+    - "os_release"
+  sha256_hashing: true
