@@ -1,0 +1,73 @@
+name: PostgreSQL 5099 Integration CI
+
+on:
+  push:
+    branches: [ "refactor/production-readiness", "main" ]
+  pull_request:
+    branches: [ "refactor/production-readiness", "main" ]
+
+jobs:
+  postgres_integration:
+    name: PostgreSQL 5099 DDL & WORM Integrity Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: rric00_test
+          POSTGRES_USER: rric00_test
+          POSTGRES_PASSWORD: test_secret_5099_pass
+        ports:
+          - 5099:5432 # GEMINI.md Mandatory Rule: PostgreSQL is strictly exposed on Port 5099
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: control-plane/go.sum
+
+      - name: Install PostgreSQL Client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Apply Database Migrations (Port 5099)
+        env:
+          PGPASSWORD: test_secret_5099_pass
+        run: |
+          echo "Applying migrations to PostgreSQL on Port 5099..."
+          for f in $(ls -1 deployments/migrations/*.up.sql | sort); do
+            echo "Executing $f..."
+            psql -h localhost -p 5099 -U rric00_test -d rric00_test -f "$f"
+          done
+          echo "All migrations applied successfully."
+
+      - name: Verify Strict Non-Standard Port Enforcement
+        run: |
+          # Verify port 5099 is active and standard 5432 is strictly inactive
+          nc -z localhost 5099 || { echo "PostgreSQL port 5099 not responding"; exit 1; }
+          ! nc -z localhost 5432 || { echo "VIOLATION: Standard port 5432 is unexpectedly open!"; exit 1; }
+          echo "✓ GEMINI.md Rule: PostgreSQL verified strictly on Port 5099."
+
+      - name: Run Database Repository & WORM Ledger Tests
+        env:
+          PGPASSWORD: test_secret_5099_pass
+          RICO_DB_HOST: localhost
+          RICO_DB_PORT: "5099"
+          RICO_DB_NAME: rric00_test
+          RICO_DB_USER: rric00_test
+          RICO_DB_PASSWORD: test_secret_5099_pass
+          DATABASE_URL: "postgres://rric00_test:test_secret_5099_pass@localhost:5099/rric00_test?sslmode=disable"
+        run: |
+          cd control-plane
+          go test -v -race ./internal/store/... ./internal/evidence/...
