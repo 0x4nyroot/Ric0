@@ -5,7 +5,7 @@ CRYPTO_SRC = src/crypto/monocypher.c src/crypto/monocypher-ed25519.c src/crypto.
 COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c $(CRYPTO_SRC)
 COMMON_OBJ = $(COMMON_SRC:.c=.o)
 
-TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind
+TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle
 RUNNER_BIN = bin/rico-runner
 
 all: $(RUNNER_BIN)
@@ -55,6 +55,9 @@ bin/test_e2e_lifecycle: tests/test_e2e_lifecycle.c $(COMMON_SRC) | bin
 bin/test_plugin_lifecycle_valgrind: tests/test_plugin_lifecycle_valgrind.c $(COMMON_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
+bin/test_valgrind_lifecycle: tests/test_valgrind_lifecycle.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
 test: $(TEST_BINS)
 	./bin/test_arena
 	./bin/test_protocol
@@ -68,9 +71,20 @@ test: $(TEST_BINS)
 	./bin/test_scope
 	./bin/test_e2e_lifecycle
 	./bin/test_plugin_lifecycle_valgrind
+	./bin/test_valgrind_lifecycle
 
 test_asan: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto
 test_asan: clean test
+
+test_valgrind_full: bin/test_valgrind_lifecycle
+	@if command -v valgrind > /dev/null 2>&1; then \
+		echo "[VALGRIND] Running comprehensive full lifecycle zero-leak verification..."; \
+		valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1 ./bin/test_valgrind_lifecycle || exit 1; \
+		echo "✓ Comprehensive Valgrind verification passed with 0 leaks."; \
+	else \
+		echo "[INFO] Valgrind not found in PATH; executing test with ASan..."; \
+		$(MAKE) test_asan; \
+	fi
 
 valgrind: $(TEST_BINS)
 	@if command -v valgrind > /dev/null 2>&1; then \
@@ -96,5 +110,5 @@ musl: clean $(RUNNER_BIN)
 clean:
 	rm -rf src/*.o bin
 
-.PHONY: all test test_asan valgrind static musl clean
+.PHONY: all test test_asan test_valgrind_full valgrind static musl clean
 
