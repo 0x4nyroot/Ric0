@@ -32,9 +32,31 @@ Rric00 mimari şartnameleri ve GEMINI.md prensipleri doğrultusunda **Faz 6** (2
 6. **Python Regresyon ve Sandbox Güvenlik Kapıları:**
    - 8 MITRE ATT&CK eklentisinin tam regresyonu pytest ile doğrulanmış, idempotent cleanup ve SHA-256 kanıt bütünlüğü güvenceye alınmıştır.
    - Sandbox kaçış testleri (`eval` kısıtlaması, Linux `PR_SET_NO_NEW_PRIVS`, yetkisiz ağ kısıtlaması, audit hooks) başarıyla geçmiştir.
-7. **Statik Analiz ve THREAT_MODEL STRIDE Doğrulaması:**
-   - Go (golangci-lint), C (clang-tidy, cppcheck) ve Python (ruff, bandit) statik analiz kapıları kurulmuştur.
-   - STRIDE matrisi (Spoofing, Tampering, Repudiation, Info Disclosure, DoS, Elevation of Privilege) ve PostgreSQL 5099 port kuralı ampirik testle doğrulanmıştır.
+### 0.2. Faz 6 Aşamalı 20 Atomik Commit Detayları (%50 0x4nyroot, %50 Mehmet8-Dev)
+
+#### İlk Yarı (Commit 1 – 10, Geliştirici: 0x4nyroot)
+1. `ad42d62` - `test(control-plane): implement comprehensive Go race detector and goroutine leak verification suite`
+2. `27c6d37` - `test(runner): implement Valgrind full lifecycle zero-leak verification for all C modules`
+3. `f7df8d7` - `test(control-plane): implement concurrent stress test with deadlock detection and backpressure verification`
+4. `7cd3df0` - `test(runner): implement ASan and UBSan comprehensive test harness with edge case coverage`
+5. `b50b598` - `ci(pipeline): implement GitHub Actions workflow for Go race detector, unit tests and PostgreSQL 5099 integration`
+6. `9df7c8b` - `ci(pipeline): implement GitHub Actions workflow for C Valgrind, ASan and protocol fuzzing`
+7. `7b8d417` - `infra(docker): implement production-grade Docker Compose E2E test environment`
+8. `1a90d35` - `test(network): implement Linux netns isolated network simulator with netem fault injection`
+9. `9a2221e` - `test(api): implement REST API load test and throughput benchmark with honest metrics`
+10. `9e568b4` - `test(fuzzing): implement AFL++ and libFuzzer harness for Wire Protocol v3 binary frame parser`
+
+#### İkinci Yarı (Commit 11 – 20, Geliştirici: Mehmet8-Dev)
+11. `b2eb2df` - `test(chaos): implement PostgreSQL 5099 fault injection and graceful degradation tests`
+12. `aec41d7` - `test(chaos): implement TCP connection drop and Runner crash resilience tests`
+13. `c5a95dc` - `perf(control-plane): implement Go pprof CPU and memory profiling harness`
+14. `0854a76` - `perf(runner): implement C Runner startup latency and memory footprint benchmark`
+15. `4a26158` - `test(plugins): implement comprehensive Python plugin regression suite with idempotent cleanup verification`
+16. `beff165` - `test(sandbox): implement Python sandbox escape prevention and restricted execution security tests`
+17. `897eeda` - `chore(lint): enforce static analysis and code quality gates across all languages`
+18. `e1bc058` - `test(security): implement empirical THREAT_MODEL.md validation and attack surface audit`
+19. `8bcaf5b` - `docs(release): compile production readiness report, changelog and KPI validation summary`
+20. `fdfd8db` - `test(e2e): implement final comprehensive smoke test and KPI validation gate`
 
 ---
 

@@ -28,7 +28,6 @@ __pycache__/
 *.py[cod]
 runner/bin/
 *.egg-info/
-lesson*.md
 
 # Çevre Değişkenleri (Environment Variables)
 .env
