@@ -34,3 +34,8 @@ lesson*.md
 .env
 !.env.example
 
+# Profiling and Build Artifacts
+build/
+*.test
+*.prof
+

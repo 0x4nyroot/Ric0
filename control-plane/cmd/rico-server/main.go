@@ -167,6 +167,7 @@ func main() {
 	if *httpAddr != "" {
 		mux := http.NewServeMux()
 		mux.Handle("/healthz", HealthHandler(pool, migrator, cfg.Port))
+		RegisterProfilingRoutes(mux)
 
 		httpServer = &http.Server{
 			Addr:              *httpAddr,
