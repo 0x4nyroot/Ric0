@@ -64,6 +64,16 @@ bin/test_asan_comprehensive: tests/test_asan_comprehensive.c $(COMMON_SRC) | bin
 bin/test_crash_resilience: tests/test_crash_resilience.c $(COMMON_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
+bin/benchmark_startup: tests/benchmark_startup.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/benchmark_memory: tests/benchmark_memory.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+benchmark: bin/benchmark_startup bin/benchmark_memory
+	./bin/benchmark_startup
+	./bin/benchmark_memory
+
 test: $(TEST_BINS)
 	./bin/test_arena
 	./bin/test_protocol
