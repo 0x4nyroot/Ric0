@@ -1,0 +1,16 @@
+---
+Checks: >
+  -*,
+  clang-analyzer-*,
+  bugprone-*,
+  cert-*,
+  performance-*,
+  readability-redundant-*,
+  readability-misleading-indentation
+
+WarningsAsErrors: ''
+HeaderFilterRegex: 'include/.*'
+FormatStyle: file
+CheckOptions:
+  - key: cert-err34-c.DisallowedFunctions
+    value: 'atoi;atol;atoll'

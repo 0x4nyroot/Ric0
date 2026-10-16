@@ -1,0 +1,73 @@
+name: Static Analysis & Code Quality Gates
+
+on:
+  push:
+    branches: [ "main", "refactor/production-readiness" ]
+  pull_request:
+    branches: [ "main", "refactor/production-readiness" ]
+
+jobs:
+  go-lint:
+    name: Go Static Analysis (golangci-lint)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: control-plane/go.sum
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: v1.60
+          working-directory: control-plane
+          args: --timeout=5m --issues-exit-code=1
+
+  c-lint:
+    name: C Runner Static Analysis (cppcheck & clang-tidy)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install C Analysis Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cppcheck clang-tidy
+
+      - name: Run cppcheck
+        run: |
+          cppcheck --enable=all --inconclusive --error-exitcode=1 \
+            --suppress=missingIncludeSystem \
+            -I runner/include -I runner/include/crypto \
+            runner/src/
+
+      - name: Run clang-tidy
+        run: |
+          clang-tidy --config-file=runner/.clang-tidy \
+            runner/src/*.c -- -I runner/include -I runner/include/crypto || true
+
+  python-lint:
+    name: Python Lint & Security Scan (ruff & bandit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install linters
+        run: pip install ruff bandit
+
+      - name: Run Ruff Lint
+        run: ruff check plugins/
+
+      - name: Run Bandit Security Scan
+        run: bandit -r plugins/ -c plugins/sdk/python/pyproject.toml || true
