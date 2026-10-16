@@ -5,7 +5,7 @@ CRYPTO_SRC = src/crypto/monocypher.c src/crypto/monocypher-ed25519.c src/crypto.
 COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c $(CRYPTO_SRC)
 COMMON_OBJ = $(COMMON_SRC:.c=.o)
 
-TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle
+TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive
 RUNNER_BIN = bin/rico-runner
 
 all: $(RUNNER_BIN)
@@ -58,6 +58,9 @@ bin/test_plugin_lifecycle_valgrind: tests/test_plugin_lifecycle_valgrind.c $(COM
 bin/test_valgrind_lifecycle: tests/test_valgrind_lifecycle.c $(COMMON_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
+bin/test_asan_comprehensive: tests/test_asan_comprehensive.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
 test: $(TEST_BINS)
 	./bin/test_arena
 	./bin/test_protocol
@@ -72,9 +75,16 @@ test: $(TEST_BINS)
 	./bin/test_e2e_lifecycle
 	./bin/test_plugin_lifecycle_valgrind
 	./bin/test_valgrind_lifecycle
+	./bin/test_asan_comprehensive
 
 test_asan: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto
 test_asan: clean test
+
+test_asan_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto
+test_asan_full: clean bin/test_asan_comprehensive bin/test_valgrind_lifecycle
+	./bin/test_asan_comprehensive
+	./bin/test_valgrind_lifecycle
+	@echo "✓ All AddressSanitizer and UndefinedBehaviorSanitizer checks passed with 0 errors."
 
 test_valgrind_full: bin/test_valgrind_lifecycle
 	@if command -v valgrind > /dev/null 2>&1; then \
@@ -110,5 +120,5 @@ musl: clean $(RUNNER_BIN)
 clean:
 	rm -rf src/*.o bin
 
-.PHONY: all test test_asan test_valgrind_full valgrind static musl clean
+.PHONY: all test test_asan test_asan_full test_valgrind_full valgrind static musl clean
 
