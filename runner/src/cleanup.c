@@ -37,8 +37,8 @@ void runner_emergency_cleanup(int sig) {
     }
 
     // 2. Wipe memory arena if registered to erase any sensitive data
-    if (g_tracked_arena) {
-        arena_destroy_and_wipe(g_tracked_arena);
+    if (g_tracked_arena && g_tracked_arena->buffer) {
+        secure_wipe(g_tracked_arena->buffer, g_tracked_arena->capacity);
         g_tracked_arena = NULL;
     }
 
