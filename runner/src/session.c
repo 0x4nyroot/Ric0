@@ -34,26 +34,20 @@ static size_t base64_encode(const uint8_t *in, size_t in_len, char *out, size_t 
 static size_t json_escape_string(const char *in, size_t in_len, char *out, size_t out_max) {
     if (!in || !out || out_max == 0) return 0;
     size_t o = 0;
-    for (size_t i = 0; i < in_len && o + 2 < out_max; i++) {
+    for (size_t i = 0; i < in_len; i++) {
         unsigned char c = (unsigned char)in[i];
-        if (c == '"') {
-            if (o + 2 >= out_max) break;
-            out[o++] = '\\'; out[o++] = '"';
-        } else if (c == '\\') {
-            if (o + 2 >= out_max) break;
-            out[o++] = '\\'; out[o++] = '\\';
-        } else if (c == '\n') {
-            if (o + 2 >= out_max) break;
-            out[o++] = '\\'; out[o++] = 'n';
-        } else if (c == '\r') {
-            if (o + 2 >= out_max) break;
-            out[o++] = '\\'; out[o++] = 'r';
-        } else if (c == '\t') {
-            if (o + 2 >= out_max) break;
-            out[o++] = '\\'; out[o++] = 't';
+        if (c == '"' || c == '\\' || c == '\n' || c == '\r' || c == '\t') {
+            if (o + 3 > out_max) break;
+            out[o++] = '\\';
+            if (c == '"') out[o++] = '"';
+            else if (c == '\\') out[o++] = '\\';
+            else if (c == '\n') out[o++] = 'n';
+            else if (c == '\r') out[o++] = 'r';
+            else if (c == '\t') out[o++] = 't';
         } else if (c < 0x20) {
             // skip control chars
         } else {
+            if (o + 2 > out_max) break;
             out[o++] = (char)c;
         }
     }
