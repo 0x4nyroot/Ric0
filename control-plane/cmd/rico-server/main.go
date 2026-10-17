@@ -14,9 +14,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rric00/control-plane/internal/evidence"
+	"github.com/rric00/control-plane/internal/jobqueue"
+	"github.com/rric00/control-plane/internal/orchestrator"
+	"github.com/rric00/control-plane/internal/pluginengine"
 	"github.com/rric00/control-plane/internal/scope"
 	"github.com/rric00/control-plane/internal/store"
 	"github.com/rric00/control-plane/internal/store/repository"
+	"github.com/rric00/control-plane/pkg/protocol"
 )
 
 // RunStartupSelfTest executes the mandatory pre-flight checks before the server accepts traffic.
@@ -71,7 +75,9 @@ func main() {
 		sslMode        = flag.String("db-sslmode", "verify-full", "PostgreSQL SSL mode")
 		migrationsPath = flag.String("migrations-path", "deployments/migrations", "Path to SQL migration files")
 		runMigrations  = flag.Bool("migrate", true, "Execute database migrations on startup")
-		httpAddr       = flag.String("http-addr", ":8080", "HTTP server address for healthcheck endpoint")
+		httpAddr       = flag.String("http-addr", ":8080", "HTTP server address for healthcheck and REST API")
+		pluginsPath    = flag.String("plugins-path", "plugins", "Path to plugin catalog directory")
+		wireAddr       = flag.String("wire-addr", ":8443", "TCP address for Wire Protocol v3 runner connections")
 	)
 	flag.Parse()
 
@@ -157,17 +163,75 @@ func main() {
 	}
 	log.Println("[INFO] Startup self-test passed: DB pool, migrations, genesis block, and inline ledger integrity verified")
 
-	// 7. Initialize ScopeService and Gatekeeper
+	// 7. Initialize ScopeService, TokenSigner, JobQueue, Dispatcher and Orchestrator
 	gatekeeper := scope.NewGatekeeper()
 	scopeSvc := scope.NewScopeService(repos.Scopes, gatekeeper)
-	_ = scopeSvc
 
-	// 8. Mount /healthz endpoint and start HTTP server (Section 2.5.5)
+	tokenSigner, err := scope.GenerateTokenSigner()
+	if err != nil {
+		log.Fatalf("[FATAL] Failed to generate cryptographic scope token signer: %v", err)
+	}
+
+	jobQueue := jobqueue.NewPriorityJobQueue(1000)
+
+	_, privKey, err := protocol.GenerateEd25519KeyPair()
+	if err != nil {
+		log.Fatalf("[FATAL] Failed to generate master Ed25519 wire key: %v", err)
+	}
+
+	dispatcher, err := orchestrator.NewWireDispatcher(orchestrator.DispatcherConfig{
+		ListenAddr:    *wireAddr,
+		MasterPrivKey: privKey,
+	})
+	if err != nil {
+		log.Fatalf("[FATAL] Failed to initialize wire dispatcher: %v", err)
+	}
+
+	evidenceIngester := evidence.NewEvidenceIngester(repos.Evidence, ledgerSvc)
+	lifecycleMgr := orchestrator.NewSessionLifecycleManager(repos.ValidationRuns, evidenceIngester)
+
+	orch, err := orchestrator.NewOrchestrator(orchestrator.OrchestratorConfig{
+		ScopeService: scopeSvc,
+		TokenSigner:  tokenSigner,
+		JobQueue:     jobQueue,
+		RunRepo:      repos.ValidationRuns,
+		Dispatcher:   dispatcher,
+		LifecycleMgr: lifecycleMgr,
+	})
+	if err != nil {
+		log.Fatalf("[FATAL] Failed to initialize validation orchestrator: %v", err)
+	}
+
+	// 8. Discover and catalog plugins
+	pluginReg := pluginengine.NewPluginRegistry()
+	loader := pluginengine.NewFilesystemLoader(*pluginsPath)
+	if count, err := loader.Load(pluginReg); err != nil {
+		log.Printf("[WARN] Failed loading plugins from '%s': %v\n", *pluginsPath, err)
+	} else {
+		log.Printf("[INFO] Loaded %d plugins into catalog registry from '%s'\n", count, *pluginsPath)
+	}
+
+	// 9. Start Wire Protocol v3 TCP Dispatcher
+	if *wireAddr != "" {
+		if err := dispatcher.Start(); err != nil {
+			log.Printf("[WARN] Wire Protocol dispatcher failed to listen on %s: %v\n", *wireAddr, err)
+		} else {
+			log.Printf("[INFO] Wire Protocol v3 TCP server listening on %s\n", *wireAddr)
+		}
+	}
+
+	// 10. Mount /healthz, REST APIs, and start HTTP server
 	var httpServer *http.Server
 	if *httpAddr != "" {
 		mux := http.NewServeMux()
 		mux.Handle("/healthz", HealthHandler(pool, migrator, cfg.Port))
 		RegisterProfilingRoutes(mux)
+
+		validationAPI := NewValidationAPI(orch, repos.ValidationRuns, repos.Evidence)
+		validationAPI.RegisterRoutes(mux)
+
+		pluginAPI := NewPluginAPI(pluginReg)
+		pluginAPI.RegisterRoutes(mux)
 
 		httpServer = &http.Server{
 			Addr:              *httpAddr,
@@ -176,9 +240,9 @@ func main() {
 		}
 
 		go func() {
-			log.Printf("[INFO] Healthcheck HTTP server listening on %s (endpoint: /healthz)\n", *httpAddr)
+			log.Printf("[INFO] HTTP server listening on %s (endpoints: /healthz, /api/v1/...)\n", *httpAddr)
 			if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Printf("[ERROR] Healthcheck HTTP server error: %v\n", err)
+				log.Printf("[ERROR] HTTP server error: %v\n", err)
 			}
 		}()
 	}
@@ -186,7 +250,11 @@ func main() {
 	log.Println("[INFO] Control Plane services successfully initialized and ready")
 
 	<-ctx.Done()
-	log.Println("[INFO] Received shutdown signal. Closing HTTP server and connection pool gracefully.")
+	log.Println("[INFO] Received shutdown signal. Closing services gracefully.")
+
+	if dispatcher != nil {
+		_ = dispatcher.Stop()
+	}
 
 	if httpServer != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
