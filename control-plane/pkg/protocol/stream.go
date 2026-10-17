@@ -39,6 +39,8 @@ type Frame struct {
 // NewPlainFrame, şifresiz ham çerçeve nesnesi oluşturur.
 func NewPlainFrame(frameType FrameType, streamID uint16, seq uint32, payload []byte, flags uint8) *Frame {
 	flags &^= FlagEncrypted // Şifreli bayrağını temizle
+	// #nosec G115 - bounded payload length
+	payloadLen := uint32(len(payload))
 	return &Frame{
 		Header: &Header{
 			Magic:          Magic,
@@ -49,7 +51,7 @@ func NewPlainFrame(frameType FrameType, streamID uint16, seq uint32, payload []b
 			StreamID:       streamID,
 			Padding:        0,
 			SequenceNumber: seq,
-			PayloadLength:  uint32(len(payload)),
+			PayloadLength:  payloadLen,
 			Nonce:          [NonceSize]byte{},
 		},
 		Payload: payload,
@@ -60,6 +62,8 @@ func NewPlainFrame(frameType FrameType, streamID uint16, seq uint32, payload []b
 // NewEncryptedFrame, ChaCha20-Poly1305 ile zırhlanmış şifreli çerçeve nesnesi oluşturur.
 func NewEncryptedFrame(frameType FrameType, streamID uint16, seq uint32, nonce [NonceSize]byte, ciphertext, tag []byte, flags uint8) *Frame {
 	flags |= FlagEncrypted // Şifreli bayrağını zorunlu kıl
+	// #nosec G115 - bounded ciphertext length
+	cLen := uint32(len(ciphertext))
 	return &Frame{
 		Header: &Header{
 			Magic:          Magic,
@@ -70,7 +74,7 @@ func NewEncryptedFrame(frameType FrameType, streamID uint16, seq uint32, nonce [
 			StreamID:       streamID,
 			Padding:        0,
 			SequenceNumber: seq,
-			PayloadLength:  uint32(len(ciphertext)),
+			PayloadLength:  cLen,
 			Nonce:          nonce,
 		},
 		Payload: ciphertext,
@@ -96,7 +100,7 @@ func (f *Frame) Validate() error {
 	if f.Header.PayloadLength > MaxPayloadLength {
 		return fmt.Errorf("%w: %d bytes exceeds 16 MB limit", ErrPayloadTooLarge, f.Header.PayloadLength)
 	}
-	if uint32(len(f.Payload)) != f.Header.PayloadLength {
+	if len(f.Payload) != int(f.Header.PayloadLength) {
 		return fmt.Errorf("%w: header says %d bytes, buffer has %d bytes",
 			ErrPayloadMismatch, f.Header.PayloadLength, len(f.Payload))
 	}

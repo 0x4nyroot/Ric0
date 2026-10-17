@@ -215,32 +215,31 @@ func (w *ReplayWindow) CheckAndUpdate(seq uint32) bool {
 		return true
 	}
 
-	// Sıra numarası farkını işaretli tamsayı olarak hesapla (wrap-around güvenliği)
-	diff := int32(seq - w.lastSeq)
-	if diff > 0 { // Yeni ve daha ileri sıra numarası
+	// Modülo 2^32 kayar pencere mantığı (RFC 1982 / RFC 4303)
+	// seq - w.lastSeq sıfır değilse ve 0x80000000'den küçükse, ileri yönde yeni bir pakettir.
+	diff := seq - w.lastSeq
+	if diff != 0 && diff < 0x80000000 {
 		if diff < 64 {
-			// Pencereyi fark kadar kaydır ve en sağa 1 ekle
 			w.windowBitmap = (w.windowBitmap << diff) | 1
 		} else {
-			// 64'ten büyük ileri sıçrama: pencereyi sıfırla
 			w.windowBitmap = 1
 		}
 		w.lastSeq = seq
 		return true
 	}
 
-	// Paket mevcut en yüksek sıradan daha eski veya eşit
-	absDiff := uint32(-diff)
-	if absDiff >= 64 {
+	// Paket mevcut en yüksek sıradan daha eski veya eşit (w.lastSeq - seq)
+	behindDiff := w.lastSeq - seq
+	if behindDiff >= 64 {
 		return false // 64 paket gerisinde kalmış çok eski paket -> REDDET
 	}
 
 	// Paket daha önce işlenmiş mi bit haritasından kontrol et
-	if (w.windowBitmap & (uint64(1) << absDiff)) != 0 {
+	if (w.windowBitmap & (uint64(1) << behindDiff)) != 0 {
 		return false // Tekrar saldırısı (Replay Attack) -> REDDET
 	}
 
 	// Pencere sınırları içinde gecikmeli gelen meşru paket -> Biti işaretle ve KABUL ET
-	w.windowBitmap |= (uint64(1) << absDiff)
+	w.windowBitmap |= (uint64(1) << behindDiff)
 	return true
 }
