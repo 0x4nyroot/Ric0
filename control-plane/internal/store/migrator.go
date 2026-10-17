@@ -63,7 +63,7 @@ func (m *Migrator) Up() (uint, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer mig.Close()
+	defer func() { _, _ = mig.Close() }()
 
 	if err := mig.Up(); err != nil {
 		if errors.Is(err, migrate.ErrNoChange) {
@@ -90,7 +90,7 @@ func (m *Migrator) Down(steps int) error {
 	if err != nil {
 		return err
 	}
-	defer mig.Close()
+	defer func() { _, _ = mig.Close() }()
 
 	if steps <= 0 {
 		err = mig.Down()
@@ -110,7 +110,7 @@ func (m *Migrator) Version() (uint, bool, error) {
 	if err != nil {
 		return 0, false, err
 	}
-	defer mig.Close()
+	defer func() { _, _ = mig.Close() }()
 
 	v, dirty, err := mig.Version()
 	if err != nil {
@@ -133,7 +133,7 @@ func (m *Migrator) Force(version int) error {
 	if err != nil {
 		return err
 	}
-	defer mig.Close()
+	defer func() { _, _ = mig.Close() }()
 
 	if err := mig.Force(version); err != nil {
 		return fmt.Errorf("failed to force migration version %d: %w", version, err)
