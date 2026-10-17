@@ -130,6 +130,9 @@ int runner_socket_connect(const char *host, uint16_t port, int timeout_ms) {
         sockfd = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
         if (sockfd < 0) continue;
 
+        // Prevent descriptor leak into forked child processes
+        fcntl(sockfd, F_SETFD, FD_CLOEXEC);
+
         // 1. Non-blocking kipe al
         int flags = fcntl(sockfd, F_GETFL, 0);
         if (flags < 0 || fcntl(sockfd, F_SETFL, flags | O_NONBLOCK) < 0) {
