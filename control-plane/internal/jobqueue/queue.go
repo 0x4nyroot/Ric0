@@ -83,7 +83,10 @@ func (h priorityHeap) Swap(i, j int) {
 
 func (h *priorityHeap) Push(x any) {
 	n := len(*h)
-	item := x.(*ValidationJob)
+	item, ok := x.(*ValidationJob)
+	if !ok {
+		return
+	}
 	item.index = n
 	*h = append(*h, item)
 }
@@ -177,7 +180,12 @@ func (q *PriorityJobQueue) Pop(ctx context.Context) (*ValidationJob, error) {
 		}
 
 		if len(q.pq) > 0 {
-			job := heap.Pop(&q.pq).(*ValidationJob)
+			raw := heap.Pop(&q.pq)
+			job, ok := raw.(*ValidationJob)
+			if !ok {
+				q.mu.Unlock()
+				continue
+			}
 			delete(q.jobMap, job.RunID)
 			q.mu.Unlock()
 			return job, nil
@@ -190,6 +198,7 @@ func (q *PriorityJobQueue) Pop(ctx context.Context) (*ValidationJob, error) {
 		case _, ok := <-q.notifyChan:
 			if !ok {
 				// Channel closed: loop back to check queue under mutex and return ErrQueueClosed
+				continue
 			}
 		}
 	}
@@ -209,7 +218,11 @@ func (q *PriorityJobQueue) TryPop() (*ValidationJob, error) {
 		return nil, nil
 	}
 
-	job := heap.Pop(&q.pq).(*ValidationJob)
+	raw := heap.Pop(&q.pq)
+	job, ok := raw.(*ValidationJob)
+	if !ok {
+		return nil, nil
+	}
 	delete(q.jobMap, job.RunID)
 	return job, nil
 }
@@ -229,7 +242,11 @@ func (q *PriorityJobQueue) Remove(runID string) (*ValidationJob, error) {
 	}
 
 	delete(q.jobMap, runID)
-	removed := heap.Remove(&q.pq, job.index).(*ValidationJob)
+	raw := heap.Remove(&q.pq, job.index)
+	removed, ok := raw.(*ValidationJob)
+	if !ok {
+		return nil, ErrJobNotFound
+	}
 	return removed, nil
 }
 
