@@ -423,7 +423,6 @@ func TestInterop_EmergencyAbort_Broadcast(t *testing.T) {
 	const numClients = 3
 	var conns []net.Conn
 	var codecs []*protocol.StreamCodec
-	var sessions []*protocol.ClientHandshakeSession
 
 	for i := 0; i < numClients; i++ {
 		c, err := net.Dial("tcp", disp.Addr().String())
@@ -441,7 +440,6 @@ func TestInterop_EmergencyAbort_Broadcast(t *testing.T) {
 		_ = sess.HandleResp(respF)
 		estF, _ := sess.BuildEstablishedFrame(uint16(i + 1))
 		_ = cdc.WriteFrame(estF)
-		sessions = append(sessions, sess)
 	}
 	defer func() {
 		for _, c := range conns {

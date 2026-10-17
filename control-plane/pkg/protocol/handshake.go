@@ -88,7 +88,10 @@ func NewServerHandshakeSession(masterPriv ed25519.PrivateKey) (*ServerHandshakeS
 		return nil, fmt.Errorf("%w: master private key must be 64 bytes", ErrInvalidKeyLength)
 	}
 
-	pub := masterPriv.Public().(ed25519.PublicKey)
+	pub, ok := masterPriv.Public().(ed25519.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("%w: invalid public key type", ErrInvalidPublicKey)
+	}
 	return &ServerHandshakeSession{
 		masterPrivKey: masterPriv,
 		masterPubKey:  pub,
