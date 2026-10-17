@@ -116,6 +116,10 @@ func TestPluginValidationPipeline_PrepareAndDispatch_Success(t *testing.T) {
 	if len(res.BundleSHA256) != 64 {
 		t.Fatalf("expected 64-char hex BundleSHA256, got: '%s'", res.BundleSHA256)
 	}
+	if res.SignedScopeToken == nil || res.SignedScopeToken.Payload.BundleSHA256 != res.BundleSHA256 {
+		t.Fatalf("expected signed scope token BundleSHA256 '%s', got '%v'",
+			res.BundleSHA256, res.SignedScopeToken)
+	}
 }
 
 func TestPluginValidationPipeline_PluginNotFound(t *testing.T) {

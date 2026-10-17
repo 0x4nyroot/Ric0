@@ -117,14 +117,15 @@ func (p *PluginValidationPipeline) PrepareAndDispatch(ctx context.Context, req P
 
 	// 5. Delegate to Orchestrator with the bundled payload
 	startReq := StartValidationRequest{
-		CampaignID: req.CampaignID,
-		TargetID:   req.TargetID,
-		ScopeID:    req.ScopeID,
-		TargetIP:   req.TargetIP,
-		PluginID:   req.PluginID,
-		Priority:   req.Priority,
-		Payload:    rawBundleJSON,
-		Timeout:    timeout,
+		CampaignID:   req.CampaignID,
+		TargetID:     req.TargetID,
+		ScopeID:      req.ScopeID,
+		TargetIP:     req.TargetIP,
+		PluginID:     req.PluginID,
+		Priority:     req.Priority,
+		Payload:      rawBundleJSON,
+		BundleSHA256: bundle.BundleSHA256,
+		Timeout:      timeout,
 	}
 
 	res, err := p.orchestrator.StartValidation(ctx, startReq)

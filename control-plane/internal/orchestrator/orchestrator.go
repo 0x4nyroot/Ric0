@@ -30,14 +30,15 @@ var (
 
 // StartValidationRequest encapsulates parameters required to schedule a validation run.
 type StartValidationRequest struct {
-	CampaignID string
-	TargetID   string
-	ScopeID    string
-	TargetIP   string
-	PluginID   string
-	Priority   jobqueue.Priority
-	Payload    []byte
-	Timeout    time.Duration
+	CampaignID   string
+	TargetID     string
+	ScopeID      string
+	TargetIP     string
+	PluginID     string
+	Priority     jobqueue.Priority
+	Payload      []byte
+	BundleSHA256 string
+	Timeout      time.Duration
 }
 
 // StartValidationResult contains the created run metadata and cryptographic authorization claim.
@@ -162,7 +163,12 @@ func (o *Orchestrator) StartValidation(ctx context.Context, req StartValidationR
 
 	// 3. Issue cryptographic Ed25519 scope token
 	validityDuration := req.Timeout + 5*time.Minute
-	signedToken, _, err := o.tokenSigner.IssueToken(runID, req.ScopeID, req.TargetIP, req.PluginID, validityDuration)
+	var signedToken *scope.SignedScopeToken
+	if req.BundleSHA256 != "" {
+		signedToken, _, err = o.tokenSigner.IssueTokenWithBundle(runID, req.ScopeID, req.TargetIP, req.PluginID, req.BundleSHA256, validityDuration)
+	} else {
+		signedToken, _, err = o.tokenSigner.IssueToken(runID, req.ScopeID, req.TargetIP, req.PluginID, validityDuration)
+	}
 	if err != nil {
 		_ = o.runRepo.SetError(ctx, runID, err.Error())
 		_ = pfsm.TransitionTo(ctx, statemachine.StateAborted)
