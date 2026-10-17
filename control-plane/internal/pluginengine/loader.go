@@ -31,11 +31,14 @@ func NewFilesystemLoader(rootDir string) *FilesystemLoader {
 
 // computeFileSHA256 returns the hex-encoded SHA-256 digest of a file.
 func computeFileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
+	cleanPath := filepath.Clean(path)
+	f, err := os.Open(cleanPath)
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() {
+		_ = f.Close()
+	}()
 
 	hasher := sha256.New()
 	if _, err := io.Copy(hasher, f); err != nil {
@@ -67,7 +70,7 @@ func (l *FilesystemLoader) Load(registry *PluginRegistry) (int, error) {
 		}
 
 		dir := filepath.Dir(path)
-		yamlBytes, err := os.ReadFile(path)
+		yamlBytes, err := os.ReadFile(filepath.Clean(path))
 		if err != nil {
 			return fmt.Errorf("failed reading manifest '%s': %w", path, err)
 		}
