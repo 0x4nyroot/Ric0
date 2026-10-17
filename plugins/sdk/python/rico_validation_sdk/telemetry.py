@@ -1,7 +1,7 @@
 import os
 import resource
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 
 class SystemTelemetryCollector:
@@ -17,36 +17,36 @@ class SystemTelemetryCollector:
 
     def __init__(self):
         self._start_time: float = 0.0
-        self._start_rusage: Optional[resource.struct_rusage] = None
-        self._start_mem_available_kb: Optional[int] = None
-        self._start_cpu_times: Optional[Tuple[float, float]] = None
+        self._start_rusage: resource.struct_rusage | None = None
+        self._start_mem_available_kb: int | None = None
+        self._start_cpu_times: tuple[float, float] | None = None
 
-    def _read_mem_available_kb(self) -> Optional[int]:
+    def _read_mem_available_kb(self) -> int | None:
         """Read MemAvailable from /proc/meminfo if on Linux."""
         try:
             if os.path.exists("/proc/meminfo"):
-                with open("/proc/meminfo", "r") as f:
+                with open("/proc/meminfo") as f:
                     for line in f:
                         if line.startswith("MemAvailable:"):
                             parts = line.split()
                             if len(parts) >= 2:
                                 return int(parts[1])
-        except Exception:
+        except (OSError, ValueError):
             pass
         return None
 
-    def _read_system_cpu_ticks(self) -> Optional[Tuple[int, int]]:
+    def _read_system_cpu_ticks(self) -> tuple[int, int] | None:
         """Read total and idle CPU ticks from /proc/stat if on Linux."""
         try:
             if os.path.exists("/proc/stat"):
-                with open("/proc/stat", "r") as f:
+                with open("/proc/stat") as f:
                     first_line = f.readline()
                     if first_line.startswith("cpu "):
                         parts = [int(p) for p in first_line.split()[1:]]
                         idle = parts[3]
                         total = sum(parts)
                         return total, idle
-        except Exception:
+        except (OSError, ValueError):
             pass
         return None
 
@@ -57,7 +57,7 @@ class SystemTelemetryCollector:
         self._start_mem_available_kb = self._read_mem_available_kb()
         self._start_cpu_times = (os.times().user, os.times().system)
 
-    def stop(self) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+    def stop(self) -> tuple[dict[str, Any], dict[str, Any] | None]:
         """
         Capture final metrics, compute deltas, evaluate degradation,
         and return (telemetry_dict, degradation_report).
@@ -93,7 +93,7 @@ class SystemTelemetryCollector:
         if self._start_mem_available_kb is not None and end_mem_available_kb is not None:
             mem_avail_delta_bytes = (end_mem_available_kb - self._start_mem_available_kb) * 1024
 
-        telemetry: Dict[str, Any] = {
+        telemetry: dict[str, Any] = {
             "duration_seconds": round(elapsed, 4),
             "cpu_percent": cpu_percent,
             "cpu_user_seconds": round(user_delta, 4),
@@ -109,10 +109,11 @@ class SystemTelemetryCollector:
 
         # 5. Evaluate Operational Degradation Thresholds (GEMINI.md Rule 4)
         reasons = []
-        # Minimum CPU time threshold (50ms) to avoid sampling quantization false positives on micro tasks
+        # Minimum CPU threshold (50ms) to avoid sampling false positives on micro tasks
         if cpu_time_total >= 0.05 and cpu_percent > self.CPU_DEGRADATION_THRESHOLD_PERCENT:
             reasons.append(
-                f"CPU utilization spike detected: {cpu_percent}% > {self.CPU_DEGRADATION_THRESHOLD_PERCENT}%"
+                f"CPU utilization spike detected: {cpu_percent}% > "
+                f"{self.CPU_DEGRADATION_THRESHOLD_PERCENT}%"
             )
 
         if rss_delta_bytes > self.MEMORY_DEGRADATION_THRESHOLD_BYTES:
@@ -122,7 +123,7 @@ class SystemTelemetryCollector:
                 f"Excessive memory consumption / leak detected: {delta_mb}MB delta > {thresh_mb}MB"
             )
 
-        degradation_report: Optional[Dict[str, Any]] = None
+        degradation_report: dict[str, Any] | None = None
         if reasons:
             degradation_report = {
                 "operational_degradation_detected": True,

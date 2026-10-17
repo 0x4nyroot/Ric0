@@ -2,8 +2,8 @@ import hashlib
 import os
 import platform
 import subprocess
-from typing import List
-from rico_validation_sdk import SecurityValidationPlugin, EvidenceArtifact
+
+from rico_validation_sdk import EvidenceArtifact, SecurityValidationPlugin
 
 
 class SystemInfoDiscovery(SecurityValidationPlugin):
@@ -26,8 +26,7 @@ class SystemInfoDiscovery(SecurityValidationPlugin):
         # 1. Host uname enumeration
         res = subprocess.run(
             ["uname", "-s", "-r", "-m"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             text=True,
             timeout=5,
         )
@@ -36,27 +35,27 @@ class SystemInfoDiscovery(SecurityValidationPlugin):
         self.uname_output = res.stdout.strip()
 
         # 2. Inspect CPU Info if enabled
-        if self.parameters.get("inspect_cpu_info", True):
-            if os.path.exists("/proc/cpuinfo"):
-                try:
-                    with open("/proc/cpuinfo", "r", encoding="utf-8", errors="ignore") as f:
-                        lines = [line.strip() for line in f if "model name" in line or "vendor_id" in line]
-                        self.cpu_info = "\n".join(lines[:4])
-                except Exception:
-                    self.cpu_info = ""
+        if self.parameters.get("inspect_cpu_info", True) and os.path.exists("/proc/cpuinfo"):
+            try:
+                with open("/proc/cpuinfo", encoding="utf-8", errors="ignore") as f:
+                    lines = [
+                        line.strip() for line in f if "model name" in line or "vendor_id" in line
+                    ]
+                    self.cpu_info = "\n".join(lines[:4])
+            except Exception:
+                self.cpu_info = ""
 
         # 3. Inspect OS Release if enabled
-        if self.parameters.get("inspect_os_release", True):
-            if os.path.exists("/etc/os-release"):
-                try:
-                    with open("/etc/os-release", "r", encoding="utf-8", errors="ignore") as f:
-                        self.os_release = f.read().strip()
-                except Exception:
-                    self.os_release = ""
+        if self.parameters.get("inspect_os_release", True) and os.path.exists("/etc/os-release"):
+            try:
+                with open("/etc/os-release", encoding="utf-8", errors="ignore") as f:
+                    self.os_release = f.read().strip()
+            except Exception:
+                self.os_release = ""
 
         return "SUCCESS"
 
-    def gather_evidence(self) -> List[EvidenceArtifact]:
+    def gather_evidence(self) -> list[EvidenceArtifact]:
         evidence = []
 
         if self.uname_output:

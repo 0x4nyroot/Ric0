@@ -100,7 +100,8 @@ test_asan_full: clean bin/test_asan_comprehensive bin/test_valgrind_lifecycle
 	./bin/test_valgrind_lifecycle
 	@echo "✓ All AddressSanitizer and UndefinedBehaviorSanitizer checks passed with 0 errors."
 
-test_valgrind_full: bin/test_valgrind_lifecycle
+test_valgrind_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto
+test_valgrind_full: clean bin/test_valgrind_lifecycle
 	@if command -v valgrind > /dev/null 2>&1; then \
 		echo "[VALGRIND] Running comprehensive full lifecycle zero-leak verification..."; \
 		valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1 ./bin/test_valgrind_lifecycle || exit 1; \
@@ -110,7 +111,8 @@ test_valgrind_full: bin/test_valgrind_lifecycle
 		$(MAKE) test_asan; \
 	fi
 
-valgrind: $(TEST_BINS)
+valgrind: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto
+valgrind: clean $(TEST_BINS)
 	@if command -v valgrind > /dev/null 2>&1; then \
 		for t in $(TEST_BINS); do \
 			echo "[VALGRIND] Testing $$t..."; \

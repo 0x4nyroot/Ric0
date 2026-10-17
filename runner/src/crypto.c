@@ -74,7 +74,7 @@ static const uint32_t K256[64] = {
 };
 
 static void sha256_transform(sha256_internal_ctx_t *ctx, const uint8_t data[64]) {
-    uint32_t a, b, c, d, e, f, g, h, t1, t2, m[64];
+    uint32_t a, b, c, d, e, f, g, h, m[64];
     for (int i = 0; i < 16; i++) {
         m[i] = ((uint32_t)data[i * 4] << 24) |
                ((uint32_t)data[i * 4 + 1] << 16) |
@@ -88,8 +88,8 @@ static void sha256_transform(sha256_internal_ctx_t *ctx, const uint8_t data[64])
     e = ctx->state[4]; f = ctx->state[5]; g = ctx->state[6]; h = ctx->state[7];
 
     for (int i = 0; i < 64; i++) {
-        t1 = h + EP1(e) + CH(e, f, g) + K256[i] + m[i];
-        t2 = EP0(a) + MAJ(a, b, c);
+        uint32_t t1 = h + EP1(e) + CH(e, f, g) + K256[i] + m[i];
+        uint32_t t2 = EP0(a) + MAJ(a, b, c);
         h = g; g = f; f = e; e = d + t1;
         d = c; c = b; b = a; a = t1 + t2;
     }
@@ -225,7 +225,7 @@ int crypto_hkdf_sha256(uint8_t *out, size_t out_len,
     }
     crypto_hmac_sha256(prk, salt, salt_len, ikm, ikm_len);
 
-    uint8_t t[32];
+    uint8_t t[32] = {0};
     size_t t_len = 0;
     size_t generated = 0;
     uint8_t counter = 1;

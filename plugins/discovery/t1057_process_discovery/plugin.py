@@ -2,8 +2,8 @@ import hashlib
 import json
 import os
 import platform
-from typing import List
-from rico_validation_sdk import SecurityValidationPlugin, EvidenceArtifact
+
+from rico_validation_sdk import EvidenceArtifact, SecurityValidationPlugin
 
 
 class ProcessDiscovery(SecurityValidationPlugin):
@@ -37,7 +37,7 @@ class ProcessDiscovery(SecurityValidationPlugin):
 
                     if os.path.exists(comm_path):
                         try:
-                            with open(comm_path, "r", encoding="utf-8", errors="ignore") as f:
+                            with open(comm_path, encoding="utf-8", errors="ignore") as f:
                                 comm = f.read().strip()
                         except Exception:
                             pass
@@ -46,7 +46,8 @@ class ProcessDiscovery(SecurityValidationPlugin):
                         try:
                             with open(cmdline_path, "rb") as f:
                                 raw = f.read()
-                                cmdline = raw.replace(b"\x00", b" ").decode("utf-8", errors="ignore").strip()
+                                text = raw.replace(b"\x00", b" ").decode("utf-8", errors="ignore")
+                                cmdline = text.strip()
                         except Exception:
                             pass
 
@@ -62,7 +63,7 @@ class ProcessDiscovery(SecurityValidationPlugin):
         except Exception:
             return "ERROR"
 
-    def gather_evidence(self) -> List[EvidenceArtifact]:
+    def gather_evidence(self) -> list[EvidenceArtifact]:
         evidence = []
         count = len(self.processes)
         summary_text = f"Total processes enumerated: {count}"

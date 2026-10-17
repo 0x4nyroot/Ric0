@@ -1,8 +1,8 @@
 import ctypes
-import os
 import socket
 import sys
-from typing import Any, Callable, Dict, Optional, Set
+from typing import Any
+from collections.abc import Callable
 
 
 class SandboxSecurityViolation(PermissionError):
@@ -19,13 +19,13 @@ class RestrictedExecutionSandbox:
     3. Intercepts dangerous system operations via Python audit hooks and socket filters.
     """
 
-    LOOPBACK_HOSTS: Set[str] = {"127.0.0.1", "localhost", "::1"}
+    LOOPBACK_HOSTS: set[str] = {"127.0.0.1", "localhost", "::1"}
 
-    def __init__(self, requires_network: bool = False, allowed_hosts: Optional[Set[str]] = None):
+    def __init__(self, requires_network: bool = False, allowed_hosts: set[str] | None = None):
         self.requires_network: bool = requires_network
-        self.allowed_hosts: Set[str] = (allowed_hosts or set()) | self.LOOPBACK_HOSTS
-        self._orig_connect: Optional[Callable] = None
-        self._orig_connect_ex: Optional[Callable] = None
+        self.allowed_hosts: set[str] = (allowed_hosts or set()) | self.LOOPBACK_HOSTS
+        self._orig_connect: Callable | None = None
+        self._orig_connect_ex: Callable | None = None
         self._active: bool = False
 
     def _is_host_allowed(self, host: str) -> bool:

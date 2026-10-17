@@ -2,14 +2,13 @@ import importlib.util
 import json
 import os
 import sys
-import tempfile
+
 import pytest
 
 SDK_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../sdk/python"))
 if SDK_PATH not in sys.path:
     sys.path.insert(0, SDK_PATH)
 
-from rico_validation_sdk.base import PluginStatus
 
 PLUGINS_METADATA = [
     {
@@ -110,8 +109,9 @@ def test_plugin_regression_lifecycle_and_schema(meta, isolated_env, mock_filesys
     assert isinstance(res["telemetry"], dict)
 
     # Idempotent cleanup contract
-    assert res["cleanup_success"] is True, f"Cleanup failed for {meta['mitre_id']}"
-    assert res["system_residue_detected"] is False, f"System residue detected for {meta['mitre_id']}"
+    mid = meta["mitre_id"]
+    assert res["cleanup_success"] is True, f"Cleanup failed for {mid}"
+    assert res["system_residue_detected"] is False, f"System residue detected for {mid}"
 
     # Evidence SHA-256 validation
     for ev in res["evidence"]:

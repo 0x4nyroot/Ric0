@@ -103,7 +103,7 @@ bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
                     memcpy(result->stdout_buf + stdout_len, chunk, to_copy);
                     stdout_len += to_copy;
                 }
-            } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+            } else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
                 /* Boru kapandı veya EOF alındı */
                 close(fds[0].fd);
                 fds[0].fd = -1;
@@ -122,7 +122,7 @@ bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
                     memcpy(result->stderr_buf + stderr_len, chunk, to_copy);
                     stderr_len += to_copy;
                 }
-            } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+            } else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
                 close(fds[1].fd);
                 fds[1].fd = -1;
                 open_pipes--;
@@ -133,11 +133,9 @@ bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
     /* Kalan açık okuma uçlarını güvenle kapat */
     if (fds[0].fd >= 0) {
         close(fds[0].fd);
-        fds[0].fd = -1;
     }
     if (fds[1].fd >= 0) {
         close(fds[1].fd);
-        fds[1].fd = -1;
     }
 
     /* Yakalanan tamponları NULL ile sonlandır */
@@ -438,13 +436,12 @@ bool executor_run_payload(const uint8_t *payload, size_t payload_len,
     const uint8_t *run_data = payload;
     size_t run_len = payload_len;
 
-    static const char SHEBANG[] = "#!/bin/sh\n";
-    size_t shebang_len = strlen(SHEBANG);
-
     bool is_elf = (payload_len >= 4 && payload[0] == 0x7F && payload[1] == 'E' && payload[2] == 'L' && payload[3] == 'F');
     bool is_script = (payload_len >= 2 && payload[0] == '#' && payload[1] == '!');
 
     if (!is_elf && !is_script) {
+        static const char SHEBANG[] = "#!/bin/sh\n";
+        size_t shebang_len = strlen(SHEBANG);
         size_t total_sz = shebang_len + payload_len + 1;
         uint8_t *wrapped = (uint8_t *)arena_alloc(arena, total_sz);
         if (!wrapped) {

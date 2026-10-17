@@ -2,8 +2,8 @@ import hashlib
 import os
 import platform
 import time
-from typing import List
-from rico_validation_sdk import SecurityValidationPlugin, EvidenceArtifact
+
+from rico_validation_sdk import EvidenceArtifact, SecurityValidationPlugin
 
 
 class IndicatorRemovalFileDeletion(SecurityValidationPlugin):
@@ -28,7 +28,7 @@ class IndicatorRemovalFileDeletion(SecurityValidationPlugin):
         self.test_filepath = os.path.join(self.target_dir, filename)
 
         # 1. Create temporary indicator payload
-        content = f"rico_artifact_content_{os.getpid()}_{time.time()}\n".encode("utf-8")
+        content = f"rico_artifact_content_{os.getpid()}_{time.time()}\n".encode()
         self.file_digest = hashlib.sha256(content).hexdigest()
 
         try:
@@ -46,7 +46,7 @@ class IndicatorRemovalFileDeletion(SecurityValidationPlugin):
         except Exception:
             return "ERROR"
 
-    def gather_evidence(self) -> List[EvidenceArtifact]:
+    def gather_evidence(self) -> list[EvidenceArtifact]:
         evidence = []
 
         evidence.append(

@@ -5,9 +5,8 @@ import time
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../sdk/python")))
 
-from rico_validation_sdk.base import SecurityValidationPlugin, PluginStatus
+from rico_validation_sdk.base import PluginStatus, SecurityValidationPlugin
 from rico_validation_sdk.telemetry import SystemTelemetryCollector
-from rico_validation_sdk.evidence import EvidenceArtifact
 
 
 class TelemetryProbePlugin(SecurityValidationPlugin):
@@ -48,7 +47,6 @@ def test_telemetry_collector_cpu_degradation_detection():
     # Mock high CPU usage
     collector._start_cpu_times = (0.0, 0.0)
     # Simulate stop with high CPU usage over short time
-    original_stop = collector.stop
 
     # Override threshold for deterministic test
     collector.CPU_DEGRADATION_THRESHOLD_PERCENT = 10.0

@@ -1,14 +1,21 @@
 import os
 import socket
 import sys
+
 import pytest
 
 SDK_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../sdk/python"))
 if SDK_PATH not in sys.path:
     sys.path.insert(0, SDK_PATH)
 
-from rico_validation_sdk.sandbox import RestrictedExecutionSandbox, SandboxSecurityViolation
-from rico_validation_sdk.base import PluginStatus, SecurityValidationPlugin, ValidationResult
+from rico_validation_sdk.base import (
+    PluginStatus,
+    SecurityValidationPlugin,
+)
+from rico_validation_sdk.sandbox import (
+    RestrictedExecutionSandbox,
+    SandboxSecurityViolation,
+)
 
 
 class UnprivilegedFileAccessPlugin(SecurityValidationPlugin):
@@ -19,7 +26,7 @@ class UnprivilegedFileAccessPlugin(SecurityValidationPlugin):
 
     def execute(self) -> str:
         try:
-            with open("/etc/shadow", "r") as f:
+            with open("/etc/shadow") as f:
                 f.read()
             return PluginStatus.SUCCESS
         except PermissionError:
@@ -46,7 +53,7 @@ def test_sandbox_blocks_external_network():
 def test_sandbox_allows_loopback_connections():
     """Verify loopback connections are permitted by default for interop."""
     with RestrictedExecutionSandbox(requires_network=False):
-        # Socket connect to loopback closed port should raise ConnectionRefusedError, NOT SandboxSecurityViolation
+        # Loopback connection should raise ConnectionRefusedError, NOT SandboxSecurityViolation
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             sock.connect(("127.0.0.1", 59999))
@@ -64,7 +71,7 @@ def test_sandbox_allows_network_when_explicitly_declared():
             # Attempt to connect to non-routable test-net-2 address
             sock.settimeout(0.1)
             sock.connect(("198.51.100.2", 80))
-        except (socket.timeout, OSError) as e:
+        except (TimeoutError, OSError) as e:
             # Must NOT be a sandbox security violation
             assert not isinstance(e, SandboxSecurityViolation)
         finally:

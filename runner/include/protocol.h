@@ -131,7 +131,7 @@ void frame_stream_buf_reset(frame_stream_buf_t *sb);
 /*
  * Arena Tabanlı Akış Çerçeve Çözümleme (Streaming Parser with Memory Arena)
  */
-int frame_parse_stream(frame_stream_buf_t *sb,
+int frame_parse_stream(const frame_stream_buf_t *sb,
                        memory_arena_t *arena,
                        frame_t *frame_out,
                        size_t *consumed_bytes);

@@ -1,10 +1,8 @@
 import dataclasses
 import json
-import os
 import signal
-import sys
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any
 from .evidence import EvidenceArtifact, ValidationResult
 from .telemetry import SystemTelemetryCollector
 
@@ -36,8 +34,8 @@ class SecurityValidationPlugin:
     Guarantees idempotent cleanup execution even under exceptions, timeouts, or signals.
     """
 
-    def __init__(self, parameters: Optional[Dict[str, Any]] = None, timeout_seconds: int = 30):
-        self.parameters: Dict[str, Any] = parameters or {}
+    def __init__(self, parameters: dict[str, Any] | None = None, timeout_seconds: int = 30):
+        self.parameters: dict[str, Any] = parameters or {}
         # Allow timeout_seconds override from parameters dictionary
         param_timeout = self.parameters.get("timeout_seconds")
         if param_timeout is not None:
@@ -48,7 +46,7 @@ class SecurityValidationPlugin:
         else:
             self.timeout_seconds = int(timeout_seconds)
 
-        self.evidence_list: List[EvidenceArtifact] = []
+        self.evidence_list: list[EvidenceArtifact] = []
         self._cleanup_called: bool = False
         self._interrupted: bool = False
 
@@ -67,7 +65,7 @@ class SecurityValidationPlugin:
         """Execute atomic validation technique and return a PluginStatus string."""
         raise NotImplementedError
 
-    def gather_evidence(self) -> List[EvidenceArtifact]:
+    def gather_evidence(self) -> list[EvidenceArtifact]:
         """Harvest forensic artifacts and hashes produced by the execution."""
         raise NotImplementedError
 
@@ -95,7 +93,7 @@ class SecurityValidationPlugin:
         status = PluginStatus.FAILED
         msg = ""
         cleanup_ok = False
-        evidence: List[EvidenceArtifact] = []
+        evidence: list[EvidenceArtifact] = []
 
         # 1. Parameter Validation
         try:
@@ -141,7 +139,7 @@ class SecurityValidationPlugin:
             raise PluginInterruptedException(f"Plugin interrupted by signal {signum}")
 
         def _alarm_handler(signum, frame):
-            raise PluginTimeoutException(f"Plugin execution exceeded timeout of {self.timeout_seconds}s")
+            raise PluginTimeoutException(f"Plugin exceeded timeout of {self.timeout_seconds}s")
 
         try:
             # Only install signal handlers in the main thread
@@ -160,8 +158,8 @@ class SecurityValidationPlugin:
         # 3. Telemetry and Lifecycle Execution Loop
         telemetry_collector = SystemTelemetryCollector()
         telemetry_collector.start()
-        telemetry: Dict[str, Any] = {}
-        degradation_report: Optional[Dict[str, Any]] = None
+        telemetry: dict[str, Any] = {}
+        degradation_report: dict[str, Any] | None = None
 
         try:
             if not self.pre_check():
@@ -215,7 +213,9 @@ class SecurityValidationPlugin:
                 degradation_report = None
 
         end = time.time()
-        residue_detected = bool(degradation_report and degradation_report.get("operational_degradation_detected"))
+        residue_detected = bool(
+            degradation_report and degradation_report.get("operational_degradation_detected")
+        )
         result = ValidationResult(
             plugin_id=plugin_id,
             status=status,

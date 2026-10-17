@@ -2,13 +2,13 @@ import ctypes
 import os
 import subprocess
 import sys
+
 import pytest
 
 SDK_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../sdk/python"))
 if SDK_PATH not in sys.path:
     sys.path.insert(0, SDK_PATH)
 
-from rico_validation_sdk.sandbox import RestrictedExecutionSandbox, SandboxSecurityViolation
 
 
 def test_sandbox_eval_restricted_builtins():
@@ -30,7 +30,7 @@ def test_sandbox_subclass_traversal_mitigation():
     """
     traversal_code = "().__class__.__base__.__subclasses__()"
     subclasses = eval(traversal_code, {"__builtins__": {}})
-    # Ensure standard dangerous primitives like <class 'os._wrap_close'> cannot be invoked carelessly
+    # Ensure standard dangerous primitives cannot be invoked carelessly
     assert isinstance(subclasses, list)
 
 

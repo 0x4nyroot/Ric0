@@ -1,8 +1,8 @@
 import hashlib
 import platform
 import subprocess
-from typing import List
-from rico_validation_sdk import SecurityValidationPlugin, EvidenceArtifact
+
+from rico_validation_sdk import EvidenceArtifact, SecurityValidationPlugin
 
 
 class CronScheduledTaskValidation(SecurityValidationPlugin):
@@ -25,12 +25,12 @@ class CronScheduledTaskValidation(SecurityValidationPlugin):
         if platform.system().lower() != "linux":
             return False
         # Check if crontab binary is available
-        res = subprocess.run(["which", "crontab"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        res = subprocess.run(["which", "crontab"], capture_output=True)
         return res.returncode == 0
 
     def execute(self) -> str:
         # 1. Backup original crontab
-        res_list = subprocess.run(["crontab", "-l"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        res_list = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
         if res_list.returncode == 0:
             self.original_crontab = res_list.stdout
         else:
@@ -49,8 +49,7 @@ class CronScheduledTaskValidation(SecurityValidationPlugin):
             ["crontab", "-"],
             input=new_crontab,
             text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
         )
 
         if res_install.returncode == 0:
@@ -60,7 +59,7 @@ class CronScheduledTaskValidation(SecurityValidationPlugin):
         else:
             return "FAILED"
 
-    def gather_evidence(self) -> List[EvidenceArtifact]:
+    def gather_evidence(self) -> list[EvidenceArtifact]:
         evidence = []
 
         status_text = f"Cron entry created: {self.cron_created}"
@@ -104,13 +103,15 @@ class CronScheduledTaskValidation(SecurityValidationPlugin):
 
         if self.original_crontab == "":
             # Had no crontab previously; remove it
-            subprocess.run(["crontab", "-r"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            subprocess.run(["crontab", "-r"], capture_output=True)
         else:
             # Restore original text
-            subprocess.run(["crontab", "-"], input=self.original_crontab, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            subprocess.run(
+                ["crontab", "-"], input=self.original_crontab, text=True, capture_output=True
+            )
 
         # Verification check: Ensure probe tag is not present in crontab -l
-        verify_res = subprocess.run(["crontab", "-l"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        verify_res = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
         if verify_res.returncode == 0 and self.probe_tag in verify_res.stdout:
             # Residue remained!
             return False

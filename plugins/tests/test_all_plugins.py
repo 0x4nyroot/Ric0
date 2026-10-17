@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import sys
+
 import pytest
 
 # Ensure SDK is in path
@@ -119,12 +120,15 @@ def test_plugin_full_lifecycle_and_zero_residue(meta):
     assert "telemetry" in res
 
     # 4. Enforce Zero-Residue and Mandatory Cleanup Contract
-    assert res["cleanup_success"] is True, f"Cleanup must succeed idempotently for {meta['mitre_id']}"
-    assert res["system_residue_detected"] is False, f"Residue detected for {meta['mitre_id']}: {res.get('degradation_report')}"
+    mid = meta["mitre_id"]
+    assert res["cleanup_success"] is True, f"Cleanup must succeed idempotently for {mid}"
+    assert res["system_residue_detected"] is False, (
+        f"Residue detected for {mid}: {res.get('degradation_report')}"
+    )
 
     # 5. Verify evidence structure
     if res["status"] in (PluginStatus.SUCCESS, "SUCCESS"):
-        assert len(res["evidence"]) > 0, f"Expected evidence artifacts for successful {meta['mitre_id']}"
+        assert len(res["evidence"]) > 0, f"Expected evidence artifacts for successful {mid}"
         for ev in res["evidence"]:
             assert "artifact_type" in ev
             assert "identifier" in ev

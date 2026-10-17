@@ -1,6 +1,7 @@
 import os
 import sys
 import tempfile
+
 import pytest
 
 SDK_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../sdk/python"))

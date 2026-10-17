@@ -3,7 +3,7 @@ import importlib.util
 import json
 import os
 import sys
-from typing import Any, Dict, Optional, Type
+from typing import Any
 
 from .base import SecurityValidationPlugin, PluginStatus
 from .sandbox import RestrictedExecutionSandbox
@@ -26,7 +26,7 @@ STATUS_EXIT_MAP = {
 }
 
 
-def load_plugin_class_from_file(plugin_path: str) -> Type[SecurityValidationPlugin]:
+def load_plugin_class_from_file(plugin_path: str) -> type[SecurityValidationPlugin]:
     """Dynamically load and locate SecurityValidationPlugin subclass from file path."""
     if not os.path.exists(plugin_path):
         raise FileNotFoundError(f"Plugin file not found: {plugin_path}")
@@ -51,7 +51,7 @@ def load_plugin_class_from_file(plugin_path: str) -> Type[SecurityValidationPlug
     raise TypeError(f"No SecurityValidationPlugin subclass found in {plugin_path}")
 
 
-def main(args: Optional[list] = None) -> int:
+def main(args: list | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Rric00 Headless CLI Shim for C Ephemeral Runner Invocation"
     )
@@ -95,7 +95,7 @@ def main(args: Optional[list] = None) -> int:
     parsed = parser.parse_args(args)
 
     # 1. Parse Parameters
-    params: Dict[str, Any] = {}
+    params: dict[str, Any] = {}
     try:
         if parsed.params_stdin:
             stdin_content = sys.stdin.read().strip()

@@ -34,7 +34,8 @@ def test_t1082_full_execution_and_evidence():
 
 
 def test_t1082_selective_parameters():
-    plugin = SystemInfoDiscovery(parameters={"inspect_cpu_info": False, "inspect_os_release": False})
+    params = {"inspect_cpu_info": False, "inspect_os_release": False}
+    plugin = SystemInfoDiscovery(parameters=params)
     raw_json = plugin.run_safe("test-mitre-t1082-selective")
     res = json.loads(raw_json)
 

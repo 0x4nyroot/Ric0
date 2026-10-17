@@ -1,8 +1,8 @@
 import hashlib
 import platform
 import subprocess
-from typing import List
-from rico_validation_sdk import SecurityValidationPlugin, EvidenceArtifact
+
+from rico_validation_sdk import EvidenceArtifact, SecurityValidationPlugin
 
 
 class UnixShellExecution(SecurityValidationPlugin):
@@ -32,8 +32,7 @@ class UnixShellExecution(SecurityValidationPlugin):
 
         res = subprocess.run(
             ["/bin/sh", "-c", cmd],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             text=True,
             timeout=10,
         )
@@ -43,7 +42,7 @@ class UnixShellExecution(SecurityValidationPlugin):
 
         return "SUCCESS" if res.returncode == 0 else "FAILED"
 
-    def gather_evidence(self) -> List[EvidenceArtifact]:
+    def gather_evidence(self) -> list[EvidenceArtifact]:
         evidence = []
 
         stdout_digest = hashlib.sha256(self.stdout.encode("utf-8")).hexdigest()

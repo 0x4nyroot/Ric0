@@ -1,18 +1,14 @@
 import json
 import os
-import signal
 import sys
 import time
-from typing import List
 
 # Ensure SDK is in path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../sdk/python")))
 
 from rico_validation_sdk.base import (
-    SecurityValidationPlugin,
     PluginStatus,
-    PluginTimeoutException,
-    PluginInterruptedException,
+    SecurityValidationPlugin,
 )
 from rico_validation_sdk.evidence import EvidenceArtifact
 
@@ -42,7 +38,7 @@ class FullLifecycleTestPlugin(SecurityValidationPlugin):
             raise RuntimeError("simulation crashed during execution")
         return PluginStatus.SUCCESS
 
-    def gather_evidence(self) -> List[EvidenceArtifact]:
+    def gather_evidence(self) -> list[EvidenceArtifact]:
         self.steps_executed.append("gather_evidence")
         return [
             EvidenceArtifact(
@@ -69,7 +65,9 @@ def test_full_lifecycle_happy_path():
     assert data["system_residue_detected"] is False
     assert len(data["evidence"]) == 1
     assert data["evidence"][0]["identifier"] == "test_output"
-    assert plugin.steps_executed == ["validate_parameters", "pre_check", "execute", "gather_evidence", "cleanup"]
+    assert plugin.steps_executed == [
+        "validate_parameters", "pre_check", "execute", "gather_evidence", "cleanup"
+    ]
 
 
 def test_parameter_validation_failure():

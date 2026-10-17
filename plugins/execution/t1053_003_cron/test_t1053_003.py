@@ -10,8 +10,9 @@ from plugin import CronScheduledTaskValidation
 
 
 def test_t1053_003_cron_lifecycle_and_idempotent_cleanup():
-    plugin = CronScheduledTaskValidation(parameters={"cron_comment_tag": "# test_rico_cron_probe_temp"})
-    
+    params = {"cron_comment_tag": "# test_rico_cron_probe_temp"}
+    plugin = CronScheduledTaskValidation(parameters=params)
+
     # If crontab is not available on test machine, pre-check should be False
     if not plugin.pre_check():
         raw_json = plugin.run_safe("test-mitre-t1053-003")

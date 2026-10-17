@@ -112,7 +112,7 @@ int main(int argc, char *argv[]) {
             task_id = argv[++i];
         } else if (strcmp(argv[i], "--self-test") == 0) {
             printf("[INFO] Running in-situ self-test...\n");
-            void *p = arena_alloc(&arena, 128);
+            const void *p = arena_alloc(&arena, 128);
             if (!p) {
                 fprintf(stderr, "[ERROR] Self-test failed: arena allocation\n");
                 arena_destroy_and_wipe(&arena);

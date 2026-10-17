@@ -3,8 +3,8 @@ import json
 import os
 import platform
 import stat
-from typing import List
-from rico_validation_sdk import SecurityValidationPlugin, EvidenceArtifact
+
+from rico_validation_sdk import EvidenceArtifact, SecurityValidationPlugin
 
 
 class FileDirectoryDiscovery(SecurityValidationPlugin):
@@ -68,7 +68,7 @@ class FileDirectoryDiscovery(SecurityValidationPlugin):
 
         return "SUCCESS"
 
-    def gather_evidence(self) -> List[EvidenceArtifact]:
+    def gather_evidence(self) -> list[EvidenceArtifact]:
         evidence = []
 
         # Sensitive paths status artifact

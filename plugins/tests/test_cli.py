@@ -5,7 +5,9 @@ import sys
 import tempfile
 
 SDK_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../sdk/python"))
-T1082_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../discovery/t1082_system_info/plugin.py"))
+T1082_PATH = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "../discovery/t1082_system_info/plugin.py")
+)
 
 
 def run_cli_subprocess(args, stdin_data=None):

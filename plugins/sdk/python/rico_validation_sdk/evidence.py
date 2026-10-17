@@ -2,7 +2,7 @@ from dataclasses import dataclass, field, asdict
 import hashlib
 import json
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 class ArtifactType:
@@ -20,9 +20,9 @@ class EvidenceArtifact:
     artifact_type: str  # stdout, stderr, file_digest, network_socket, kernel_log, process_tree
     identifier: str
     sha256: str
-    data: Dict[str, Any]
+    data: dict[str, Any]
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert artifact to canonical dictionary for WORM ledger and JSON serialization."""
         return asdict(self)
 
@@ -34,14 +34,14 @@ class ValidationResult:
     start_time: float
     end_time: float
     duration_ms: float
-    evidence: List[EvidenceArtifact] = field(default_factory=list)
+    evidence: list[EvidenceArtifact] = field(default_factory=list)
     cleanup_success: bool = False
     system_residue_detected: bool = False
     message: str = ""
-    telemetry: Dict[str, Any] = field(default_factory=dict)
-    degradation_report: Optional[Dict[str, Any]] = None
+    telemetry: dict[str, Any] = field(default_factory=dict)
+    degradation_report: dict[str, Any] | None = None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Convert validation result to dictionary representation."""
         return asdict(self)
 
@@ -58,9 +58,9 @@ class EvidenceCollector:
     """
 
     def __init__(self):
-        self._artifacts: List[EvidenceArtifact] = []
+        self._artifacts: list[EvidenceArtifact] = []
 
-    def get_artifacts(self) -> List[EvidenceArtifact]:
+    def get_artifacts(self) -> list[EvidenceArtifact]:
         return list(self._artifacts)
 
     def add_stdout_artifact(self, identifier: str, text: str) -> EvidenceArtifact:
@@ -89,7 +89,7 @@ class EvidenceCollector:
         self._artifacts.append(art)
         return art
 
-    def add_file_artifact(self, path: str, identifier: Optional[str] = None) -> EvidenceArtifact:
+    def add_file_artifact(self, path: str, identifier: str | None = None) -> EvidenceArtifact:
         """
         Stream file content in 64KB chunks to calculate cryptographic SHA-256
         without loading entire file content into memory.
@@ -131,10 +131,10 @@ class EvidenceCollector:
         laddr: str,
         raddr: str,
         state: str = "ESTABLISHED",
-        identifier: Optional[str] = None,
+        identifier: str | None = None,
     ) -> EvidenceArtifact:
         """Record forensic network socket observation with canonical SHA-256 hash."""
-        canonical_str = f"{proto.lower()}:{laddr}->{raddr}:{state.upper()}".encode("utf-8")
+        canonical_str = f"{proto.lower()}:{laddr}->{raddr}:{state.upper()}".encode()
         digest = hashlib.sha256(canonical_str).hexdigest()
         ident = identifier or f"{proto}_{laddr}_{raddr}"
         art = EvidenceArtifact(
@@ -167,7 +167,7 @@ class EvidenceCollector:
     def add_process_tree_artifact(
         self,
         identifier: str,
-        processes: List[Dict[str, Any]],
+        processes: list[dict[str, Any]],
     ) -> EvidenceArtifact:
         """Record process tree artifact with canonical JSON SHA-256 digest."""
         canonical_json = json.dumps(processes, sort_keys=True).encode("utf-8")

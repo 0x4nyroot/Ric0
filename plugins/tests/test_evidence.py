@@ -8,7 +8,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../s
 
 from rico_validation_sdk.evidence import (
     ArtifactType,
-    EvidenceArtifact,
     EvidenceCollector,
     ValidationResult,
 )
@@ -21,12 +20,12 @@ def test_stdout_and_stderr_artifacts():
 
     assert art_out.artifact_type == ArtifactType.STDOUT
     assert art_out.identifier == "cmd_stdout"
-    expected_out_hash = hashlib.sha256("Hello Rric00 Security Validation".encode("utf-8")).hexdigest()
+    expected_out_hash = hashlib.sha256(b"Hello Rric00 Security Validation").hexdigest()
     assert art_out.sha256 == expected_out_hash
     assert art_out.data["length"] == len("Hello Rric00 Security Validation")
 
     assert art_err.artifact_type == ArtifactType.STDERR
-    expected_err_hash = hashlib.sha256("Permission denied: /root/.ssh".encode("utf-8")).hexdigest()
+    expected_err_hash = hashlib.sha256(b"Permission denied: /root/.ssh").hexdigest()
     assert art_err.sha256 == expected_err_hash
 
 
@@ -54,7 +53,9 @@ def test_file_artifact_streaming_hash():
 
 def test_socket_artifact():
     collector = EvidenceCollector()
-    art = collector.add_socket_artifact("tcp", "127.0.0.1:44321", "127.0.0.1:5099", state="ESTABLISHED")
+    art = collector.add_socket_artifact(
+        "tcp", "127.0.0.1:44321", "127.0.0.1:5099", state="ESTABLISHED"
+    )
 
     assert art.artifact_type == ArtifactType.NETWORK_SOCKET
     assert art.data["proto"] == "tcp"

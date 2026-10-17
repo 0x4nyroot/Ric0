@@ -80,7 +80,7 @@ static void cleanup_scan_dir_prefix(const char *dir_path, const char *prefix) {
     DIR *d = opendir(dir_path);
     if (!d) return;
 
-    struct dirent *entry;
+    const struct dirent *entry;
     size_t prefix_len = strlen(prefix);
 
     while ((entry = readdir(d)) != NULL) {
@@ -98,7 +98,7 @@ static void cleanup_scan_dir_prefix(const char *dir_path, const char *prefix) {
 static int cleanup_remove_pycache_dir(const char *dir_path) {
     DIR *d = opendir(dir_path);
     if (!d) return 0;
-    struct dirent *entry;
+    const struct dirent *entry;
     int count = 0;
     while ((entry = readdir(d)) != NULL) {
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
@@ -119,7 +119,7 @@ static int cleanup_scan_pycache_recursive(const char *root_path, int depth) {
     DIR *d = opendir(root_path);
     if (!d) return 0;
 
-    struct dirent *entry;
+    const struct dirent *entry;
     int cleaned = 0;
     while ((entry = readdir(d)) != NULL) {
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;

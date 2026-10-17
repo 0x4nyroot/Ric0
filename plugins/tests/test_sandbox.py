@@ -1,15 +1,19 @@
 import os
 import socket
 import sys
+
 import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../sdk/python")))
 
-from rico_validation_sdk.sandbox import RestrictedExecutionSandbox, SandboxSecurityViolation
+from rico_validation_sdk.sandbox import (
+    RestrictedExecutionSandbox,
+    SandboxSecurityViolation,
+)
 
 
 def test_sandbox_blocks_unauthorized_network():
-    with RestrictedExecutionSandbox(requires_network=False) as sandbox:
+    with RestrictedExecutionSandbox(requires_network=False):
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             with pytest.raises(SandboxSecurityViolation) as exc_info:
@@ -20,7 +24,7 @@ def test_sandbox_blocks_unauthorized_network():
 
 
 def test_sandbox_allows_loopback_by_default():
-    with RestrictedExecutionSandbox(requires_network=False) as sandbox:
+    with RestrictedExecutionSandbox(requires_network=False):
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             # Connecting to a closed port on 127.0.0.1 raises ConnectionRefusedError,
@@ -34,10 +38,10 @@ def test_sandbox_allows_loopback_by_default():
 
 
 def test_sandbox_allows_network_when_declared():
-    with RestrictedExecutionSandbox(requires_network=True) as sandbox:
+    with RestrictedExecutionSandbox(requires_network=True):
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            # When requires_network=True, connect attempt does not fail with SandboxSecurityViolation
+            # When requires_network=True, connect does not raise SandboxSecurityViolation
             try:
                 s.connect(("1.1.1.1", 53))
             except (ConnectionRefusedError, OSError):

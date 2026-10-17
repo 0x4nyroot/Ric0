@@ -1,0 +1,26 @@
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "S", "UP"]
+ignore = [
+    "S101",  # assert statements inside pytest suites
+    "S603",  # subprocess call without shell=True
+    "S607",  # partial executable paths in plugins
+    "S608",  # possible SQL injection vector
+    "S108",  # hardcoded temporary file paths
+    "S110",  # try-except-pass in best-effort telemetry & proc inspection
+    "S112",  # try-except-continue in system inspection loop
+    "S307",  # eval() in restricted sandbox escape security tests
+    "B017",  # assert blind exception in sandbox escape tests
+    "E402",  # module level import not at top (due to sys.path manipulation in tests)
+]
+
+[tool.bandit]
+targets = ["plugins"]
+skips = ["B101", "B404", "B603", "B607", "B108", "B110", "B112", "B307"]
+
+[tool.pytest.ini_options]
+testpaths = ["plugins/tests"]
+python_files = ["test_*.py"]

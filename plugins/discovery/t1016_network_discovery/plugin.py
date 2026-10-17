@@ -1,8 +1,8 @@
 import hashlib
 import os
 import platform
-from typing import List
-from rico_validation_sdk import SecurityValidationPlugin, EvidenceArtifact
+
+from rico_validation_sdk import EvidenceArtifact, SecurityValidationPlugin
 
 
 class NetworkConfigDiscovery(SecurityValidationPlugin):
@@ -32,7 +32,7 @@ class NetworkConfigDiscovery(SecurityValidationPlugin):
         # 2. Inspect routing table if requested
         if self.parameters.get("inspect_routes", True) and os.path.exists("/proc/net/route"):
             try:
-                with open("/proc/net/route", "r", encoding="utf-8", errors="ignore") as f:
+                with open("/proc/net/route", encoding="utf-8", errors="ignore") as f:
                     self.routes = f.read().strip()
             except Exception:
                 self.routes = ""
@@ -40,7 +40,7 @@ class NetworkConfigDiscovery(SecurityValidationPlugin):
         # 3. Inspect DNS resolver configuration if requested
         if self.parameters.get("inspect_dns", True) and os.path.exists("/etc/resolv.conf"):
             try:
-                with open("/etc/resolv.conf", "r", encoding="utf-8", errors="ignore") as f:
+                with open("/etc/resolv.conf", encoding="utf-8", errors="ignore") as f:
                     nameservers = []
                     for line in f:
                         line = line.strip()
@@ -54,7 +54,7 @@ class NetworkConfigDiscovery(SecurityValidationPlugin):
 
         return "SUCCESS"
 
-    def gather_evidence(self) -> List[EvidenceArtifact]:
+    def gather_evidence(self) -> list[EvidenceArtifact]:
         evidence = []
 
         # Interface list artifact

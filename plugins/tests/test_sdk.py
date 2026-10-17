@@ -3,11 +3,12 @@ import os
 import sys
 
 # Ensure SDK is on Python path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../sdk/python")))
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../discovery/t1082_system_info")))
+CURR = os.path.dirname(__file__)
+sys.path.insert(0, os.path.abspath(os.path.join(CURR, "../sdk/python")))
+sys.path.insert(0, os.path.abspath(os.path.join(CURR, "../discovery/t1082_system_info")))
 
-from rico_validation_sdk import SecurityValidationPlugin, EvidenceArtifact
 from plugin import SystemInfoDiscovery
+from rico_validation_sdk import SecurityValidationPlugin
 
 
 class MockFailingPrecheckPlugin(SecurityValidationPlugin):

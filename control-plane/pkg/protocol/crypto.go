@@ -3,7 +3,6 @@ package protocol
 import (
 	"crypto/ecdh"
 	"crypto/ed25519"
-	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -11,6 +10,7 @@ import (
 	"io"
 
 	"golang.org/x/crypto/chacha20poly1305"
+	"golang.org/x/crypto/hkdf"
 )
 
 /* ============================================================================
@@ -116,8 +116,9 @@ func DeriveSessionKey(sharedSecret, salt []byte, info string) ([]byte, error) {
 		info = WireProtocolHKDFInfo
 	}
 
-	key, err := hkdf.Key(sha256.New, sharedSecret, salt, info, SessionKeySize)
-	if err != nil {
+	kReader := hkdf.New(sha256.New, sharedSecret, salt, []byte(info))
+	key := make([]byte, SessionKeySize)
+	if _, err := io.ReadFull(kReader, key); err != nil {
 		return nil, fmt.Errorf("failed to derive session key via HKDF: %w", err)
 	}
 

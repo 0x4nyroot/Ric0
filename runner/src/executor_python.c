@@ -53,7 +53,7 @@ int runner_detect_python3(char *path_out, size_t max_len) {
         if (env_len < sizeof(path_copy)) {
             memcpy(path_copy, env_path, env_len + 1);
             char *saveptr = NULL;
-            char *token = strtok_r(path_copy, ":", &saveptr);
+            const char *token = strtok_r(path_copy, ":", &saveptr);
             while (token != NULL) {
                 if (token[0] != '\0') {
                     char candidate[1024];
