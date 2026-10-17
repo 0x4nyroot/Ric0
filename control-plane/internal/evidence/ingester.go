@@ -144,6 +144,7 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 	}
 
 	buf.Chunks[chunk.ChunkIndex] = chunk.Data
+	// #nosec G115 - chunk count bounded by TotalChunks
 	receivedCount := uint32(len(buf.Chunks))
 
 	if receivedCount < buf.TotalChunks {

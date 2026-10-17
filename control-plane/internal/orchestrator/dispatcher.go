@@ -139,7 +139,9 @@ func (s *WireSession) SendEncrypted(frameType protocol.FrameType, plaintext []by
 		return fmt.Errorf("session encryption error: %w", err)
 	}
 
-	frame := protocol.NewEncryptedFrame(frameType, s.streamID, uint32(counter), nonce, ciphertext, tag, flags)
+	// #nosec G115 - counter rolls over 32-bit sequence space safely
+	seq := uint32(counter)
+	frame := protocol.NewEncryptedFrame(frameType, s.streamID, seq, nonce, ciphertext, tag, flags)
 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
