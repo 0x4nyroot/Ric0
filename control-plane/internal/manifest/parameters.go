@@ -51,7 +51,6 @@ func ValidateParameters(schema map[string]ParameterSpec, inputs map[string]any) 
 			if spec.Default != nil {
 				effectiveInputs[paramName] = spec.Default
 				val = spec.Default
-				exists = true
 			} else if spec.Required {
 				return fmt.Errorf("%w: '%s' is required", ErrMissingRequiredParam, paramName)
 			} else {
