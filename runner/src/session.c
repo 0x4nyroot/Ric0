@@ -31,6 +31,36 @@ static size_t base64_encode(const uint8_t *in, size_t in_len, char *out, size_t 
     return j;
 }
 
+static size_t json_escape_string(const char *in, size_t in_len, char *out, size_t out_max) {
+    if (!in || !out || out_max == 0) return 0;
+    size_t o = 0;
+    for (size_t i = 0; i < in_len && o + 2 < out_max; i++) {
+        unsigned char c = (unsigned char)in[i];
+        if (c == '"') {
+            if (o + 2 >= out_max) break;
+            out[o++] = '\\'; out[o++] = '"';
+        } else if (c == '\\') {
+            if (o + 2 >= out_max) break;
+            out[o++] = '\\'; out[o++] = '\\';
+        } else if (c == '\n') {
+            if (o + 2 >= out_max) break;
+            out[o++] = '\\'; out[o++] = 'n';
+        } else if (c == '\r') {
+            if (o + 2 >= out_max) break;
+            out[o++] = '\\'; out[o++] = 'r';
+        } else if (c == '\t') {
+            if (o + 2 >= out_max) break;
+            out[o++] = '\\'; out[o++] = 't';
+        } else if (c < 0x20) {
+            // skip control chars
+        } else {
+            out[o++] = (char)c;
+        }
+    }
+    out[o] = '\0';
+    return o;
+}
+
 static int base64_decode(const char *in, size_t in_len, uint8_t *out, size_t out_max) {
     static const int8_t tbl[256] = {
         -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
@@ -658,21 +688,25 @@ int runner_session_run_client(const char *server_host,
             // 3. Kanıt yükünü EvidenceChunkPayload uyumlu JSON olarak formatla
             const char *out_str = exec_res.stdout_buf ? exec_res.stdout_buf : "";
             size_t raw_len = strlen(out_str);
+            size_t send_len = raw_len > 1024 ? 1024 : raw_len;
 
             uint8_t ev_sha[RICO_SHA256_DIGEST_SIZE];
-            crypto_sha256(ev_sha, (const uint8_t*)out_str, raw_len);
+            crypto_sha256(ev_sha, (const uint8_t*)out_str, send_len);
             char sha_hex[65];
             for (int i = 0; i < 32; i++) {
                 snprintf(sha_hex + (i * 2), 3, "%02x", ev_sha[i]);
             }
 
             char ev_b64[2048];
-            base64_encode((const uint8_t*)out_str, raw_len > 1024 ? 1024 : raw_len, ev_b64, sizeof(ev_b64));
+            base64_encode((const uint8_t*)out_str, send_len, ev_b64, sizeof(ev_b64));
+
+            char esc_stdout[2048];
+            json_escape_string(out_str, send_len, esc_stdout, sizeof(esc_stdout));
 
             char ev_json[8192];
             int n = snprintf(ev_json, sizeof(ev_json),
                              "{\"task_id\":\"%s\",\"chunk_index\":0,\"total_chunks\":1,\"is_last_chunk\":true,\"sha256_checksum\":\"%s\",\"data\":\"%s\",\"stdout\":\"%s\"}",
-                             current_task_id, sha_hex, ev_b64, out_str);
+                             current_task_id, sha_hex, ev_b64, esc_stdout);
             size_t ev_len = (n > 0 && (size_t)n < sizeof(ev_json)) ? (size_t)n : strlen(ev_json);
 
             // 4. Şifreli kanıt akışını Control Plane'e ilet (FRAME_EVIDENCE_STREAM + FLAG_LAST_CHUNK)
