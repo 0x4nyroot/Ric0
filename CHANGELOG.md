@@ -1,14 +1,55 @@
 # 📋 Rric00 (Rico) — Değişiklik Günlüğü (Changelog)
 
-> **Tarih:** 2026-10-16  
-> **Dal (Branch):** `refactor/production-readiness`  
-> **Aşama:** Faz 6 — Üretim Seviyesi Doğrulama, Bellek Güvenliği ve CI/CD Sertleştirme (Tamamlandı ✅)  
+> **Tarih:** 2026-10-18  
+> **Dal (Branch):** `main`  
+> **Aşama:** Faz 7 — Mimari Ayrıştırma, Birleşik DevEx ve Fiziksel Üretime Hazırlık (Mehmet8-Dev Kapsamı Tamamlandı ✅)  
 > **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md)  
 > **Ortak Geliştiriciler:** Mehmet8-Dev & `0x4nyroot <sefakocyigit10@gmail.com>`
 
 ---
 
-## 0. Faz 6: Üretim Seviyesi Doğrulama, Bellek Güvenliği ve CI/CD Sertleştirme
+## 0. Faz 7: Mimari Ayrıştırma, Birleşik DevEx ve Fiziksel Üretime Hazırlık
+
+Rric00 mimari şartnameleri ve GEMINI.md prensipleri doğrultusunda **Faz 7** için Mehmet8-Dev'e tahsis edilen tüm mühendislik görevleri (Commit 11 – 20) başarıyla tamamlanmıştır.
+
+### 0.1. Temel Faz 7 Mühendislik Kazanımları
+
+1. **Sıfır-DB In-Memory Dev Modu (`--dev`):**
+   - PostgreSQL 5099 bağlantısı olmadan sistemin geliştirme ve hızlı duman testlerinde ayağa kalkabilmesi amacıyla bellek-içi simüle WORM defteri (`MemoryAuditLedgerRepository`) ve geçici kapsam deposu (`MemoryScopeRepository`) geliştirildi.
+   - Başlatma süresi `<50ms` seviyesine indirilerek yerel doğrulama maliyeti sıfırlandı.
+2. **Birleşik Operatör CLI Aracı (`bin/rico`):**
+   - Operatörlerin ve güvenlik mühendislerinin karmaşık ortam değişkenleri ve uzun komut satırı bayrakları yerine modern tekil araçla çalışması sağlandı:
+     - `rico server start [--dev] [--port 8988]`: Control Plane HTTP & Wire Protocol v3 TCP dinleyicilerini yönetir.
+     - `rico runner start [--target ...]`: C ephemeral runner probunu parametrik ve güvenli başlatır.
+     - `rico db up/down/status/migrate`: GEMINI.md uyumlu Port 5099 PostgreSQL konteynerini ve veritabanı şemalarını yönetir.
+     - `rico plugin list/validate`: Eklenti kataloğunu listeler ve YAML sözleşmesini şema düzeyinde doğrular.
+     - `rico test run <plugin-id>`: Tek satırda doğrudan Python sandbox içinde eklentiyi koşturup adli JSON kanıtını üretir.
+3. **Fiziksel PostgreSQL Port 5099 ve WORM Defteri Entegrasyonu:**
+   - PostgreSQL `CHAR(64)` blank-padding kaynaklı genesis blok hash mutasyon hatası `005_fix_artifact_sha_type.up.sql` (`VARCHAR(64)`) ve `strings.TrimSpace` ile çözüldü.
+   - Gerçek PostgreSQL 16 veritabanı üzerinde 4 bloklu zincir (Genesis, Scope Issued, Dispatched, Evidence Hash) doğrulandı (`physical_postgres_e2e_test.go`).
+4. **Temiz Test Dizini Ayrımı:**
+   - Kök dizindeki eski v2 testleri `legacy/v2/tests/` altına taşındı, üst seviye `tests/` dizini temiz v3 entegrasyon testlerine tahsis edildi.
+5. **Modernize Edilmiş CI Pipeline (`.github/workflows/ci.yml`):**
+   - Saf v3 bileşenlerini (C Runner, Go Control Plane, Python SDK & Plugins, PostgreSQL 5099 E2E) test eden tek ve modern pipeline yapılandırıldı.
+6. **Kapsamlı 7 Adımlı Fiziksel Duman Testi (`scripts/physical_smoke_test.sh`):**
+   - İkili dosya derleme, CLI sürümü, C Runner self-testi, eklenti kataloğu & doğrulayıcı, in-memory mod, tek satır eklenti çalıştırma ve canlı veritabanı uçtan uca testlerini %100 başarıyla icra eden duman testi otomasyonu oluşturuldu.
+
+### 0.2. Faz 7 Mehmet8-Dev Commit Detayları (Commit 11 – 20)
+
+11. `842d9dd` - `feat(control-plane/dev): implement zero-db in-memory mode for rapid local validation without PostgreSQL`
+12. `006db41` - `feat(cli/runner): implement 'rico runner start' wrapper for C ephemeral runner probe`
+13. `47bebb0` - `feat(cli/db): implement 'rico db' subcommand suite (up, down, migrate, status) targeting port 5099`
+14. `6b2dbba` - `feat(cli/plugin): implement 'rico plugin list' and 'rico plugin validate' catalog tooling`
+15. `f33fe37` - `test(integration/dev): verify complete end-to-end execution flow in zero-db in-memory mode`
+16. `9bb37ec` - `test(integration/real-db): execute full validation lifecycle against live PostgreSQL on port 5099`
+17. `d25a775` - `ci(pipeline): update GitHub Actions workflow for pure v3 architecture, unified CLI and real DB matrix`
+18. `c360df7` - `refactor(tests): migrate legacy tests to legacy/v2/tests/ and establish clean v3 top-level tests/ directory`
+19. `7e0b37e` - `docs(architecture): update README.md, DIRECTORY_STRUCTURE.md and SCOPE.md with unified DevEx and Faz 7 specification`
+20. `e1142e0` - `test(smoke): execute end-to-end physical smoke test script and sign off on Phase 7 production readiness`
+
+---
+
+## 1. Faz 6: Üretim Seviyesi Doğrulama, Bellek Güvenliği ve CI/CD Sertleştirme
 
 Rric00 mimari şartnameleri ve GEMINI.md prensipleri doğrultusunda **Faz 6** (20 Atomik Commit / %50 0x4nyroot, %50 Mehmet8-Dev) başarıyla tamamlanmıştır.
 
