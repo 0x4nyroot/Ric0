@@ -45,7 +45,9 @@ plan/
 ├── DIRECTORY_STRUCTURE.md      # Hedef Kod Tabanı Modüler Dizin ve Dosya Hiyerarşisi
 ├── PHASE3_IMPLEMENTATION_PLAN.md # Faz 3: Wire Protocol v3 Eşit Görev Dağılımı ve Mühendislik Planı
 ├── PHASE4_IMPLEMENTATION_PLAN.md # Faz 4: Orkestrasyon, Kapsam ve FSM Eşit Görev Dağılım Planı
-└── PHASE5_IMPLEMENTATION_PLAN.md # Faz 5: YAML + Python Eklenti Motoru ve MITRE ATT&CK Planı
+├── PHASE5_IMPLEMENTATION_PLAN.md # Faz 5: YAML + Python Eklenti Motoru ve MITRE ATT&CK Planı
+├── PHASE6_IMPLEMENTATION_PLAN.md # Faz 6: Üretim Seviyesi Doğrulama ve CI/CD Sertleştirme Planı
+└── PHASE7_IMPLEMENTATION_PLAN.md # Faz 7: Mimari Ayrım (v2/v3), Birleşik DevEx (CLI) ve Fiziksel Üretim Entegrasyonu Planı
 ```
 
 ### Hızlı Erişim Bağlantıları
@@ -63,6 +65,8 @@ plan/
 11. 🚀 [**`plan/PHASE3_IMPLEMENTATION_PLAN.md`**](file:///home/mehmet/Rric00/plan/PHASE3_IMPLEMENTATION_PLAN.md): Faz 3 (Wire Protocol v3) detaylı mühendislik uygulama ve eşit görev paylaşım planı.
 12. 🔄 [**`plan/PHASE4_IMPLEMENTATION_PLAN.md`**](file:///home/mehmet/Rric00/plan/PHASE4_IMPLEMENTATION_PLAN.md): Faz 4 (Orkestrasyon, Kapsam Denetimi ve FSM) detaylı mühendislik uygulama ve eşit görev paylaşım planı.
 13. 🧩 [**`plan/PHASE5_IMPLEMENTATION_PLAN.md`**](file:///home/mehmet/Rric00/plan/PHASE5_IMPLEMENTATION_PLAN.md): Faz 5 (YAML + Python Eklenti Motoru ve MITRE ATT&CK) detaylı mühendislik ve eşit görev paylaşım planı.
+14. 🛡️ [**`plan/PHASE6_IMPLEMENTATION_PLAN.md`**](file:///home/mehmet/Rric00/plan/PHASE6_IMPLEMENTATION_PLAN.md): Faz 6 (Üretim Seviyesi Doğrulama ve CI/CD Sertleştirme) detaylı mühendislik ve eşit görev paylaşım planı.
+15. 🚀 [**`plan/PHASE7_IMPLEMENTATION_PLAN.md`**](file:///home/mehmet/Rric00/plan/PHASE7_IMPLEMENTATION_PLAN.md): Faz 7 (Mimari Ayrım v2/v3, Birleşik DevEx CLI ve Fiziksel Üretim Entegrasyonu) detaylı mühendislik ve eşit görev paylaşım planı.
 
 ---
 
