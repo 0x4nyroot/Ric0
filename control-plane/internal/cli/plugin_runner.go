@@ -68,6 +68,58 @@ type PluginRunnerConfig struct {
 	TimeoutSeconds int
 }
 
+func resolvePluginsRoot(dir string) string {
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		return dir
+	}
+	current, err := os.Getwd()
+	if err != nil {
+		return dir
+	}
+	for i := 0; i < 5; i++ {
+		candidate := filepath.Join(current, dir)
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return candidate
+		}
+		candidateDirect := filepath.Join(current, "plugins")
+		if info, err := os.Stat(candidateDirect); err == nil && info.IsDir() {
+			return candidateDirect
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			break
+		}
+		current = parent
+	}
+	return dir
+}
+
+func resolveSDKPath(sdkPath string) string {
+	if info, err := os.Stat(sdkPath); err == nil && info.IsDir() {
+		return sdkPath
+	}
+	current, err := os.Getwd()
+	if err != nil {
+		return sdkPath
+	}
+	for i := 0; i < 5; i++ {
+		candidate := filepath.Join(current, sdkPath)
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return candidate
+		}
+		candidateDirect := filepath.Join(current, "plugins", "sdk", "python")
+		if info, err := os.Stat(candidateDirect); err == nil && info.IsDir() {
+			return candidateDirect
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			break
+		}
+		current = parent
+	}
+	return sdkPath
+}
+
 // FindPlugin locates the plugin directory and files by matching ID, directory name, or MITRE technique.
 func FindPlugin(pluginsRoot string, target string) (pyPath string, yamlPath string, manifest *PluginManifestStub, err error) {
 	cleanTarget := strings.ToLower(strings.TrimSpace(target))
@@ -75,12 +127,7 @@ func FindPlugin(pluginsRoot string, target string) (pyPath string, yamlPath stri
 		return "", "", nil, fmt.Errorf("target plugin identifier cannot be empty")
 	}
 
-	if _, err := os.Stat(pluginsRoot); os.IsNotExist(err) {
-		candidateParent := filepath.Join("..", pluginsRoot)
-		if _, errP := os.Stat(candidateParent); errP == nil {
-			pluginsRoot = candidateParent
-		}
-	}
+	pluginsRoot = resolvePluginsRoot(pluginsRoot)
 
 	var foundPy, foundYaml string
 	var foundManifest *PluginManifestStub
@@ -147,12 +194,7 @@ func RunPlugin(cfg PluginRunnerConfig) (*ValidationResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(cfg.SDKPath); os.IsNotExist(err) {
-		candidateParent := filepath.Join("..", cfg.SDKPath)
-		if _, errP := os.Stat(candidateParent); errP == nil {
-			cfg.SDKPath = candidateParent
-		}
-	}
+	cfg.SDKPath = resolveSDKPath(cfg.SDKPath)
 
 	absSDK, err := filepath.Abs(cfg.SDKPath)
 	if err != nil {
