@@ -91,3 +91,18 @@ func HealthHandler(pinger DBPinger, verChecker VersionChecker, port int) http.Ha
 		writeJSON(w, http.StatusOK, resp)
 	}
 }
+
+// devPinger implements DBPinger for ephemeral in-memory development mode.
+type devPinger struct{}
+
+func (devPinger) Ping(ctx context.Context) error {
+	return nil
+}
+
+// devVersionChecker implements VersionChecker for ephemeral in-memory development mode.
+type devVersionChecker struct{}
+
+func (devVersionChecker) Version() (uint, bool, error) {
+	return 4, false, nil
+}
+

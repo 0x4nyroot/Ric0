@@ -78,94 +78,129 @@ func main() {
 		httpAddr       = flag.String("http-addr", ":8080", "HTTP server address for healthcheck and REST API")
 		pluginsPath    = flag.String("plugins-path", "plugins", "Path to plugin catalog directory")
 		wireAddr       = flag.String("wire-addr", ":8443", "TCP address for Wire Protocol v3 runner connections")
+		devMode        = flag.Bool("dev", false, "Run in ephemeral in-memory development mode without PostgreSQL")
 	)
 	flag.Parse()
 
 	log.Println("[INFO] Starting Rric00 Control Plane (Evidence-Driven Security Validation Platform)")
 
-	// 1. Load configuration from environment with defaults, then apply explicit flag overrides
-	cfg, err := store.LoadConfigFromEnv()
-	if err != nil {
-		log.Printf("[WARN] Failed to load config from environment: %v; falling back to flag configuration\n", err)
-		effectiveSSL := *sslMode
-		if effectiveSSL == "" {
-			effectiveSSL = store.ResolveDefaultSSLMode(*dbHost)
-		}
-		cfg = store.Config{
-			Host:     *dbHost,
-			Port:     *dbPort,
-			User:     *dbUser,
-			Password: *dbPass,
-			Database: *dbName,
-			SSLMode:  effectiveSSL,
-		}
-	}
-
-	// Apply explicit flag overrides
-	flag.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "db-host":
-			cfg.Host = *dbHost
-		case "db-port":
-			cfg.Port = *dbPort
-		case "db-name":
-			cfg.Database = *dbName
-		case "db-user":
-			cfg.User = *dbUser
-		case "db-pass":
-			cfg.Password = *dbPass
-		case "db-sslmode":
-			cfg.SSLMode = *sslMode
-		}
-	})
-
-	// Enforce GEMINI.md strict Port 5099 policy
-	if err := store.ValidateConfig(cfg); err != nil {
-		log.Fatalf("[FATAL] Engineering policy violation: %v", err)
-	}
-
-	connStr, err := store.BuildConnectionString(cfg)
-	if err != nil {
-		log.Fatalf("[FATAL] Configuration error: %v", err)
-	}
-
-	log.Printf("[INFO] Database target validated on port %d (%s)\n", cfg.Port, connStr)
-
 	// Graceful shutdown context
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// 2. Initialize PostgreSQL connection pool
-	pool, err := store.NewPostgresPool(ctx, cfg)
-	if err != nil {
-		log.Fatalf("[FATAL] Failed to initialize PostgreSQL pool: %v", err)
-	}
-	defer pool.Close()
+	var (
+		repos      *store.Repositories
+		ledgerSvc  *evidence.LedgerService
+		pinger     DBPinger
+		verCheck   VersionChecker
+		activePort int
+	)
 
-	// 3. Apply migrations if enabled
-	migrator := store.NewMigrator(pool, *migrationsPath)
-	if *runMigrations {
-		log.Printf("[INFO] Applying database migrations from: %s\n", *migrationsPath)
-		version, err := migrator.Up()
-		if err != nil {
-			log.Fatalf("[FATAL] Migration execution failed: %v", err)
+	if *devMode {
+		log.Println("[WARN] ================================================================")
+		log.Println("[WARN] RUNNING IN EPHEMERAL IN-MEMORY DEV MODE (ZERO PERSISTENCE)")
+		log.Println("[WARN] Database target: in-memory simulated storage (Port 5099 bypassed)")
+		log.Println("[WARN] ================================================================")
+
+		repos = store.NewMemoryRepositories()
+		ledgerSvc = evidence.NewLedgerService(repos.AuditLedger)
+
+		if _, err := ledgerSvc.EnsureGenesis(ctx); err != nil {
+			log.Fatalf("[FATAL] In-memory genesis initialization failed: %v", err)
 		}
-		log.Printf("[INFO] Schema migrations successfully applied. Current version: %d\n", version)
+		if err := ledgerSvc.InlineVerify(ctx, 10); err != nil {
+			log.Fatalf("[FATAL] In-memory ledger verification failed: %v", err)
+		}
+		log.Println("[INFO] In-memory dev mode: genesis block and WORM ledger verified")
+
+		pinger = devPinger{}
+		verCheck = devVersionChecker{}
+		activePort = 5099
+	} else {
+		// 1. Load configuration from environment with defaults, then apply explicit flag overrides
+		cfg, err := store.LoadConfigFromEnv()
+		if err != nil {
+			log.Printf("[WARN] Failed to load config from environment: %v; falling back to flag configuration\n", err)
+			effectiveSSL := *sslMode
+			if effectiveSSL == "" {
+				effectiveSSL = store.ResolveDefaultSSLMode(*dbHost)
+			}
+			cfg = store.Config{
+				Host:     *dbHost,
+				Port:     *dbPort,
+				User:     *dbUser,
+				Password: *dbPass,
+				Database: *dbName,
+				SSLMode:  effectiveSSL,
+			}
+		}
+
+		// Apply explicit flag overrides
+		flag.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "db-host":
+				cfg.Host = *dbHost
+			case "db-port":
+				cfg.Port = *dbPort
+			case "db-name":
+				cfg.Database = *dbName
+			case "db-user":
+				cfg.User = *dbUser
+			case "db-pass":
+				cfg.Password = *dbPass
+			case "db-sslmode":
+				cfg.SSLMode = *sslMode
+			}
+		})
+
+		// Enforce GEMINI.md strict Port 5099 policy
+		if err := store.ValidateConfig(cfg); err != nil {
+			log.Fatalf("[FATAL] Engineering policy violation: %v", err)
+		}
+
+		connStr, err := store.BuildConnectionString(cfg)
+		if err != nil {
+			log.Fatalf("[FATAL] Configuration error: %v", err)
+		}
+
+		log.Printf("[INFO] Database target validated on port %d (%s)\n", cfg.Port, connStr)
+
+		// 2. Initialize PostgreSQL connection pool
+		pool, err := store.NewPostgresPool(ctx, cfg)
+		if err != nil {
+			log.Fatalf("[FATAL] Failed to initialize PostgreSQL pool: %v", err)
+		}
+		defer pool.Close()
+
+		// 3. Apply migrations if enabled
+		migrator := store.NewMigrator(pool, *migrationsPath)
+		if *runMigrations {
+			log.Printf("[INFO] Applying database migrations from: %s\n", *migrationsPath)
+			version, err := migrator.Up()
+			if err != nil {
+				log.Fatalf("[FATAL] Migration execution failed: %v", err)
+			}
+			log.Printf("[INFO] Schema migrations successfully applied. Current version: %d\n", version)
+		}
+
+		// 4. Initialize repository aggregation (all 7 domain tables)
+		repos = repository.NewRepositories(pool)
+		log.Println("[INFO] Initialized 7 domain repositories (ACID storage layer)")
+
+		// 5. Initialize WORM Evidence Ledger Service
+		ledgerSvc = evidence.NewLedgerService(repos.AuditLedger)
+
+		// 6. Execute startup self-test (Section 2.5.6)
+		log.Println("[INFO] Executing startup self-test sequence...")
+		if err := RunStartupSelfTest(ctx, pool, *migrationsPath, ledgerSvc); err != nil {
+			log.Fatalf("[FATAL] Startup self-test failed: %v", err)
+		}
+		log.Println("[INFO] Startup self-test passed: DB pool, migrations, genesis block, and inline ledger integrity verified")
+
+		pinger = pool
+		verCheck = migrator
+		activePort = cfg.Port
 	}
-
-	// 4. Initialize repository aggregation (all 7 domain tables)
-	repos := repository.NewRepositories(pool)
-	log.Println("[INFO] Initialized 7 domain repositories (ACID storage layer)")
-
-	// 5. Initialize WORM Evidence Ledger Service
-	ledgerSvc := evidence.NewLedgerService(repos.AuditLedger)
-
-	// 6. Execute startup self-test (Section 2.5.6)
-	log.Println("[INFO] Executing startup self-test sequence...")
-	if err := RunStartupSelfTest(ctx, pool, *migrationsPath, ledgerSvc); err != nil {
-		log.Fatalf("[FATAL] Startup self-test failed: %v", err)
-	}
-	log.Println("[INFO] Startup self-test passed: DB pool, migrations, genesis block, and inline ledger integrity verified")
 
 	// 7. Initialize ScopeService, TokenSigner, JobQueue, Dispatcher and Orchestrator
 	gatekeeper := scope.NewGatekeeper()
@@ -228,7 +263,7 @@ func main() {
 	var httpServer *http.Server
 	if *httpAddr != "" {
 		mux := http.NewServeMux()
-		mux.Handle("/healthz", HealthHandler(pool, migrator, cfg.Port))
+		mux.Handle("/healthz", HealthHandler(pinger, verCheck, activePort))
 		RegisterProfilingRoutes(mux)
 
 		validationAPI := NewValidationAPI(orch, repos.ValidationRuns, repos.Evidence)

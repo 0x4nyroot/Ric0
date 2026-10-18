@@ -78,79 +78,111 @@ func runServerStart() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cfg, err := store.LoadConfigFromEnv()
-	if err != nil {
-		effectiveSSL := serverDBSSLMode
-		if effectiveSSL == "" {
-			effectiveSSL = store.ResolveDefaultSSLMode(serverDBHost)
+	var (
+		repos     *store.Repositories
+		ledgerSvc *evidence.LedgerService
+		ver       uint = 4
+		port      int  = 5099
+		pinger    func(context.Context) error
+	)
+
+	if serverDevMode {
+		log.Println("[WARN] ================================================================")
+		log.Println("[WARN] RUNNING IN EPHEMERAL ZERO-DB IN-MEMORY DEV MODE")
+		log.Println("[WARN] Database target: in-memory simulated storage (Port 5099 bypassed)")
+		log.Println("[WARN] ================================================================")
+
+		repos = store.NewMemoryRepositories()
+		ledgerSvc = evidence.NewLedgerService(repos.AuditLedger)
+
+		if _, err := ledgerSvc.EnsureGenesis(ctx); err != nil {
+			return fmt.Errorf("in-memory genesis initialization failed: %w", err)
 		}
-		cfg = store.Config{
-			Host:     serverDBHost,
-			Port:     serverDBPort,
-			User:     serverDBUser,
-			Password: serverDBPass,
-			Database: serverDBName,
-			SSLMode:  effectiveSSL,
+		if err := ledgerSvc.InlineVerify(ctx, 10); err != nil {
+			return fmt.Errorf("in-memory ledger verification failed: %w", err)
 		}
+		log.Println("[INFO] In-memory dev mode: genesis block and WORM ledger verified")
+
+		pinger = func(context.Context) error { return nil }
 	} else {
-		if serverDBHost != "127.0.0.1" {
-			cfg.Host = serverDBHost
-		}
-		if serverDBPort != 5099 {
-			cfg.Port = serverDBPort
-		}
-		if serverDBSSLMode != "" {
-			cfg.SSLMode = serverDBSSLMode
-		}
-	}
-
-	if err := store.ValidateConfig(cfg); err != nil {
-		return fmt.Errorf("configuration policy error: %w", err)
-	}
-
-	log.Printf("[INFO] Target database configured on port %d (host: %s, sslmode: %s)\n", cfg.Port, cfg.Host, cfg.SSLMode)
-
-	// 1. Connect to PostgreSQL
-	pool, err := store.NewPostgresPool(ctx, cfg)
-	if err != nil {
-		return fmt.Errorf("failed initializing database pool: %w", err)
-	}
-	defer pool.Close()
-
-	// 2. Automated migrations
-	migrator := store.NewMigrator(pool, serverMigPath)
-	if serverMigrate {
-		log.Printf("[INFO] Executing schema migrations from '%s'...\n", serverMigPath)
-		version, err := migrator.Up()
+		cfg, err := store.LoadConfigFromEnv()
 		if err != nil {
-			return fmt.Errorf("migration execution failed: %w", err)
+			effectiveSSL := serverDBSSLMode
+			if effectiveSSL == "" {
+				effectiveSSL = store.ResolveDefaultSSLMode(serverDBHost)
+			}
+			cfg = store.Config{
+				Host:     serverDBHost,
+				Port:     serverDBPort,
+				User:     serverDBUser,
+				Password: serverDBPass,
+				Database: serverDBName,
+				SSLMode:  effectiveSSL,
+			}
+		} else {
+			if serverDBHost != "127.0.0.1" {
+				cfg.Host = serverDBHost
+			}
+			if serverDBPort != 5099 {
+				cfg.Port = serverDBPort
+			}
+			if serverDBSSLMode != "" {
+				cfg.SSLMode = serverDBSSLMode
+			}
 		}
-		log.Printf("[INFO] Schema migrations successfully applied. Active version: %d\n", version)
-	}
 
-	// 3. Domain Repositories and WORM Ledger
-	repos := repository.NewRepositories(pool)
-	ledgerSvc := evidence.NewLedgerService(repos.AuditLedger)
+		if err := store.ValidateConfig(cfg); err != nil {
+			return fmt.Errorf("configuration policy error: %w", err)
+		}
 
-	// 4. Pre-flight self-test
-	log.Println("[INFO] Running pre-flight startup self-test sequence...")
-	if err := pool.Ping(ctx); err != nil {
-		return fmt.Errorf("startup self-test failed: ping error: %w", err)
+		port = cfg.Port
+		log.Printf("[INFO] Target database configured on port %d (host: %s, sslmode: %s)\n", cfg.Port, cfg.Host, cfg.SSLMode)
+
+		// 1. Connect to PostgreSQL
+		pool, err := store.NewPostgresPool(ctx, cfg)
+		if err != nil {
+			return fmt.Errorf("failed initializing database pool: %w", err)
+		}
+		defer pool.Close()
+		pinger = pool.Ping
+
+		// 2. Automated migrations
+		migrator := store.NewMigrator(pool, serverMigPath)
+		if serverMigrate {
+			log.Printf("[INFO] Executing schema migrations from '%s'...\n", serverMigPath)
+			v, err := migrator.Up()
+			if err != nil {
+				return fmt.Errorf("migration execution failed: %w", err)
+			}
+			ver = v
+			log.Printf("[INFO] Schema migrations successfully applied. Active version: %d\n", ver)
+		}
+
+		// 3. Domain Repositories and WORM Ledger
+		repos = repository.NewRepositories(pool)
+		ledgerSvc = evidence.NewLedgerService(repos.AuditLedger)
+
+		// 4. Pre-flight self-test
+		log.Println("[INFO] Running pre-flight startup self-test sequence...")
+		if err := pool.Ping(ctx); err != nil {
+			return fmt.Errorf("startup self-test failed: ping error: %w", err)
+		}
+		activeVer, dirty, err := store.MigrateVersion(pool, serverMigPath)
+		if err != nil {
+			return fmt.Errorf("startup self-test failed: migration version error: %w", err)
+		}
+		if dirty {
+			return fmt.Errorf("startup self-test failed: schema is dirty at version %d", activeVer)
+		}
+		ver = activeVer
+		if _, err := ledgerSvc.EnsureGenesis(ctx); err != nil {
+			return fmt.Errorf("startup self-test failed: genesis block error: %w", err)
+		}
+		if err := ledgerSvc.InlineVerify(ctx, 10); err != nil {
+			return fmt.Errorf("startup self-test failed: inline ledger verification error: %w", err)
+		}
+		log.Println("[INFO] Startup self-test passed: WORM ledger genesis and continuity verified")
 	}
-	ver, dirty, err := store.MigrateVersion(pool, serverMigPath)
-	if err != nil {
-		return fmt.Errorf("startup self-test failed: migration version error: %w", err)
-	}
-	if dirty {
-		return fmt.Errorf("startup self-test failed: schema is dirty at version %d", ver)
-	}
-	if _, err := ledgerSvc.EnsureGenesis(ctx); err != nil {
-		return fmt.Errorf("startup self-test failed: genesis block error: %w", err)
-	}
-	if err := ledgerSvc.InlineVerify(ctx, 10); err != nil {
-		return fmt.Errorf("startup self-test failed: inline ledger verification error: %w", err)
-	}
-	log.Println("[INFO] Startup self-test passed: WORM ledger genesis and continuity verified")
 
 	// 5. Wire Protocol Dispatcher & Orchestrator
 	gatekeeper := scope.NewGatekeeper()
@@ -213,13 +245,15 @@ func runServerStart() error {
 		mux := http.NewServeMux()
 		mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			if err := pool.Ping(r.Context()); err != nil {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				fmt.Fprintf(w, `{"status":"error","db_connected":false,"port":%d}`, cfg.Port)
-				return
+			if pinger != nil {
+				if err := pinger(r.Context()); err != nil {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					fmt.Fprintf(w, `{"status":"error","db_connected":false,"port":%d}`, port)
+					return
+				}
 			}
 			w.WriteHeader(http.StatusOK)
-			fmt.Fprintf(w, `{"status":"ok","db_connected":true,"schema_version":%d,"port":%d}`, ver, cfg.Port)
+			fmt.Fprintf(w, `{"status":"ok","db_connected":true,"schema_version":%d,"port":%d}`, ver, port)
 		})
 
 		httpServer = &http.Server{
