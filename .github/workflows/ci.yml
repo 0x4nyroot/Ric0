@@ -1,9 +1,9 @@
-name: Rric00 CI Pipeline
+name: Rric00 v3 Production CI Pipeline
 
-# Bilgisayar Mühendisliği Notu (Continuous Integration):
-# Her push veya pull request açıldığında kod tabanının farklı derleyiciler veya
-# temiz bir Linux ortamında sıfırdan derlenebildiğini (clean build) ve tüm birim
-# testlerinin (protocol, crypto, session) regresyona uğramadan geçtiğini garanti eder.
+# Compliance & Engineering Rules: GEMINI.md
+# - Pure v3 architecture (Go Control Plane + C Ephemeral Runner + Python SDK)
+# - Mandatory PostgreSQL Port 5099 compliance
+# - Zero-Residue memory and cleanup verification
 
 on:
   push:
@@ -13,29 +13,108 @@ on:
 
 jobs:
   build-and-test:
-    name: Build & Unit Test Verification
+    name: Build & Modular Verification Matrix
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: rric00_evidence_db
+          POSTGRES_USER: rric00_admin
+          POSTGRES_PASSWORD: rric00_secure_pass
+        ports:
+          - 5099:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Set up Go 1.23
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: control-plane/go.sum
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc make libssl-dev zlib1g-dev
+          sudo apt-get install -y gcc make libssl-dev zlib1g-dev valgrind
 
-      - name: Build server and client
+      - name: Install Python SDK test dependencies
         run: |
-          make clean
-          make
+          pip install pytest pytest-cov pyyaml psutil
+          pip install -e plugins/sdk/python
 
-      - name: Verify binaries exist
+      - name: Build C Ephemeral Runner
         run: |
-          test -x ./server || { echo "Server binary missing or not executable"; exit 1; }
-          test -x ./client || { echo "Client binary missing or not executable"; exit 1; }
-          echo "Binaries verified successfully."
+          make -C runner
+          mkdir -p bin
+          cp runner/bin/rico-runner bin/rico-runner
+          test -x bin/rico-runner || { echo "Runner binary missing"; exit 1; }
 
-      - name: Run automated test suite
+      - name: Build Go Control Plane & Unified CLI
         run: |
-          make test
+          cd control-plane
+          go build -o ../bin/rico-server ./cmd/rico-server
+          go build -o ../bin/rico ./cmd/rico
+          cd ..
+          test -x bin/rico-server || { echo "Control plane server missing"; exit 1; }
+          test -x bin/rico || { echo "Unified CLI binary missing"; exit 1; }
+
+      - name: Verify CLI Version and In-Situ Self-Test
+        run: |
+          ./bin/rico version
+          ./bin/rico runner test
+          ./bin/rico plugin list
+
+      - name: Run C Runner Test Suite (Memory & Crypto)
+        run: |
+          make -C runner test
+
+      - name: Run Go Control Plane Race Detector & Unit Tests
+        run: |
+          cd control-plane
+          go test -race -v ./internal/... ./cmd/...
+
+      - name: Run Zero-DB In-Memory Mode E2E Test
+        run: |
+          cd control-plane
+          go test -v ./tests/e2e/ -run TestDevMode_EndToEndExecution_ZeroDB
+
+      - name: Execute Single-Command Plugin Execution (rico test run)
+        run: |
+          ./bin/rico test run --plugin t1082
+
+      - name: Run Python Plugin Regression Suite
+        run: |
+          pytest plugins/tests -v
+
+      - name: Apply Database Migrations on Port 5099
+        env:
+          RICO_DB_PORT: 5099
+          RICO_DB_SSLMODE: disable
+        run: |
+          cd control-plane
+          go run ./cmd/rico-server -dev=false -migrate=true -migrations-path=../deployments/migrations -db-port=5099 -db-sslmode=disable -http-addr="" -wire-addr="" &
+          MIG_PID=$!
+          sleep 2
+          kill $MIG_PID 2>/dev/null || true
+
+      - name: Run Live PostgreSQL (Port 5099) E2E Test
+        env:
+          RICO_DB_PORT: 5099
+          RICO_DB_SSLMODE: disable
+        run: |
+          cd control-plane
+          go test -v ./tests/e2e/ -run TestPhysicalPostgres_EndToEndLifecycle_Port5099
