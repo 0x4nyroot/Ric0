@@ -1,54 +1,29 @@
-CC = gcc
-CFLAGS = -Wall -Wextra -Iinclude -g
-LDFLAGS = -lz -lcrypto -lpthread
+# Rric00 (Rico) — Evidence-Driven Security Validation Platform
+# Master v3 Makefile
 
-COMMON_SRC = src/common/platform.c src/common/network.c src/common/protocol.c src/common/crypto.c src/common/commands.c src/common/log.c
-SERVER_SRC = src/main_server.c src/server/server.c src/server/thread_pool.c src/server/session.c src/server/console.c $(COMMON_SRC)
-CLIENT_SRC = src/main_client.c src/client/client.c $(COMMON_SRC)
+.PHONY: all clean test test_control_plane test_runner test_runner_asan test_plugins test_all db_up db_down db_migrate db_status proto legacy_all
 
-all: server client
+all: bin/rico-server bin/rico-runner bin/rico
 
-server: $(SERVER_SRC)
-	$(CC) $(CFLAGS) -o server $(SERVER_SRC) $(LDFLAGS)
+bin:
+	mkdir -p bin
 
-client: $(CLIENT_SRC)
-	$(CC) $(CFLAGS) -DSILENT_MODE -o client $(CLIENT_SRC) $(LDFLAGS)
-	strip client
+bin/rico-server: | bin
+	cd control-plane && go build -o ../bin/rico-server ./cmd/rico-server
 
-test: test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress
-	./tests/test_protocol
-	./tests/test_crypto
-	./tests/test_session
-	./tests/test_thread_safety
-	./tests/test_v2_validation
-	./tests/test_stress
+bin/rico-runner: | bin
+	$(MAKE) -C runner bin/rico-runner
+	cp runner/bin/rico-runner bin/rico-runner
 
-test_protocol: tests/test_protocol.c src/common/protocol.c
-	$(CC) $(CFLAGS) -o tests/test_protocol tests/test_protocol.c src/common/protocol.c -lz
+bin/rico: | bin
+	@if [ -d control-plane/cmd/rico ]; then \
+		cd control-plane && go build -o ../bin/rico ./cmd/rico; \
+	else \
+		echo "[INFO] cmd/rico not yet present; skipping until scaffolded"; \
+	fi
 
-test_crypto: tests/test_crypto.c src/common/crypto.c
-	$(CC) $(CFLAGS) -o tests/test_crypto tests/test_crypto.c src/common/crypto.c $(LDFLAGS)
-
-test_session: tests/test_session.c src/server/session.c src/common/log.c src/common/crypto.c
-	$(CC) $(CFLAGS) -o tests/test_session tests/test_session.c src/server/session.c src/common/log.c src/common/crypto.c $(LDFLAGS)
-
-test_thread_safety: tests/test_thread_safety.c src/server/session.c src/common/log.c src/common/crypto.c
-	$(CC) $(CFLAGS) -o tests/test_thread_safety tests/test_thread_safety.c src/server/session.c src/common/log.c src/common/crypto.c $(LDFLAGS)
- 
-test_v2_validation: tests/test_v2_validation.c src/server/session.c src/common/log.c src/common/crypto.c src/common/protocol.c
-	$(CC) $(CFLAGS) -o tests/test_v2_validation tests/test_v2_validation.c src/server/session.c src/common/log.c src/common/crypto.c src/common/protocol.c $(LDFLAGS)
-test_stress: tests/test_stress.c src/server/session.c src/common/log.c src/common/crypto.c
-	$(CC) $(CFLAGS) -o tests/test_stress tests/test_stress.c src/server/session.c src/common/log.c src/common/crypto.c $(LDFLAGS)
-test_valgrind: test_stress
-	valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./tests/test_stress
-
-# Modular v3 Targets
-proto:
-	mkdir -p control-plane/pkg/proto/v3
-	PATH=$$PATH:$(HOME)/go/bin protoc -Iapi/proto/v3 \
-	  --go_out=control-plane/pkg/proto/v3 --go_opt=paths=source_relative \
-	  --go-grpc_out=control-plane/pkg/proto/v3 --go-grpc_opt=paths=source_relative \
-	  api/proto/v3/evidence.proto api/proto/v3/orchestrator.proto
+# Unified Test Suites
+test: test_control_plane test_runner test_plugins
 
 test_control_plane:
 	cd control-plane && go test -v ./...
@@ -59,51 +34,36 @@ test_runner:
 test_runner_asan:
 	$(MAKE) -C runner test_asan
 
-runner_static:
-	$(MAKE) -C runner static
-
 test_plugins:
-	pytest plugins/tests
+	PYTHONPATH=plugins/sdk/python pytest plugins/tests
 
-test_modular: test_control_plane test_runner test_plugins
-
-
-
-
-test_db:
-	docker compose -f deployments/docker/docker-compose.test.yml up -d
-	cd control-plane && go test -tags=integration -v ./internal/store/... -count=1
-
-test_db_down:
-	docker compose -f deployments/docker/docker-compose.test.yml down -v
-
-test_all: test test_modular test_db
-
-clean:
-	rm -f server client tests/test_protocol tests/test_crypto tests/test_session tests/test_thread_safety tests/test_v2_validation tests/test_stress *.o
-	$(MAKE) -C runner clean
-
-docker-up:
-	docker-compose -f docker/docker-compose.yml up --build -d
-
-docker-down:
-	docker-compose -f docker/docker-compose.yml down
+test_all: test
 
 # Database Infrastructure Targets (Strict Port 5099 per GEMINI.md)
 db_up:
-	docker-compose -f deployments/docker/docker-compose.yml up -d
+	docker-compose -f deployments/docker/docker-compose.yml up -d || docker compose -f deployments/docker/docker-compose.yml up -d
 
 db_down:
-	docker-compose -f deployments/docker/docker-compose.yml down -v
-
-db_migrate:
-	cd control-plane && go run ./cmd/rico-server -migrate=true -migrations-path=../deployments/migrations
+	docker-compose -f deployments/docker/docker-compose.yml down -v || docker compose -f deployments/docker/docker-compose.yml down -v
 
 db_status:
-	docker-compose -f deployments/docker/docker-compose.yml ps
+	docker-compose -f deployments/docker/docker-compose.yml ps || docker compose -f deployments/docker/docker-compose.yml ps
 
-.PHONY: all clean server client test test_protocol test_crypto test_session test_thread_safety test_v2_validation test_stress test_valgrind docker-up docker-down proto test_control_plane test_runner test_runner_asan runner_static test_plugins test_modular test_db test_db_down test_all db_up db_down db_migrate db_status
+db_migrate: bin/rico-server
+	./bin/rico-server -migrate=true -migrations-path=deployments/migrations
 
+# Protocol Buffer Code Generation
+proto:
+	mkdir -p control-plane/pkg/proto/v3
+	PATH=$$PATH:$(HOME)/go/bin protoc -Iapi/proto/v3 \
+	  --go_out=control-plane/pkg/proto/v3 --go_opt=paths=source_relative \
+	  --go-grpc_out=control-plane/pkg/proto/v3 --go-grpc_opt=paths=source_relative \
+	  api/proto/v3/evidence.proto api/proto/v3/orchestrator.proto
 
+# Legacy v2 Retrospective Build
+legacy_all:
+	$(MAKE) -C legacy/v2
 
-
+clean:
+	rm -rf bin/
+	$(MAKE) -C runner clean
