@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -223,7 +224,7 @@ func entriesToBlocks(entries []store.AuditLedgerEntry) []LedgerBlock {
 			SequenceID:     e.SequenceID,
 			RunID:          runID,
 			EventType:      e.EventType,
-			ArtifactSHA:    e.ArtifactSHA,
+			ArtifactSHA:    strings.TrimSpace(e.ArtifactSHA),
 			PrevBlockHash:  e.PrevBlockHash,
 			CurrentHash:    e.CurrentBlockHash,
 			BlockTimestamp: e.BlockTimestamp,

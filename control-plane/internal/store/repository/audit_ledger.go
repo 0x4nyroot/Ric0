@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -43,6 +44,7 @@ func scanAuditLedgerRow(s rowScanner) (*store.AuditLedgerEntry, error) {
 
 	entry.RunID = runID
 	entry.PayloadData = payloadData
+	entry.ArtifactSHA = strings.TrimSpace(entry.ArtifactSHA)
 
 	return &entry, nil
 }

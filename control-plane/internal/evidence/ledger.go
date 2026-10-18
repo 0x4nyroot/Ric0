@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -21,6 +22,7 @@ type LedgerBlock struct {
 
 // ComputeNextLedgerHash produces deterministic SHA-256 block hashes aligned with PostgreSQL TIMESTAMPTZ microsecond resolution.
 func ComputeNextLedgerHash(prevHash string, runID string, eventType string, artifactSHA string, t time.Time) string {
+	artifactSHA = strings.TrimSpace(artifactSHA)
 	payload := fmt.Sprintf("%s|%s|%s|%s|%d", prevHash, runID, eventType, artifactSHA, t.UnixMicro())
 	digest := sha256.Sum256([]byte(payload))
 	return hex.EncodeToString(digest[:])
