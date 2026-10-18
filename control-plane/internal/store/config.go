@@ -16,6 +16,19 @@ const (
 	DefaultDBSSLMode  = "verify-full"
 )
 
+// ResolveDefaultSSLMode implements smart SSLMode fallback for containerized/local PostgreSQL.
+// In production (RICO_ENV=production), strictly requires "verify-full".
+// In local development (127.0.0.1 or localhost), safely falls back to "disable" to support local containers.
+func ResolveDefaultSSLMode(host string) string {
+	if os.Getenv("RICO_ENV") == "production" {
+		return "verify-full"
+	}
+	if host == "127.0.0.1" || host == "localhost" || host == "" {
+		return "disable"
+	}
+	return "prefer"
+}
+
 // ValidateConfig verifies that the configuration strictly complies with engineering rules.
 func ValidateConfig(cfg Config) error {
 	if cfg.Port != DefaultDBPort {
@@ -67,7 +80,7 @@ func LoadConfigFromEnv() (Config, error) {
 
 	sslMode := os.Getenv("RICO_DB_SSLMODE")
 	if sslMode == "" {
-		sslMode = DefaultDBSSLMode
+		sslMode = ResolveDefaultSSLMode(host)
 	}
 
 	cfg := Config{

@@ -72,7 +72,7 @@ func main() {
 		dbName         = flag.String("db-name", "rric00_evidence_db", "Database name")
 		dbUser         = flag.String("db-user", "rric00_admin", "Database user")
 		dbPass         = flag.String("db-pass", "rric00_secure_pass", "Database password")
-		sslMode        = flag.String("db-sslmode", "verify-full", "PostgreSQL SSL mode")
+		sslMode        = flag.String("db-sslmode", "", "PostgreSQL SSL mode (default: smart fallback based on host)")
 		migrationsPath = flag.String("migrations-path", "deployments/migrations", "Path to SQL migration files")
 		runMigrations  = flag.Bool("migrate", true, "Execute database migrations on startup")
 		httpAddr       = flag.String("http-addr", ":8080", "HTTP server address for healthcheck and REST API")
@@ -87,13 +87,17 @@ func main() {
 	cfg, err := store.LoadConfigFromEnv()
 	if err != nil {
 		log.Printf("[WARN] Failed to load config from environment: %v; falling back to flag configuration\n", err)
+		effectiveSSL := *sslMode
+		if effectiveSSL == "" {
+			effectiveSSL = store.ResolveDefaultSSLMode(*dbHost)
+		}
 		cfg = store.Config{
 			Host:     *dbHost,
 			Port:     *dbPort,
 			User:     *dbUser,
 			Password: *dbPass,
 			Database: *dbName,
-			SSLMode:  *sslMode,
+			SSLMode:  effectiveSSL,
 		}
 	}
 

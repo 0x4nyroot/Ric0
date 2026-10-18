@@ -35,8 +35,22 @@ func TestLoadConfigFromEnv_Defaults(t *testing.T) {
 	if cfg.Password != DefaultDBPassword {
 		t.Errorf("expected password %s, got %s", DefaultDBPassword, cfg.Password)
 	}
-	if cfg.SSLMode != DefaultDBSSLMode {
-		t.Errorf("expected sslmode %s, got %s", DefaultDBSSLMode, cfg.SSLMode)
+	expectedSSL := ResolveDefaultSSLMode(cfg.Host)
+	if cfg.SSLMode != expectedSSL {
+		t.Errorf("expected sslmode %s, got %s", expectedSSL, cfg.SSLMode)
+	}
+}
+
+func TestLoadConfigFromEnv_ProductionSSLMode(t *testing.T) {
+	t.Setenv("RICO_ENV", "production")
+	os.Unsetenv("RICO_DB_SSLMODE")
+
+	cfg, err := LoadConfigFromEnv()
+	if err != nil {
+		t.Fatalf("expected successful config load in production, got err: %v", err)
+	}
+	if cfg.SSLMode != "verify-full" {
+		t.Errorf("expected verify-full in production, got %s", cfg.SSLMode)
 	}
 }
 
