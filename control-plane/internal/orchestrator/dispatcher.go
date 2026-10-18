@@ -1,0 +1,549 @@
+package orchestrator
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"fmt"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/rric00/control-plane/pkg/protocol"
+)
+
+/* ============================================================================
+ * DİSPATCHER HATA TANIMLARI (ERRORS)
+ * ============================================================================ */
+
+var (
+	ErrDispatcherClosed     = errors.New("dispatcher: dispatcher is stopped")
+	ErrSessionClosed        = errors.New("dispatcher: session is closed")
+	ErrReplayAttackDetected = errors.New("dispatcher: packet rejected by anti-replay sliding window")
+	ErrNilConnection        = errors.New("dispatcher: connection cannot be nil")
+)
+
+/* ============================================================================
+ * YAPILANDIRMA (CONFIG)
+ * ============================================================================ */
+
+// DispatcherConfig, TCP Wire Protocol v3 sunucusunun çalışma parametrelerini belirler.
+type DispatcherConfig struct {
+	ListenAddr       string             // Dinleme adresi (örn: "127.0.0.1:8443" veya ":0")
+	MasterPrivKey    ed25519.PrivateKey // Control Plane master imza anahtarı
+	HandshakeTimeout time.Duration      // El sıkışma için azami süre (varsayılan: 5s)
+	ReadTimeout      time.Duration      // Soket okuma zaman aşımı (0 = sınırsız)
+	WriteTimeout     time.Duration      // Soket yazma zaman aşımı (varsayılan: 5s)
+}
+
+func (c *DispatcherConfig) setDefaults() {
+	if c.ListenAddr == "" {
+		c.ListenAddr = "127.0.0.1:8443"
+	}
+	if c.HandshakeTimeout <= 0 {
+		c.HandshakeTimeout = 5 * time.Second
+	}
+	if c.WriteTimeout <= 0 {
+		c.WriteTimeout = 5 * time.Second
+	}
+}
+
+/* ============================================================================
+ * AKTİF RUNNER OTURUMU (WIRE SESSION)
+ * ============================================================================ */
+
+// WireSession, Control Plane ile bağlanan bir Ephemeral Runner arasındaki
+// kimliği doğrulanmış ve ChaCha20-Poly1305 ile şifrelenmiş TCP oturumunu modeller.
+type WireSession struct {
+	id           string
+	conn         net.Conn
+	codec        *protocol.StreamCodec
+	sessionKey   []byte
+	streamID     uint16
+	sendCounter  uint64
+	readTimeout  time.Duration
+	writeTimeout time.Duration
+
+	replayWindow *protocol.ReplayWindow
+	writeMu      sync.Mutex
+	readMu       sync.Mutex
+
+	closeOnce sync.Once
+	closed    atomic.Bool
+	closeChan chan struct{}
+}
+
+func newWireSession(id string, conn net.Conn, codec *protocol.StreamCodec, sessionKey []byte, streamID uint16, readTimeout, writeTimeout time.Duration) *WireSession {
+	return &WireSession{
+		id:           id,
+		conn:         conn,
+		codec:        codec,
+		sessionKey:   sessionKey,
+		streamID:     streamID,
+		readTimeout:  readTimeout,
+		writeTimeout: writeTimeout,
+		replayWindow: protocol.NewReplayWindow(),
+		closeChan:    make(chan struct{}),
+	}
+}
+
+// NewWireSession creates an active WireSession instance.
+func NewWireSession(id string, conn net.Conn, codec *protocol.StreamCodec, sessionKey []byte, streamID uint16, readTimeout, writeTimeout time.Duration) *WireSession {
+	return newWireSession(id, conn, codec, sessionKey, streamID, readTimeout, writeTimeout)
+}
+
+// ID, oturumun tekil tanımlayıcısını döner.
+func (s *WireSession) ID() string {
+	return s.id
+}
+
+// RemoteAddr, bağlı olan Runner'ın ağ adresini döner.
+func (s *WireSession) RemoteAddr() net.Addr {
+	return s.conn.RemoteAddr()
+}
+
+// StreamID, bu oturumun akış kanal numarasını döner.
+func (s *WireSession) StreamID() uint16 {
+	return s.streamID
+}
+
+// IsClosed, oturumun kapanıp kapanmadığını bildirir.
+func (s *WireSession) IsClosed() bool {
+	return s.closed.Load()
+}
+
+// Close, TCP bağlantısını ve oturumu güvenli biçimde sonlandırır.
+func (s *WireSession) Close() error {
+	var err error
+	s.closeOnce.Do(func() {
+		s.closed.Store(true)
+		close(s.closeChan)
+		err = s.conn.Close()
+	})
+	return err
+}
+
+// SendEncrypted, verilen düz metni ChaCha20-Poly1305 ile şifreleyerek ağa basar.
+// Deterministik RFC 8439 nonce yapısını ve artan sayaç güvenliğini zorunlu kılar.
+func (s *WireSession) SendEncrypted(frameType protocol.FrameType, plaintext []byte, flags uint8) error {
+	if s.IsClosed() {
+		return ErrSessionClosed
+	}
+
+	counter := atomic.AddUint64(&s.sendCounter, 1)
+	nonce := protocol.ConstructRFC8439Nonce(uint32(s.streamID), false, counter)
+
+	ciphertext, tag, err := protocol.EncryptPayload(s.sessionKey, nonce[:], plaintext, nil)
+	if err != nil {
+		return fmt.Errorf("session encryption error: %w", err)
+	}
+
+	// #nosec G115 - counter rolls over 32-bit sequence space safely
+	seq := uint32(counter)
+	frame := protocol.NewEncryptedFrame(frameType, s.streamID, seq, nonce, ciphertext, tag, flags)
+
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	if s.writeTimeout > 0 {
+		_ = s.conn.SetWriteDeadline(time.Now().Add(s.writeTimeout))
+	}
+
+	return s.codec.WriteFrame(frame)
+}
+
+// ReceiveEncrypted, ağdan şifreli bir çerçeve okur, anti-replay kayar penceresinde
+// doğrular, Poly1305 etiketi ile şifresini çözer ve ham veriyi döner.
+func (s *WireSession) ReceiveEncrypted() (*protocol.Frame, []byte, error) {
+	if s.IsClosed() {
+		return nil, nil, ErrSessionClosed
+	}
+
+	s.readMu.Lock()
+	defer s.readMu.Unlock()
+
+	if s.readTimeout > 0 {
+		_ = s.conn.SetReadDeadline(time.Now().Add(s.readTimeout))
+	}
+
+	frame, err := s.codec.ReadFrame()
+	if err != nil {
+		_ = s.Close()
+		return nil, nil, err
+	}
+
+	// 1. Replay Koruması Denetimi (RFC 6479)
+	if !s.replayWindow.CheckAndUpdate(frame.Header.SequenceNumber) {
+		return nil, nil, fmt.Errorf("%w: seq=%d", ErrReplayAttackDetected, frame.Header.SequenceNumber)
+	}
+
+	// 2. Şifreli Yükü Çöz ve Doğrula
+	if (frame.Header.Flags & protocol.FlagEncrypted) == 0 {
+		return nil, nil, errors.New("dispatcher: unencrypted frame rejected on established session")
+	}
+
+	plaintext, err := protocol.DecryptPayload(s.sessionKey, frame.Header.Nonce[:], frame.Payload, frame.Tag, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("session decryption failed: %w", err)
+	}
+
+	return frame, plaintext, nil
+}
+
+// SendTask, Runner'a şifreli görev atama çerçevesi (`FRAME_TASK_ASSIGN`) gönderir.
+func (s *WireSession) SendTask(payload []byte) error {
+	return s.SendEncrypted(protocol.FrameTaskAssign, payload, 0)
+}
+
+// SendTaskAssign, yapılandırılmış TaskAssignPayload nesnesini şifreleyerek Runner'a iletir.
+func (s *WireSession) SendTaskAssign(task *protocol.TaskAssignPayload) error {
+	if task == nil || task.TaskID == "" || task.PluginID == "" {
+		return protocol.ErrInvalidTaskPayload
+	}
+	data, err := protocol.EncodeJSON(task)
+	if err != nil {
+		return err
+	}
+	return s.SendEncrypted(protocol.FrameTaskAssign, data, 0)
+}
+
+// SendEvidenceAck, doğrulanmış kanıt parçasının onayını (`FRAME_EVIDENCE_ACK`) Runner'a iletir.
+func (s *WireSession) SendEvidenceAck(ack *protocol.EvidenceAckPayload) error {
+	data, err := protocol.EncodeJSON(ack)
+	if err != nil {
+		return err
+	}
+	return s.SendEncrypted(protocol.FrameEvidenceAck, data, 0)
+}
+
+// ReceiveEvidenceChunk, Runner'dan gelen şifreli kanıt parçasını çözer,
+// SHA-256 sağlama özetini sabit zamanlı doğrular ve geçerli yükü döner.
+func (s *WireSession) ReceiveEvidenceChunk() (*protocol.EvidenceChunkPayload, error) {
+	frame, plaintext, err := s.ReceiveEncrypted()
+	if err != nil {
+		return nil, err
+	}
+	if frame.Header.FrameType != protocol.FrameEvidenceStream {
+		return nil, fmt.Errorf("unexpected frame type 0x%02X (expected FRAME_EVIDENCE_STREAM)", frame.Header.FrameType)
+	}
+
+	chunk, err := protocol.DecodeJSON[protocol.EvidenceChunkPayload](plaintext)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode evidence chunk JSON: %w", err)
+	}
+
+	// Kriptografik kanıt kesinliği denetimi (Evidence Fidelity)
+	if !protocol.VerifyEvidenceChecksum(chunk.Data, chunk.SHA256Checksum) {
+		return nil, protocol.ErrEvidenceChecksumMismatch
+	}
+
+	return chunk, nil
+}
+
+// ReceiveTaskAck, Runner'dan gelen şifreli FRAME_TASK_ACK çerçevesini çözer ve doğrular.
+func (s *WireSession) ReceiveTaskAck() (*protocol.TaskAckPayload, error) {
+	frame, plaintext, err := s.ReceiveEncrypted()
+	if err != nil {
+		return nil, err
+	}
+	if frame.Header.FrameType != protocol.FrameTaskAck {
+		return nil, fmt.Errorf("unexpected frame type 0x%02X (expected FRAME_TASK_ACK)", frame.Header.FrameType)
+	}
+	return protocol.DecodeJSON[protocol.TaskAckPayload](plaintext)
+}
+
+// ReceiveCleanupAck, Runner'dan gelen şifreli FRAME_CLEANUP_ACK çerçevesini çözer ve doğrular.
+func (s *WireSession) ReceiveCleanupAck() (*protocol.CleanupAckPayload, error) {
+	frame, plaintext, err := s.ReceiveEncrypted()
+	if err != nil {
+		return nil, err
+	}
+	if frame.Header.FrameType != protocol.FrameCleanupAck {
+		return nil, fmt.Errorf("unexpected frame type 0x%02X (expected FRAME_CLEANUP_ACK)", frame.Header.FrameType)
+	}
+	return protocol.DecodeJSON[protocol.CleanupAckPayload](plaintext)
+}
+
+// SendAbortEmergency, acil durdurma ve derhal imha emri (`FRAME_ABORT_EMERGENCY`) gönderir.
+func (s *WireSession) SendAbortEmergency() error {
+	return s.SendEncrypted(protocol.FrameAbortEmergency, nil, protocol.FlagEmergencyAbort)
+}
+
+// SendAbortEmergencyWithReason, gerekçe belirterek acil durum imha sinyali (`FRAME_ABORT_EMERGENCY`) iletir.
+func (s *WireSession) SendAbortEmergencyWithReason(reason string) error {
+	abortPayload := &protocol.EmergencyAbortPayload{
+		Reason:    reason,
+		Timestamp: time.Now().UnixMicro(),
+	}
+	data, err := protocol.EncodeJSON(abortPayload)
+	if err != nil {
+		return err
+	}
+	return s.SendEncrypted(protocol.FrameAbortEmergency, data, protocol.FlagEmergencyAbort)
+}
+
+// SendCleanupOrder, geri alma ve temizlik emri (`FRAME_CLEANUP_ORDER`) gönderir.
+func (s *WireSession) SendCleanupOrder() error {
+	return s.SendEncrypted(protocol.FrameCleanupOrder, nil, 0)
+}
+
+// SendCleanupOrderPayload, yapılandırılmış temizlik emrini Runner'a iletir.
+func (s *WireSession) SendCleanupOrderPayload(order *protocol.CleanupOrderPayload) error {
+	data, err := protocol.EncodeJSON(order)
+	if err != nil {
+		return err
+	}
+	return s.SendEncrypted(protocol.FrameCleanupOrder, data, 0)
+}
+
+// SendTerminate, planlı oturum kapatma çerçevesi (`FRAME_TERMINATE`) gönderir.
+func (s *WireSession) SendTerminate() error {
+	return s.SendEncrypted(protocol.FrameTerminate, nil, 0)
+}
+
+/* ============================================================================
+ * WIRE PROTOCOL v3 TCP DİSPATCHER (DAĞITICI)
+ * ============================================================================ */
+
+// WireDispatcher, gelen Runner TCP bağlantılarını kabul eden, karşılıklı el sıkışmayı
+// doğrulayan ve aktif oturumları thread-safe yöneten orkestratör bileşenidir.
+type WireDispatcher struct {
+	cfg      DispatcherConfig
+	listener net.Listener
+
+	sessions map[string]*WireSession
+	mu       sync.RWMutex
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	onEstablished func(session *WireSession)
+	onClosed      func(session *WireSession)
+}
+
+// NewWireDispatcher, verilen yapılandırma ile yeni bir WireDispatcher örneği oluşturur.
+func NewWireDispatcher(cfg DispatcherConfig) (*WireDispatcher, error) {
+	if len(cfg.MasterPrivKey) != protocol.Ed25519PrivKeySize {
+		return nil, fmt.Errorf("%w: master private key must be 64 bytes", protocol.ErrInvalidKeyLength)
+	}
+	cfg.setDefaults()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	return &WireDispatcher{
+		cfg:      cfg,
+		sessions: make(map[string]*WireSession),
+		ctx:      ctx,
+		cancel:   cancel,
+	}, nil
+}
+
+// SetHooks, oturum açılış ve kapanış olay dinleyicilerini kaydeder.
+func (d *WireDispatcher) SetHooks(onEstablished func(s *WireSession), onClosed func(s *WireSession)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.onEstablished = onEstablished
+	d.onClosed = onClosed
+}
+
+// Start, TCP dinleyicisini başlatır ve arka planda bağlantı kabul döngüsünü çalıştırır.
+func (d *WireDispatcher) Start() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	l, err := net.Listen("tcp", d.cfg.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("dispatcher failed to listen on %s: %w", d.cfg.ListenAddr, err)
+	}
+	d.listener = l
+
+	d.wg.Add(1)
+	go d.acceptLoop()
+
+	return nil
+}
+
+// Addr, dinleyicinin yerel ağ adresini döner.
+func (d *WireDispatcher) Addr() net.Addr {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.listener != nil {
+		return d.listener.Addr()
+	}
+	return nil
+}
+
+// ActiveSessionCount, o anda aktif şifreli oturum sayısını döner.
+func (d *WireDispatcher) ActiveSessionCount() int {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return len(d.sessions)
+}
+
+// GetSession, ID'ye göre aktif bir oturumu getirir.
+func (d *WireDispatcher) GetSession(id string) (*WireSession, bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	s, ok := d.sessions[id]
+	return s, ok
+}
+
+// FindSessionByIP searches for an active WireSession whose remote address matches the given target IP.
+func (d *WireDispatcher) FindSessionByIP(targetIP string) (*WireSession, bool) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	for _, s := range d.sessions {
+		if s.conn == nil || s.conn.RemoteAddr() == nil {
+			continue
+		}
+		host, _, err := net.SplitHostPort(s.conn.RemoteAddr().String())
+		if err == nil && host == targetIP {
+			return s, true
+		}
+		if s.conn.RemoteAddr().String() == targetIP {
+			return s, true
+		}
+	}
+	return nil, false
+}
+
+// RegisterSession explicitly registers a WireSession with the dispatcher (used in testing and session bridging).
+func (d *WireDispatcher) RegisterSession(session *WireSession) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.sessions[session.ID()] = session
+}
+
+// BroadcastAbortEmergency, bağlı olan tüm Runner'lara anında acil durum imha sinyali iletir.
+func (d *WireDispatcher) BroadcastAbortEmergency() {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	for _, s := range d.sessions {
+		_ = s.SendAbortEmergency()
+	}
+}
+
+// Stop, TCP dinleyicisini durdurur, tüm oturumlara sonlandırma sinyali gönderir ve bekler.
+func (d *WireDispatcher) Stop() error {
+	d.cancel()
+
+	d.mu.Lock()
+	if d.listener != nil {
+		_ = d.listener.Close()
+	}
+
+	activeSessions := make([]*WireSession, 0, len(d.sessions))
+	for _, s := range d.sessions {
+		activeSessions = append(activeSessions, s)
+	}
+	d.mu.Unlock()
+
+	for _, s := range activeSessions {
+		_ = s.Close()
+	}
+
+	d.wg.Wait()
+	return nil
+}
+
+func (d *WireDispatcher) acceptLoop() {
+	defer d.wg.Done()
+
+	for {
+		conn, err := d.listener.Accept()
+		if err != nil {
+			select {
+			case <-d.ctx.Done():
+				return // Normal durdurma
+			default:
+				time.Sleep(10 * time.Millisecond)
+				continue
+			}
+		}
+
+		d.wg.Add(1)
+		go func(c net.Conn) {
+			defer d.wg.Done()
+			d.handleIncomingConn(c)
+		}(conn)
+	}
+}
+
+func (d *WireDispatcher) handleIncomingConn(conn net.Conn) {
+	// 1. El sıkışma için zaman aşımı sınırı
+	_ = conn.SetDeadline(time.Now().Add(d.cfg.HandshakeTimeout))
+
+	handshakeSession, err := protocol.NewServerHandshakeSession(d.cfg.MasterPrivKey)
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+
+	codec := protocol.NewStreamCodec(conn)
+
+	// 2. FRAME_HANDSHAKE_INIT Oku
+	initFrame, err := codec.ReadFrame()
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+
+	// 3. FRAME_HANDSHAKE_RESP Üret ve Gönder
+	respFrame, err := handshakeSession.HandleInit(initFrame)
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+
+	if err := codec.WriteFrame(respFrame); err != nil {
+		_ = conn.Close()
+		return
+	}
+
+	// 4. FRAME_SESSION_ESTABLISHED Oku ve Doğrula
+	estabFrame, err := codec.ReadFrame()
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+
+	if err := handshakeSession.HandleEstablished(estabFrame); err != nil {
+		_ = conn.Close()
+		return
+	}
+
+	// 5. El sıkışma başarılı -> Başlangıç el sıkışma zaman aşımı sınırını kaldır
+	_ = conn.SetDeadline(time.Time{})
+
+	sessionID := fmt.Sprintf("runner-%s-%d-%d", conn.RemoteAddr().String(), initFrame.Header.StreamID, time.Now().UnixNano())
+	session := newWireSession(sessionID, conn, codec, handshakeSession.SessionKey(), initFrame.Header.StreamID, d.cfg.ReadTimeout, d.cfg.WriteTimeout)
+
+	// Oturumu kaydet
+	d.mu.Lock()
+	d.sessions[sessionID] = session
+	hookEst := d.onEstablished
+	d.mu.Unlock()
+
+	if hookEst != nil {
+		hookEst(session)
+	}
+
+	// Oturum kapanışını izle
+	select {
+	case <-session.closeChan:
+	case <-d.ctx.Done():
+		_ = session.Close()
+	}
+
+	d.mu.Lock()
+	delete(d.sessions, sessionID)
+	hookClose := d.onClosed
+	d.mu.Unlock()
+
+	if hookClose != nil {
+		hookClose(session)
+	}
+}

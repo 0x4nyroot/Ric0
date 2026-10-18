@@ -26,3 +26,15 @@ generator/output/*
 generator/.build_tmp/
 __pycache__/
 *.py[cod]
+runner/bin/
+*.egg-info/
+
+# Çevre Değişkenleri (Environment Variables)
+.env
+!.env.example
+
+# Profiling and Build Artifacts
+build/
+*.test
+*.prof
+

@@ -1,0 +1,215 @@
+package protocol
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+/* ============================================================================
+ * OLAY VE MESAJLAŞMA HATALARI (ERRORS)
+ * ============================================================================ */
+
+var (
+	ErrEvidenceChecksumMismatch = errors.New("events: evidence chunk SHA-256 checksum mismatch (corrupted evidence)")
+	ErrInvalidTaskPayload       = errors.New("events: task_id and plugin_id are required in TaskAssignPayload")
+	ErrEmptyEvidenceData        = errors.New("events: evidence chunk data cannot be empty")
+)
+
+/* ============================================================================
+ * YAPILANDIRILMIŞ PROTOKOL YÜKLERİ (STRUCTURED PAYLOADS)
+ * ============================================================================ */
+
+// TaskAssignPayload, Runner'a atanacak görevin parametrelerini, yük tipini ve zaman aşımını taşır.
+type TaskAssignPayload struct {
+	TaskID           string            `json:"task_id"`
+	ScopeID          string            `json:"scope_id"`
+	PluginID         string            `json:"plugin_id"`
+	PayloadType      string            `json:"payload_type"` // "script", "binary", "plugin"
+	PayloadData      []byte            `json:"payload_data"` // Çalıştırılacak kod / betik
+	Parameters       map[string]string `json:"parameters,omitempty"`
+	TimeoutSeconds   int64             `json:"timeout_seconds"`
+	SignedScopeToken []byte            `json:"signed_scope_token,omitempty"`
+}
+
+// TaskAckPayload, Runner'ın görevi aldığını ve kapsamını doğruladığını teyit eder.
+type TaskAckPayload struct {
+	TaskID       string `json:"task_id"`
+	Status       string `json:"status"` // "ACCEPTED", "REJECTED"
+	Timestamp    int64  `json:"timestamp"`
+	ErrorMessage string `json:"error_message,omitempty"`
+}
+
+// EvidenceChunkPayload, Runner tarafından toplanan kanıt parçasını ve SHA-256 sağlama özetini taşır.
+type EvidenceChunkPayload struct {
+	TaskID         string `json:"task_id"`
+	ChunkIndex     uint32 `json:"chunk_index"`
+	TotalChunks    uint32 `json:"total_chunks"`
+	IsLastChunk    bool   `json:"is_last_chunk"`
+	SHA256Checksum string `json:"sha256_checksum"` // 64-karakter hex
+	Data           []byte `json:"data"`
+}
+
+// EvidenceAckPayload, kanıt parçasının SHA-256 ile doğrulandığını bildirir.
+type EvidenceAckPayload struct {
+	TaskID        string `json:"task_id"`
+	ChunkIndex    uint32 `json:"chunk_index"`
+	Verified      bool   `json:"verified"`
+	LedgerEntryID string `json:"ledger_entry_id,omitempty"`
+}
+
+// CleanupOrderPayload, test sonrası kalıntı temizleme ve süreç sonlandırma emrini taşır.
+type CleanupOrderPayload struct {
+	TaskID string `json:"task_id"`
+	Force  bool   `json:"force"`
+}
+
+// CleanupAckPayload, hedef sistemde sıfır kalıntı bırakıldığını (zero-residue) teyit eder.
+type CleanupAckPayload struct {
+	TaskID       string `json:"task_id"`
+	Success      bool   `json:"success"`
+	ResidualZero bool   `json:"residual_zero"` // 0 proses, 0 artık dosya güvencesi
+	ErrorMessage string `json:"error_message,omitempty"`
+}
+
+// HeartbeatPayload, çift yönlü canlılık yoklaması ve sistem yükü telemetrisini taşır.
+type HeartbeatPayload struct {
+	Timestamp int64   `json:"timestamp"` // UnixMicro
+	LoadAvg   float64 `json:"load_avg,omitempty"`
+}
+
+// EmergencyAbortPayload, acil durum killswitch gerekçesini ve zaman damgasını taşır.
+type EmergencyAbortPayload struct {
+	Reason    string `json:"reason"`
+	Timestamp int64  `json:"timestamp"`
+}
+
+/* ============================================================================
+ * KANIT DOĞRULAMA YARDIMCILARI (EVIDENCE FIDELITY HELPERS)
+ * ============================================================================ */
+
+// ComputeEvidenceChecksum, kanıt bayt dizisinin 64-karakterlik SHA-256 hex özetini üretir.
+func ComputeEvidenceChecksum(data []byte) string {
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:])
+}
+
+// VerifyEvidenceChecksum, verilen kanıt verisinin beklenen SHA-256 özetiyle
+// sabit zamanlı (constant-time) eşleşip eşleşmediğini doğrular.
+func VerifyEvidenceChecksum(data []byte, expectedHex string) bool {
+	actualHex := ComputeEvidenceChecksum(data)
+	return subtle.ConstantTimeCompare([]byte(actualHex), []byte(expectedHex)) == 1
+}
+
+/* ============================================================================
+ * SERİLEŞTİRME VE ÇÖZÜMLEME FONKSİYONLARI (CODEC)
+ * ============================================================================ */
+
+func EncodeJSON(v any) ([]byte, error) {
+	return json.Marshal(v)
+}
+
+func DecodeJSON[T any](data []byte) (*T, error) {
+	var target T
+	if err := json.Unmarshal(data, &target); err != nil {
+		return nil, fmt.Errorf("failed to decode payload: %w", err)
+	}
+	return &target, nil
+}
+
+/* ============================================================================
+ * PROTOKOL ÇERÇEVE ÜRETİCİLERİ (FRAME BUILDERS)
+ * ============================================================================ */
+
+// BuildTaskAssignFrame, imzalı ve şifreli FRAME_TASK_ASSIGN çerçevesi üretir.
+func BuildTaskAssignFrame(streamID uint16, seq uint32, task *TaskAssignPayload, sessionKey []byte) (*Frame, error) {
+	if task == nil || task.TaskID == "" || task.PluginID == "" {
+		return nil, ErrInvalidTaskPayload
+	}
+
+	payloadBytes, err := EncodeJSON(task)
+	if err != nil {
+		return nil, err
+	}
+
+	nonce := ConstructRFC8439Nonce(uint32(streamID), false, uint64(seq))
+	ciphertext, tag, err := EncryptPayload(sessionKey, nonce[:], payloadBytes, nil)
+	if err != nil {
+		return nil, fmt.Errorf("task encryption failed: %w", err)
+	}
+
+	return NewEncryptedFrame(FrameTaskAssign, streamID, seq, nonce, ciphertext, tag, 0), nil
+}
+
+// BuildEvidenceChunkFrame, kanıt parçasını SHA-256 özetiyle mühürleyip şifreleyerek çerçeveler.
+func BuildEvidenceChunkFrame(streamID uint16, seq uint32, chunk *EvidenceChunkPayload, sessionKey []byte) (*Frame, error) {
+	if chunk == nil {
+		return nil, errors.New("evidence chunk cannot be nil")
+	}
+	if len(chunk.Data) == 0 {
+		return nil, ErrEmptyEvidenceData
+	}
+
+	// SHA-256 sağlama özetini hesapla
+	chunk.SHA256Checksum = ComputeEvidenceChecksum(chunk.Data)
+
+	payloadBytes, err := EncodeJSON(chunk)
+	if err != nil {
+		return nil, err
+	}
+
+	var flags uint8
+	if chunk.IsLastChunk {
+		flags |= FlagLastChunk
+	}
+
+	nonce := ConstructRFC8439Nonce(uint32(streamID), true, uint64(seq))
+	ciphertext, tag, err := EncryptPayload(sessionKey, nonce[:], payloadBytes, nil)
+	if err != nil {
+		return nil, fmt.Errorf("evidence encryption failed: %w", err)
+	}
+
+	return NewEncryptedFrame(FrameEvidenceStream, streamID, seq, nonce, ciphertext, tag, flags), nil
+}
+
+// BuildEvidenceAckFrame, kanıt parçasının doğrulandığını teyit eden FRAME_EVIDENCE_ACK üretir.
+func BuildEvidenceAckFrame(streamID uint16, seq uint32, ack *EvidenceAckPayload, sessionKey []byte) (*Frame, error) {
+	payloadBytes, err := EncodeJSON(ack)
+	if err != nil {
+		return nil, err
+	}
+
+	nonce := ConstructRFC8439Nonce(uint32(streamID), false, uint64(seq))
+	ciphertext, tag, err := EncryptPayload(sessionKey, nonce[:], payloadBytes, nil)
+	if err != nil {
+		return nil, fmt.Errorf("evidence ack encryption failed: %w", err)
+	}
+
+	return NewEncryptedFrame(FrameEvidenceAck, streamID, seq, nonce, ciphertext, tag, 0), nil
+}
+
+// BuildEmergencyAbortFrame, acil durum killswitch çerçevesi (`FRAME_ABORT_EMERGENCY`) üretir.
+// FlagEmergencyAbort (0x08) bayrağını kesinlikle zorunlu tutar.
+func BuildEmergencyAbortFrame(streamID uint16, seq uint32, reason string, sessionKey []byte) (*Frame, error) {
+	abortPayload := &EmergencyAbortPayload{
+		Reason:    reason,
+		Timestamp: time.Now().UnixMicro(),
+	}
+
+	payloadBytes, err := EncodeJSON(abortPayload)
+	if err != nil {
+		return nil, err
+	}
+
+	nonce := ConstructRFC8439Nonce(uint32(streamID), false, uint64(seq))
+	ciphertext, tag, err := EncryptPayload(sessionKey, nonce[:], payloadBytes, nil)
+	if err != nil {
+		return nil, fmt.Errorf("abort encryption failed: %w", err)
+	}
+
+	return NewEncryptedFrame(FrameAbortEmergency, streamID, seq, nonce, ciphertext, tag, FlagEmergencyAbort), nil
+}

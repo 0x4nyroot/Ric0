@@ -1,0 +1,19 @@
+services:
+  postgres_test:
+    image: postgres:16-alpine
+    container_name: rric00_postgres_test
+    environment:
+      POSTGRES_DB: rric00_test_db
+      POSTGRES_USER: rric00_admin
+      POSTGRES_PASSWORD: rric00_secure_pass
+    command: -p 5099
+    ports:
+      - "5099:5099" # Mandatory GEMINI.md compliance: strictly port 5099
+    tmpfs:
+      - /var/lib/postgresql/data
+    restart: "no"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rric00_admin -d rric00_test_db -p 5099"]
+      interval: 2s
+      timeout: 2s
+      retries: 10

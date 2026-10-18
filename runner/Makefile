@@ -1,0 +1,140 @@
+CC ?= gcc
+CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O2 -Iinclude -Iinclude/crypto
+
+CRYPTO_SRC = src/crypto/monocypher.c src/crypto/monocypher-ed25519.c src/crypto.c
+COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c $(CRYPTO_SRC)
+COMMON_OBJ = $(COMMON_SRC:.c=.o)
+
+TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience
+RUNNER_BIN = bin/rico-runner
+
+all: $(RUNNER_BIN)
+
+%.o: %.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+bin:
+	mkdir -p bin
+
+$(RUNNER_BIN): src/main.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_arena: tests/test_arena.c src/arena.c src/cleanup.c | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_protocol: tests/test_protocol.c src/protocol.c src/arena.c src/cleanup.c | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_executor: tests/test_executor.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_executor_python: tests/test_executor_python.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_cleanup_python: tests/test_cleanup_python.c src/cleanup.c src/arena.c | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_crypto: tests/test_crypto.c $(CRYPTO_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_handshake: tests/test_handshake.c src/handshake.c src/protocol.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_network: tests/test_network.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_interop_client: tests/test_interop_client.c src/network.c src/handshake.c src/protocol.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_scope: tests/test_scope.c src/scope.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_e2e_lifecycle: tests/test_e2e_lifecycle.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_plugin_lifecycle_valgrind: tests/test_plugin_lifecycle_valgrind.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_valgrind_lifecycle: tests/test_valgrind_lifecycle.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_asan_comprehensive: tests/test_asan_comprehensive.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/test_crash_resilience: tests/test_crash_resilience.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/benchmark_startup: tests/benchmark_startup.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+bin/benchmark_memory: tests/benchmark_memory.c $(COMMON_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
+benchmark: bin/benchmark_startup bin/benchmark_memory
+	./bin/benchmark_startup
+	./bin/benchmark_memory
+
+test: $(TEST_BINS)
+	./bin/test_arena
+	./bin/test_protocol
+	./bin/test_executor
+	./bin/test_executor_python
+	./bin/test_cleanup_python
+	./bin/test_crypto
+	./bin/test_handshake
+	./bin/test_network
+	./bin/test_interop_client
+	./bin/test_scope
+	./bin/test_e2e_lifecycle
+	./bin/test_plugin_lifecycle_valgrind
+	./bin/test_valgrind_lifecycle
+	./bin/test_asan_comprehensive
+	./bin/test_crash_resilience
+
+test_asan: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto
+test_asan: clean test
+
+test_asan_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto
+test_asan_full: clean bin/test_asan_comprehensive bin/test_valgrind_lifecycle
+	./bin/test_asan_comprehensive
+	./bin/test_valgrind_lifecycle
+	@echo "✓ All AddressSanitizer and UndefinedBehaviorSanitizer checks passed with 0 errors."
+
+test_valgrind_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto
+test_valgrind_full: clean bin/test_valgrind_lifecycle
+	@if command -v valgrind > /dev/null 2>&1; then \
+		echo "[VALGRIND] Running comprehensive full lifecycle zero-leak verification..."; \
+		valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1 ./bin/test_valgrind_lifecycle || exit 1; \
+		echo "✓ Comprehensive Valgrind verification passed with 0 leaks."; \
+	else \
+		echo "[INFO] Valgrind not found in PATH; executing test with ASan..."; \
+		$(MAKE) test_asan; \
+	fi
+
+valgrind: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto
+valgrind: clean $(TEST_BINS)
+	@if command -v valgrind > /dev/null 2>&1; then \
+		for t in $(TEST_BINS); do \
+			echo "[VALGRIND] Testing $$t..."; \
+			valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./$$t || exit 1; \
+		done; \
+		echo "✓ Valgrind 0-byte memory leak check passed on all test suites."; \
+	else \
+		echo "[INFO] Valgrind not found in path; executing AddressSanitizer leak check (test_asan)..."; \
+		$(MAKE) test_asan; \
+	fi
+
+static: CFLAGS += -static
+static: clean $(RUNNER_BIN)
+	strip $(RUNNER_BIN)
+
+musl: CC = musl-gcc
+musl: CFLAGS += -static
+musl: clean $(RUNNER_BIN)
+	strip $(RUNNER_BIN)
+
+clean:
+	rm -rf src/*.o bin
+
+.PHONY: all test test_asan test_asan_full test_valgrind_full valgrind static musl clean
+

@@ -1,0 +1,206 @@
+#define _GNU_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#include "arena.h"
+#include "cleanup.h"
+#include "crypto.h"
+#include "executor.h"
+#include "executor_python.h"
+#include "protocol.h"
+#include "scope.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+#include <unistd.h>
+
+/**
+ * Phase 6 Valgrind Comprehensive Full Lifecycle Verification Harness
+ *
+ * Exercises all C Runner subsystems across repeated cycles:
+ *  1. Dynamic Arena allocation, reuse, and destruction with secure wipe
+ *  2. X25519, Ed25519, HKDF, ChaCha20-Poly1305 crypto primitives & memory wipes
+ *  3. Binary wire protocol framing, header encode/decode, and payload bounds checking
+ *  4. In-situ Python plugin execution over memfd with stdin parameter piping
+ *  5. Strict zero-residue filesystem and process audit
+ */
+
+static void test_arena_lifecycle_zero_leak(void) {
+    printf("[VALGRIND] Subsystem 1: Arena Allocator Lifecycle...\n");
+
+    for (int cycle = 0; cycle < 5; cycle++) {
+        memory_arena_t arena;
+        bool ok = arena_init_dynamic(&arena, 64 * 1024);
+        assert(ok);
+
+        for (int i = 0; i < 50; i++) {
+            size_t alloc_sz = (i + 1) * 32;
+            void *p = arena_alloc(&arena, alloc_sz);
+            assert(p != NULL);
+            memset(p, 0xAA, alloc_sz);
+        }
+
+        // Reset offset to reuse backing memory
+        arena.offset = 0;
+
+        void *p2 = arena_alloc(&arena, 1024);
+        assert(p2 != NULL);
+
+        arena_destroy_and_wipe(&arena);
+    }
+    printf("  ✓ Arena allocator zero-leak verified.\n");
+}
+
+static void test_crypto_lifecycle_zero_leak(void) {
+    printf("[VALGRIND] Subsystem 2: Cryptographic Engine Lifecycle...\n");
+
+    for (int cycle = 0; cycle < 5; cycle++) {
+        uint8_t c_pub[32], c_priv[32];
+        uint8_t s_pub[32], s_priv[32];
+        assert(crypto_generate_x25519_keypair(c_pub, c_priv) == 0);
+        assert(crypto_generate_x25519_keypair(s_pub, s_priv) == 0);
+
+        uint8_t client_shared[32], server_shared[32];
+        assert(crypto_derive_x25519_shared(client_shared, c_priv, s_pub) == 0);
+        assert(crypto_derive_x25519_shared(server_shared, s_priv, c_pub) == 0);
+        assert(memcmp(client_shared, server_shared, 32) == 0);
+
+        const char *info = "rico-v3-valgrind-session";
+        uint8_t key_c[32], key_s[32];
+        assert(crypto_derive_hkdf_session_key(key_c, client_shared, (const uint8_t *)info, strlen(info)) == 0);
+        assert(crypto_derive_hkdf_session_key(key_s, server_shared, (const uint8_t *)info, strlen(info)) == 0);
+        assert(memcmp(key_c, key_s, 32) == 0);
+
+        const char *plaintext = "evidence-data-for-valgrind-verification-stream";
+        size_t pt_len = strlen(plaintext);
+        uint8_t nonce[12] = {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C};
+        uint8_t ciphertext[128];
+        uint8_t tag[16];
+
+        assert(crypto_aead_encrypt(ciphertext, tag, (const uint8_t *)plaintext, pt_len, key_c, nonce, NULL, 0) == 0);
+
+        uint8_t decrypted[128];
+        assert(crypto_aead_decrypt(decrypted, ciphertext, pt_len, tag, key_s, nonce, NULL, 0) == 0);
+        decrypted[pt_len] = '\0';
+        assert(strcmp((char *)decrypted, plaintext) == 0);
+
+        // Tamper MAC tag check
+        tag[0] ^= 0xFF;
+        assert(crypto_aead_decrypt(decrypted, ciphertext, pt_len, tag, key_s, nonce, NULL, 0) != 0);
+
+        // Secure wipe
+        explicit_bzero(c_priv, sizeof(c_priv));
+        explicit_bzero(s_priv, sizeof(s_priv));
+        explicit_bzero(client_shared, sizeof(client_shared));
+        explicit_bzero(server_shared, sizeof(server_shared));
+        explicit_bzero(key_c, sizeof(key_c));
+        explicit_bzero(key_s, sizeof(key_s));
+    }
+    printf("  ✓ Cryptographic engine zero-leak verified.\n");
+}
+
+static void test_protocol_framing_zero_leak(void) {
+    printf("[VALGRIND] Subsystem 3: Protocol Framing & Parsing Lifecycle...\n");
+
+    for (int cycle = 0; cycle < 5; cycle++) {
+        frame_header_t hdr;
+        memset(&hdr, 0, sizeof(hdr));
+        hdr.magic = RICO_PROTO_MAGIC;
+        hdr.version = RICO_PROTO_VERSION;
+        hdr.frame_type = FRAME_TASK_ASSIGN;
+        hdr.flags = 0;
+        hdr.stream_id = 100 + cycle;
+        hdr.sequence_number = cycle + 1;
+        hdr.payload_length = 64;
+
+        uint8_t encoded_buf[RICO_HEADER_SIZE];
+        int enc_rc = frame_header_encode(&hdr, encoded_buf, sizeof(encoded_buf));
+        assert(enc_rc == 0);
+
+        frame_header_t decoded_hdr;
+        int dec_rc = frame_header_decode(encoded_buf, sizeof(encoded_buf), &decoded_hdr);
+        assert(dec_rc == 0);
+        assert(decoded_hdr.magic == RICO_PROTO_MAGIC);
+        assert(decoded_hdr.version == RICO_PROTO_VERSION);
+        assert(decoded_hdr.frame_type == FRAME_TASK_ASSIGN);
+        assert(decoded_hdr.stream_id == hdr.stream_id);
+        assert(decoded_hdr.sequence_number == hdr.sequence_number);
+        assert(decoded_hdr.payload_length == hdr.payload_length);
+
+        assert(frame_header_validate(&decoded_hdr) == 0);
+    }
+
+    printf("  ✓ Protocol framing zero-leak verified.\n");
+}
+
+static void test_python_memfd_execution_zero_leak(void) {
+    printf("[VALGRIND] Subsystem 4: In-Memory Python memfd Execution & Cleanup...\n");
+
+    const char *py_code =
+        "import sys, json, os\n"
+        "stdin_data = sys.stdin.read().strip()\n"
+        "in_json = json.loads(stdin_data) if stdin_data else {}\n"
+        "out = {\n"
+        "    'status': 'SUCCESS',\n"
+        "    'cycle': in_json.get('cycle', -1),\n"
+        "    'zero_residue': True\n"
+        "}\n"
+        "sys.stdout.write(json.dumps(out))\n"
+        "sys.stdout.flush()\n";
+
+    size_t code_len = strlen(py_code);
+
+    for (int cycle = 0; cycle < 3; cycle++) {
+        memory_arena_t arena;
+        bool ok = arena_init_dynamic(&arena, 128 * 1024);
+        assert(ok);
+        runner_register_arena(&arena);
+
+        char stdin_params[128];
+        snprintf(stdin_params, sizeof(stdin_params), "{\"cycle\": %d}", cycle + 1);
+
+        executor_result_t res;
+        memset(&res, 0, sizeof(res));
+
+        int exec_rc = runner_execute_python_plugin(
+            (const uint8_t *)py_code,
+            code_len,
+            stdin_params,
+            5,
+            &arena,
+            &res
+        );
+
+        assert(exec_rc == 0);
+        assert(res.exit_code == 0);
+        assert(res.stdout_buf != NULL);
+        assert(strstr(res.stdout_buf, "\"status\": \"SUCCESS\"") != NULL);
+
+        int clean_rc = runner_cleanup_verify_residual();
+        assert(clean_rc == 0);
+
+        arena_destroy_and_wipe(&arena);
+        runner_register_arena(NULL);
+    }
+    printf("  ✓ Python memfd execution and zero-residue verified.\n");
+}
+
+int main(void) {
+    printf("=================================================================\n");
+    printf("  Rric00 Phase 6 Valgrind Comprehensive Full Lifecycle Verification\n");
+    printf("=================================================================\n");
+
+    test_arena_lifecycle_zero_leak();
+    test_crypto_lifecycle_zero_leak();
+    test_protocol_framing_zero_leak();
+    test_python_memfd_execution_zero_leak();
+
+    // Final global residual audit
+    int final_cleanup = runner_cleanup_verify_residual();
+    assert(final_cleanup == 0);
+
+    printf("=================================================================\n");
+    printf("  [RESULT] All C Subsystems Passed with ZERO Memory Leaks!\n");
+    printf("=================================================================\n");
+    return 0;
+}

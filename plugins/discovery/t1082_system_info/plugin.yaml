@@ -1,0 +1,51 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1082-sysinfo"
+  name: "System Information Discovery Validation"
+  version: "1.2.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Validates EDR/audit telemetry detection of host system enumeration commands."
+  category: "Discovery"
+
+mitre_attack:
+  tactic: "TA0007 - Discovery"
+  technique_id: "T1082"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+  binaries_required:
+    - "uname"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "full"
+  impact_level: "low"
+  requires_network: false
+
+parameters:
+  inspect_cpu_info:
+    type: "boolean"
+    default: true
+    description: "Whether to collect CPU model and architecture details from /proc/cpuinfo"
+  inspect_os_release:
+    type: "boolean"
+    default: true
+    description: "Whether to collect OS release and distribution details from /etc/os-release"
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Read-only enumeration. Clears in-memory buffers."
+
+evidence_contract:
+  expected_keys:
+    - "uname_enumeration"
+    - "cpu_info"
+    - "os_release"
+  sha256_hashing: true

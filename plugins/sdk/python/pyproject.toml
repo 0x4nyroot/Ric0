@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=61.0.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rico_validation_sdk"
+version = "1.0.0"
+description = "Rric00 Evidence-Driven Security Validation SDK (Zero external dependencies)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+authors = [
+    { name = "Rric00 Engineering Team" }
+]
+keywords = ["security", "validation", "mitre", "telemetry", "forensics"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Information Technology",
+    "Topic :: Security",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: POSIX :: Linux",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["rico_validation_sdk*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "S", "UP"]
+ignore = [
+    "S101", "S603", "S607", "S608", "S108",
+    "S110", "S112", "S307", "B017", "E402",
+]
+
+[tool.bandit]
+targets = ["plugins"]
+skips = ["B101", "B404", "B603", "B607", "B108", "B110", "B112", "B307"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "plugins/tests"]
+python_files = ["test_*.py"]
