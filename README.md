@@ -117,11 +117,13 @@ Rric00/
 ├── api/                            # Protokol ve API sözleşmeleri
 │   ├── proto/v3/                   # Protobuf v3 tanımları (orchestrator, evidence)
 │   └── openapi/                    # OpenAPI 3.0 REST spesifikasyonu
-│
-├── control-plane/                  # Go Control Plane çekirdeği
-│   ├── cmd/rico-server/            # Sunucu giriş noktası
-│   ├── go.mod                      # Go modül tanımı (Go 1.22+)
-│   └── internal/                   # FSM, gatekeeper, jobqueue, evidence, store paketleri
+├── bin/                            # Derlenmiş üretim ikilileri (rico, rico-server, rico-runner)
+├── control-plane/                  # Go Control Plane çekirdeği ve CLI
+│   ├── cmd/rico/                   # Birleşik operatör CLI aracı (rico)
+│   ├── cmd/rico-server/            # Control Plane sunucu giriş noktası
+│   ├── go.mod                      # Go modül tanımı (Go 1.23+)
+│   ├── internal/                   # FSM, gatekeeper, jobqueue, evidence, store paketleri
+│   └── tests/e2e/                  # Zero-DB ve Canlı PostgreSQL 5099 E2E testleri
 │
 ├── runner/                         # C11 Ephemeral Runner (Probe)
 │   ├── include/ & src/             # Arena allocator, cleanup, wire protocol implementasyonu
@@ -130,54 +132,70 @@ Rric00/
 │
 ├── plugins/                        # Doğrulama eklenti sistemi
 │   ├── sdk/python/                 # Python SDK (ValidationResult, EvidenceArtifact)
-│   ├── discovery/t1082/            # Örnek MITRE ATT&CK T1082 sistem keşif eklentisi
+│   ├── discovery/                  # MITRE ATT&CK keşif eklentileri (T1082, T1016, T1057, T1083)
+│   ├── execution/                  # Yürütme eklentileri (T1053, T1059)
+│   ├── defense_evasion/            # Savunma atlatma eklentileri (T1562, T1070)
 │   └── tests/                      # SDK yaşam döngüsü testleri
 │
 ├── deployments/                    # Dağıtım ve altyapı
 │   ├── docker/                     # PostgreSQL (Port 5099) docker-compose tanımı
-│   └── migrations/                 # PostgreSQL DDL şeması (up/down SQL)
+│   └── migrations/                 # PostgreSQL DDL şeması (up/down SQL göçleri 1-5)
 │
-├── generator/                      # [Legacy v2] Payload derleyici ve builder aracı
-├── include/ & src/                 # [Legacy v1/v2] Eski C2 çekirdek kaynak kodları
-└── tests/                          # [Legacy v1/v2] C ve Python generator testleri
+├── legacy/v2/                      # Tarihsel v1/v2 C2 kodları ve testleri arşivi
+└── tests/                          # Platform düzeyinde entegrasyon ve güvenlik testleri
 ```
 
 ---
 
-## 5. Kurulum, Derleme ve Test
+## 5. Kurulum, Derleme ve Hızlı Başlangıç (DevEx)
 
 ### Gereksinimler
 
-- **Go:** 1.22 veya üzeri
+- **Go:** 1.23 veya üzeri
 - **C Derleyici:** `gcc` (veya `musl-gcc`), `make`
 - **Python:** 3.10 veya üzeri (ve `pytest`)
-- **Docker & Compose:** Dağıtım ve veritabanı servisleri için (opsiyonel)
+- **Docker:** PostgreSQL Port 5099 için (opsiyonel, `--dev` modunda DB gerekmez)
+
+### Tek Komutla Derleme
+
+```bash
+make all
+```
+Bu komut `bin/` dizini altında üç temel ikiliyi derler:
+- `bin/rico`: Birleşik operatör ve doğrulama yönetim CLI aracı
+- `bin/rico-server`: Go Control Plane merkezi orkestratörü
+- `bin/rico-runner`: C Ephemeral Runner güvenlik probu
+
+### Hızlı Başlangıç Senaryoları
+
+```bash
+# 1. Hızlı Yerel Test (Zero-DB In-Memory Modu):
+# Veritabanı kurmadan Control Plane'i anında bellekte başlatır:
+./bin/rico server start --dev
+
+# 2. Üretim Modu (PostgreSQL Port 5099):
+# PostgreSQL 16 konteynerini başlatır ve göçleri uygular:
+./bin/rico db up
+./bin/rico db migrate
+./bin/rico server start
+
+# 3. Tek Komutla MITRE Eklentisi Doğrulama:
+# PYTHONPATH veya karmaşık parametreler girmeden eklentiyi çalıştırır:
+./bin/rico test run --plugin t1082
+
+# 4. Ephemeral Runner Doğrulaması:
+./bin/rico runner test
+./bin/rico runner start --server 127.0.0.1 --port 8443
+
+# 5. Eklenti Kataloğu İnceleme & Şema Denetimi:
+./bin/rico plugin list
+./bin/rico plugin validate plugins/discovery/t1082_system_info/plugin.yaml
+```
 
 ### Tüm Testlerin Koşturulması
 
-Platformun tüm katmanları (Go paketleri, C runner, Python SDK ve legacy C testleri) tek bir make hedefi ile doğrulanır:
-
 ```bash
-make test_all
-```
-
-Bu hedef sırasıyla şunları çalıştırır:
-1. `test_modular`: Go Control Plane birim testleri (FSM, gatekeeper, rate limiter, ledger, store).
-2. `test_runner`: C Ephemeral Runner arena, protocol ve anti-replay testleri (`-Wall -Wextra -Werror -pedantic`).
-3. `test_plugins`: Python SDK ve örnek eklenti sözleşme testleri (`pytest plugins/tests`).
-4. `test`: Legacy v1/v2 C birim ve stres testleri (IPC kuyruğu, session manager).
-
-### Bireysel Modül Testleri
-
-```bash
-# Sadece Go Control Plane testleri
-make test_control_plane
-
-# Sadece C Ephemeral Runner testleri
-make test_runner
-
-# Sadece Python Eklenti SDK testleri
-make test_plugins
+make test
 ```
 
 ---
@@ -185,16 +203,16 @@ make test_plugins
 ## 6. Mühendislik Standartları ve Dürüstlük İlkeleri
 
 Bu proje, [GEMINI.md](file:///home/mehmet/Rric00/GEMINI.md) belgesinde tanımlanan katı mühendislik prensiplerine tabidir:
-- **Aşama Durumu:** Proje şu anda mimari dönüşüm ve refactor aşamasındadır (`refactor/production-readiness` dalı).
+- **Aşama Durumu:** Faz 7 — Mimari Ayrım ve Birleşik DevEx Entegrasyonu tamamlanmıştır.
 - **Metrik Kesinliği:** Tüm benchmark ve doğrulama metrikleri toplam işlem hacmine oranlanarak kesin hesaplanır; başarısızlıklar örtbas edilemez.
 - **Veritabanı Port Kuralı:** Veritabanı yapılandırmalarında `5099` portu dışındaki portlar kesinlikle kabul edilmez.
-- **Kalıntısızlık:** Test edilen sistemlerde geriye kalıcı yetki yükseltme veya servis bırakılması mimari olarak yasaklanmıştır.
+- **Kalıntısızlık:** Test edilen sistemlerde geriye kalıcı yetki yükseltme veya servis bırakılması mimari olarak yasaklanmıştır (`explicit_bzero` + idempotent cleanup).
 
 ---
 
 ## 7. Tarihsel v1/v2 Kod Tabanı Notu
 
-Kök dizindeki `src/`, `include/` ve `generator/` dizinleri, projenin tarihsel C tabanlı ters kabuk prototipine (v1/v2) aittir. Bu kodlar geriye dönük uyumluluk ve referans amacıyla muhafaza edilmektedir; projenin üretim seviyesi geleceği `control-plane/`, `runner/`, `plugins/` ve `api/` dizinleri üzerinde inşa edilmektedir. Eski planlar için [SCOPE.md](file:///home/mehmet/Rric00/SCOPE.md) arşivine bakınız.
+Eski C2 botnet prototipine ait kaynak kodlar ve testler `legacy/v2/` dizini altına tamamen izole edilmiştir. Kök dizin sadece saf v3 doğrulama platformuna aittir. Geriye dönük incelemeler için `legacy/v2/` dizinine bakınız.
 
 ---
 

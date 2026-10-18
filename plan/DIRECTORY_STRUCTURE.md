@@ -38,12 +38,23 @@ Rric00/
 │   └── openapi/
 │       └── rico_v3.yaml            # REST API OpenAPI 3.0 spesifikasyonu
 │
+├── bin/                            # Derlenmiş platform ikilileri (rico, rico-server, rico-runner)
+│
 ├── control-plane/                  # Go Control Plane (Orchestrator & State Machine)
 │   ├── go.mod
 │   ├── go.sum
 │   ├── cmd/
+│   │   ├── rico/                   # Birleşik operatör CLI aracı
+│   │   │   ├── main.go             # Komut sevk edici
+│   │   │   ├── root.go             # Global afiş, yardım ve dizin bulucu
+│   │   │   ├── server.go           # Sunucu başlatma sarmalayıcısı
+│   │   │   ├── runner.go           # C Ephemeral Runner prob yöneticisi
+│   │   │   ├── test.go             # Tek satır eklenti yürütücüsü
+│   │   │   ├── plugin.go           # Eklenti kataloğu ve manifest denetleyicisi
+│   │   │   └── db.go               # PostgreSQL 5099 konteyner ve migrasyon yöneticisi
 │   │   └── rico-server/
-│   │       └── main.go             # Control Plane binary giriş noktası
+│   │       ├── main.go             # Control Plane binary giriş noktası
+│   │       └── health.go           # /healthz ve profil uç noktaları
 │   ├── internal/
 │   │   ├── api/                    # REST ve gRPC API sunucuları
 │   │   ├── orchestrator/           # Görev dağıtım ve durum yönetimi
@@ -104,11 +115,16 @@ Rric00/
 │       ├── 001_init_schema.up.sql  # Port 5099 uyumlu DDL tabloları
 │       └── 001_init_schema.down.sql
 │
+├── legacy/v2/                      # Tarihsel v1/v2 C2 ve test arşivi
+│   ├── src/ & include/             # Eski C2 kaynak kodları
+│   ├── generator/                  # Obfuscator ve payload derleyicisi
+│   └── tests/                      # Tarihsel C birim testleri
+│
 └── tests/                          # Test ve Doğrulama Ortamı
-    ├── unit/                       # Birim testler (Go, C, Python)
+    ├── e2e/                        # Physical ve Zero-DB E2E entegrasyon testleri
     ├── integration/                # Netns ve Docker entegrasyon testleri
     ├── fuzz/                       # Protocol v3 ikili fuzzer testleri
-    └── memory/                     # Valgrind ve ASan bellek test harness
+    └── security/                   # THREAT_MODEL saldırı yüzeyi testleri
 ```
 
 ---

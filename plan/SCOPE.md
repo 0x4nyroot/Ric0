@@ -133,6 +133,13 @@ gantt
 - İzole ağ ortamlarında (Docker + Linux netns) eşzamanlı yük ve hata enjeksiyonu testleri.
 - Otomatik CI/CD test pipeline'ının tamamlanması.
 
+### Faz 7: Mimari Ayrım (v2/v3), Birleşik DevEx (CLI) ve Fiziksel Üretim Entegrasyonu
+- Tarihsel v1/v2 C2 kod tabanının ve testlerinin `legacy/v2/` altına izole edilmesi; kök dizinin saf v3 mimarisine kavuşturulması.
+- PostgreSQL 5099 `CHAR(64)` blank-padding bug'ının `VARCHAR(64)` ve `strings.TrimSpace` ile giderilmesi; canlı veritabanında Genesis ve WORM defter açılış testlerinin doğrulanması.
+- Birleşik Go Operatör CLI aracının (`cmd/rico`) geliştirilmesi (`rico server`, `rico runner`, `rico test run`, `rico db`, `rico plugin`).
+- Zero-DB Local Dev modunun (`--dev` / in-memory WORM ledger) geliştirilerek veritabanı olmadan anında çalışabilme yeteneğinin kazandırılması.
+- GitHub Actions CI/CD iş akışının saf v3 ve canlı PostgreSQL 5099 matrixine yükseltilmesi.
+
 ---
 
 ## 4. Ölçülebilir Başarı Kriterleri ve KPI'lar
