@@ -1,0 +1,119 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"text/tabwriter"
+
+	"github.com/rric00/control-plane/internal/manifest"
+	"github.com/rric00/control-plane/internal/pluginengine"
+	"github.com/spf13/cobra"
+)
+
+var pluginCmd = &cobra.Command{
+	Use:                "plugin [subcommand]",
+	Short:              "Manage and validate security validation plugins and catalog",
+	DisableFlagParsing: true,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runPluginCommand(args)
+	},
+}
+
+func init() {
+	rootCmd.AddCommand(pluginCmd)
+}
+
+func runPluginCommand(args []string) error {
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		printPluginHelp()
+		return nil
+	}
+
+	subcmd := args[0]
+	subArgs := args[1:]
+
+	switch subcmd {
+	case "list":
+		return handlePluginList()
+	case "validate":
+		return handlePluginValidate(subArgs)
+	default:
+		return fmt.Errorf("unknown plugin subcommand '%s'. Run 'rico plugin help' for usage", subcmd)
+	}
+}
+
+func printPluginHelp() {
+	fmt.Println(`Usage:
+  rico plugin <subcommand> [flags]
+
+Subcommands:
+  list                 Scan and list registered plugins in the catalog
+  validate <path>      Validate a plugin.yaml manifest against strict JSON schema and rules`)
+}
+
+func handlePluginList() error {
+	root := findProjectRoot()
+	pluginsDir := filepath.Join(root, "plugins")
+
+	reg := pluginengine.NewPluginRegistry()
+	loader := pluginengine.NewFilesystemLoader(pluginsDir)
+
+	count, err := loader.Load(reg)
+	if err != nil {
+		fmt.Printf("[WARN] Warnings encountered while scanning '%s': %v\n", pluginsDir, err)
+	}
+
+	plugins := reg.List()
+	if len(plugins) == 0 {
+		fmt.Println("[INFO] No plugins found in catalog.")
+		return nil
+	}
+
+	fmt.Printf("[INFO] Loaded %d security validation plugin(s) from '%s':\n\n", count, pluginsDir)
+
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
+	fmt.Fprintln(w, "PLUGIN ID\tMITRE TECHNIQUE\tTACTIC\tPRIVILEGES\tIMPACT\tNAME")
+	fmt.Fprintln(w, "---------\t---------------\t------\t----------\t------\t----")
+
+	for _, p := range plugins {
+		m := p.Manifest
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			m.Metadata.ID,
+			m.MitreAttack.TechniqueID,
+			m.MitreAttack.Tactic,
+			m.Requirements.PrivilegesRequired,
+			m.SafetyContract.ImpactLevel,
+			m.Metadata.Name,
+		)
+	}
+	_ = w.Flush()
+	fmt.Println()
+	return nil
+}
+
+func handlePluginValidate(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: rico plugin validate <path/to/plugin.yaml>")
+	}
+
+	path := args[0]
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("failed to read file '%s': %w", path, err)
+	}
+
+	m, err := manifest.ValidateYAML(data)
+	if err != nil {
+		fmt.Printf("[FAIL] Plugin manifest validation failed for '%s':\n  -> %v\n", path, err)
+		return err
+	}
+
+	fmt.Printf("[PASS] Manifest '%s' is strictly valid!\n", path)
+	fmt.Printf("       ID:           %s\n", m.Metadata.ID)
+	fmt.Printf("       Name:         %s (v%s)\n", m.Metadata.Name, m.Metadata.Version)
+	fmt.Printf("       MITRE:        %s (%s)\n", m.MitreAttack.TechniqueID, m.MitreAttack.Tactic)
+	fmt.Printf("       Cleanup:      %t (mandatory zero-residue check)\n", m.Cleanup.Mandatory)
+	fmt.Printf("       Impact Level: %s\n", m.SafetyContract.ImpactLevel)
+	return nil
+}
