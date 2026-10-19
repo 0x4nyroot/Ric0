@@ -27,10 +27,12 @@ type EvidenceChunk struct {
 	TaskId         string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	ChunkIndex     uint32                 `protobuf:"varint,2,opt,name=chunk_index,json=chunkIndex,proto3" json:"chunk_index,omitempty"`
 	ChunkData      []byte                 `protobuf:"bytes,3,opt,name=chunk_data,json=chunkData,proto3" json:"chunk_data,omitempty"`
-	Sha256Checksum string                 `protobuf:"bytes,4,opt,name=sha256_checksum,json=sha256Checksum,proto3" json:"sha256_checksum,omitempty"`
-	IsLastChunk    bool                   `protobuf:"varint,5,opt,name=is_last_chunk,json=isLastChunk,proto3" json:"is_last_chunk,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	Sha256Checksum       string                 `protobuf:"bytes,4,opt,name=sha256_checksum,json=sha256Checksum,proto3" json:"sha256_checksum,omitempty"`
+	IsLastChunk          bool                   `protobuf:"varint,5,opt,name=is_last_chunk,json=isLastChunk,proto3" json:"is_last_chunk,omitempty"`
+	AttestationPublicKey []byte                 `protobuf:"bytes,6,opt,name=attestation_public_key,json=attestationPublicKey,proto3" json:"attestation_public_key,omitempty"`
+	AttestationSignature []byte                 `protobuf:"bytes,7,opt,name=attestation_signature,json=attestationSignature,proto3" json:"attestation_signature,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *EvidenceChunk) Reset() {
@@ -96,6 +98,20 @@ func (x *EvidenceChunk) GetIsLastChunk() bool {
 		return x.IsLastChunk
 	}
 	return false
+}
+
+func (x *EvidenceChunk) GetAttestationPublicKey() []byte {
+	if x != nil {
+		return x.AttestationPublicKey
+	}
+	return nil
+}
+
+func (x *EvidenceChunk) GetAttestationSignature() []byte {
+	if x != nil {
+		return x.AttestationSignature
+	}
+	return nil
 }
 
 // EvidenceReceipt acknowledges cryptographic verification and ledger storage.

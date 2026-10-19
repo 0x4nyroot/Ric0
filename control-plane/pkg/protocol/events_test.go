@@ -266,3 +266,81 @@ func TestEvents_AADTamperRejection(t *testing.T) {
 	}
 }
 
+// TestEvents_EvidenceAttestationSignature verifies that ephemeral Ed25519 attestation signatures
+// over evidence chunks are deterministically signed, verified, and rejected on any tampering.
+func TestEvents_EvidenceAttestationSignature(t *testing.T) {
+	pub, priv, err := protocol.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatalf("GenerateEd25519KeyPair failed: %v", err)
+	}
+
+	taskID := "task-attest-001"
+	chunkSeq := uint32(0)
+	evidenceData := []byte("uname -a && id")
+	artifactSHA := protocol.ComputeEvidenceChecksum(evidenceData)
+
+	// 1. Sign evidence attestation
+	sig, err := protocol.SignEvidenceAttestation(priv, taskID, chunkSeq, artifactSHA)
+	if err != nil {
+		t.Fatalf("SignEvidenceAttestation failed: %v", err)
+	}
+	if len(sig) != protocol.Ed25519SignatureSize {
+		t.Fatalf("Signature size mismatch: got %d, want %d", len(sig), protocol.Ed25519SignatureSize)
+	}
+
+	// 2. Legitimate verification must succeed
+	if !protocol.VerifyEvidenceAttestation(pub, sig, taskID, chunkSeq, artifactSHA) {
+		t.Fatal("VerifyEvidenceAttestation failed for valid attestation")
+	}
+
+	// 3. Tampering with TaskID must fail
+	if protocol.VerifyEvidenceAttestation(pub, sig, "task-attest-999", chunkSeq, artifactSHA) {
+		t.Fatal("VerifyEvidenceAttestation must fail when TaskID is altered")
+	}
+
+	// 4. Tampering with ChunkSeq must fail
+	if protocol.VerifyEvidenceAttestation(pub, sig, taskID, chunkSeq+1, artifactSHA) {
+		t.Fatal("VerifyEvidenceAttestation must fail when ChunkSeq is altered")
+	}
+
+	// 5. Tampering with ArtifactSHA must fail
+	corruptSHA := protocol.ComputeEvidenceChecksum([]byte("corrupt"))
+	if protocol.VerifyEvidenceAttestation(pub, sig, taskID, chunkSeq, corruptSHA) {
+		t.Fatal("VerifyEvidenceAttestation must fail when ArtifactSHA is altered")
+	}
+
+	// 6. Tampering with signature byte must fail
+	corruptSig := make([]byte, len(sig))
+	copy(corruptSig, sig)
+	corruptSig[0] ^= 0xFF
+	if protocol.VerifyEvidenceAttestation(pub, corruptSig, taskID, chunkSeq, artifactSHA) {
+		t.Fatal("VerifyEvidenceAttestation must fail when signature is tampered")
+	}
+
+	// 7. Verify JSON roundtrip of EvidenceChunkPayload with attestation fields
+	chunkPayload := &protocol.EvidenceChunkPayload{
+		TaskID:               taskID,
+		ChunkIndex:           chunkSeq,
+		TotalChunks:          1,
+		IsLastChunk:          true,
+		SHA256Checksum:       artifactSHA,
+		Data:                 evidenceData,
+		AttestationPublicKey: pub,
+		AttestationSignature: sig,
+	}
+	encoded, err := protocol.EncodeJSON(chunkPayload)
+	if err != nil {
+		t.Fatalf("EncodeJSON failed: %v", err)
+	}
+	decoded, err := protocol.DecodeJSON[protocol.EvidenceChunkPayload](encoded)
+	if err != nil {
+		t.Fatalf("DecodeJSON failed: %v", err)
+	}
+	if !bytes.Equal(decoded.AttestationPublicKey, pub) {
+		t.Fatal("AttestationPublicKey mismatch after JSON roundtrip")
+	}
+	if !bytes.Equal(decoded.AttestationSignature, sig) {
+		t.Fatal("AttestationSignature mismatch after JSON roundtrip")
+	}
+}
+

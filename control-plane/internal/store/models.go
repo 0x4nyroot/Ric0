@@ -89,13 +89,15 @@ type ValidationRun struct {
 
 // EvidenceArtifact represents forensic artifacts captured during a validation run.
 type EvidenceArtifact struct {
-	ID            string          `json:"id"`
-	RunID         string          `json:"run_id"`
-	ArtifactType  string          `json:"artifact_type"`
-	RawOutput     string          `json:"raw_output"`
-	SHA256Digest  string          `json:"sha256_digest"`
-	Metadata      json.RawMessage `json:"metadata,omitempty"`
-	CapturedAt    time.Time       `json:"captured_at"`
+	ID                   string          `json:"id"`
+	RunID                string          `json:"run_id"`
+	ArtifactType         string          `json:"artifact_type"`
+	RawOutput            string          `json:"raw_output"`
+	SHA256Digest         string          `json:"sha256_digest"`
+	Metadata             json.RawMessage `json:"metadata,omitempty"`
+	AttestationPublicKey []byte          `json:"attestation_public_key,omitempty"`
+	AttestationSignature []byte          `json:"attestation_signature,omitempty"`
+	CapturedAt           time.Time       `json:"captured_at"`
 }
 
 // AuditLedgerEntry represents an immutable WORM ledger block recorded in PostgreSQL.

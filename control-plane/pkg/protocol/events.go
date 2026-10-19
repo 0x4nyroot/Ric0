@@ -1,8 +1,10 @@
 package protocol
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -44,14 +46,17 @@ type TaskAckPayload struct {
 	ErrorMessage string `json:"error_message,omitempty"`
 }
 
-// EvidenceChunkPayload, Runner tarafından toplanan kanıt parçasını ve SHA-256 sağlama özetini taşır.
+// EvidenceChunkPayload, Runner tarafından toplanan kanıt parçasını, SHA-256 sağlama özetini
+// ve ephemeral Ed25519 tasdik imzasını taşır.
 type EvidenceChunkPayload struct {
-	TaskID         string `json:"task_id"`
-	ChunkIndex     uint32 `json:"chunk_index"`
-	TotalChunks    uint32 `json:"total_chunks"`
-	IsLastChunk    bool   `json:"is_last_chunk"`
-	SHA256Checksum string `json:"sha256_checksum"` // 64-karakter hex
-	Data           []byte `json:"data"`
+	TaskID               string `json:"task_id"`
+	ChunkIndex           uint32 `json:"chunk_index"`
+	TotalChunks          uint32 `json:"total_chunks"`
+	IsLastChunk          bool   `json:"is_last_chunk"`
+	SHA256Checksum       string `json:"sha256_checksum"` // 64-karakter hex
+	Data                 []byte `json:"data"`
+	AttestationPublicKey []byte `json:"attestation_public_key,omitempty"` // 32-bayt ephemeral Ed25519 açık anahtarı
+	AttestationSignature []byte `json:"attestation_signature,omitempty"`  // 64-bayt Ed25519 tasdik imzası
 }
 
 // EvidenceAckPayload, kanıt parçasının SHA-256 ile doğrulandığını bildirir.
@@ -103,6 +108,37 @@ func ComputeEvidenceChecksum(data []byte) string {
 func VerifyEvidenceChecksum(data []byte, expectedHex string) bool {
 	actualHex := ComputeEvidenceChecksum(data)
 	return subtle.ConstantTimeCompare([]byte(actualHex), []byte(expectedHex)) == 1
+}
+
+// ComputeEvidenceAttestationDigest, kanıt tasdik imzalaması için SHA256(TaskID || ChunkSeq || ArtifactSHA256) özetini üretir.
+func ComputeEvidenceAttestationDigest(taskID string, chunkSeq uint32, artifactSHA string) [32]byte {
+	h := sha256.New()
+	h.Write([]byte(taskID))
+	var seqBytes [4]byte
+	binary.BigEndian.PutUint32(seqBytes[:], chunkSeq)
+	h.Write(seqBytes[:])
+	h.Write([]byte(artifactSHA))
+	var out [32]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+// SignEvidenceAttestation, verilen geçici Ed25519 gizli anahtarı ile kanıt tasdik özetini imzalar.
+func SignEvidenceAttestation(privKey ed25519.PrivateKey, taskID string, chunkSeq uint32, artifactSHA string) ([]byte, error) {
+	if len(privKey) != Ed25519PrivKeySize {
+		return nil, ErrInvalidKeyLength
+	}
+	digest := ComputeEvidenceAttestationDigest(taskID, chunkSeq, artifactSHA)
+	return ed25519.Sign(privKey, digest[:]), nil
+}
+
+// VerifyEvidenceAttestation, kanıt parçasının ephemeral Ed25519 tasdik imzasını doğrular.
+func VerifyEvidenceAttestation(pubKey, sig []byte, taskID string, chunkSeq uint32, artifactSHA string) bool {
+	if len(pubKey) != Ed25519PubKeySize || len(sig) != Ed25519SignatureSize {
+		return false
+	}
+	digest := ComputeEvidenceAttestationDigest(taskID, chunkSeq, artifactSHA)
+	return ed25519.Verify(pubKey, digest[:], sig)
 }
 
 /* ============================================================================
