@@ -384,6 +384,11 @@ int runner_session_run_client(const char *server_host,
     uint64_t packet_counter = 10;
     char current_task_id[RICO_SCOPE_MAX_ID_LEN] = "task-ephemeral";
 
+    // Generate ephemeral Ed25519 keypair for evidence chunk attestation
+    uint8_t attest_pub[RICO_ED25519_PUBKEY_SIZE];
+    uint8_t attest_priv[RICO_ED25519_PRIVKEY_SIZE];
+    bool has_attest_key = (crypto_generate_ephemeral_ed25519_keypair(attest_pub, attest_priv) == 0);
+
     int exit_status = 0;
 
     while (1) {
@@ -713,10 +718,27 @@ int runner_session_run_client(const char *server_host,
             char esc_stdout[2048];
             json_escape_string(out_str, send_len, esc_stdout, sizeof(esc_stdout));
 
+            char attest_pub_b64[64] = {0};
+            char attest_sig_b64[128] = {0};
+            if (has_attest_key) {
+                uint8_t attest_sig[RICO_ED25519_SIG_SIZE];
+                if (crypto_sign_evidence_attestation(attest_sig, attest_priv, current_task_id, 0, sha_hex) == 0) {
+                    base64_encode(attest_pub, sizeof(attest_pub), attest_pub_b64, sizeof(attest_pub_b64));
+                    base64_encode(attest_sig, sizeof(attest_sig), attest_sig_b64, sizeof(attest_sig_b64));
+                }
+            }
+
             char ev_json[8192];
-            int n = snprintf(ev_json, sizeof(ev_json),
+            int n;
+            if (attest_pub_b64[0] != '\0' && attest_sig_b64[0] != '\0') {
+                n = snprintf(ev_json, sizeof(ev_json),
+                             "{\"task_id\":\"%s\",\"chunk_index\":0,\"total_chunks\":1,\"is_last_chunk\":true,\"sha256_checksum\":\"%s\",\"data\":\"%s\",\"stdout\":\"%s\",\"attestation_public_key\":\"%s\",\"attestation_signature\":\"%s\"}",
+                             current_task_id, sha_hex, ev_b64, esc_stdout, attest_pub_b64, attest_sig_b64);
+            } else {
+                n = snprintf(ev_json, sizeof(ev_json),
                              "{\"task_id\":\"%s\",\"chunk_index\":0,\"total_chunks\":1,\"is_last_chunk\":true,\"sha256_checksum\":\"%s\",\"data\":\"%s\",\"stdout\":\"%s\"}",
                              current_task_id, sha_hex, ev_b64, esc_stdout);
+            }
             size_t ev_len = (n > 0 && (size_t)n < sizeof(ev_json)) ? (size_t)n : strlen(ev_json);
 
             // 4. Şifreli kanıt akışını Control Plane'e ilet (FRAME_EVIDENCE_STREAM + FLAG_LAST_CHUNK)
@@ -796,6 +818,11 @@ int runner_session_run_client(const char *server_host,
 
             runner_socket_send_frame(fd, &cln_hdr, report_len > 0 ? cln_cipher : NULL, cln_tag);
         }
+    }
+
+    if (has_attest_key) {
+        crypto_secure_wipe(attest_priv, sizeof(attest_priv));
+        crypto_secure_wipe(attest_pub, sizeof(attest_pub));
     }
 
     handshake_client_wipe(&hs_ctx);

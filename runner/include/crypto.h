@@ -80,6 +80,26 @@ void crypto_sign_ed25519(uint8_t sig[RICO_ED25519_SIG_SIZE],
                          const uint8_t priv[RICO_ED25519_PRIVKEY_SIZE],
                          const uint8_t *msg, size_t msg_len);
 
+int crypto_generate_ephemeral_ed25519_keypair(uint8_t pub[RICO_ED25519_PUBKEY_SIZE],
+                                              uint8_t priv[RICO_ED25519_PRIVKEY_SIZE]);
+
+void crypto_compute_evidence_attestation_digest(const char *task_id,
+                                                uint32_t chunk_seq,
+                                                const char *artifact_sha,
+                                                uint8_t digest_out[RICO_SHA256_DIGEST_SIZE]);
+
+int crypto_sign_evidence_attestation(uint8_t sig_out[RICO_ED25519_SIG_SIZE],
+                                     const uint8_t priv[RICO_ED25519_PRIVKEY_SIZE],
+                                     const char *task_id,
+                                     uint32_t chunk_seq,
+                                     const char *artifact_sha);
+
+int crypto_verify_evidence_attestation(const uint8_t pub[RICO_ED25519_PUBKEY_SIZE],
+                                       const uint8_t sig[RICO_ED25519_SIG_SIZE],
+                                       const char *task_id,
+                                       uint32_t chunk_seq,
+                                       const char *artifact_sha);
+
 /*
  * RFC 8439 ChaCha20-Poly1305 AEAD Zırhı
  */

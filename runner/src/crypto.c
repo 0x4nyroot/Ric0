@@ -375,6 +375,68 @@ void crypto_sign_ed25519(uint8_t sig[RICO_ED25519_SIG_SIZE],
     crypto_ed25519_sign(sig, priv, msg, msg_len);
 }
 
+int crypto_generate_ephemeral_ed25519_keypair(uint8_t pub[RICO_ED25519_PUBKEY_SIZE],
+                                              uint8_t priv[RICO_ED25519_PRIVKEY_SIZE])
+{
+    if (!pub || !priv) return -1;
+    uint8_t seed[32];
+    if (crypto_random_bytes(seed, 32) != 0) return -1;
+    crypto_generate_ed25519_keypair(pub, priv, seed);
+    crypto_secure_wipe(seed, sizeof(seed));
+    return 0;
+}
+
+void crypto_compute_evidence_attestation_digest(const char *task_id,
+                                                uint32_t chunk_seq,
+                                                const char *artifact_sha,
+                                                uint8_t digest_out[RICO_SHA256_DIGEST_SIZE])
+{
+    if (!digest_out) return;
+    sha256_internal_ctx_t ctx;
+    sha256_init(&ctx);
+    if (task_id) {
+        sha256_update(&ctx, (const uint8_t*)task_id, strlen(task_id));
+    }
+    uint8_t seq_bytes[4];
+    seq_bytes[0] = (uint8_t)((chunk_seq >> 24) & 0xFF);
+    seq_bytes[1] = (uint8_t)((chunk_seq >> 16) & 0xFF);
+    seq_bytes[2] = (uint8_t)((chunk_seq >> 8) & 0xFF);
+    seq_bytes[3] = (uint8_t)(chunk_seq & 0xFF);
+    sha256_update(&ctx, seq_bytes, 4);
+    if (artifact_sha) {
+        sha256_update(&ctx, (const uint8_t*)artifact_sha, strlen(artifact_sha));
+    }
+    sha256_final(&ctx, digest_out);
+}
+
+int crypto_sign_evidence_attestation(uint8_t sig_out[RICO_ED25519_SIG_SIZE],
+                                     const uint8_t priv[RICO_ED25519_PRIVKEY_SIZE],
+                                     const char *task_id,
+                                     uint32_t chunk_seq,
+                                     const char *artifact_sha)
+{
+    if (!sig_out || !priv) return -1;
+    uint8_t digest[RICO_SHA256_DIGEST_SIZE];
+    crypto_compute_evidence_attestation_digest(task_id, chunk_seq, artifact_sha, digest);
+    crypto_sign_ed25519(sig_out, priv, digest, sizeof(digest));
+    crypto_secure_wipe(digest, sizeof(digest));
+    return 0;
+}
+
+int crypto_verify_evidence_attestation(const uint8_t pub[RICO_ED25519_PUBKEY_SIZE],
+                                       const uint8_t sig[RICO_ED25519_SIG_SIZE],
+                                       const char *task_id,
+                                       uint32_t chunk_seq,
+                                       const char *artifact_sha)
+{
+    if (!pub || !sig) return -1;
+    uint8_t digest[RICO_SHA256_DIGEST_SIZE];
+    crypto_compute_evidence_attestation_digest(task_id, chunk_seq, artifact_sha, digest);
+    int rc = crypto_verify_ed25519(pub, digest, sig);
+    crypto_secure_wipe(digest, sizeof(digest));
+    return rc;
+}
+
 /* ============================================================================
  * RFC 8439 ChaCha20-Poly1305 AEAD Şifreleme ve Doğrulama
  * ============================================================================ */

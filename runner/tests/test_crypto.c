@@ -346,6 +346,53 @@ static void test_frame_header_aad_validation(void) {
     printf("    ✓ 20-byte Frame Header AAD bit-level Poly1305 authentication verified.\n");
 }
 
+static void test_ephemeral_evidence_attestation(void) {
+    printf("  [TEST] Ephemeral Ed25519 evidence attestation & tamper rejection...\n");
+
+    uint8_t pub[RICO_ED25519_PUBKEY_SIZE];
+    uint8_t priv[RICO_ED25519_PRIVKEY_SIZE];
+    assert(crypto_generate_ephemeral_ed25519_keypair(pub, priv) == 0);
+
+    const char *task_id = "task-attest-test-42";
+    uint32_t chunk_seq = 0;
+    const char *artifact_sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    // 1. Sign attestation
+    uint8_t sig[RICO_ED25519_SIG_SIZE];
+    assert(crypto_sign_evidence_attestation(sig, priv, task_id, chunk_seq, artifact_sha) == 0);
+
+    // 2. Verify valid attestation
+    assert(crypto_verify_evidence_attestation(pub, sig, task_id, chunk_seq, artifact_sha) == 0);
+
+    // 3. Tamper tests (Fail-Closed)
+    // Altered TaskID
+    assert(crypto_verify_evidence_attestation(pub, sig, "task-attest-test-99", chunk_seq, artifact_sha) != 0);
+
+    // Altered ChunkSeq
+    assert(crypto_verify_evidence_attestation(pub, sig, task_id, chunk_seq + 1, artifact_sha) != 0);
+
+    // Altered ArtifactSHA
+    const char *corrupted_sha = "0000000000000000000000000000000000000000000000000000000000000000";
+    assert(crypto_verify_evidence_attestation(pub, sig, task_id, chunk_seq, corrupted_sha) != 0);
+
+    // Corrupted signature bit
+    uint8_t corrupted_sig[RICO_ED25519_SIG_SIZE];
+    memcpy(corrupted_sig, sig, sizeof(sig));
+    corrupted_sig[15] ^= 0x40;
+    assert(crypto_verify_evidence_attestation(pub, corrupted_sig, task_id, chunk_seq, artifact_sha) != 0);
+
+    // Corrupted public key bit
+    uint8_t corrupted_pub[RICO_ED25519_PUBKEY_SIZE];
+    memcpy(corrupted_pub, pub, sizeof(pub));
+    corrupted_pub[7] ^= 0x08;
+    assert(crypto_verify_evidence_attestation(corrupted_pub, sig, task_id, chunk_seq, artifact_sha) != 0);
+
+    // Ephemeral wipe
+    crypto_secure_wipe(priv, sizeof(priv));
+    crypto_secure_wipe(pub, sizeof(pub));
+    printf("    ✓ Ephemeral Ed25519 attestation generation, signing and verification passed.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running standalone C crypto tests...\n");
     test_sha256();
@@ -354,6 +401,7 @@ int main(void) {
     test_ed25519_signature();
     test_rfc8439_aead();
     test_frame_header_aad_validation();
+    test_ephemeral_evidence_attestation();
     printf("  ✓ All crypto tests passed successfully.\n");
     return 0;
 }
