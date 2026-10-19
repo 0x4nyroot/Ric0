@@ -35,7 +35,7 @@ Rric00/
 │   ├── MEMORY_SAFETY_AND_ASAN_PIPELINE.md    # Valgrind XML Eşik Kapısı & ASan/UBSan Pipeline
 │   ├── EXTENDED_MITRE_ATTACK_MATRIX.md       # Genişletilmiş MITRE ATT&CK Matrisi & Rollback Probları
 │   ├── END_TO_END_ENCRYPTION_AND_INTEGRITY.md # Uçtan Uca Şifreleme (E2EE), 20B AAD & Attestation
-│   ├── PHASE8_IMPLEMENTATION_PLAN.md         # Faz 8 Aktif Uygulama Planı (24 Commit / %50-%50)
+│   ├── PHASE8_IMPLEMENTATION_PLAN.md         # Faz 8 Aktif Uygulama Planı (Wire v3 E2EE & AAD Mühürleme / 16 Commit)
 │   └── [PHASE3..7]_IMPLEMENTATION_PLAN.md    # Tamamlanan Faz 3-7 Uygulama Planları Arşivi
 │
 ├── api/                            # Paylaşılan Arayüz ve Şema Tanımları

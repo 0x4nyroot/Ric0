@@ -54,8 +54,13 @@ plan/
 ├── EXTENDED_MITRE_ATTACK_MATRIX.md       # Genişletilmiş Kurumsal MITRE ATT&CK Matrisi ve Geri Alınabilir Problar
 ├── END_TO_END_ENCRYPTION_AND_INTEGRITY.md # Uçtan Uca Şifreleme (E2EE), 20B AAD Bütünlüğü ve Ephemeral Attestation
 │
-├── [AKTİF FAZ UYGULAMA PLANI (ACTIVE IMPLEMENTATION PLAN)]
-│   └── PHASE8_IMPLEMENTATION_PLAN.md      # Faz 8: Kurumsal Üretime Geçiş, E2EE, WORM, HAL, Bellek ve Genişletilmiş ATT&CK
+├── [KURUMSAL ÜRETİME GEÇİŞ UYGULAMA VE YOL HARİTASI (FAZ 8 - FAZ 13)]
+│   ├── PHASE8_IMPLEMENTATION_PLAN.md      # Faz 8 (Aktif): Wire Protocol v3 E2EE, 20B AAD Mühürleme ve Kanıt Tasdik İmzası
+│   ├── (Faz 9 Planı Hazırlanacak)         # Faz 9: Kurumsal WORM Nesne Depolama & DB Decoupling (ENTERPRISE_WORM_OBJECT_STORAGE.md)
+│   ├── (Faz 10 Planı Hazırlanacak)        # Faz 10: İki Aşamalı Fail-Closed Kapsam & NIC Bind (FAIL_CLOSED_SCOPE_SPECIFICATION.md)
+│   ├── (Faz 11 Planı Hazırlanacak)        # Faz 11: Çapraz Platform Runner HAL (Linux musl & Windows Jobs) (CROSS_PLATFORM_RUNNER_HAL.md)
+│   ├── (Faz 12 Planı Hazırlanacak)        # Faz 12: Bellek Güvenliği & ASan CI Kapısı (MEMORY_SAFETY_AND_ASAN_PIPELINE.md)
+│   └── (Faz 13 Planı Hazırlanacak)        # Faz 13: Genişletilmiş ATT&CK Matrisi & Duman Testi (EXTENDED_MITRE_ATTACK_MATRIX.md)
 │
 └── [TAMAMLANAN FAZ PLANLARI (HISTORICAL PHASE ROADMAPS)]
     ├── PHASE3_IMPLEMENTATION_PLAN.md      # Faz 3: Wire Protocol v3 Eşit Görev Dağılımı ve Mühendislik Planı
