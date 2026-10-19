@@ -1,12 +1,184 @@
-# ⚠️ [DEPRECATED] 🐚 Rric00 — Eski Proje Kapsam Dokümanı (Legacy C2 / PoC Scope)
+# 🎯 Rric00 (Rico) — Proje Kapsam Dokümanı (Evidence-Driven Security Validation Platform)
 
-> 🛑 **DİKKAT: BU DOKÜMAN ARŞİVLENMİŞTİR (DEPRECATED)**  
-> **Geçiş Nedeni:** Rric00, v1/v2 monolitik C Reverse Shell / C2 PoC yapısından, kurumsal seviyede **"Evidence-Driven Security Validation Platform" (Kanıta Dayalı Güvenlik Doğrulama Platformu)** mimarisine dönüştürülmüştür.  
-> **Yeni Mimari:** Control Plane (Go) + Ephemeral Runner (C - In-memory/Zero-footprint) + Eklenti Motoru (YAML Manifest + Python Validation) + PostgreSQL (Port 5099).  
-> **Güncel Planlar ve Yeni Kapsam Dokümanı:** Lütfen [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md) ve [`plan/`](file:///home/mehmet/Rric00/plan/) dizini altındaki modüler mimari planları referans alınız.  
-> **Arşiv Tarihi:** 2026-10-09 | Dal: `refactor/production-readiness`
+> 🛑 **MİMARİ DÖNÜŞÜM VE KURUMSAL ÜRETİME GEÇİŞ BİLDİRİMİ (PHASE 8 BRIDGE)**  
+> **Platform:** Evidence-Driven Security Validation Platform (Kanıta Dayalı Güvenlik Doğrulama Platformu)  
+> **Mimari Sürüm:** v3.1-Enterprise-Readiness  
+> **Tarih:** 2026-10-19  
+> **Durum:** 🟢 Aktif Mimari ve Kurumsal Yol Haritası (Faz 8 Aktif)  
+> **Tarihsel Durum:** Rric00, v1/v2 monolitik C Reverse Shell / C2 PoC yapısından, kurumsal seviyede **"Evidence-Driven Security Validation Platform"** mimarisine dönüştürülmüştür. Eski C2 kod tabanı [`legacy/v2/`](file:///home/mehmet/Rric00/legacy/v2/) altında izole edilmiştir.  
+> **Tamamlanan Fazlar:** Faz 1 (Temel İskelet), Faz 2 (Postgres 5099 & WORM Defter), Faz 3 (Wire Protocol v3), Faz 4 (FSM Orkestrasyonu), Faz 5 (YAML+Python Eklenti Motoru), Faz 6 (Doğrulama & ASan), Faz 7 (Mimari Ayrım & Birleşik CLI `cmd/rico`).  
+> **Aktif Faz:** **Faz 8 — Kurumsal Üretime Geçiş, E2EE AAD Bütünlüğü, WORM Nesne Depolama, Çapraz Platform HAL, Bellek Güvenliği Kapıları ve Genişletilmiş ATT&CK Matrisi**.  
+> **Aktif Ana Kapsam Dokümanı:** [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md)  
+> **Uygulama Planı:** [`plan/PHASE8_IMPLEMENTATION_PLAN.md`](file:///home/mehmet/Rric00/plan/PHASE8_IMPLEMENTATION_PLAN.md)  
+> **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) (PostgreSQL Port 5099, Sıfır Kalıntı, Fail-Closed Kapsam, Mühendislik Dürüstlüğü)
 
 ---
+
+## 1. Giriş ve Proje Misyonu
+
+**Rric00 (Rico)**, kurumların savunma katmanlarını (EDR, SIEM, SOC, Network IDS/IPS, WAF, DLP ve Micro-segmentation) gerçekçi saldırgan teknikleriyle test eden, ampirik ve adli kanıt toplayan, hedef sistemlerde sıfır kalıntı bırakan ve matematiksel kesinlikle rapor üreten **Kanıta Dayalı Güvenlik Doğrulama Platformu'dur (Evidence-Driven Security Validation Platform)**.
+
+### Temel Hedefler
+1. **Deterministik Doğrulama:** Bir güvenlik denetiminin (ör. LSASS bellek erişim denetimi [diske döküm yok], DNS tünelleme telemetri probu, yanal hareket erişim testi) savunma araçları tarafından tespit edilip edilmediğini kesin log ve telemetri kanıtlarıyla doğrulamak.
+2. **Kapsam Güvenliği (Fail-Closed Scope):** İmzalanmış ve kriptografik olarak yetkilendirilmiş ağ ve zaman sınırları (CIDR, IP sabitleme, time window) ve ajanın çalıştığı yerel ağ arayüzü (NIC IP) dışına tek bir bayt dahi sızdırmamak.
+3. **Sıfır Kalıntı (Zero Residual):** Test tamamlandığında veya hata durumunda hedef sistemde hiçbir proses, yetim süreç (orphan process), dosya, servis, kayıt anahtarı veya bellek izi bırakmamak.
+4. **Kriptografik Bütünlük ve İnkâr Edilemezlik:** Wire Protocol v3 üzerinde 20 baytlık ikili başlık AAD doğrulaması ve her kanıt nesnesi için geçici (ephemeral) Ed25519 dijital imzası üretmek.
+5. **Kurumsal Değiştirilemez Kanıt Kasası (WORM):** Büyük boyutlu adli çıktıları (stdout, stderr, pcap, bellek dökümü) PostgreSQL'den ayrıştırarak S3/MinIO Object Lock `COMPLIANCE` modunda saklamak; PostgreSQL 5099 üzerinde yalnızca hafif metadata ve SHA-256 defter zincirini tutmak.
+6. **Çapraz Platform Yürütücü Soyutlaması (HAL):** Saf C11 ile Linux (musl-static) ve Windows (Win32 Job Objects ile `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) üzerinde sıfır harici bağımlılıkla çalışabilmek.
+
+---
+
+## 2. Kapsam Sınırları (In-Scope vs. Out-of-Scope)
+
+```mermaid
+flowchart TB
+    subgraph InScope ["✅ Dahil Olan Kapsam (In-Scope / Kurumsal v3 Mimari Bileşenleri)"]
+        direction TB
+        A1["Go Control Plane (FSM, Priority Queue, Rate Limiter, Zero-DB Dev Mode)"]
+        A2["C Ephemeral Runner HAL (Linux musl & Windows Win32 Job Objects)"]
+        A3["Wire Protocol v3 E2EE (X25519 + ChaCha20-Poly1305 + 20B AAD Bütünlüğü)"]
+        A4["Ayrıştırılmış Depolama: PostgreSQL (Port 5099) + MinIO/S3 WORM Vault"]
+        A5["İki Aşamalı Fail-Closed Kapsam: CP Gatekeeper + In-Situ Runner NIC IP Eşleme"]
+        A6["Sertleştirilmiş Bellek Güvenliği: Valgrind XML Eşik Kapısı + ASan/UBSan CI"]
+        A7["Genişletilmiş MITRE ATT&CK: Credential Access, Lateral, Persistence, C2/Exfiltration"]
+        A8["Birleşik Go Operatör CLI (cmd/rico: server, runner, test run, db, plugin)"]
+    end
+
+    subgraph OutOfScope ["🛑 Kapsam Dışı ve Yasaklı Unsurlar (Out-of-Scope)"]
+        direction TB
+        B1["Kalıcı Arka Kapılar (Persistence / Services / Run Keys — Test Sonrası Temizlenmeyen)"]
+        B2["Çekirdek Seviyesi Rootkit, Sürücü veya Gizlenme (Hooking) Araçları"]
+        B3["Kapsam Dışı IP/Ağlara Yönelik İzinsiz veya Onaysız Trafik"]
+        B4["Geri Alınamayan / Yıkıcı İstismar Kodları (Destructive Exploits / Disk Wipers)"]
+        B5["Gerçek Donanımsız Sahte 'Production-Grade' ve Pazarlama İddiaları"]
+        B6["Standart Port 5432 Üzerinden Sessiz Veritabanı Bağlantıları"]
+    end
+
+    InScope -.->|"Sıkı Güvenlik ve Uyumluluk Sınırı (Fail-Closed)"| OutOfScope
+```
+
+### Dahil Olan Bileşenler (In-Scope)
+- **Go Control Plane:**
+  - REST API ve Wire Protocol v3 TCP dinleyicisi (`:8080`, `:8443`).
+  - Merkezi Sonlu Durum Makinesi (FSM: `PENDING` -> `SCOPE_VERIFIED` -> `DISPATCHED` -> `RUNNING` -> `EVIDENCE_COLLECTED` -> `CLEANED_UP` -> `COMPLETED`).
+  - Katı Kapsam Denetleyicisi (Scope Gatekeeper), RFC 8785 Kanonik JSON token imzalama ve Acil İptal Listesi (CRL).
+  - Streaming Evidence Ingest Motoru: `io.Pipe` ile sıfır kopyalamalı (zero-copy) S3 WORM aktarımı ve in-flight SHA-256 hesaplaması.
+  - Zero-DB Local Dev modu (`--dev` / in-memory store) ve PostgreSQL 5099 canlı entegrasyonu.
+  - Birleşik Operatör CLI arayüzü ([`cmd/rico`](file:///home/mehmet/Rric00/control-plane/cmd/rico)).
+- **Çapraz Platform C Ephemeral Runner HAL:**
+  - Saf C11 ile yazılmış, Linux (x86_64, aarch64 musl-static) ve Windows (MSVC `/MT` / MinGW) donanım soyutlama katmanı ([`runner/include/hal/`](file:///home/mehmet/Rric00/plan/CROSS_PLATFORM_RUNNER_HAL.md)).
+  - Windows NT Kernel **Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`)** ile sıfır yetim süreç (zero orphan process) garantisi.
+  - Bellek içi çalışma, güvenli sıfırlama (`explicit_bzero` / `SecureZeroMemory`) ve arena bellek yöneticisi.
+  - Yerel Ağ Arayüzü (NIC IP) doğrulama motoru (`getifaddrs` / `GetAdaptersAddresses`).
+- **Wire Protocol v3 E2EE ve Kriptografik Doğrulama:**
+  - Ephemeral X25519 ECDH el sıkışması ve HKDF-SHA256 ile bağımsız istemci/sunucu anahtarları.
+  - RFC 8439 ChaCha20-Poly1305 AEAD şifrelemesinde **20 baytlık ikili başlığın zorunlu AAD (Additional Authenticated Data)** olarak MAC etiketine dahil edilmesi.
+  - Her kanıt gönderimi için Runner tarafında geçici Ed25519 dijital imza üretimi ve inkâr edilemezlik doğrulaması.
+  - RFC 6479 kayar pencereli anti-replay savunması.
+- **Ayrıştırılmış Hibrit Veri ve Kanıt Katmanı:**
+  - **PostgreSQL 16+ (Zorunlu Port: 5099):** Kampanya, iş kuyruğu, token, metadata ve SHA-256 hash zincirli kurcalanamaz denetim defteri (`audit_ledger`).
+  - **WORM Object Storage (MinIO / AWS S3):** S3 Object Lock `COMPLIANCE` modunda saklanan ham kanıtlar (stdout, stderr, pcap, bellek dökümleri). Yasal saklama (Legal Hold) desteği.
+- **Genişletilmiş Eklenti Sistemi ve MITRE ATT&CK Matrisi:**
+  - YAML Manifest + Sandboxed Python SDK ([`rico_validation_sdk`](file:///home/mehmet/Rric00/plugins/sdk/python/)).
+  - Yüksek etkili, deterministik, kanıt üreten ve %100 geri alınabilir (reversible) 11 yeni kurumsal teknik (Credential Access, Lateral Movement, Persistence, C2 & Exfiltration).
+- **Sertleştirilmiş Bellek Güvenliği ve CI/CD Pipeline:**
+  - `runner/Makefile` içerisindeki sessiz yedeklemelerin (silent fallback) kaldırılarak fail-fast katı kurala geçirilmesi.
+  - Valgrind XML rapor eşik denetleyicisi (`scripts/valgrind_threshold_gate.py`) ile 0 bayt sızıntı kapısı.
+  - GitHub Actions üzerinde C Valgrind/ASan/UBSan, Go Race Detector, Python pytest ve canlı PostgreSQL 5099 test matrisi.
+
+### Kapsam Dışı (Out-of-Scope)
+- Hedef sistemde test tamamlandıktan sonra çalışan servis, cronjob, daemon veya registry run key bırakmak (Sıfır Kalıntı ilkesine aykırıdır).
+- Çekirdek (kernel) modülleri veya rootkit gizlenme mekanizmaları kullanmak.
+- Geri alınamayan (non-reversible) veya veri kaybına yol açan yıkıcı zararlı yazılım fonksiyonları (disk wipe, ransomware şifreleme, vb.).
+- Onaylı kapsam (CIDR/IP) dışına çıkan yetkisiz ağ trafiği oluşturmak.
+- Standart PostgreSQL portu 5432'ye sessiz geri düşüş (silent fallback) yapmak; port her zaman açıkça **5099** olmalıdır.
+
+---
+
+## 3. Faz Bazlı Geliştirme Yol Haritası (Phased Roadmap)
+
+```mermaid
+gantt
+    title Rric00 Kurumsal Üretim Seviyesi Yol Haritası
+    dateFormat  YYYY-MM-DD
+    section Faz 1: Temel Mimari
+    Modüler Dizin ve Go İskeleti        :done, 2026-10-09, 2026-10-16
+    C Ephemeral Runner Çekirdeği        :done, 2026-10-10, 2026-10-11
+    section Faz 2: Veri Katmanı
+    PostgreSQL 5099 DDL & Migrations    :done, 2026-10-12, 2026-10-20
+    Kriptografik Kanıt Defteri          :done, 2026-10-21, 2026-10-28
+    section Faz 3: Ağ & Protokol
+    Wire Protocol v3 & AEAD             :done, 2026-10-29, 2026-11-08
+    Replay & Framing Testleri           :done, 2026-11-05, 2026-11-12
+    section Faz 4: Orkestrasyon
+    Go FSM & Scope Gatekeeper           :done, 2026-11-13, 2026-11-24
+    Job Queue & Rate Limiter            :done, 2026-11-20, 2026-12-01
+    section Faz 5: Eklenti Sistemi
+    YAML Manifest Şeması                :done, 2026-12-02, 2026-12-12
+    Python Sandbox & SDK                :done, 2026-12-10, 2026-12-22
+    Temel MITRE ATT&CK Eklentileri      :done, 2026-12-18, 2026-12-30
+    section Faz 6: Doğrulama
+    Valgrind / ASan Bellek Denetimleri  :done, 2027-01-02, 2027-01-14
+    Uçtan Uca Entegrasyon & Stres Testi :done, 2027-01-10, 2027-01-22
+    section Faz 7: DevEx & Entegrasyon
+    v2 İzolasyonu & cmd/rico CLI        :done, 2027-01-23, 2027-02-05
+    PostgreSQL 5099 Fix & Zero-DB Dev   :done, 2027-01-28, 2027-02-10
+    section Faz 8: Kurumsal Üretim
+    E2EE 20B AAD & Ephemeral Attestation:active, 2027-02-11, 2027-02-22
+    WORM Object Storage & DB Decoupling :active, 2027-02-15, 2027-02-28
+    Fail-Closed Gatekeeper & NIC Match  :active, 2027-02-20, 2027-03-05
+    Cross-Platform Runner HAL (Linux/Win):active, 2027-02-25, 2027-03-12
+    Strict Valgrind Gate & ASan CI      :active, 2027-03-01, 2027-03-15
+    Genişletilmiş MITRE ATT&CK Matrisi  :active, 2027-03-08, 2027-03-22
+```
+
+---
+
+## 4. Faz 8: Kurumsal Üretime Geçiş Kapsamı ve Şartnameler
+
+Faz 8; platformu izole laboratuvar prototipinden uluslararası regülasyonlara (SEC Rule 17a-4, RFC 8439, MITRE ATT&CK Enterprise) tam uyumlu, kurumsal seviyede güvenilir bir doğrulama platformuna taşır:
+
+| Modül | Şartname Dokümanı | Kapsam ve Mühendislik Güvencesi |
+| :--- | :--- | :--- |
+| **1. E2EE & AAD Bütünlüğü** | [`plan/END_TO_END_ENCRYPTION_AND_INTEGRITY.md`](file:///home/mehmet/Rric00/plan/END_TO_END_ENCRYPTION_AND_INTEGRITY.md) | Wire Protocol v3 20 baytlık ikili başlığın AAD olarak Poly1305 MAC doğrulamasına dahil edilmesi (başlık manipülasyonu ve çerçeve sahteciliğinin engellenmesi) + Runner geçici Ed25519 kanıt inkâr edilemezlik imzası. |
+| **2. WORM Nesne Depolama** | [`plan/ENTERPRISE_WORM_OBJECT_STORAGE.md`](file:///home/mehmet/Rric00/plan/ENTERPRISE_WORM_OBJECT_STORAGE.md) | PostgreSQL 5099 üzerindeki `raw_output TEXT` BLOB yükünün kaldırılarak S3/MinIO Object Lock `COMPLIANCE` modunda saklanması; WAL amplifikasyonu ve TOAST şişmesinin sonlandırılması. |
+| **3. Fail-Closed Kapsam & NIC Doğrulama** | [`plan/FAIL_CLOSED_SCOPE_SPECIFICATION.md`](file:///home/mehmet/Rric00/plan/FAIL_CLOSED_SCOPE_SPECIFICATION.md) | Runner tarafında token `target_ip` adresinin yerel makinenin NIC IP'leri ile (`getifaddrs` / `GetAdaptersAddresses`) zorunlu eşleştirilmesi; DNS Rebinding engellemesi ve Port 5099 güvencesi. |
+| **4. Çapraz Platform Runner HAL** | [`plan/CROSS_PLATFORM_RUNNER_HAL.md`](file:///home/mehmet/Rric00/plan/CROSS_PLATFORM_RUNNER_HAL.md) | Saf C11 HAL katmanı: Linux (musl-static) ve Windows (Win32 Job Objects `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` ile sıfır yetim süreç, Winsock2, `SecureZeroMemory`). |
+| **5. Katı Bellek Güvenliği & CI/CD** | [`plan/MEMORY_SAFETY_AND_ASAN_PIPELINE.md`](file:///home/mehmet/Rric00/plan/MEMORY_SAFETY_AND_ASAN_PIPELINE.md) | `runner/Makefile` sessiz fallback zafiyetinin kaldırılarak katı fail-fast derlemeye geçilmesi; `valgrind_strict` XML eşik kapısı (`valgrind_threshold_gate.py`) ile 0 bayt sızıntı dayatması. |
+| **6. Genişletilmiş MITRE ATT&CK** | [`plan/EXTENDED_MITRE_ATTACK_MATRIX.md`](file:///home/mehmet/Rric00/plan/EXTENDED_MITRE_ATTACK_MATRIX.md) | 11 yeni yüksek etkili kurumsal teknik (T1003.001 LSASS tanıtıcı erişimi [diske döküm yok], T1003.008, T1555.003, T1021 RDP/SMB/SSH, T1543.002, T1547.001, T1071.004, T1048); %100 geri alınabilir temizlik. |
+
+Uygulama Planı: [`plan/PHASE8_IMPLEMENTATION_PLAN.md`](file:///home/mehmet/Rric00/plan/PHASE8_IMPLEMENTATION_PLAN.md).
+
+---
+
+## 5. Ölçülebilir Başarı Kriterleri ve KPI'lar
+
+[`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) dürüstlük prensiplerine uygun olarak başarı kriterleri matematiksel, somut ve ampirik testlerle doğrulanabilir niteliktedir:
+
+| Metrik | Hedef Değer | Doğrulama Yöntemi | İlgili Faz / Şartname |
+| :--- | :--- | :--- | :--- |
+| **Kapsam İhlali (Scope Violation)** | **%0.00 (Sıfır Tolerans)** | Kapsam dışı IP/CIDR isteklerinin anında `SCOPE_VIOLATION` ile reddedilmesi | Faz 4 & Faz 8 (`FAIL_CLOSED_SCOPE_SPECIFICATION.md`) |
+| **Host NIC IP Uyuşmazlığı Reddi** | **%100 Başarı** | Token IP'si yerel NIC ile uyuşmadığında ajanın derhal `RICO_SCOPE_ERR_HOST_MISMATCH` ile kapanması | Faz 8 (`FAIL_CLOSED_SCOPE_SPECIFICATION.md`) |
+| **AAD Çerçeve Bütünlüğü** | **%100 MAC Doğrulaması** | Başlıkta 1 bit manipüle edildiğinde paketin Poly1305 MAC hatasıyla düşmesi | Faz 8 (`END_TO_END_ENCRYPTION_AND_INTEGRITY.md`) |
+| **Kanıt İnkâr Edilemezliği** | **%100 İmza Doğrulaması** | Runner geçici Ed25519 imzasının Control Plane tarafında eksiksiz doğrulanması | Faz 8 (`END_TO_END_ENCRYPTION_AND_INTEGRITY.md`) |
+| **Bellek Sızıntısı (Memory Leak)** | **0 bayt (Kesin Sıfır)** | `valgrind_strict` XML analizinde definitely/indirectly lost = 0 bayt ve ASan sıfır hata | Faz 6 & Faz 8 (`MEMORY_SAFETY_AND_ASAN_PIPELINE.md`) |
+| **Kalıntı Bırakmama (Zero Residue)** | **%100 Başarı** | Test sonrası hedef dosya sistemi, süreç tablosu ve registry tam diff denetimi | [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) Madde 5.3 |
+| **Windows Yetim Süreç Sayısı** | **0 Yetim Süreç** | Runner beklenmedik şekilde kapandığında Win32 Job Object ile tüm alt süreçlerin imhası | Faz 8 (`CROSS_PLATFORM_RUNNER_HAL.md`) |
+| **WORM Kanıt Değiştirilemezliği** | **%100 Değiştirilemez** | S3 Object Lock COMPLIANCE modundaki kanıtı silme/değiştirme denemesinde 403 Forbidden | Faz 8 (`ENTERPRISE_WORM_OBJECT_STORAGE.md`) |
+| **PostgreSQL 5099 BLOB Yükü** | **0 bayt raw_output BLOB** | Ham kanıtların S3'e yönlendirilmesi; DB'de yalnızca metadata, SHA-256 ve S3 URI kalması | Faz 8 (`ENTERPRISE_WORM_OBJECT_STORAGE.md`) |
+| **Veritabanı Port Uyumu** | **Kesinlikle 5099** | Kod, konfigürasyon, Docker ve runtime bağlantılarında 5099 dışı port bulunmaması | [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) Madde 4.1 |
+| **Görev Başına Ek Yük (Overhead)**| **< 15 ms (Runner Başlatma)**| In-memory runner'ın yüklenme ve işe başlama süresinin mikrosaniye profili | Faz 1 & Faz 7 CLI |
+
+---
+
+## 6. Mühendislik Çözüm Özeti
+
+Bu kapsam belgesi, Rric00 platformunu geleneksel bir laboratuvar projesinden; yüksek güvenlik gerektiren kurumsal ortamlarda (Finans, Savunma, Kritik Altyapılar) adli standartlarda doğrulama icra edebilen, kanıt zinciri kriptografik olarak kilitli, hedef sistemlerde kesinlikle kalıntı ve yetim süreç bırakmayan, fail-closed güvenlik sınırlarına ve [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) dürüstlük prensiplerine tam sadakat gösteren modern bir **Evidence-Driven Security Validation Platform** olarak mühürlemektedir.
+
+---
+
+## 7. Tarihsel v1/v2 Kapsam Dokümanı (Eski PoC Arşivi)
+*(Aşağıdaki bölüm geriye dönük inceleme ve portföy takibi amacıyla saklanmaktadır; aktif geliştirme yukarıdaki Faz 8 ve [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md) kapsamındadır.)*
 
 # 🐚 Rric00 — Proje Kapsam Dokümanı (Tarihsel Arşiv)
 

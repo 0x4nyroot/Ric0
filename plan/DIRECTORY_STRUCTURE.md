@@ -34,7 +34,9 @@ Rric00/
 │   ├── CROSS_PLATFORM_RUNNER_HAL.md          # Çapraz Platform Ephemeral Runner HAL (Linux musl & Windows)
 │   ├── MEMORY_SAFETY_AND_ASAN_PIPELINE.md    # Valgrind XML Eşik Kapısı & ASan/UBSan Pipeline
 │   ├── EXTENDED_MITRE_ATTACK_MATRIX.md       # Genişletilmiş MITRE ATT&CK Matrisi & Rollback Probları
-│   └── END_TO_END_ENCRYPTION_AND_INTEGRITY.md # Uçtan Uca Şifreleme (E2EE), 20B AAD & Attestation
+│   ├── END_TO_END_ENCRYPTION_AND_INTEGRITY.md # Uçtan Uca Şifreleme (E2EE), 20B AAD & Attestation
+│   ├── PHASE8_IMPLEMENTATION_PLAN.md         # Faz 8 Aktif Uygulama Planı (24 Commit / %50-%50)
+│   └── [PHASE3..7]_IMPLEMENTATION_PLAN.md    # Tamamlanan Faz 3-7 Uygulama Planları Arşivi
 │
 ├── api/                            # Paylaşılan Arayüz ve Şema Tanımları
 │   ├── proto/
@@ -57,7 +59,9 @@ Rric00/
 │   │   │   ├── runner.go           # C Ephemeral Runner prob yöneticisi
 │   │   │   ├── test.go             # Tek satır eklenti yürütücüsü
 │   │   │   ├── plugin.go           # Eklenti kataloğu ve manifest denetleyicisi
-│   │   │   └── db.go               # PostgreSQL 5099 konteyner ve migrasyon yöneticisi
+│   │   │   ├── db.go               # PostgreSQL 5099 konteyner ve migrasyon yöneticisi
+│   │   │   ├── evidence.go         # WORM kanıt teftiş ve imza doğrulayıcısı
+│   │   │   └── scope.go            # Kapsam ve NIC eşleşme denetleyicisi
 │   │   └── rico-server/
 │   │       ├── main.go             # Control Plane binary giriş noktası
 │   │       └── health.go           # /healthz ve profil uç noktaları
@@ -65,30 +69,44 @@ Rric00/
 │   │   ├── api/                    # REST ve gRPC API sunucuları
 │   │   ├── orchestrator/           # Görev dağıtım ve durum yönetimi
 │   │   ├── statemachine/           # FSM motoru ve geçiş kuralları
-│   │   ├── scope/                  # Fail-closed CIDR ve imza denetimi
+│   │   ├── scope/                  # Fail-closed CIDR, imza ve NIC denetimi
 │   │   ├── jobqueue/               # Öncelikli kuyruk ve token bucket limiter
-│   │   ├── evidence/               # Kanıt ayrıştırma ve SHA-256 defter motoru
-│   │   └── store/                  # pgxpool PostgreSQL bağlantısı (Port 5099)
+│   │   ├── evidence/               # Streaming Ingest, Attestation ve SHA-256 defteri
+│   │   └── store/                  # pgxpool PostgreSQL (Port 5099) ve WORM S3 istemcisi
+│   │       └── worm/               # MinIO/S3 Compliance Lock WORM istemcisi
 │   └── pkg/
 │       ├── proto/                  # Üretilmiş gRPC kodları
-│       └── protocol/               # Wire Protocol v3 Go encoder/decoder
+│       └── protocol/               # Wire Protocol v3 Go encoder/decoder (20B AAD)
 │
-├── runner/                         # C Ephemeral Runner (Probe)
-│   ├── Makefile                    # Musl-static derleyici bayrakları
+├── runner/                         # C Ephemeral Runner (HAL Destekli Probe)
+│   ├── Makefile                    # Fail-fast ve katı bellek bayrakları
+│   ├── Makefile.win                # Windows MSVC derleme kuralı
 │   ├── include/
 │   │   ├── arena.h                 # Bounded memory arena tahsisatı
 │   │   ├── crypto.h                # Minimal Ed25519 / ChaCha20-Poly1305
 │   │   ├── executor.h              # Fork/execve izole yürütme kovanı
 │   │   ├── protocol.h              # Wire Protocol v3 binary parser
-│   │   └── cleanup.h               # explicit_bzero ve güvenli çıkış
+│   │   ├── cleanup.h               # explicit_bzero ve güvenli çıkış
+│   │   ├── attestation.h           # Ephemeral Ed25519 imza motoru
+│   │   └── hal/                    # C11 Donanım Soyutlama Katmanı (HAL)
+│   │       ├── rico_hal.h          # Ana HAL başlığı
+│   │       ├── rico_hal_process.h  # Süreç yönetimi (memfd / Win32 Jobs)
+│   │       ├── rico_hal_net.h      # Soket I/O ve non-blocking ağ
+│   │       ├── rico_hal_memory.h   # Güvenli bellek sıfırlama
+│   │       ├── rico_hal_time.h     # Monotonik zaman
+│   │       └── rico_hal_interface.h# Yerel NIC IP sorgulama
 │   └── src/
 │       ├── main.c                  # Runner giriş noktası ve watchdog
 │       ├── arena.c                 # Bellek havuzu implementasyonu
 │       ├── crypto.c                # Gömülü bağımsız kriptografi
 │       ├── network.c               # mTLS / TCP soket yönetimi
-│       ├── protocol.c              # Paket ayrıştırma ve CRC/Tag doğrulama
+│       ├── protocol.c              # Paket ayrıştırma ve 20B AAD doğrulama
 │       ├── executor.c              # Eklenti çalıştırma ve pipe yönlendirme
-│       └── cleanup.c               # İz silme ve bellek sıfırlama
+│       ├── cleanup.c               # İz silme ve bellek sıfırlama
+│       ├── attestation.c           # Ephemeral Ed25519 imza üretimi
+│       └── hal/                    # HAL Platform Gerçekleştirmeleri
+│           ├── linux/              # memfd_create, getifaddrs, explicit_bzero
+│           └── windows/            # Win32 Job Objects, Winsock2, SecureZeroMemory
 │
 ├── plugins/                        # Doğrulama Eklentileri (YAML + Python)
 │   ├── sdk/
@@ -99,27 +117,32 @@ Rric00/
 │   │           ├── base.py         # SecurityValidationPlugin temel sınıfı
 │   │           ├── evidence.py     # Kanıt toplama yardımcıları
 │   │           └── sandbox.py      # Güvenli yürütme kısıtlayıcıları
-│   ├── discovery/
-│   │   └── t1082_system_info/
-│   │       ├── plugin.yaml         # MITRE T1082 Manifestosu
-│   │       └── plugin.py           # Yürütme ve kanıt toplama kodu
-│   ├── execution/
-│   │   └── t1059_004_unix_shell/
-│   │       ├── plugin.yaml         # MITRE T1059.004 Manifestosu
-│   │       └── plugin.py
-│   └── defense_evasion/
-│       └── t1562_001_impair_defenses/
-│           ├── plugin.yaml         # MITRE T1562.001 Manifestosu
-│           └── plugin.py
+│   ├── discovery/                  # Keşif Teknikleri (T1082)
+│   ├── execution/                  # Yürütme Teknikleri (T1059)
+│   ├── defense_evasion/            # Savunma Atlama Teknikleri (T1562)
+│   ├── credential_access/          # Kimlik Bilgisi Erişimi (T1003.001, T1003.008, T1555)
+│   ├── lateral_movement/           # Yanal Hareket (T1021.001 RDP, T1021.002 SMB)
+│   ├── persistence/                # Kalıcılık Denetimi (T1543 Systemd, T1547 Registry)
+│   └── c2_exfiltration/            # C2 & Veri Sızıntısı (T1071.004 DNS, T1048 ICMP)
 │
 ├── deployments/                    # Dağıtım ve Altyapı Dosyaları
 │   ├── docker/
-│   │   ├── docker-compose.yml      # Postgres 5099 + Control Plane ortamı
+│   │   ├── docker-compose.yml      # Postgres 5099 + MinIO WORM + CP ortamı
 │   │   ├── Dockerfile.control_plane
 │   │   └── Dockerfile.runner
-│   └── migrations/                 # PostgreSQL Veritabanı Şemaları
-│       ├── 001_init_schema.up.sql  # Port 5099 uyumlu DDL tabloları
-│       └── 001_init_schema.down.sql
+│   └── migrations/                 # PostgreSQL Veritabanı Şemaları (Port 5099)
+│       ├── 001_init_schema.up.sql
+│       ├── 002_constraints_and_indexes.up.sql
+│       ├── 003_ledger_enhancement.up.sql
+│       ├── 004_plugins_catalog.up.sql
+│       ├── 005_fix_artifact_sha_type.up.sql
+│       ├── 006_worm_object_storage.up.sql
+│       └── 007_scope_revocation.up.sql
+│
+├── scripts/                        # Otomasyon ve Doğrulama Betikleri
+│   ├── physical_smoke_test.sh      # Faz 7 E2E duman testi
+│   ├── valgrind_threshold_gate.py  # Katı Valgrind XML 0-sızıntı kapısı
+│   └── phase8_acceptance_smoke_test.sh # Faz 8 kabul ve sertleştirme testi
 │
 ├── legacy/v2/                      # Tarihsel v1/v2 C2 ve test arşivi
 │   ├── src/ & include/             # Eski C2 kaynak kodları

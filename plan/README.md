@@ -54,6 +54,9 @@ plan/
 ├── EXTENDED_MITRE_ATTACK_MATRIX.md       # Genişletilmiş Kurumsal MITRE ATT&CK Matrisi ve Geri Alınabilir Problar
 ├── END_TO_END_ENCRYPTION_AND_INTEGRITY.md # Uçtan Uca Şifreleme (E2EE), 20B AAD Bütünlüğü ve Ephemeral Attestation
 │
+├── [AKTİF FAZ UYGULAMA PLANI (ACTIVE IMPLEMENTATION PLAN)]
+│   └── PHASE8_IMPLEMENTATION_PLAN.md      # Faz 8: Kurumsal Üretime Geçiş, E2EE, WORM, HAL, Bellek ve Genişletilmiş ATT&CK
+│
 └── [TAMAMLANAN FAZ PLANLARI (HISTORICAL PHASE ROADMAPS)]
     ├── PHASE3_IMPLEMENTATION_PLAN.md      # Faz 3: Wire Protocol v3 Eşit Görev Dağılımı ve Mühendislik Planı
     ├── PHASE4_IMPLEMENTATION_PLAN.md      # Faz 4: Orkestrasyon, Kapsam ve FSM Eşit Görev Dağılım Planı
