@@ -60,6 +60,40 @@ func TestHeader_EncodeDecode(t *testing.T) {
 	}
 }
 
+// TestHeader_SerializeAAD verifies 20-byte binary frame header AAD serialization.
+func TestHeader_SerializeAAD(t *testing.T) {
+	hdr := &protocol.Header{
+		Magic:          protocol.Magic,
+		Version:        protocol.Version,
+		FrameType:      protocol.FrameTaskAssign,
+		Flags:          protocol.FlagEncrypted,
+		Reserved:       0,
+		StreamID:       10,
+		Padding:        0,
+		SequenceNumber: 500,
+		PayloadLength:  256,
+		Nonce:          protocol.ConstructRFC8439Nonce(10, false, 500),
+	}
+
+	aad := protocol.SerializeFrameHeaderAAD(hdr)
+	if len(aad) != protocol.AADSize {
+		t.Fatalf("expected AAD length %d, got %d", protocol.AADSize, len(aad))
+	}
+
+	encoded := hdr.Encode()
+	if !bytes.Equal(aad, encoded[:protocol.AADSize]) {
+		t.Fatalf("expected AAD to exactly match first %d bytes of encoded header", protocol.AADSize)
+	}
+
+	if !bytes.Equal(aad, hdr.SerializeAAD()) {
+		t.Fatalf("expected method SerializeAAD() to match function SerializeFrameHeaderAAD()")
+	}
+
+	if protocol.SerializeFrameHeaderAAD(nil) != nil {
+		t.Fatal("expected nil for nil header AAD serialization")
+	}
+}
+
 // TestHeader_ValidationErrors, bozuk sihirli sayı, geçersiz sürüm veya
 // yetersiz bayt içeren paketlerin fail-closed prensibiyle reddedildiğini doğrular.
 func TestHeader_ValidationErrors(t *testing.T) {

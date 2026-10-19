@@ -133,6 +133,43 @@ func (h *Header) Encode() []byte {
 	return buf
 }
 
+// AADSize: RFC 8439 ChaCha20-Poly1305 AEAD için 20-baytlık ikili başlık AAD uzunluğu.
+const AADSize = 20
+
+// SerializeFrameHeaderAAD, Header nesnesinin 20-baytlık ikili AAD (Additional Authenticated Data) tamponunu üretir.
+//
+// Düzen (20 Bayt):
+// [0..3]:   Magic (4 bayt)
+// [4]:      Version (1 bayt)
+// [5]:      FrameType (1 bayt)
+// [6]:      Flags (1 bayt)
+// [7]:      Reserved (1 bayt)
+// [8..9]:   StreamID (2 bayt)
+// [10..11]: Padding (2 bayt)
+// [12..15]: SequenceNumber (4 bayt)
+// [16..19]: PayloadLength (4 bayt)
+func SerializeFrameHeaderAAD(h *Header) []byte {
+	if h == nil {
+		return nil
+	}
+	buf := make([]byte, AADSize)
+	binary.BigEndian.PutUint32(buf[0:4], h.Magic)
+	buf[4] = h.Version
+	buf[5] = byte(h.FrameType)
+	buf[6] = h.Flags
+	buf[7] = h.Reserved
+	binary.BigEndian.PutUint16(buf[8:10], h.StreamID)
+	binary.BigEndian.PutUint16(buf[10:12], h.Padding)
+	binary.BigEndian.PutUint32(buf[12:16], h.SequenceNumber)
+	binary.BigEndian.PutUint32(buf[16:20], h.PayloadLength)
+	return buf
+}
+
+// SerializeAAD, Header nesnesinin 20-baytlık AAD tamponunu döndürür.
+func (h *Header) SerializeAAD() []byte {
+	return SerializeFrameHeaderAAD(h)
+}
+
 // DecodeHeader, ağdan okunan 32 baytlık ham veriyi Header yapısına ayrıştırır ve protokol kurallarını denetler.
 func DecodeHeader(data []byte) (*Header, error) {
 	if len(data) < HeaderSize {
