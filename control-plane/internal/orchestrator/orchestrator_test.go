@@ -384,7 +384,7 @@ func TestOrchestrator_ExecuteJob_Success(t *testing.T) {
 		}
 
 		// Decrypt payload
-		plaintext, err := protocol.DecryptPayload(sessionKey, frame.Header.Nonce[:], frame.Payload, frame.Tag, nil)
+		plaintext, err := protocol.DecryptFrame(frame, sessionKey)
 		if err != nil {
 			t.Errorf("runner failed to decrypt task: %v", err)
 			return
@@ -403,8 +403,11 @@ func TestOrchestrator_ExecuteJob_Success(t *testing.T) {
 		}
 		ackBytes, _ := protocol.EncodeJSON(ack)
 		ackNonce := protocol.ConstructRFC8439Nonce(uint32(frame.Header.StreamID), true, 1)
-		cipher, tag, _ := protocol.EncryptPayload(sessionKey, ackNonce[:], ackBytes, nil)
-		ackFrame := protocol.NewEncryptedFrame(protocol.FrameTaskAck, frame.Header.StreamID, 1, ackNonce, cipher, tag, 0)
+		ackFrame := protocol.NewEncryptedFrame(protocol.FrameTaskAck, frame.Header.StreamID, 1, ackNonce, nil, nil, 0)
+		if err := protocol.EncryptFrame(ackFrame, ackBytes, sessionKey); err != nil {
+			t.Errorf("runner failed to encrypt ack: %v", err)
+			return
+		}
 		if err := clientCodec.WriteFrame(ackFrame); err != nil {
 			t.Errorf("runner failed to send ack frame: %v", err)
 		}
@@ -450,9 +453,18 @@ func TestOrchestrator_ExecuteJob_RunnerRejected(t *testing.T) {
 	job, _ := orch.queue.Get(res.RunID)
 
 	go func() {
-		frame, _ := clientCodec.ReadFrame()
-		plaintext, _ := protocol.DecryptPayload(sessionKey, frame.Header.Nonce[:], frame.Payload, frame.Tag, nil)
-		task, _ := protocol.DecodeJSON[protocol.TaskAssignPayload](plaintext)
+		frame, err := clientCodec.ReadFrame()
+		if err != nil {
+			return
+		}
+		plaintext, err := protocol.DecryptFrame(frame, sessionKey)
+		if err != nil {
+			return
+		}
+		task, err := protocol.DecodeJSON[protocol.TaskAssignPayload](plaintext)
+		if err != nil || task == nil {
+			return
+		}
 
 		ack := &protocol.TaskAckPayload{
 			TaskID:       task.TaskID,
@@ -462,8 +474,8 @@ func TestOrchestrator_ExecuteJob_RunnerRejected(t *testing.T) {
 		}
 		ackBytes, _ := protocol.EncodeJSON(ack)
 		ackNonce := protocol.ConstructRFC8439Nonce(uint32(frame.Header.StreamID), true, 1)
-		cipher, tag, _ := protocol.EncryptPayload(sessionKey, ackNonce[:], ackBytes, nil)
-		ackFrame := protocol.NewEncryptedFrame(protocol.FrameTaskAck, frame.Header.StreamID, 1, ackNonce, cipher, tag, 0)
+		ackFrame := protocol.NewEncryptedFrame(protocol.FrameTaskAck, frame.Header.StreamID, 1, ackNonce, nil, nil, 0)
+		_ = protocol.EncryptFrame(ackFrame, ackBytes, sessionKey)
 		_ = clientCodec.WriteFrame(ackFrame)
 	}()
 

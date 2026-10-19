@@ -35,8 +35,8 @@ func TestEvents_TaskAssignAndAckSerialization(t *testing.T) {
 		t.Errorf("FrameType mismatch: got %v, want %v", frame.Header.FrameType, protocol.FrameTaskAssign)
 	}
 
-	// 2. Çözümleme ve Veri Bütünlüğü Doğrulaması
-	decrypted, err := protocol.DecryptPayload(sessionKey, frame.Header.Nonce[:], frame.Payload, frame.Tag, nil)
+	// 2. Çözümleme ve Veri Bütünlüğü Doğrulaması (AAD doğrulamalı DecryptFrame)
+	decrypted, err := protocol.DecryptFrame(frame, sessionKey)
 	if err != nil {
 		t.Fatalf("Failed to decrypt task frame: %v", err)
 	}
@@ -117,8 +117,8 @@ func TestEvents_EvidenceChunkAndChecksumVerification(t *testing.T) {
 		t.Errorf("FlagLastChunk must be set for final chunk")
 	}
 
-	// 4. Çözümleme ve Kanıt Özeti Eşleşmesi
-	decrypted, err := protocol.DecryptPayload(sessionKey, frame.Header.Nonce[:], frame.Payload, frame.Tag, nil)
+	// 4. Çözümleme ve Kanıt Özeti Eşleşmesi (AAD doğrulamalı DecryptFrame)
+	decrypted, err := protocol.DecryptFrame(frame, sessionKey)
 	if err != nil {
 		t.Fatalf("Evidence decryption failed: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestEvents_EmergencyAbortPriorityFrame(t *testing.T) {
 		t.Errorf("FlagEmergencyAbort flag must be strictly set on emergency abort frame")
 	}
 
-	decrypted, err := protocol.DecryptPayload(sessionKey, frame.Header.Nonce[:], frame.Payload, frame.Tag, nil)
+	decrypted, err := protocol.DecryptFrame(frame, sessionKey)
 	if err != nil {
 		t.Fatalf("Abort frame decryption failed: %v", err)
 	}
@@ -210,3 +210,59 @@ func TestEvents_CleanupOrderAndAck(t *testing.T) {
 		t.Errorf("Decoded CleanupAck must have Success=true and ResidualZero=true")
 	}
 }
+
+// TestEvents_AADTamperRejection verifies that tampering with any field of the 20-byte
+// binary header results in Poly1305 MAC authentication rejection during DecryptFrame.
+func TestEvents_AADTamperRejection(t *testing.T) {
+	sessionKey := make([]byte, protocol.SessionKeySize)
+	for i := range sessionKey {
+		sessionKey[i] = byte(i + 13)
+	}
+
+	task := &protocol.TaskAssignPayload{
+		TaskID:         "task-aad-tamper-001",
+		ScopeID:        "scope-001",
+		PluginID:       "t1082",
+		PayloadType:    "script",
+		PayloadData:    []byte("id"),
+		TimeoutSeconds: 10,
+	}
+
+	frame, err := protocol.BuildTaskAssignFrame(1, 42, task, sessionKey)
+	if err != nil {
+		t.Fatalf("BuildTaskAssignFrame failed: %v", err)
+	}
+
+	// 1. Legitimate DecryptFrame must succeed
+	if _, err := protocol.DecryptFrame(frame, sessionKey); err != nil {
+		t.Fatalf("legitimate frame decryption failed: %v", err)
+	}
+
+	// 2. Tampering with StreamID must fail Poly1305 MAC check
+	frame.Header.StreamID ^= 0xFFFF
+	if _, err := protocol.DecryptFrame(frame, sessionKey); err == nil {
+		t.Error("expected authentication failure when StreamID is tampered, got nil")
+	}
+	frame.Header.StreamID ^= 0xFFFF // restore
+
+	// 3. Tampering with SequenceNumber must fail Poly1305 MAC check
+	frame.Header.SequenceNumber ^= 1
+	if _, err := protocol.DecryptFrame(frame, sessionKey); err == nil {
+		t.Error("expected authentication failure when SequenceNumber is tampered, got nil")
+	}
+	frame.Header.SequenceNumber ^= 1 // restore
+
+	// 4. Tampering with FrameType must fail Poly1305 MAC check
+	frame.Header.FrameType ^= 1
+	if _, err := protocol.DecryptFrame(frame, sessionKey); err == nil {
+		t.Error("expected authentication failure when FrameType is tampered, got nil")
+	}
+	frame.Header.FrameType ^= 1 // restore
+
+	// 5. Tampering with Flags must fail Poly1305 MAC check
+	frame.Header.Flags ^= protocol.FlagEmergencyAbort
+	if _, err := protocol.DecryptFrame(frame, sessionKey); err == nil {
+		t.Error("expected authentication failure when Flags are tampered, got nil")
+	}
+}
+

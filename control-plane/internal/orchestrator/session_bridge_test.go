@@ -131,8 +131,8 @@ func TestSessionLifecycleManager_HappyPath(t *testing.T) {
 		}
 		chunkBytes, _ := protocol.EncodeJSON(chunk)
 		nonce1 := protocol.ConstructRFC8439Nonce(10, true, 1)
-		cipher1, tag1, _ := protocol.EncryptPayload(sessionKey, nonce1[:], chunkBytes, nil)
-		frame1 := protocol.NewEncryptedFrame(protocol.FrameEvidenceStream, 10, 1, nonce1, cipher1, tag1, protocol.FlagLastChunk)
+		frame1 := protocol.NewEncryptedFrame(protocol.FrameEvidenceStream, 10, 1, nonce1, nil, nil, protocol.FlagLastChunk)
+		_ = protocol.EncryptFrame(frame1, chunkBytes, sessionKey)
 		if err := clientCodec.WriteFrame(frame1); err != nil {
 			t.Errorf("runner failed sending evidence frame: %v", err)
 			return
@@ -157,8 +157,8 @@ func TestSessionLifecycleManager_HappyPath(t *testing.T) {
 		}
 		ackBytes, _ := protocol.EncodeJSON(ack)
 		nonce2 := protocol.ConstructRFC8439Nonce(10, true, 2)
-		cipher2, tag2, _ := protocol.EncryptPayload(sessionKey, nonce2[:], ackBytes, nil)
-		frame2 := protocol.NewEncryptedFrame(protocol.FrameCleanupAck, 10, 2, nonce2, cipher2, tag2, 0)
+		frame2 := protocol.NewEncryptedFrame(protocol.FrameCleanupAck, 10, 2, nonce2, nil, nil, 0)
+		_ = protocol.EncryptFrame(frame2, ackBytes, sessionKey)
 		if err := clientCodec.WriteFrame(frame2); err != nil {
 			t.Errorf("runner failed sending cleanup ack: %v", err)
 			return
@@ -233,8 +233,8 @@ func TestSessionLifecycleManager_CleanupFailed(t *testing.T) {
 		}
 		chunkBytes, _ := protocol.EncodeJSON(chunk)
 		nonce1 := protocol.ConstructRFC8439Nonce(10, true, 1)
-		cipher1, tag1, _ := protocol.EncryptPayload(sessionKey, nonce1[:], chunkBytes, nil)
-		frame1 := protocol.NewEncryptedFrame(protocol.FrameEvidenceStream, 10, 1, nonce1, cipher1, tag1, protocol.FlagLastChunk)
+		frame1 := protocol.NewEncryptedFrame(protocol.FrameEvidenceStream, 10, 1, nonce1, nil, nil, protocol.FlagLastChunk)
+		_ = protocol.EncryptFrame(frame1, chunkBytes, sessionKey)
 		_ = clientCodec.WriteFrame(frame1)
 
 		// Read cleanup order
@@ -249,8 +249,8 @@ func TestSessionLifecycleManager_CleanupFailed(t *testing.T) {
 		}
 		ackBytes, _ := protocol.EncodeJSON(ack)
 		nonce2 := protocol.ConstructRFC8439Nonce(10, true, 2)
-		cipher2, tag2, _ := protocol.EncryptPayload(sessionKey, nonce2[:], ackBytes, nil)
-		frame2 := protocol.NewEncryptedFrame(protocol.FrameCleanupAck, 10, 2, nonce2, cipher2, tag2, 0)
+		frame2 := protocol.NewEncryptedFrame(protocol.FrameCleanupAck, 10, 2, nonce2, nil, nil, 0)
+		_ = protocol.EncryptFrame(frame2, ackBytes, sessionKey)
 		_ = clientCodec.WriteFrame(frame2)
 	}()
 

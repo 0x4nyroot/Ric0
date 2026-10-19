@@ -207,8 +207,8 @@ func (s *ServerHandshakeSession) HandleEstablished(estabFrame *Frame) error {
 		return errors.New("FRAME_SESSION_ESTABLISHED must be encrypted")
 	}
 
-	// Oturum anahtarı ile şifreli yükü çöz
-	decrypted, err := DecryptPayload(s.sessionKey, estabFrame.Header.Nonce[:], estabFrame.Payload, estabFrame.Tag, nil)
+	// Oturum anahtarı ile şifreli yükü çöz (20-baytlık AAD bütünlük doğrulaması)
+	decrypted, err := DecryptFrame(estabFrame, s.sessionKey)
 	if err != nil {
 		s.state = StateFailed
 		return fmt.Errorf("failed to decrypt established frame: %w", err)
@@ -352,13 +352,12 @@ func (c *ClientHandshakeSession) BuildEstablishedFrame(streamID uint16) (*Frame,
 	}
 
 	nonce := ConstructRFC8439Nonce(uint32(streamID), true, 0)
-	ciphertext, tag, err := EncryptPayload(c.sessionKey, nonce[:], []byte(EstablishedToken), nil)
-	if err != nil {
+	frame := NewEncryptedFrame(FrameSessionEstablished, streamID, 0, nonce, nil, nil, 0)
+	if err := EncryptFrame(frame, []byte(EstablishedToken), c.sessionKey); err != nil {
 		c.state = StateFailed
 		return nil, fmt.Errorf("failed to encrypt established token: %w", err)
 	}
 
-	frame := NewEncryptedFrame(FrameSessionEstablished, streamID, 0, nonce, ciphertext, tag, 0)
 	c.state = StateEstablished
 	return frame, nil
 }

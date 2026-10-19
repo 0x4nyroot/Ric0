@@ -134,14 +134,12 @@ func (s *WireSession) SendEncrypted(frameType protocol.FrameType, plaintext []by
 	counter := atomic.AddUint64(&s.sendCounter, 1)
 	nonce := protocol.ConstructRFC8439Nonce(uint32(s.streamID), false, counter)
 
-	ciphertext, tag, err := protocol.EncryptPayload(s.sessionKey, nonce[:], plaintext, nil)
-	if err != nil {
-		return fmt.Errorf("session encryption error: %w", err)
-	}
-
 	// #nosec G115 - counter rolls over 32-bit sequence space safely
 	seq := uint32(counter)
-	frame := protocol.NewEncryptedFrame(frameType, s.streamID, seq, nonce, ciphertext, tag, flags)
+	frame := protocol.NewEncryptedFrame(frameType, s.streamID, seq, nonce, nil, nil, flags)
+	if err := protocol.EncryptFrame(frame, plaintext, s.sessionKey); err != nil {
+		return fmt.Errorf("session encryption error: %w", err)
+	}
 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -178,12 +176,12 @@ func (s *WireSession) ReceiveEncrypted() (*protocol.Frame, []byte, error) {
 		return nil, nil, fmt.Errorf("%w: seq=%d", ErrReplayAttackDetected, frame.Header.SequenceNumber)
 	}
 
-	// 2. Şifreli Yükü Çöz ve Doğrula
+	// 2. Şifreli Yükü Çöz ve Doğrula (20-Baytlık AAD Bütünlüğü ile)
 	if (frame.Header.Flags & protocol.FlagEncrypted) == 0 {
 		return nil, nil, errors.New("dispatcher: unencrypted frame rejected on established session")
 	}
 
-	plaintext, err := protocol.DecryptPayload(s.sessionKey, frame.Header.Nonce[:], frame.Payload, frame.Tag, nil)
+	plaintext, err := protocol.DecryptFrame(frame, s.sessionKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("session decryption failed: %w", err)
 	}

@@ -122,6 +122,39 @@ func DecodeJSON[T any](data []byte) (*T, error) {
 }
 
 /* ============================================================================
+ * PROTOKOL ÇERÇEVE ŞİFRELEME VE ÇÖZÜMLEME (FRAME ENCRYPT/DECRYPT WITH 20B AAD)
+ * ============================================================================ */
+
+// EncryptFrame encrypts plaintext payload using sessionKey and binds 20-byte binary header as AAD.
+func EncryptFrame(f *Frame, plaintext, sessionKey []byte) error {
+	if f == nil || f.Header == nil {
+		return ErrNilFrame
+	}
+	f.Header.Flags |= FlagEncrypted
+	f.Header.PayloadLength = uint32(len(plaintext))
+	aad := SerializeFrameHeaderAAD(f.Header)
+	ciphertext, tag, err := EncryptPayload(sessionKey, f.Header.Nonce[:], plaintext, aad)
+	if err != nil {
+		return err
+	}
+	f.Payload = ciphertext
+	f.Tag = tag
+	return nil
+}
+
+// DecryptFrame verifies the Poly1305 MAC over (20-byte AAD || ciphertext) and decrypts the payload.
+func DecryptFrame(f *Frame, sessionKey []byte) ([]byte, error) {
+	if f == nil || f.Header == nil {
+		return nil, ErrNilFrame
+	}
+	if f.Header.Flags&FlagEncrypted == 0 {
+		return f.Payload, nil
+	}
+	aad := SerializeFrameHeaderAAD(f.Header)
+	return DecryptPayload(sessionKey, f.Header.Nonce[:], f.Payload, f.Tag, aad)
+}
+
+/* ============================================================================
  * PROTOKOL ÇERÇEVE ÜRETİCİLERİ (FRAME BUILDERS)
  * ============================================================================ */
 
@@ -137,12 +170,12 @@ func BuildTaskAssignFrame(streamID uint16, seq uint32, task *TaskAssignPayload, 
 	}
 
 	nonce := ConstructRFC8439Nonce(uint32(streamID), false, uint64(seq))
-	ciphertext, tag, err := EncryptPayload(sessionKey, nonce[:], payloadBytes, nil)
-	if err != nil {
+	frame := NewEncryptedFrame(FrameTaskAssign, streamID, seq, nonce, nil, nil, 0)
+	if err := EncryptFrame(frame, payloadBytes, sessionKey); err != nil {
 		return nil, fmt.Errorf("task encryption failed: %w", err)
 	}
 
-	return NewEncryptedFrame(FrameTaskAssign, streamID, seq, nonce, ciphertext, tag, 0), nil
+	return frame, nil
 }
 
 // BuildEvidenceChunkFrame, kanıt parçasını SHA-256 özetiyle mühürleyip şifreleyerek çerçeveler.
@@ -168,12 +201,12 @@ func BuildEvidenceChunkFrame(streamID uint16, seq uint32, chunk *EvidenceChunkPa
 	}
 
 	nonce := ConstructRFC8439Nonce(uint32(streamID), true, uint64(seq))
-	ciphertext, tag, err := EncryptPayload(sessionKey, nonce[:], payloadBytes, nil)
-	if err != nil {
+	frame := NewEncryptedFrame(FrameEvidenceStream, streamID, seq, nonce, nil, nil, flags)
+	if err := EncryptFrame(frame, payloadBytes, sessionKey); err != nil {
 		return nil, fmt.Errorf("evidence encryption failed: %w", err)
 	}
 
-	return NewEncryptedFrame(FrameEvidenceStream, streamID, seq, nonce, ciphertext, tag, flags), nil
+	return frame, nil
 }
 
 // BuildEvidenceAckFrame, kanıt parçasının doğrulandığını teyit eden FRAME_EVIDENCE_ACK üretir.
@@ -184,12 +217,12 @@ func BuildEvidenceAckFrame(streamID uint16, seq uint32, ack *EvidenceAckPayload,
 	}
 
 	nonce := ConstructRFC8439Nonce(uint32(streamID), false, uint64(seq))
-	ciphertext, tag, err := EncryptPayload(sessionKey, nonce[:], payloadBytes, nil)
-	if err != nil {
+	frame := NewEncryptedFrame(FrameEvidenceAck, streamID, seq, nonce, nil, nil, 0)
+	if err := EncryptFrame(frame, payloadBytes, sessionKey); err != nil {
 		return nil, fmt.Errorf("evidence ack encryption failed: %w", err)
 	}
 
-	return NewEncryptedFrame(FrameEvidenceAck, streamID, seq, nonce, ciphertext, tag, 0), nil
+	return frame, nil
 }
 
 // BuildEmergencyAbortFrame, acil durum killswitch çerçevesi (`FRAME_ABORT_EMERGENCY`) üretir.
@@ -206,10 +239,10 @@ func BuildEmergencyAbortFrame(streamID uint16, seq uint32, reason string, sessio
 	}
 
 	nonce := ConstructRFC8439Nonce(uint32(streamID), false, uint64(seq))
-	ciphertext, tag, err := EncryptPayload(sessionKey, nonce[:], payloadBytes, nil)
-	if err != nil {
+	frame := NewEncryptedFrame(FrameAbortEmergency, streamID, seq, nonce, nil, nil, FlagEmergencyAbort)
+	if err := EncryptFrame(frame, payloadBytes, sessionKey); err != nil {
 		return nil, fmt.Errorf("abort encryption failed: %w", err)
 	}
 
-	return NewEncryptedFrame(FrameAbortEmergency, streamID, seq, nonce, ciphertext, tag, FlagEmergencyAbort), nil
+	return frame, nil
 }
