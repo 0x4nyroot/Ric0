@@ -564,6 +564,24 @@ func TestInterop_LiveTCP_CrossLanguage_CRunner(t *testing.T) {
 	}
 	t.Logf("✓ Received cryptographically verified evidence chunk from C runner (SHA256: %s)", chunk.SHA256Checksum)
 
+	// 5.b Ephemeral Ed25519 Kanıt Tasdik İmzasını (Attestation) Doğrula
+	if len(chunk.AttestationPublicKey) != protocol.Ed25519PubKeySize {
+		t.Fatalf("expected 32-byte attestation public key, got %d bytes", len(chunk.AttestationPublicKey))
+	}
+	if len(chunk.AttestationSignature) != protocol.Ed25519SignatureSize {
+		t.Fatalf("expected 64-byte attestation signature, got %d bytes", len(chunk.AttestationSignature))
+	}
+	if !protocol.VerifyEvidenceAttestation(chunk.AttestationPublicKey, chunk.AttestationSignature, chunk.TaskID, chunk.ChunkIndex, chunk.SHA256Checksum) {
+		t.Fatalf("ephemeral Ed25519 evidence attestation signature failed verification!")
+	}
+	if protocol.VerifyEvidenceAttestation(chunk.AttestationPublicKey, chunk.AttestationSignature, "task-tampered", chunk.ChunkIndex, chunk.SHA256Checksum) {
+		t.Fatalf("attestation must fail when task_id is tampered")
+	}
+	if protocol.VerifyEvidenceAttestation(chunk.AttestationPublicKey, chunk.AttestationSignature, chunk.TaskID, chunk.ChunkIndex+1, chunk.SHA256Checksum) {
+		t.Fatalf("attestation must fail when chunk_index is tampered")
+	}
+	t.Logf("✓ Verified ephemeral Ed25519 attestation signature from C runner!")
+
 	// 6. Kanıt Onayı Gönder ve Oturumu Kapat
 	ack := &protocol.EvidenceAckPayload{
 		TaskID:     task.TaskID,
