@@ -308,6 +308,9 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
                                 ev_tag, server_session_key, &ev_hdr) == 0);
     dec_evidence[ev_hdr.payload_length] = '\0';
     assert(strstr((const char*)dec_evidence, "RICO_VALIDATION_EVIDENCE_SUCCESS") != NULL);
+    assert(strstr((const char*)dec_evidence, "\"attestation_public_key\":") != NULL);
+    assert(strstr((const char*)dec_evidence, "\"attestation_signature\":") != NULL);
+    assert(strstr((const char*)dec_evidence, "\"sha256_checksum\":") != NULL);
 
     // 6b. Sunucu -> Runner: FRAME_CLEANUP_ORDER Gönder (Şifreli)
     uint8_t cln_order_nonce[12];
@@ -891,6 +894,121 @@ static void test_e2e_plugin_bundle_execution_and_hash_verification(void) {
     printf("    ✓ Plugin bundle lifecycle completed cleanly.\n");
 }
 
+static void test_e2e_mitm_header_tampering_rejection(void) {
+    printf("  [TEST] End-to-end MITM header tampering & fail-closed Poly1305 rejection...\n");
+
+    uint8_t cp_seed[32] = {1, 3, 5, 7, 9, 11};
+    uint8_t cp_pub[RICO_ED25519_PUBKEY_SIZE];
+    uint8_t cp_priv[RICO_ED25519_PRIVKEY_SIZE];
+    crypto_generate_ed25519_keypair(cp_pub, cp_priv, cp_seed);
+
+    uint16_t port = 0;
+    int listen_fd = setup_test_tcp_server(&port);
+
+    pid_t child_pid = fork();
+    assert(child_pid >= 0);
+
+    if (child_pid == 0) {
+        close(listen_fd);
+        memory_arena_t arena;
+        arena_init_dynamic(&arena, RUNNER_DEFAULT_ARENA_SIZE);
+        runner_session_run_client("127.0.0.1", port, 20, cp_pub, 5, &arena);
+        _exit(0);
+    }
+
+    int server_fd = accept(listen_fd, NULL, NULL);
+    assert(server_fd >= 0);
+
+    // Complete Handshake
+    frame_header_t init_hdr;
+    uint8_t init_payload[RICO_HANDSHAKE_INIT_PAYLOAD_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &init_hdr, init_payload, sizeof(init_payload), NULL, 2000) == RICO_NET_OK);
+
+    uint8_t resp_payload[RICO_HANDSHAKE_RESP_PAYLOAD_SIZE];
+    uint8_t server_session_key[RICO_AEAD_KEY_SIZE];
+    assert(handshake_server_simulate_response(init_payload, cp_priv, resp_payload, server_session_key) == HANDSHAKE_OK);
+
+    frame_header_t resp_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_HANDSHAKE_RESP,
+        .stream_id = init_hdr.stream_id,
+        .sequence_number = 1,
+        .payload_length = RICO_HANDSHAKE_RESP_PAYLOAD_SIZE
+    };
+    assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
+
+    frame_header_t estab_hdr;
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 2000) == RICO_NET_OK);
+
+    // Craft a valid task payload
+    const char *task_json = "{\"task_id\":\"task-tamper-mitm\",\"command\":\"echo should_not_run\"}";
+    uint8_t task_nonce[12];
+    construct_rfc8439_nonce(task_nonce, 10, false, 2);
+
+    frame_header_t task_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TASK_ASSIGN,
+        .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
+        .stream_id = 10,
+        .padding = 0,
+        .sequence_number = 2,
+        .payload_length = (uint32_t)strlen(task_json)
+    };
+    memcpy(task_hdr.nonce, task_nonce, 12);
+
+    uint8_t task_cipher[512];
+    uint8_t task_tag[16];
+    assert(helper_encrypt_frame(task_cipher, task_tag, (const uint8_t*)task_json, strlen(task_json),
+                                server_session_key, &task_hdr) == 0);
+
+    // MITM Attack Simulation: Tamper with stream_id in the wire frame header
+    frame_header_t tampered_wire_hdr = task_hdr;
+    tampered_wire_hdr.stream_id = 99; // Tampered stream ID!
+
+    // Send tampered frame
+    assert(runner_socket_send_frame(server_fd, &tampered_wire_hdr, task_cipher, task_tag) == RICO_NET_OK);
+
+    // Runner must reject frame due to Poly1305 AAD mismatch and must NOT execute or send TASK_ACK
+    frame_header_t ack_hdr;
+    uint8_t ack_payload[512];
+    uint8_t ack_tag[16];
+    int recv_rc = runner_socket_recv_frame(server_fd, &ack_hdr, ack_payload, sizeof(ack_payload), ack_tag, 500);
+    assert(recv_rc == RICO_NET_ERR_TIMEOUT); // Timed out, runner dropped tampered frame!
+
+    // Now send legitimate FRAME_ABORT_EMERGENCY
+    uint8_t abort_nonce[12];
+    construct_rfc8439_nonce(abort_nonce, 10, false, 3);
+    frame_header_t abort_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_ABORT_EMERGENCY,
+        .flags = FLAG_ENCRYPTED | FLAG_EMERGENCY_ABORT,
+        .reserved = 0,
+        .stream_id = 10,
+        .padding = 0,
+        .sequence_number = 3,
+        .payload_length = 0
+    };
+    memcpy(abort_hdr.nonce, abort_nonce, 12);
+    uint8_t abort_tag[16] = {0};
+    assert(helper_encrypt_frame(NULL, abort_tag, NULL, 0, server_session_key, &abort_hdr) == 0);
+    assert(runner_socket_send_frame(server_fd, &abort_hdr, NULL, abort_tag) == RICO_NET_OK);
+
+    int status = 0;
+    waitpid(child_pid, &status, 0);
+    assert(WIFEXITED(status));
+    assert(WEXITSTATUS(status) == 0);
+
+    runner_socket_close(server_fd);
+    runner_socket_close(listen_fd);
+    printf("    ✓ MITM tampered frame dropped fail-closed; clean abort verified.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running TCP network socket manager tests...\n");
     test_loopback_frame_roundtrip();
@@ -900,6 +1018,7 @@ int main(void) {
     test_e2e_emergency_abort_killswitch();
     test_e2e_signed_scope_validation_and_violation();
     test_e2e_plugin_bundle_execution_and_hash_verification();
+    test_e2e_mitm_header_tampering_rejection();
     printf("  ✓ All network and e2e integration tests passed successfully.\n");
     return 0;
 }
