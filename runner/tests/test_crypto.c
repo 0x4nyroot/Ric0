@@ -87,17 +87,39 @@ static void test_x25519_and_session_key(void) {
     // Mutual shared secrets must be strictly equal
     assert(memcmp(alice_shared, bob_shared, 32) == 0);
 
-    // Derive wire protocol session key using info string "rico-v3-wire-key"
+    // Derive wire protocol session key using info string "rico-v3-wire-key" and salt
     const char *wire_info = "rico-v3-wire-key";
+    uint8_t client_nonce[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
     uint8_t alice_session_key[32];
     uint8_t bob_session_key[32];
 
     assert(crypto_derive_hkdf_session_key(alice_session_key, alice_shared,
+                                          client_nonce, sizeof(client_nonce),
                                           (const uint8_t*)wire_info, strlen(wire_info)) == 0);
     assert(crypto_derive_hkdf_session_key(bob_session_key, bob_shared,
+                                          client_nonce, sizeof(client_nonce),
                                           (const uint8_t*)wire_info, strlen(wire_info)) == 0);
 
     assert(memcmp(alice_session_key, bob_session_key, 32) == 0);
+
+    // Verify key derived with salt differs from key derived without salt
+    uint8_t no_salt_key[32];
+    assert(crypto_derive_hkdf_session_key(no_salt_key, alice_shared,
+                                          NULL, 0,
+                                          (const uint8_t*)wire_info, strlen(wire_info)) == 0);
+    assert(memcmp(alice_session_key, no_salt_key, 32) != 0);
+
+    // Directional session keys (C2S and S2C)
+    uint8_t alice_c2s[32], alice_s2c[32];
+    uint8_t bob_c2s[32], bob_s2c[32];
+    assert(crypto_derive_directional_session_keys(alice_c2s, alice_s2c, alice_shared,
+                                                 client_nonce, sizeof(client_nonce)) == 0);
+    assert(crypto_derive_directional_session_keys(bob_c2s, bob_s2c, bob_shared,
+                                                 client_nonce, sizeof(client_nonce)) == 0);
+    assert(memcmp(alice_c2s, bob_c2s, 32) == 0);
+    assert(memcmp(alice_s2c, bob_s2c, 32) == 0);
+    // C2S must differ from S2C (reflection protection)
+    assert(memcmp(alice_c2s, alice_s2c, 32) != 0);
 
     // Fail-closed test: all-zero peer public key must be rejected
     uint8_t zero_peer_pub[32] = {0};

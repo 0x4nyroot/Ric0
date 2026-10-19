@@ -112,7 +112,7 @@ static void test_crypto_wire_session_zero_leak(int iterations) {
         // Derive session key with HKDF
         uint8_t session_key[RICO_AEAD_KEY_SIZE];
         const uint8_t info[] = "rric00_wire_session_v3";
-        int rc5 = crypto_derive_hkdf_session_key(session_key, runner_shared, info, sizeof(info) - 1);
+        int rc5 = crypto_derive_hkdf_session_key(session_key, runner_shared, NULL, 0, info, sizeof(info) - 1);
         assert(rc5 == 0);
 
         // Test encryption & decryption of a mock evidence frame

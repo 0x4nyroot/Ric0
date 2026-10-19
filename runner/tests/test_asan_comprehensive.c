@@ -136,7 +136,7 @@ static void test_crypto_edge_cases(void) {
 
     uint8_t session_key[32];
     const char *info = "rico-asan-edge-test";
-    assert(crypto_derive_hkdf_session_key(session_key, shared, (const uint8_t *)info, strlen(info)) == 0);
+    assert(crypto_derive_hkdf_session_key(session_key, shared, NULL, 0, (const uint8_t *)info, strlen(info)) == 0);
 
     uint8_t nonce[12] = {0xAA, 0xBB, 0xCC, 0xDD, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
     uint8_t tag[16];

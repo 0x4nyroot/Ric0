@@ -67,8 +67,8 @@ static void test_crypto_lifecycle_zero_leak(void) {
 
         const char *info = "rico-v3-valgrind-session";
         uint8_t key_c[32], key_s[32];
-        assert(crypto_derive_hkdf_session_key(key_c, client_shared, (const uint8_t *)info, strlen(info)) == 0);
-        assert(crypto_derive_hkdf_session_key(key_s, server_shared, (const uint8_t *)info, strlen(info)) == 0);
+        assert(crypto_derive_hkdf_session_key(key_c, client_shared, NULL, 0, (const uint8_t *)info, strlen(info)) == 0);
+        assert(crypto_derive_hkdf_session_key(key_s, server_shared, NULL, 0, (const uint8_t *)info, strlen(info)) == 0);
         assert(memcmp(key_c, key_s, 32) == 0);
 
         const char *plaintext = "evidence-data-for-valgrind-verification-stream";

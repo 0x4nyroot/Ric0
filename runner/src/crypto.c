@@ -303,13 +303,33 @@ int crypto_derive_x25519_shared(uint8_t shared[RICO_X25519_KEY_SIZE],
 
 int crypto_derive_hkdf_session_key(uint8_t key_out[RICO_AEAD_KEY_SIZE],
                                    const uint8_t shared[RICO_X25519_KEY_SIZE],
+                                   const uint8_t *salt, size_t salt_len,
                                    const uint8_t *info, size_t info_len)
 {
     if (!key_out || !shared) return -1;
     return crypto_hkdf_sha256(key_out, RICO_AEAD_KEY_SIZE,
                               shared, RICO_X25519_KEY_SIZE,
-                              NULL, 0,
+                              salt, salt_len,
                               info, info_len);
+}
+
+int crypto_derive_directional_session_keys(uint8_t c2s_key[RICO_AEAD_KEY_SIZE],
+                                           uint8_t s2c_key[RICO_AEAD_KEY_SIZE],
+                                           const uint8_t shared[RICO_X25519_KEY_SIZE],
+                                           const uint8_t *salt, size_t salt_len)
+{
+    if (!c2s_key || !s2c_key || !shared) return -1;
+    if (crypto_derive_hkdf_session_key(c2s_key, shared, salt, salt_len,
+                                       (const uint8_t*)RICO_HKDF_INFO_C2S,
+                                       strlen(RICO_HKDF_INFO_C2S)) != 0) {
+        return -1;
+    }
+    if (crypto_derive_hkdf_session_key(s2c_key, shared, salt, salt_len,
+                                       (const uint8_t*)RICO_HKDF_INFO_S2C,
+                                       strlen(RICO_HKDF_INFO_S2C)) != 0) {
+        return -1;
+    }
+    return 0;
 }
 
 /* ============================================================================

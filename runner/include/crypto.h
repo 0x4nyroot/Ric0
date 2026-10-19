@@ -44,12 +44,22 @@ int crypto_derive_x25519_shared(uint8_t shared[RICO_X25519_KEY_SIZE],
                                 const uint8_t priv[RICO_X25519_KEY_SIZE],
                                 const uint8_t peer_pub[RICO_X25519_KEY_SIZE]);
 
+#define RICO_WIRE_KEY_INFO       "rico-v3-wire-key"
+#define RICO_HKDF_INFO_C2S       "rric00-v3-c2s-cipher"
+#define RICO_HKDF_INFO_S2C       "rric00-v3-s2c-cipher"
+
 /*
  * Wire Protocol v3 Oturum Anahtarı Türetimi (HKDF-SHA256)
  */
 int crypto_derive_hkdf_session_key(uint8_t key_out[RICO_AEAD_KEY_SIZE],
                                    const uint8_t shared[RICO_X25519_KEY_SIZE],
+                                   const uint8_t *salt, size_t salt_len,
                                    const uint8_t *info, size_t info_len);
+
+int crypto_derive_directional_session_keys(uint8_t c2s_key[RICO_AEAD_KEY_SIZE],
+                                           uint8_t s2c_key[RICO_AEAD_KEY_SIZE],
+                                           const uint8_t shared[RICO_X25519_KEY_SIZE],
+                                           const uint8_t *salt, size_t salt_len);
 
 /*
  * Ed25519 İmza Doğrulama ve Anahtar Yönetimi (RFC 8032)
