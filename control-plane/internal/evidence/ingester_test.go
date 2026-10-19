@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -323,5 +324,76 @@ func TestEvidenceIngester_LedgerIntegration(t *testing.T) {
 	count, err := ledgerRepo.CountBlocks(ctx)
 	if err != nil || count != 5 {
 		t.Fatalf("expected 5 total blocks in WORM ledger, got %d (err: %v)", count, err)
+	}
+}
+
+// TestEvidenceIngester_AttestationVerification tests ephemeral Ed25519 attestation verification in Ingester.
+func TestEvidenceIngester_AttestationVerification(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockEvidenceArtifactRepo()
+	ingester := NewEvidenceIngester(repo, nil)
+
+	pub, priv, err := protocol.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatalf("GenerateEd25519KeyPair failed: %v", err)
+	}
+
+	taskID := "task-attest-run-001"
+	data := []byte("process table output: uid=0 gid=0")
+	checksum := protocol.ComputeEvidenceChecksum(data)
+
+	sig, err := protocol.SignEvidenceAttestation(priv, taskID, 0, checksum)
+	if err != nil {
+		t.Fatalf("SignEvidenceAttestation failed: %v", err)
+	}
+
+	// 1. Valid attestation chunk must succeed
+	validChunk := &protocol.EvidenceChunkPayload{
+		TaskID:               taskID,
+		ChunkIndex:           0,
+		TotalChunks:          1,
+		IsLastChunk:          true,
+		SHA256Checksum:       checksum,
+		Data:                 data,
+		AttestationPublicKey: pub,
+		AttestationSignature: sig,
+	}
+
+	res, err := ingester.IngestChunk(ctx, taskID, validChunk)
+	if err != nil {
+		t.Fatalf("IngestChunk with valid attestation failed: %v", err)
+	}
+	if !res.IsComplete {
+		t.Fatal("expected result to be complete for single chunk")
+	}
+	if len(res.Artifact.AttestationPublicKey) != protocol.Ed25519PubKeySize {
+		t.Fatalf("Artifact AttestationPublicKey missing or invalid size")
+	}
+	if len(res.Artifact.AttestationSignature) != protocol.Ed25519SignatureSize {
+		t.Fatalf("Artifact AttestationSignature missing or invalid size")
+	}
+
+	// 2. Corrupt attestation signature must be strictly rejected with ErrAttestationFailed
+	corruptSig := make([]byte, len(sig))
+	copy(corruptSig, sig)
+	corruptSig[0] ^= 0xFF
+
+	corruptChunk := &protocol.EvidenceChunkPayload{
+		TaskID:               taskID,
+		ChunkIndex:           0,
+		TotalChunks:          1,
+		IsLastChunk:          true,
+		SHA256Checksum:       checksum,
+		Data:                 data,
+		AttestationPublicKey: pub,
+		AttestationSignature: corruptSig,
+	}
+
+	_, err = ingester.IngestChunk(ctx, taskID, corruptChunk)
+	if err == nil {
+		t.Fatal("expected IngestChunk to fail with corrupt attestation signature, got nil")
+	}
+	if !errors.Is(err, ErrAttestationFailed) {
+		t.Fatalf("expected ErrAttestationFailed, got %v", err)
 	}
 }

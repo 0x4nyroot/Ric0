@@ -18,6 +18,7 @@ var (
 	ErrMismatchedRunID         = errors.New("evidence: chunk task_id does not match run_id")
 	ErrDuplicateChunk          = errors.New("evidence: duplicate chunk index received")
 	ErrInconsistentTotalChunks = errors.New("evidence: inconsistent total_chunks for run")
+	ErrAttestationFailed       = errors.New("ATTESTATION_FAILED: ephemeral Ed25519 evidence signature verification failed")
 )
 
 // IngestionResult contains the outcome of processing an evidence chunk.
@@ -30,10 +31,12 @@ type IngestionResult struct {
 
 // ReassemblyBuffer holds multi-chunk evidence frames until the entire payload is assembled.
 type ReassemblyBuffer struct {
-	TaskID      string
-	TotalChunks uint32
-	Chunks      map[uint32][]byte
-	ReceivedAt  time.Time
+	TaskID               string
+	TotalChunks          uint32
+	Chunks               map[uint32][]byte
+	AttestationPublicKey []byte
+	AttestationSignature []byte
+	ReceivedAt           time.Time
 }
 
 // EvidenceIngester validates, reassembles, and persists forensic evidence streams.
@@ -78,7 +81,14 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 		return nil, fmt.Errorf("chunk validation failed: %w", err)
 	}
 
-	// 2. Single-chunk fast path
+	// 2. Ephemeral Ed25519 Evidence Attestation Signature Verification
+	if len(chunk.AttestationPublicKey) > 0 || len(chunk.AttestationSignature) > 0 {
+		if !protocol.VerifyEvidenceAttestation(chunk.AttestationPublicKey, chunk.AttestationSignature, chunk.TaskID, chunk.ChunkIndex, chunk.SHA256Checksum) {
+			return nil, ErrAttestationFailed
+		}
+	}
+
+	// 3. Single-chunk fast path
 	if chunk.TotalChunks == 1 {
 		meta, _ := json.Marshal(map[string]any{
 			"total_chunks": 1,
@@ -87,12 +97,14 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 		})
 
 		art := &store.EvidenceArtifact{
-			RunID:        effectiveRunID,
-			ArtifactType: "execution_evidence",
-			RawOutput:    string(chunk.Data),
-			SHA256Digest: chunk.SHA256Checksum,
-			Metadata:     meta,
-			CapturedAt:   time.Now(),
+			RunID:                effectiveRunID,
+			ArtifactType:         "execution_evidence",
+			RawOutput:            string(chunk.Data),
+			SHA256Digest:         chunk.SHA256Checksum,
+			AttestationPublicKey: chunk.AttestationPublicKey,
+			AttestationSignature: chunk.AttestationSignature,
+			Metadata:             meta,
+			CapturedAt:           time.Now(),
 		}
 
 		created, err := e.repo.Create(ctx, art)
@@ -144,6 +156,10 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 	}
 
 	buf.Chunks[chunk.ChunkIndex] = chunk.Data
+	if len(chunk.AttestationPublicKey) > 0 {
+		buf.AttestationPublicKey = chunk.AttestationPublicKey
+		buf.AttestationSignature = chunk.AttestationSignature
+	}
 	// #nosec G115 - chunk count bounded by TotalChunks
 	receivedCount := uint32(len(buf.Chunks))
 
@@ -176,12 +192,14 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 	})
 
 	art := &store.EvidenceArtifact{
-		RunID:        effectiveRunID,
-		ArtifactType: "execution_evidence",
-		RawOutput:    string(combinedData),
-		SHA256Digest: combinedChecksum,
-		Metadata:     meta,
-		CapturedAt:   time.Now(),
+		RunID:                effectiveRunID,
+		ArtifactType:         "execution_evidence",
+		RawOutput:            string(combinedData),
+		SHA256Digest:         combinedChecksum,
+		AttestationPublicKey: buf.AttestationPublicKey,
+		AttestationSignature: buf.AttestationSignature,
+		Metadata:             meta,
+		CapturedAt:           time.Now(),
 	}
 
 	created, err := e.repo.Create(ctx, art)
