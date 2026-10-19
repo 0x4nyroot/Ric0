@@ -81,6 +81,8 @@ type ServerHandshakeSession struct {
 
 	sharedSecret []byte
 	sessionKey   []byte
+	keyC2S       []byte
+	keyS2C       []byte
 }
 
 // NewServerHandshakeSession, verilen Ed25519 master gizli anahtarı ile yeni bir sunucu oturumu başlatır.
@@ -108,6 +110,16 @@ func (s *ServerHandshakeSession) State() HandshakeState {
 // SessionKey, el sıkışma başarıyla tamamlandığında türetilen 32-baytlık oturum anahtarını döner.
 func (s *ServerHandshakeSession) SessionKey() []byte {
 	return s.sessionKey
+}
+
+// KeyC2S, istemciden sunucuya (Runner -> Control Plane) yönlü 32-baytlık simetrik şifreleme anahtarını döner.
+func (s *ServerHandshakeSession) KeyC2S() []byte {
+	return s.keyC2S
+}
+
+// KeyS2C, sunucudan istemciye (Control Plane -> Runner) yönlü 32-baytlık simetrik şifreleme anahtarını döner.
+func (s *ServerHandshakeSession) KeyS2C() []byte {
+	return s.keyS2C
 }
 
 // SharedSecret, türetilen ECDH ortak sırrını döner (doğrulama ve test amaçlı).
@@ -175,13 +187,21 @@ func (s *ServerHandshakeSession) HandleInit(initFrame *Frame) (*Frame, error) {
 		return nil, fmt.Errorf("failed to sign handshake hash: %w", err)
 	}
 
-	// 5. Simetrik Oturum Anahtarı Türetimi (HKDF-SHA256, RFC 5869: salt=client_nonce)
+	// 5. Simetrik Oturum Anahtarları Türetimi (HKDF-SHA256, RFC 5869: salt=client_nonce)
 	sessionKey, err := DeriveSessionKey(s.sharedSecret, s.clientNonce[:], WireProtocolHKDFInfo)
 	if err != nil {
 		s.state = StateFailed
 		return nil, fmt.Errorf("failed to derive session key: %w", err)
 	}
 	s.sessionKey = sessionKey
+
+	keyC2S, keyS2C, err := DeriveDirectionalSessionKeys(s.sharedSecret, s.clientNonce[:])
+	if err != nil {
+		s.state = StateFailed
+		return nil, fmt.Errorf("failed to derive directional keys: %w", err)
+	}
+	s.keyC2S = keyC2S
+	s.keyS2C = keyS2C
 
 	// 6. FRAME_HANDSHAKE_RESP Çerçevesi Hazırlama (server_pub || sig)
 	respPayload := make([]byte, HandshakeRespPayloadSize)
@@ -246,6 +266,8 @@ type ClientHandshakeSession struct {
 	serverPubKey  []byte
 	sharedSecret  []byte
 	sessionKey    []byte
+	keyC2S        []byte
+	keyS2C        []byte
 }
 
 // NewClientHandshakeSession, beklenen Control Plane Master açık anahtarı ile istemci oturumu başlatır.
@@ -283,6 +305,16 @@ func (c *ClientHandshakeSession) State() HandshakeState {
 // SessionKey, türetilen simetrik oturum anahtarını döner.
 func (c *ClientHandshakeSession) SessionKey() []byte {
 	return c.sessionKey
+}
+
+// KeyC2S, istemciden sunucuya (Runner -> Control Plane) yönlü 32-baytlık simetrik şifreleme anahtarını döner.
+func (c *ClientHandshakeSession) KeyC2S() []byte {
+	return c.keyC2S
+}
+
+// KeyS2C, sunucudan istemciye (Control Plane -> Runner) yönlü 32-baytlık simetrik şifreleme anahtarını döner.
+func (c *ClientHandshakeSession) KeyS2C() []byte {
+	return c.keyS2C
 }
 
 // SharedSecret, türetilen ECDH ortak sırrını döner (doğrulama ve test amaçlı).
@@ -351,6 +383,14 @@ func (c *ClientHandshakeSession) HandleResp(respFrame *Frame) error {
 		return err
 	}
 	c.sessionKey = sessionKey
+
+	keyC2S, keyS2C, err := DeriveDirectionalSessionKeys(c.sharedSecret, c.clientNonce[:])
+	if err != nil {
+		c.state = StateFailed
+		return err
+	}
+	c.keyC2S = keyC2S
+	c.keyS2C = keyS2C
 
 	c.state = StateAwaitingEstablished
 	return nil

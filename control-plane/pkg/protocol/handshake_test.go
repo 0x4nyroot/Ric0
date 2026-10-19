@@ -232,3 +232,65 @@ func TestHandshake_HKDFSalt_ClientNonceBinding(t *testing.T) {
 		t.Fatalf("Session key mismatch against independent HKDF derivation with client_nonce salt")
 	}
 }
+
+// TestHandshake_DirectionalSessionKeys, istemciden sunucuya (C2S) ve sunucudan istemciye (S2C)
+// yönlü anahtarların bağımsız olarak türetildiğini, karşılıklı eşleştiğini ve reflection
+// ataklarına karşı birbirlerinden kesinlikle farklı olduğunu doğrular.
+func TestHandshake_DirectionalSessionKeys(t *testing.T) {
+	masterPub, masterPriv, err := protocol.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatalf("GenerateEd25519KeyPair failed: %v", err)
+	}
+
+	serverSession, err := protocol.NewServerHandshakeSession(masterPriv)
+	if err != nil {
+		t.Fatalf("NewServerHandshakeSession failed: %v", err)
+	}
+	clientSession, err := protocol.NewClientHandshakeSession(masterPub)
+	if err != nil {
+		t.Fatalf("NewClientHandshakeSession failed: %v", err)
+	}
+
+	initFrame, err := clientSession.BuildInitFrame(1)
+	if err != nil {
+		t.Fatalf("BuildInitFrame failed: %v", err)
+	}
+	respFrame, err := serverSession.HandleInit(initFrame)
+	if err != nil {
+		t.Fatalf("HandleInit failed: %v", err)
+	}
+	if err := clientSession.HandleResp(respFrame); err != nil {
+		t.Fatalf("HandleResp failed: %v", err)
+	}
+
+	serverC2S := serverSession.KeyC2S()
+	serverS2C := serverSession.KeyS2C()
+	clientC2S := clientSession.KeyC2S()
+	clientS2C := clientSession.KeyS2C()
+
+	// 1. Anahtar boyutları 32 bayt olmalıdır
+	if len(serverC2S) != protocol.SessionKeySize || len(serverS2C) != protocol.SessionKeySize {
+		t.Fatalf("Server directional key sizes invalid: C2S=%d, S2C=%d", len(serverC2S), len(serverS2C))
+	}
+	if len(clientC2S) != protocol.SessionKeySize || len(clientS2C) != protocol.SessionKeySize {
+		t.Fatalf("Client directional key sizes invalid: C2S=%d, S2C=%d", len(clientC2S), len(clientS2C))
+	}
+
+	// 2. Karşılıklı uçlar birebir aynı C2S ve S2C anahtarlarına ulaşmalıdır
+	if !bytes.Equal(serverC2S, clientC2S) {
+		t.Fatalf("C2S key mismatch between server and client")
+	}
+	if !bytes.Equal(serverS2C, clientS2C) {
+		t.Fatalf("S2C key mismatch between server and client")
+	}
+
+	// 3. Yönlü anahtarlar birbirinden kesinlikle farklı olmalıdır (Anti-Reflection)
+	if bytes.Equal(serverC2S, serverS2C) {
+		t.Fatalf("C2S and S2C keys must be strictly independent (reflection risk!)")
+	}
+
+	// 4. Yönlü anahtarlar ana oturum anahtarından da farklı olmalıdır
+	if bytes.Equal(serverC2S, serverSession.SessionKey()) || bytes.Equal(serverS2C, serverSession.SessionKey()) {
+		t.Fatalf("Directional keys must differ from generic SessionKey")
+	}
+}
