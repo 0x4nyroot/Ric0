@@ -183,8 +183,11 @@ func DecryptFrame(f *Frame, sessionKey []byte) ([]byte, error) {
 	if f == nil || f.Header == nil {
 		return nil, ErrNilFrame
 	}
+	if err := f.Validate(); err != nil {
+		return nil, err
+	}
 	if f.Header.Flags&FlagEncrypted == 0 {
-		return f.Payload, nil
+		return nil, ErrUnencryptedFrame
 	}
 	aad := SerializeFrameHeaderAAD(f.Header)
 	return DecryptPayload(sessionKey, f.Header.Nonce[:], f.Payload, f.Tag, aad)

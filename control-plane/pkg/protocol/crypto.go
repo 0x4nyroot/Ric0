@@ -62,6 +62,7 @@ var (
 	ErrAuthenticationFailed  = errors.New("crypto: AEAD message authentication failed (corrupt ciphertext or tag)")
 	ErrNilPrivateKey         = errors.New("crypto: private key must not be nil")
 	ErrLowOrderPointRejected = errors.New("crypto: low-order point rejected during ECDH exchange")
+	ErrUnencryptedFrame      = errors.New("crypto: frame does not have FlagEncrypted set")
 )
 
 /* ============================================================================
