@@ -14,7 +14,8 @@ import (
 
 const (
 	// HandshakeInitPayloadSize: client_pub (32B) + client_nonce (12B) = 44 bayt.
-	HandshakeInitPayloadSize = X25519KeySize + AEADNonceSize
+	ClientNonceSize          = AEADNonceSize
+	HandshakeInitPayloadSize = X25519KeySize + ClientNonceSize
 
 	// HandshakeRespPayloadSize: server_pub (32B) + ed25519_signature (64B) = 96 bayt.
 	HandshakeRespPayloadSize = X25519KeySize + Ed25519SignatureSize
@@ -109,6 +110,11 @@ func (s *ServerHandshakeSession) SessionKey() []byte {
 	return s.sessionKey
 }
 
+// SharedSecret, türetilen ECDH ortak sırrını döner (doğrulama ve test amaçlı).
+func (s *ServerHandshakeSession) SharedSecret() []byte {
+	return s.sharedSecret
+}
+
 // HandleInit, Runner'dan gelen FRAME_HANDSHAKE_INIT çerçevesini işler:
 // 1. client_pub (32B) ve client_nonce (12B) ayrıştırılır.
 // 2. Geçici X25519 sunucu anahtar çifti üretilir.
@@ -169,8 +175,8 @@ func (s *ServerHandshakeSession) HandleInit(initFrame *Frame) (*Frame, error) {
 		return nil, fmt.Errorf("failed to sign handshake hash: %w", err)
 	}
 
-	// 5. Simetrik Oturum Anahtarı Türetimi (HKDF)
-	sessionKey, err := DeriveSessionKey(s.sharedSecret, nil, WireProtocolHKDFInfo)
+	// 5. Simetrik Oturum Anahtarı Türetimi (HKDF-SHA256, RFC 5869: salt=client_nonce)
+	sessionKey, err := DeriveSessionKey(s.sharedSecret, s.clientNonce[:], WireProtocolHKDFInfo)
 	if err != nil {
 		s.state = StateFailed
 		return nil, fmt.Errorf("failed to derive session key: %w", err)
@@ -279,6 +285,11 @@ func (c *ClientHandshakeSession) SessionKey() []byte {
 	return c.sessionKey
 }
 
+// SharedSecret, türetilen ECDH ortak sırrını döner (doğrulama ve test amaçlı).
+func (c *ClientHandshakeSession) SharedSecret() []byte {
+	return c.sharedSecret
+}
+
 // BuildInitFrame, el sıkışmayı başlatan FRAME_HANDSHAKE_INIT çerçevesini üretir.
 func (c *ClientHandshakeSession) BuildInitFrame(streamID uint16) (*Frame, error) {
 	payload := make([]byte, HandshakeInitPayloadSize)
@@ -334,7 +345,7 @@ func (c *ClientHandshakeSession) HandleResp(respFrame *Frame) error {
 	}
 	c.sharedSecret = shared
 
-	sessionKey, err := DeriveSessionKey(c.sharedSecret, nil, WireProtocolHKDFInfo)
+	sessionKey, err := DeriveSessionKey(c.sharedSecret, c.clientNonce[:], WireProtocolHKDFInfo)
 	if err != nil {
 		c.state = StateFailed
 		return err

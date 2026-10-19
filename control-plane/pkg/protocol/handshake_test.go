@@ -172,3 +172,63 @@ func TestHandshake_InvalidPayloadLengths(t *testing.T) {
 		t.Errorf("Expected ErrInvalidInitPayload, got %v", err)
 	}
 }
+
+// TestHandshake_HKDFSalt_ClientNonceBinding, HKDF-SHA256 oturum anahtarının client_nonce tuzuna
+// kriptografik olarak bağlandığını (RFC 5869) ve tuzsuz türetimden farklı bir anahtar ürettiğini doğrular.
+func TestHandshake_HKDFSalt_ClientNonceBinding(t *testing.T) {
+	masterPub, masterPriv, err := protocol.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatalf("GenerateEd25519KeyPair failed: %v", err)
+	}
+
+	serverSession, err := protocol.NewServerHandshakeSession(masterPriv)
+	if err != nil {
+		t.Fatalf("NewServerHandshakeSession failed: %v", err)
+	}
+	clientSession, err := protocol.NewClientHandshakeSession(masterPub)
+	if err != nil {
+		t.Fatalf("NewClientHandshakeSession failed: %v", err)
+	}
+
+	initFrame, err := clientSession.BuildInitFrame(1)
+	if err != nil {
+		t.Fatalf("BuildInitFrame failed: %v", err)
+	}
+	respFrame, err := serverSession.HandleInit(initFrame)
+	if err != nil {
+		t.Fatalf("HandleInit failed: %v", err)
+	}
+	if err := clientSession.HandleResp(respFrame); err != nil {
+		t.Fatalf("HandleResp failed: %v", err)
+	}
+	estabFrame, err := clientSession.BuildEstablishedFrame(1)
+	if err != nil {
+		t.Fatalf("BuildEstablishedFrame failed: %v", err)
+	}
+	if err := serverSession.HandleEstablished(estabFrame); err != nil {
+		t.Fatalf("HandleEstablished failed: %v", err)
+	}
+
+	derivedKeyWithSalt := serverSession.SessionKey()
+
+	// client_nonce (initFrame.Payload[32:48]) tuz olarak kullanılmadığında üretilen anahtar
+	// bu anahtardan kesinlikle farklı olmalıdır (RFC 5869 salt izolasyonu).
+	clientNonce := initFrame.Payload[protocol.X25519KeySize : protocol.X25519KeySize+protocol.ClientNonceSize]
+	keyWithoutSalt, err := protocol.DeriveSessionKey(serverSession.SharedSecret(), nil, protocol.WireProtocolHKDFInfo)
+	if err != nil {
+		t.Fatalf("DeriveSessionKey without salt failed: %v", err)
+	}
+
+	if bytes.Equal(derivedKeyWithSalt, keyWithoutSalt) {
+		t.Fatalf("Session key must NOT equal key derived with nil salt; client_nonce binding failed")
+	}
+
+	// Aynı ortak sır ve aynı client_nonce ile türetilen bağımsız anahtar birebir eşleşmelidir
+	expectedKey, err := protocol.DeriveSessionKey(serverSession.SharedSecret(), clientNonce, protocol.WireProtocolHKDFInfo)
+	if err != nil {
+		t.Fatalf("DeriveSessionKey expected failed: %v", err)
+	}
+	if !bytes.Equal(derivedKeyWithSalt, expectedKey) {
+		t.Fatalf("Session key mismatch against independent HKDF derivation with client_nonce salt")
+	}
+}
