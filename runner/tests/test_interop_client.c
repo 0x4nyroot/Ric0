@@ -131,7 +131,9 @@ int main(int argc, char *argv[]) {
     }
 
     uint8_t task_plain[2048] = {0};
-    if (crypto_aead_decrypt(task_plain, task_enc, task_hdr.payload_length, task_tag, ctx.session_key, task_hdr.nonce, NULL, 0) != 0) {
+    uint8_t task_aad[RICO_AAD_SIZE];
+    if (frame_header_serialize_aad(&task_hdr, task_aad, sizeof(task_aad)) != 0 ||
+        crypto_aead_decrypt(task_plain, task_enc, task_hdr.payload_length, task_tag, ctx.session_key, task_hdr.nonce, task_aad, sizeof(task_aad)) != 0) {
         fprintf(stderr, "[ERROR] Decrypt task assign payload failed\n");
         runner_socket_close(fd);
         handshake_client_wipe(&ctx);
@@ -158,7 +160,9 @@ int main(int argc, char *argv[]) {
 
     uint8_t ev_enc[1024];
     uint8_t ev_tag[RICO_AEAD_TAG_SIZE];
-    if (crypto_aead_encrypt(ev_enc, ev_tag, (const uint8_t*)evidence_json, ev_len, ctx.session_key, ev_nonce, NULL, 0) != 0) {
+    uint8_t ev_aad[RICO_AAD_SIZE];
+    if (frame_header_serialize_aad(&ev_hdr, ev_aad, sizeof(ev_aad)) != 0 ||
+        crypto_aead_encrypt(ev_enc, ev_tag, (const uint8_t*)evidence_json, ev_len, ctx.session_key, ev_nonce, ev_aad, sizeof(ev_aad)) != 0) {
         fprintf(stderr, "[ERROR] Encrypt evidence frame failed\n");
         runner_socket_close(fd);
         handshake_client_wipe(&ctx);

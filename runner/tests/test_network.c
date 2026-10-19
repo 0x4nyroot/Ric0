@@ -43,6 +43,26 @@ static int setup_test_tcp_server(uint16_t *port_out) {
     return listen_fd;
 }
 
+static int helper_encrypt_frame(uint8_t *ciphertext, uint8_t tag[RICO_AEAD_TAG_SIZE],
+                                const uint8_t *plaintext, size_t len,
+                                const uint8_t key[RICO_AEAD_KEY_SIZE],
+                                const frame_header_t *hdr)
+{
+    uint8_t aad[RICO_AAD_SIZE];
+    if (frame_header_serialize_aad(hdr, aad, sizeof(aad)) != 0) return -1;
+    return crypto_aead_encrypt(ciphertext, tag, plaintext, len, key, hdr->nonce, aad, sizeof(aad));
+}
+
+static int helper_decrypt_frame(uint8_t *plaintext, const uint8_t *ciphertext, size_t len,
+                                const uint8_t tag[RICO_AEAD_TAG_SIZE],
+                                const uint8_t key[RICO_AEAD_KEY_SIZE],
+                                const frame_header_t *hdr)
+{
+    uint8_t aad[RICO_AAD_SIZE];
+    if (frame_header_serialize_aad(hdr, aad, sizeof(aad)) != 0) return -1;
+    return crypto_aead_decrypt(plaintext, ciphertext, len, tag, key, hdr->nonce, aad, sizeof(aad));
+}
+
 static void test_loopback_frame_roundtrip(void) {
     printf("  [TEST] Loopback TCP frame exchange & arena receiver...\n");
 
@@ -211,8 +231,8 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
     assert(estab_hdr.frame_type == FRAME_SESSION_ESTABLISHED);
 
     uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
-    assert(crypto_aead_decrypt(dec_estab, enc_estab, sizeof(enc_estab),
-                               estab_tag, server_session_key, estab_hdr.nonce, NULL, 0) == 0);
+    assert(helper_decrypt_frame(dec_estab, enc_estab, sizeof(enc_estab),
+                                estab_tag, server_session_key, &estab_hdr) == 0);
     assert(strcmp((const char*)dec_estab, "RICO_SESSION_OK_V3") == 0);
 
     // 4. Sunucu -> Runner: Görev Ata (`FRAME_TASK_ASSIGN`)
@@ -249,21 +269,23 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
 
     uint8_t task_nonce[12];
     construct_rfc8439_nonce(task_nonce, 10, false, 2);
-    uint8_t task_cipher[2048];
-    uint8_t task_tag[16];
-    crypto_aead_encrypt(task_cipher, task_tag, (const uint8_t*)task_json, task_len,
-                        server_session_key, task_nonce, NULL, 0);
-
     frame_header_t task_hdr = {
         .magic = RICO_PROTO_MAGIC,
         .version = RICO_PROTO_VERSION,
         .frame_type = FRAME_TASK_ASSIGN,
         .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
         .stream_id = 10,
+        .padding = 0,
         .sequence_number = 2,
         .payload_length = (uint32_t)task_len
     };
     memcpy(task_hdr.nonce, task_nonce, 12);
+
+    uint8_t task_cipher[2048];
+    uint8_t task_tag[16];
+    assert(helper_encrypt_frame(task_cipher, task_tag, (const uint8_t*)task_json, task_len,
+                                server_session_key, &task_hdr) == 0);
     assert(runner_socket_send_frame(server_fd, &task_hdr, task_cipher, task_tag) == RICO_NET_OK);
 
     // 5. Runner'dan FRAME_TASK_ACK Bekle
@@ -282,16 +304,14 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
     assert((ev_hdr.flags & FLAG_LAST_CHUNK) != 0);
 
     uint8_t dec_evidence[2048];
-    assert(crypto_aead_decrypt(dec_evidence, ev_cipher, ev_hdr.payload_length,
-                               ev_tag, server_session_key, ev_hdr.nonce, NULL, 0) == 0);
+    assert(helper_decrypt_frame(dec_evidence, ev_cipher, ev_hdr.payload_length,
+                                ev_tag, server_session_key, &ev_hdr) == 0);
     dec_evidence[ev_hdr.payload_length] = '\0';
     assert(strstr((const char*)dec_evidence, "RICO_VALIDATION_EVIDENCE_SUCCESS") != NULL);
 
     // 6b. Sunucu -> Runner: FRAME_CLEANUP_ORDER Gönder (Şifreli)
     uint8_t cln_order_nonce[12];
     construct_rfc8439_nonce(cln_order_nonce, 10, false, 3);
-    uint8_t cln_order_tag[16] = {0};
-    assert(crypto_aead_encrypt(NULL, cln_order_tag, NULL, 0, server_session_key, cln_order_nonce, NULL, 0) == 0);
     frame_header_t cln_order_hdr = {
         .magic = RICO_PROTO_MAGIC,
         .version = RICO_PROTO_VERSION,
@@ -304,6 +324,8 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
         .payload_length = 0
     };
     memcpy(cln_order_hdr.nonce, cln_order_nonce, 12);
+    uint8_t cln_order_tag[16] = {0};
+    assert(helper_encrypt_frame(NULL, cln_order_tag, NULL, 0, server_session_key, &cln_order_hdr) == 0);
     assert(runner_socket_send_frame(server_fd, &cln_order_hdr, NULL, cln_order_tag) == RICO_NET_OK);
 
     // 6c. Runner -> Sunucu: FRAME_CLEANUP_ACK Al ve Doğrula
@@ -315,8 +337,8 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
     assert(cln_ack_hdr.payload_length > 0);
 
     uint8_t dec_cln_ack[512];
-    assert(crypto_aead_decrypt(dec_cln_ack, cln_ack_cipher, cln_ack_hdr.payload_length,
-                               cln_ack_tag, server_session_key, cln_ack_hdr.nonce, NULL, 0) == 0);
+    assert(helper_decrypt_frame(dec_cln_ack, cln_ack_cipher, cln_ack_hdr.payload_length,
+                                cln_ack_tag, server_session_key, &cln_ack_hdr) == 0);
     dec_cln_ack[cln_ack_hdr.payload_length] = '\0';
     assert(strstr((const char*)dec_cln_ack, "\"residual_zero\":true") != NULL);
     assert(strstr((const char*)dec_cln_ack, "\"cleanup_success\":true") != NULL);
@@ -324,8 +346,6 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
     // 7. Sunucu -> Runner: FRAME_TERMINATE Gönder (Şifreli)
     uint8_t term_nonce[12];
     construct_rfc8439_nonce(term_nonce, 10, false, 4);
-    uint8_t term_tag[16] = {0};
-    assert(crypto_aead_encrypt(NULL, term_tag, NULL, 0, server_session_key, term_nonce, NULL, 0) == 0);
     frame_header_t term_hdr = {
         .magic = RICO_PROTO_MAGIC,
         .version = RICO_PROTO_VERSION,
@@ -338,6 +358,8 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
         .payload_length = 0
     };
     memcpy(term_hdr.nonce, term_nonce, 12);
+    uint8_t term_tag[16] = {0};
+    assert(helper_encrypt_frame(NULL, term_tag, NULL, 0, server_session_key, &term_hdr) == 0);
     assert(runner_socket_send_frame(server_fd, &term_hdr, NULL, term_tag) == RICO_NET_OK);
 
     // 8. Runner sürecinin temiz çıkış yaptığını doğrula
@@ -403,9 +425,6 @@ static void test_e2e_emergency_abort_killswitch(void) {
     // Sunucu anında şifreli ve kimliği doğrulanmış acil killswitch çerçevesi gönderir
     uint8_t abort_nonce[12];
     construct_rfc8439_nonce(abort_nonce, 20, false, 2);
-    uint8_t abort_tag[16] = {0};
-    assert(crypto_aead_encrypt(NULL, abort_tag, NULL, 0, server_session_key, abort_nonce, NULL, 0) == 0);
-
     frame_header_t abort_hdr = {
         .magic = RICO_PROTO_MAGIC,
         .version = RICO_PROTO_VERSION,
@@ -418,6 +437,8 @@ static void test_e2e_emergency_abort_killswitch(void) {
         .payload_length = 0
     };
     memcpy(abort_hdr.nonce, abort_nonce, 12);
+    uint8_t abort_tag[16] = {0};
+    assert(helper_encrypt_frame(NULL, abort_tag, NULL, 0, server_session_key, &abort_hdr) == 0);
     assert(runner_socket_send_frame(server_fd, &abort_hdr, NULL, abort_tag) == RICO_NET_OK);
 
     // Runner derhal exit(0) ile sonlanmalıdır
@@ -488,20 +509,23 @@ static void test_e2e_signed_scope_validation_and_violation(void) {
 
     uint8_t t_nonce[12];
     construct_rfc8439_nonce(t_nonce, 30, false, 2);
-    uint8_t t_cipher[1024];
-    uint8_t t_tag[16];
-    crypto_aead_encrypt(t_cipher, t_tag, (const uint8_t*)tampered_json, tampered_len, server_session_key, t_nonce, NULL, 0);
-
     frame_header_t t_hdr = {
         .magic = RICO_PROTO_MAGIC,
         .version = RICO_PROTO_VERSION,
         .frame_type = FRAME_TASK_ASSIGN,
         .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
         .stream_id = 30,
+        .padding = 0,
         .sequence_number = 2,
         .payload_length = (uint32_t)tampered_len
     };
     memcpy(t_hdr.nonce, t_nonce, 12);
+
+    uint8_t t_cipher[1024];
+    uint8_t t_tag[16];
+    assert(helper_encrypt_frame(t_cipher, t_tag, (const uint8_t*)tampered_json, tampered_len,
+                                server_session_key, &t_hdr) == 0);
     assert(runner_socket_send_frame(server_fd, &t_hdr, t_cipher, t_tag) == RICO_NET_OK);
 
     // Runner'dan FRAME_TASK_ACK beklenir (REJECTED & SCOPE_VIOLATION olmalı)
@@ -512,8 +536,8 @@ static void test_e2e_signed_scope_validation_and_violation(void) {
     assert(t_ack_hdr.frame_type == FRAME_TASK_ACK);
 
     uint8_t dec_t_ack[512];
-    assert(crypto_aead_decrypt(dec_t_ack, t_ack_cipher, t_ack_hdr.payload_length,
-                               t_ack_tag, server_session_key, t_ack_hdr.nonce, NULL, 0) == 0);
+    assert(helper_decrypt_frame(dec_t_ack, t_ack_cipher, t_ack_hdr.payload_length,
+                                t_ack_tag, server_session_key, &t_ack_hdr) == 0);
     dec_t_ack[t_ack_hdr.payload_length] = '\0';
     assert(strstr((const char*)dec_t_ack, "\"status\":\"REJECTED\"") != NULL);
     assert(strstr((const char*)dec_t_ack, "SCOPE_VIOLATION") != NULL);
@@ -555,20 +579,23 @@ static void test_e2e_signed_scope_validation_and_violation(void) {
 
     uint8_t v_nonce[12];
     construct_rfc8439_nonce(v_nonce, 30, false, 3);
-    uint8_t v_cipher[2048];
-    uint8_t v_tag[16];
-    crypto_aead_encrypt(v_cipher, v_tag, (const uint8_t*)valid_task_json, valid_task_len, server_session_key, v_nonce, NULL, 0);
-
     frame_header_t v_hdr = {
         .magic = RICO_PROTO_MAGIC,
         .version = RICO_PROTO_VERSION,
         .frame_type = FRAME_TASK_ASSIGN,
         .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
         .stream_id = 30,
+        .padding = 0,
         .sequence_number = 3,
         .payload_length = (uint32_t)valid_task_len
     };
     memcpy(v_hdr.nonce, v_nonce, 12);
+
+    uint8_t v_cipher[2048];
+    uint8_t v_tag[16];
+    assert(helper_encrypt_frame(v_cipher, v_tag, (const uint8_t*)valid_task_json, valid_task_len,
+                                server_session_key, &v_hdr) == 0);
     assert(runner_socket_send_frame(server_fd, &v_hdr, v_cipher, v_tag) == RICO_NET_OK);
 
     // Runner'dan ACCEPTED FRAME_TASK_ACK al
@@ -579,8 +606,8 @@ static void test_e2e_signed_scope_validation_and_violation(void) {
     assert(v_ack_hdr.frame_type == FRAME_TASK_ACK);
 
     uint8_t dec_v_ack[512];
-    assert(crypto_aead_decrypt(dec_v_ack, v_ack_cipher, v_ack_hdr.payload_length,
-                               v_ack_tag, server_session_key, v_ack_hdr.nonce, NULL, 0) == 0);
+    assert(helper_decrypt_frame(dec_v_ack, v_ack_cipher, v_ack_hdr.payload_length,
+                                v_ack_tag, server_session_key, &v_ack_hdr) == 0);
     dec_v_ack[v_ack_hdr.payload_length] = '\0';
     assert(strstr((const char*)dec_v_ack, "\"status\":\"ACCEPTED\"") != NULL);
 
@@ -592,8 +619,8 @@ static void test_e2e_signed_scope_validation_and_violation(void) {
     assert(ev_hdr.frame_type == FRAME_EVIDENCE_STREAM);
 
     uint8_t dec_ev[2048];
-    assert(crypto_aead_decrypt(dec_ev, ev_cipher, ev_hdr.payload_length,
-                               ev_tag, server_session_key, ev_hdr.nonce, NULL, 0) == 0);
+    assert(helper_decrypt_frame(dec_ev, ev_cipher, ev_hdr.payload_length,
+                                ev_tag, server_session_key, &ev_hdr) == 0);
     dec_ev[ev_hdr.payload_length] = '\0';
     assert(strstr((const char*)dec_ev, "VALID_SCOPE_EXECUTION_SUCCESS") != NULL);
     assert(strstr((const char*)dec_ev, "task-valid-99") != NULL);
@@ -601,18 +628,20 @@ static void test_e2e_signed_scope_validation_and_violation(void) {
     // Sunucu -> Runner: FRAME_CLEANUP_ORDER Gönder
     uint8_t cln_nonce[12];
     construct_rfc8439_nonce(cln_nonce, 30, false, 4);
-    uint8_t cln_tag[16] = {0};
-    assert(crypto_aead_encrypt(NULL, cln_tag, NULL, 0, server_session_key, cln_nonce, NULL, 0) == 0);
     frame_header_t cln_hdr = {
         .magic = RICO_PROTO_MAGIC,
         .version = RICO_PROTO_VERSION,
         .frame_type = FRAME_CLEANUP_ORDER,
         .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
         .stream_id = 30,
+        .padding = 0,
         .sequence_number = 4,
         .payload_length = 0
     };
     memcpy(cln_hdr.nonce, cln_nonce, 12);
+    uint8_t cln_tag[16] = {0};
+    assert(helper_encrypt_frame(NULL, cln_tag, NULL, 0, server_session_key, &cln_hdr) == 0);
     assert(runner_socket_send_frame(server_fd, &cln_hdr, NULL, cln_tag) == RICO_NET_OK);
 
     // Runner -> Sunucu: FRAME_CLEANUP_ACK Al
@@ -623,26 +652,28 @@ static void test_e2e_signed_scope_validation_and_violation(void) {
     assert(cln_ack_hdr.frame_type == FRAME_CLEANUP_ACK);
 
     uint8_t dec_cln_ack[512];
-    assert(crypto_aead_decrypt(dec_cln_ack, cln_ack_cipher, cln_ack_hdr.payload_length,
-                               cln_ack_tag, server_session_key, cln_ack_hdr.nonce, NULL, 0) == 0);
+    assert(helper_decrypt_frame(dec_cln_ack, cln_ack_cipher, cln_ack_hdr.payload_length,
+                                cln_ack_tag, server_session_key, &cln_ack_hdr) == 0);
     dec_cln_ack[cln_ack_hdr.payload_length] = '\0';
     assert(strstr((const char*)dec_cln_ack, "\"residual_zero\":true") != NULL);
 
     // Sunucu -> Runner: FRAME_TERMINATE
     uint8_t term_nonce[12];
     construct_rfc8439_nonce(term_nonce, 30, false, 5);
-    uint8_t term_tag[16] = {0};
-    assert(crypto_aead_encrypt(NULL, term_tag, NULL, 0, server_session_key, term_nonce, NULL, 0) == 0);
     frame_header_t term_hdr = {
         .magic = RICO_PROTO_MAGIC,
         .version = RICO_PROTO_VERSION,
         .frame_type = FRAME_TERMINATE,
         .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
         .stream_id = 30,
+        .padding = 0,
         .sequence_number = 5,
         .payload_length = 0
     };
     memcpy(term_hdr.nonce, term_nonce, 12);
+    uint8_t term_tag[16] = {0};
+    assert(helper_encrypt_frame(NULL, term_tag, NULL, 0, server_session_key, &term_hdr) == 0);
     assert(runner_socket_send_frame(server_fd, &term_hdr, NULL, term_tag) == RICO_NET_OK);
 
     int status = 0;
@@ -739,20 +770,23 @@ static void test_e2e_plugin_bundle_execution_and_hash_verification(void) {
 
     uint8_t tb_nonce[12];
     construct_rfc8439_nonce(tb_nonce, 40, false, 2);
-    uint8_t tb_cipher[2048];
-    uint8_t tb_tag[16];
-    crypto_aead_encrypt(tb_cipher, tb_tag, (const uint8_t*)tampered_bundle_json, tb_len, server_session_key, tb_nonce, NULL, 0);
-
     frame_header_t tb_hdr = {
         .magic = RICO_PROTO_MAGIC,
         .version = RICO_PROTO_VERSION,
         .frame_type = FRAME_TASK_ASSIGN,
         .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
         .stream_id = 40,
+        .padding = 0,
         .sequence_number = 2,
         .payload_length = (uint32_t)tb_len
     };
     memcpy(tb_hdr.nonce, tb_nonce, 12);
+
+    uint8_t tb_cipher[2048];
+    uint8_t tb_tag[16];
+    assert(helper_encrypt_frame(tb_cipher, tb_tag, (const uint8_t*)tampered_bundle_json, tb_len,
+                                server_session_key, &tb_hdr) == 0);
     assert(runner_socket_send_frame(server_fd, &tb_hdr, tb_cipher, tb_tag) == RICO_NET_OK);
 
     // Expect REJECTED: BUNDLE_HASH_MISMATCH
@@ -763,8 +797,8 @@ static void test_e2e_plugin_bundle_execution_and_hash_verification(void) {
     assert(tb_ack_hdr.frame_type == FRAME_TASK_ACK);
 
     uint8_t dec_tb_ack[512];
-    assert(crypto_aead_decrypt(dec_tb_ack, tb_ack_cipher, tb_ack_hdr.payload_length,
-                               tb_ack_tag, server_session_key, tb_ack_hdr.nonce, NULL, 0) == 0);
+    assert(helper_decrypt_frame(dec_tb_ack, tb_ack_cipher, tb_ack_hdr.payload_length,
+                                tb_ack_tag, server_session_key, &tb_ack_hdr) == 0);
     dec_tb_ack[tb_ack_hdr.payload_length] = '\0';
     assert(strstr((const char*)dec_tb_ack, "\"status\":\"REJECTED\"") != NULL);
     assert(strstr((const char*)dec_tb_ack, "BUNDLE_HASH_MISMATCH") != NULL);
@@ -782,20 +816,23 @@ static void test_e2e_plugin_bundle_execution_and_hash_verification(void) {
 
     uint8_t vb_nonce[12];
     construct_rfc8439_nonce(vb_nonce, 40, false, 3);
-    uint8_t vb_cipher[4096];
-    uint8_t vb_tag[16];
-    crypto_aead_encrypt(vb_cipher, vb_tag, (const uint8_t*)valid_bundle_json, vb_len, server_session_key, vb_nonce, NULL, 0);
-
     frame_header_t vb_hdr = {
         .magic = RICO_PROTO_MAGIC,
         .version = RICO_PROTO_VERSION,
         .frame_type = FRAME_TASK_ASSIGN,
         .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
         .stream_id = 40,
+        .padding = 0,
         .sequence_number = 3,
         .payload_length = (uint32_t)vb_len
     };
     memcpy(vb_hdr.nonce, vb_nonce, 12);
+
+    uint8_t vb_cipher[4096];
+    uint8_t vb_tag[16];
+    assert(helper_encrypt_frame(vb_cipher, vb_tag, (const uint8_t*)valid_bundle_json, vb_len,
+                                server_session_key, &vb_hdr) == 0);
     assert(runner_socket_send_frame(server_fd, &vb_hdr, vb_cipher, vb_tag) == RICO_NET_OK);
 
     // Expect ACCEPTED ACK
@@ -806,8 +843,8 @@ static void test_e2e_plugin_bundle_execution_and_hash_verification(void) {
     assert(vb_ack_hdr.frame_type == FRAME_TASK_ACK);
 
     uint8_t dec_vb_ack[512];
-    assert(crypto_aead_decrypt(dec_vb_ack, vb_ack_cipher, vb_ack_hdr.payload_length,
-                               vb_ack_tag, server_session_key, vb_ack_hdr.nonce, NULL, 0) == 0);
+    assert(helper_decrypt_frame(dec_vb_ack, vb_ack_cipher, vb_ack_hdr.payload_length,
+                                vb_ack_tag, server_session_key, &vb_ack_hdr) == 0);
     dec_vb_ack[vb_ack_hdr.payload_length] = '\0';
     assert(strstr((const char*)dec_vb_ack, "\"status\":\"ACCEPTED\"") != NULL);
 
@@ -819,8 +856,8 @@ static void test_e2e_plugin_bundle_execution_and_hash_verification(void) {
     assert(ev_hdr.frame_type == FRAME_EVIDENCE_STREAM);
 
     uint8_t dec_ev[4096];
-    assert(crypto_aead_decrypt(dec_ev, ev_cipher, ev_hdr.payload_length,
-                               ev_tag, server_session_key, ev_hdr.nonce, NULL, 0) == 0);
+    assert(helper_decrypt_frame(dec_ev, ev_cipher, ev_hdr.payload_length,
+                                ev_tag, server_session_key, &ev_hdr) == 0);
     dec_ev[ev_hdr.payload_length] = '\0';
     assert(strstr((const char*)dec_ev, "PY_PLUGIN_OUTPUT:BUNDLE_EXEC_SUCCESS") != NULL);
     printf("    ✓ Python plugin executed in memfd and streamed evidence successfully.\n");
@@ -828,18 +865,20 @@ static void test_e2e_plugin_bundle_execution_and_hash_verification(void) {
     // Clean termination
     uint8_t term_nonce[12];
     construct_rfc8439_nonce(term_nonce, 40, false, 4);
-    uint8_t term_tag[16] = {0};
-    assert(crypto_aead_encrypt(NULL, term_tag, NULL, 0, server_session_key, term_nonce, NULL, 0) == 0);
     frame_header_t term_hdr = {
         .magic = RICO_PROTO_MAGIC,
         .version = RICO_PROTO_VERSION,
         .frame_type = FRAME_TERMINATE,
         .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
         .stream_id = 40,
+        .padding = 0,
         .sequence_number = 4,
         .payload_length = 0
     };
     memcpy(term_hdr.nonce, term_nonce, 12);
+    uint8_t term_tag[16] = {0};
+    assert(helper_encrypt_frame(NULL, term_tag, NULL, 0, server_session_key, &term_hdr) == 0);
     assert(runner_socket_send_frame(server_fd, &term_hdr, NULL, term_tag) == RICO_NET_OK);
 
     int status = 0;

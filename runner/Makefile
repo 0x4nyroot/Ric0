@@ -34,7 +34,7 @@ bin/test_executor_python: tests/test_executor_python.c $(COMMON_SRC) | bin
 bin/test_cleanup_python: tests/test_cleanup_python.c src/cleanup.c src/arena.c | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
-bin/test_crypto: tests/test_crypto.c $(CRYPTO_SRC) | bin
+bin/test_crypto: tests/test_crypto.c src/protocol.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
 bin/test_handshake: tests/test_handshake.c src/handshake.c src/protocol.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin

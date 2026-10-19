@@ -423,8 +423,13 @@ int runner_session_run_client(const char *server_host,
             exit_status = -1;
             break;
         }
+        uint8_t rx_aad[RICO_AAD_SIZE];
+        if (frame_header_serialize_aad(&rx_frame.header, rx_aad, sizeof(rx_aad)) != 0) {
+            fprintf(stderr, "[SECURITY ERROR] Failed to serialize frame header AAD\n");
+            continue;
+        }
         if (crypto_aead_decrypt(decrypted, rx_frame.payload, rx_frame.payload_len,
-                                rx_frame.tag, hs_ctx.session_key, rx_frame.header.nonce, NULL, 0) != 0) {
+                                rx_frame.tag, hs_ctx.session_key, rx_frame.header.nonce, rx_aad, sizeof(rx_aad)) != 0) {
             fprintf(stderr, "[SECURITY ERROR] Poly1305 MAC tag failed! Frame dropped.\n");
             continue;
         }
@@ -457,8 +462,10 @@ int runner_session_run_client(const char *server_host,
                 .payload_length = 0
             };
             memcpy(ack_hdr.nonce, nonce, 12);
+            uint8_t ack_aad[RICO_AAD_SIZE];
+            frame_header_serialize_aad(&ack_hdr, ack_aad, sizeof(ack_aad));
             uint8_t tag[16] = {0};
-            if (crypto_aead_encrypt(NULL, tag, NULL, 0, hs_ctx.session_key, nonce, NULL, 0) == 0) {
+            if (crypto_aead_encrypt(NULL, tag, NULL, 0, hs_ctx.session_key, nonce, ack_aad, sizeof(ack_aad)) == 0) {
                 runner_socket_send_frame(fd, &ack_hdr, NULL, tag);
             }
         } else if (rx_frame.header.frame_type == FRAME_TASK_ASSIGN) {
@@ -486,22 +493,25 @@ int runner_session_run_client(const char *server_host,
                                      current_task_id, (long long)time(NULL), scope_err_to_string(scope_res));
                 size_t ack_err_len = (err_n > 0 && (size_t)err_n < sizeof(ack_err)) ? (size_t)err_n : strlen(ack_err);
 
+                frame_header_t task_ack_hdr = {
+                    .magic = RICO_PROTO_MAGIC,
+                    .version = RICO_PROTO_VERSION,
+                    .frame_type = FRAME_TASK_ACK,
+                    .flags = FLAG_ENCRYPTED,
+                    .reserved = 0,
+                    .stream_id = (uint16_t)(stream_id & 0xFFFF),
+                    .padding = 0,
+                    .sequence_number = (uint32_t)packet_counter,
+                    .payload_length = (uint32_t)ack_err_len
+                };
+                memcpy(task_ack_hdr.nonce, ack_nonce, 12);
+                uint8_t ack_aad[RICO_AAD_SIZE];
+                frame_header_serialize_aad(&task_ack_hdr, ack_aad, sizeof(ack_aad));
+
                 uint8_t ack_cipher[256];
                 uint8_t ack_tag[16];
                 if (crypto_aead_encrypt(ack_cipher, ack_tag, (const uint8_t*)ack_err, ack_err_len,
-                                        hs_ctx.session_key, ack_nonce, NULL, 0) == 0) {
-                    frame_header_t task_ack_hdr = {
-                        .magic = RICO_PROTO_MAGIC,
-                        .version = RICO_PROTO_VERSION,
-                        .frame_type = FRAME_TASK_ACK,
-                        .flags = FLAG_ENCRYPTED,
-                        .reserved = 0,
-                        .stream_id = (uint16_t)(stream_id & 0xFFFF),
-                        .padding = 0,
-                        .sequence_number = (uint32_t)packet_counter,
-                        .payload_length = (uint32_t)ack_err_len
-                    };
-                    memcpy(task_ack_hdr.nonce, ack_nonce, 12);
+                                        hs_ctx.session_key, ack_nonce, ack_aad, sizeof(ack_aad)) == 0) {
                     runner_socket_send_frame(fd, &task_ack_hdr, ack_cipher, ack_tag);
                 }
                 // Fail-Closed: Yürütmeden bir sonraki çerçeveye geç (Zero residue)
@@ -535,22 +545,25 @@ int runner_session_run_client(const char *server_host,
                                          current_task_id, (long long)time(NULL));
                     size_t ack_err_len = (err_n > 0 && (size_t)err_n < sizeof(ack_err)) ? (size_t)err_n : strlen(ack_err);
 
+                    frame_header_t task_ack_hdr = {
+                        .magic = RICO_PROTO_MAGIC,
+                        .version = RICO_PROTO_VERSION,
+                        .frame_type = FRAME_TASK_ACK,
+                        .flags = FLAG_ENCRYPTED,
+                        .reserved = 0,
+                        .stream_id = (uint16_t)(stream_id & 0xFFFF),
+                        .padding = 0,
+                        .sequence_number = (uint32_t)packet_counter,
+                        .payload_length = (uint32_t)ack_err_len
+                    };
+                    memcpy(task_ack_hdr.nonce, ack_nonce, 12);
+                    uint8_t ack_aad[RICO_AAD_SIZE];
+                    frame_header_serialize_aad(&task_ack_hdr, ack_aad, sizeof(ack_aad));
+
                     uint8_t ack_cipher[256];
                     uint8_t ack_tag[16];
                     if (crypto_aead_encrypt(ack_cipher, ack_tag, (const uint8_t*)ack_err, ack_err_len,
-                                            hs_ctx.session_key, ack_nonce, NULL, 0) == 0) {
-                        frame_header_t task_ack_hdr = {
-                            .magic = RICO_PROTO_MAGIC,
-                            .version = RICO_PROTO_VERSION,
-                            .frame_type = FRAME_TASK_ACK,
-                            .flags = FLAG_ENCRYPTED,
-                            .reserved = 0,
-                            .stream_id = (uint16_t)(stream_id & 0xFFFF),
-                            .padding = 0,
-                            .sequence_number = (uint32_t)packet_counter,
-                            .payload_length = (uint32_t)ack_err_len
-                        };
-                        memcpy(task_ack_hdr.nonce, ack_nonce, 12);
+                                            hs_ctx.session_key, ack_nonce, ack_aad, sizeof(ack_aad)) == 0) {
                         runner_socket_send_frame(fd, &task_ack_hdr, ack_cipher, ack_tag);
                     }
                     continue;
@@ -566,22 +579,25 @@ int runner_session_run_client(const char *server_host,
                                 current_task_id, (long long)time(NULL));
             size_t ack_ok_len = (ok_n > 0 && (size_t)ok_n < sizeof(ack_ok)) ? (size_t)ok_n : strlen(ack_ok);
 
+            frame_header_t task_ack_hdr = {
+                .magic = RICO_PROTO_MAGIC,
+                .version = RICO_PROTO_VERSION,
+                .frame_type = FRAME_TASK_ACK,
+                .flags = FLAG_ENCRYPTED,
+                .reserved = 0,
+                .stream_id = (uint16_t)(stream_id & 0xFFFF),
+                .padding = 0,
+                .sequence_number = (uint32_t)packet_counter,
+                .payload_length = (uint32_t)ack_ok_len
+            };
+            memcpy(task_ack_hdr.nonce, ack_nonce, 12);
+            uint8_t ack_aad[RICO_AAD_SIZE];
+            frame_header_serialize_aad(&task_ack_hdr, ack_aad, sizeof(ack_aad));
+
             uint8_t ack_cipher[256];
             uint8_t ack_tag[16] = {0};
             if (crypto_aead_encrypt(ack_cipher, ack_tag, (const uint8_t*)ack_ok, ack_ok_len,
-                                    hs_ctx.session_key, ack_nonce, NULL, 0) == 0) {
-                frame_header_t task_ack_hdr = {
-                    .magic = RICO_PROTO_MAGIC,
-                    .version = RICO_PROTO_VERSION,
-                    .frame_type = FRAME_TASK_ACK,
-                    .flags = FLAG_ENCRYPTED,
-                    .reserved = 0,
-                    .stream_id = (uint16_t)(stream_id & 0xFFFF),
-                    .padding = 0,
-                    .sequence_number = (uint32_t)packet_counter,
-                    .payload_length = (uint32_t)ack_ok_len
-                };
-                memcpy(task_ack_hdr.nonce, ack_nonce, 12);
+                                    hs_ctx.session_key, ack_nonce, ack_aad, sizeof(ack_aad)) == 0) {
                 runner_socket_send_frame(fd, &task_ack_hdr, ack_cipher, ack_tag);
             }
 
@@ -708,21 +724,24 @@ int runner_session_run_client(const char *server_host,
             construct_rfc8439_nonce(ev_nonce, stream_id, true, ++packet_counter);
             uint8_t *ev_cipher = (uint8_t *)arena_alloc(arena, ev_len + 1);
             if (ev_cipher) {
+                frame_header_t ev_hdr = {
+                    .magic = RICO_PROTO_MAGIC,
+                    .version = RICO_PROTO_VERSION,
+                    .frame_type = FRAME_EVIDENCE_STREAM,
+                    .flags = FLAG_ENCRYPTED | FLAG_LAST_CHUNK,
+                    .reserved = 0,
+                    .stream_id = (uint16_t)(stream_id & 0xFFFF),
+                    .padding = 0,
+                    .sequence_number = (uint32_t)packet_counter,
+                    .payload_length = (uint32_t)ev_len
+                };
+                memcpy(ev_hdr.nonce, ev_nonce, 12);
+                uint8_t ev_aad[RICO_AAD_SIZE];
+                frame_header_serialize_aad(&ev_hdr, ev_aad, sizeof(ev_aad));
+
                 uint8_t ev_tag[16];
                 if (crypto_aead_encrypt(ev_cipher, ev_tag, (const uint8_t*)ev_json, ev_len,
-                                        hs_ctx.session_key, ev_nonce, NULL, 0) == 0) {
-                    frame_header_t ev_hdr = {
-                        .magic = RICO_PROTO_MAGIC,
-                        .version = RICO_PROTO_VERSION,
-                        .frame_type = FRAME_EVIDENCE_STREAM,
-                        .flags = FLAG_ENCRYPTED | FLAG_LAST_CHUNK,
-                        .reserved = 0,
-                        .stream_id = (uint16_t)(stream_id & 0xFFFF),
-                        .padding = 0,
-                        .sequence_number = (uint32_t)packet_counter,
-                        .payload_length = (uint32_t)ev_len
-                    };
-                    memcpy(ev_hdr.nonce, ev_nonce, 12);
+                                        hs_ctx.session_key, ev_nonce, ev_aad, sizeof(ev_aad)) == 0) {
                     runner_socket_send_frame(fd, &ev_hdr, ev_cipher, ev_tag);
                 }
             }
@@ -751,15 +770,6 @@ int runner_session_run_client(const char *server_host,
             uint8_t cln_nonce[12];
             construct_rfc8439_nonce(cln_nonce, stream_id, true, ++packet_counter);
 
-            uint8_t cln_cipher[512];
-            uint8_t cln_tag[16] = {0};
-            if (report_len > 0) {
-                crypto_aead_encrypt(cln_cipher, cln_tag, (const uint8_t*)report_buf, (size_t)report_len,
-                                    hs_ctx.session_key, cln_nonce, NULL, 0);
-            } else {
-                crypto_aead_encrypt(NULL, cln_tag, NULL, 0, hs_ctx.session_key, cln_nonce, NULL, 0);
-            }
-
             frame_header_t cln_hdr = {
                 .magic = RICO_PROTO_MAGIC,
                 .version = RICO_PROTO_VERSION,
@@ -772,6 +782,18 @@ int runner_session_run_client(const char *server_host,
                 .payload_length = (uint32_t)report_len
             };
             memcpy(cln_hdr.nonce, cln_nonce, 12);
+            uint8_t cln_aad[RICO_AAD_SIZE];
+            frame_header_serialize_aad(&cln_hdr, cln_aad, sizeof(cln_aad));
+
+            uint8_t cln_cipher[512];
+            uint8_t cln_tag[16] = {0};
+            if (report_len > 0) {
+                crypto_aead_encrypt(cln_cipher, cln_tag, (const uint8_t*)report_buf, (size_t)report_len,
+                                    hs_ctx.session_key, cln_nonce, cln_aad, sizeof(cln_aad));
+            } else {
+                crypto_aead_encrypt(NULL, cln_tag, NULL, 0, hs_ctx.session_key, cln_nonce, cln_aad, sizeof(cln_aad));
+            }
+
             runner_socket_send_frame(fd, &cln_hdr, report_len > 0 ? cln_cipher : NULL, cln_tag);
         }
     }

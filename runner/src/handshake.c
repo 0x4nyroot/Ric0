@@ -155,9 +155,15 @@ int handshake_client_create_estab_frame(handshake_client_ctx_t *ctx,
     uint8_t plaintext[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE] = {0};
     memcpy(plaintext, RICO_SESSION_ESTAB_TOKEN, sizeof(RICO_SESSION_ESTAB_TOKEN));
 
+    uint8_t aad[RICO_AAD_SIZE];
+    if (frame_header_serialize_aad(hdr_out, aad, sizeof(aad)) != 0) {
+        crypto_secure_wipe(plaintext, sizeof(plaintext));
+        return -1;
+    }
+
     if (crypto_aead_encrypt(enc_payload_out, tag_out,
                             plaintext, sizeof(plaintext),
-                            ctx->session_key, nonce, NULL, 0) != 0) {
+                            ctx->session_key, nonce, aad, sizeof(aad)) != 0) {
         crypto_secure_wipe(plaintext, sizeof(plaintext));
         return -1;
     }
