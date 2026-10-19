@@ -6,10 +6,11 @@
 > **Branch:** `feature/phase8-enterprise-readiness`  
 > **Aşama:** Faz 8 — Wire Protocol v3 E2EE AAD Çerçeve Bütünlüğü (ChaCha20-Poly1305 MAC Mühürleme), HKDF-SHA256 Salt Standardizasyonu (`client_nonce`), Ephemeral Ed25519 Kanıt Tasdik İmzası (Evidence Attestation) ve RFC 6479 Anti-Replay Savunması  
 > **Geliştirici Ekip:**  
-> - **Geliştirici 1 (0x4nyroot):** 1, 2, 5, 7, 9, 10, 13, 15 numaralı commitler (Go Control Plane AAD Serileştirme, HKDF Salt Standardizasyonu, Go Attestation Doğrulayıcı, WORM Ledger Entegrasyonu, MITM Tamper Testleri, E2E Wire Test Süiti).  
-> - **Geliştirici 2 (Mehmet8-Dev):** 3, 4, 6, 8, 11, 12, 14, 16 numaralı commitler (C Runner AAD Çözümleme ve MAC Doğrulama, C HKDF Salt Entegrasyonu, Ephemeral Ed25519 İmzalayıcı, RFC 6479 Anti-Replay Penceresi, C Bit-Flipping Testleri, Faz 8 Duman Testi).  
-> **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) (PostgreSQL Port 5099, Sıfır Kalıntı / Zero-Residue, Fail-Closed Kapsam, Mühendislik Dürüstlüğü, Matematiksel Kesinlik)  
-> **Referans Şartname:** [`plan/END_TO_END_ENCRYPTION_AND_INTEGRITY.md`](file:///home/mehmet/Rric00/plan/END_TO_END_ENCRYPTION_AND_INTEGRITY.md)
+>
+> - **Geliştirici 1 (0x4nyroot):** 1. ile 8. commit arası (Go Control Plane AAD Serileştirme, HKDF Salt Standardizasyonu, Protobuf Tasdik Şeması, Go Ingester İmza Doğrulama, WORM Defter Mühürleme ve Go MITM Bit-Flipping Testleri).  
+> - **Geliştirici 2 (Mehmet8-Dev):** 9. ile 16. commit arası (C Runner AAD Çözümleme ve MAC Doğrulama, C HKDF Salt Entegrasyonu, Ephemeral Ed25519 İmzalayıcı, RFC 6479 Anti-Replay Penceresi, C Başlık Manipülasyon Testleri, E2E Wire Testleri ve Faz 8 Duman Testi).  
+> **Bağlayıcı Kurallar:** `[GEMINI.md](file:///home/mehmet/Rric00/GEMINI.md)` (PostgreSQL Port 5099, Sıfır Kalıntı / Zero-Residue, Fail-Closed Kapsam, Mühendislik Dürüstlüğü, Matematiksel Kesinlik)  
+> **Referans Şartname:** `[plan/END_TO_END_ENCRYPTION_AND_INTEGRITY.md](file:///home/mehmet/Rric00/plan/END_TO_END_ENCRYPTION_AND_INTEGRITY.md)`
 
 ---
 
@@ -18,12 +19,12 @@
 Faz 1 - 7 arasında kurulan Wire Protocol v3 taşıma katmanı, temel X25519 el sıkışmasını ve ChaCha20-Poly1305 şifrelemesini sağlamıştır. Ancak kod incelemesinde tespit edilen ve gerçek kurumsal üretim ortamlarında kabul edilemez olan 3 kritik güvenlik açığı mevcuttur:
 
 1. **Poly1305 Ek Kimlik Doğrulama Verisi (AAD) Boşluğu (`nil` / `NULL`):**
-   - [`runner/src/session.c#L426`](file:///home/mehmet/Rric00/runner/src/session.c#L426) ve [`control-plane/pkg/protocol/events.go#L140`](file:///home/mehmet/Rric00/control-plane/pkg/protocol/events.go#L140) içerisinde Poly1305 fonksiyonlarına AAD parametresi `NULL, 0` ve `nil` olarak geçilmektedir.
-   - Bu durum, aktif bir aradaki adamın (MITM) şifreli gövdeye dokunmadan 20 baytlık ikili başlığı (`StreamID`, `FrameType`, `Flags`, `SequenceNumber`) değiştirmesine imkan tanır. Başlık MAC ile korunmadığı için Poly1305 bu tahrifatı yakalayamaz.
+  - `[runner/src/session.c#L426](file:///home/mehmet/Rric00/runner/src/session.c#L426)` ve `[control-plane/pkg/protocol/events.go#L140](file:///home/mehmet/Rric00/control-plane/pkg/protocol/events.go#L140)` içerisinde Poly1305 fonksiyonlarına AAD parametresi `NULL, 0` ve `nil` olarak geçilmektedir.
+  - Bu durum, aktif bir aradaki adamın (MITM) şifreli gövdeye dokunmadan 20 baytlık ikili başlığı (`StreamID`, `FrameType`, `Flags`, `SequenceNumber`) değiştirmesine imkan tanır. Başlık MAC ile korunmadığı için Poly1305 bu tahrifatı yakalayamaz.
 2. **HKDF-SHA256 Salt Eksikliği:**
-   - [`control-plane/pkg/protocol/handshake.go#L173`](file:///home/mehmet/Rric00/control-plane/pkg/protocol/handshake.go#L173) ve [`runner/src/crypto.c#L311`](file:///home/mehmet/Rric00/runner/src/crypto.c#L311) içerisinde oturum anahtarı türetilirken `salt` parametresi `nil` / `NULL` olarak geçilmektedir. RFC 5869 standartlarına uygun olarak `client_nonce` HKDF salt'ı olarak bağlanmalıdır.
+  - `[control-plane/pkg/protocol/handshake.go#L173](file:///home/mehmet/Rric00/control-plane/pkg/protocol/handshake.go#L173)` ve `[runner/src/crypto.c#L311](file:///home/mehmet/Rric00/runner/src/crypto.c#L311)` içerisinde oturum anahtarı türetilirken `salt` parametresi `nil` / `NULL` olarak geçilmektedir. RFC 5869 standartlarına uygun olarak `client_nonce` HKDF salt'ı olarak bağlanmalıdır.
 3. **Kanıt İnkâr Edilemezliği (Non-Repudiation) Boşluğu:**
-   - Runner kanıtı ortak oturum anahtarıyla şifreler, Control Plane çözer. Control Plane ele geçirilirse veya tahrif edilirse, kanıtın uç noktadaki gerçek geçici C runner tarafından üretildiği üçüncü taraf bir denetçiye kanıtlanamaz. Runner her oturumda geçici bir Ed25519 anahtarı üreterek kanıt hash'ini imzalamalıdır.
+  - Runner kanıtı ortak oturum anahtarıyla şifreler, Control Plane çözer. Control Plane ele geçirilirse veya tahrif edilirse, kanıtın uç noktadaki gerçek geçici C runner tarafından üretildiği üçüncü taraf bir denetçiye kanıtlanamaz. Runner her oturumda geçici bir Ed25519 anahtarı üreterek kanıt hash'ini imzalamalıdır.
 
 ---
 
@@ -56,81 +57,100 @@ sequenceDiagram
     CP->>L: Record WORM Block (ArtifactSHA, pk_attest, AttestSig) -> Port 5099
 ```
 
+
+
 ---
 
 ## 3. 20-Bayt İkili Başlık (AAD) Düzeni
 
 RFC 8439 gereğince Poly1305 ek verisi olarak doğrulanan 20 baytlık sabit başlık yapısı:
 
-$$\text{AAD}_{20B} = \text{Magic (4B)} \,||\, \text{Version (1B)} \,||\, \text{FrameType (1B)} \,||\, \text{Flags (1B)} \,||\, \text{Reserved (1B)} \,||\, \text{StreamID (2B)} \,||\, \text{Padding (2B)} \,||\, \text{SeqNum (4B)} \,||\, \text{PayloadLen (4B)}$$
+$$\text{AAD}_{20B} = \text{Magic (4B)} || \text{Version (1B)} || \text{FrameType (1B)} || \text{Flags (1B)} || \text{Reserved (1B)} || \text{StreamID (2B)} || \text{Padding (2B)} || \text{SeqNum (4B)} || \text{PayloadLen (4B)}$$
 
 *Not:* Nonce alanı (12 bayt) AAD'ye dahil edilmez; RFC 8439 gereği doğrudan IV olarak fonksiyona iletilir. Toplam başlık boyutu $20 + 12 = 32$ bayttır.
 
 ---
 
-## 4. 16 Atomik Commit / 8 Blok Uygulama Planı
+## 4. 16 Atomik Commit / 8 Blok Uygulama Planı (Yukarıdan Aşağıya Dağılım)
 
-### Blok 1: Go Control Plane 20-Bayt AAD Serileştirme ve Şifreleme Entegrasyonu
-- [ ] **Commit 1 (0x4nyroot):** `feat(protocol/v3): define 20-byte binary frame header AAD serialization in Go`
-  - [`control-plane/pkg/protocol/events.go`](file:///home/mehmet/Rric00/control-plane/pkg/protocol/events.go) içine `SerializeFrameHeaderAAD(h *FrameHeader) []byte` fonksiyonunun eklenmesi.
+### [BÖLÜM 1: 0x4nyroot] Commit 1 - 8: Go Control Plane, Protokol Sözleşmeleri & Doğrulama
+
+#### Blok 1: Go Control Plane 20-Bayt AAD Serileştirme ve Şifreleme Entegrasyonu
+
+- **Commit 1 (0x4nyroot):** `feat(protocol/v3): define 20-byte binary frame header AAD serialization in Go`
+  - `[control-plane/pkg/protocol/events.go](file:///home/mehmet/Rric00/control-plane/pkg/protocol/events.go)` içine `SerializeFrameHeaderAAD(h *FrameHeader) []byte` fonksiyonunun eklenmesi.
   - Big-Endian bayt düzeniyle 20 baytlık ikili başlık tamponunun üretilmesi.
-- [ ] **Commit 2 (0x4nyroot):** `feat(protocol/events): enforce 20-byte AAD in EncryptFrame and DecryptFrame in Go Control Plane`
+- **Commit 2 (0x4nyroot):** `feat(protocol/events): enforce 20-byte AAD in EncryptFrame and DecryptFrame in Go Control Plane`
   - `EncryptFrame` ve `DecryptFrame` içerisindeki `nil` AAD parametresinin `SerializeFrameHeaderAAD(&frame.Header)` ile değiştirilmesi.
-  - Birim test: [`control-plane/pkg/protocol/events_test.go`](file:///home/mehmet/Rric00/control-plane/pkg/protocol/events_test.go) içine AAD doğrulama testlerinin yazılması.
+  - Birim test: `[control-plane/pkg/protocol/events_test.go](file:///home/mehmet/Rric00/control-plane/pkg/protocol/events_test.go)` içine AAD doğrulama testlerinin yazılması.
 
-### Blok 2: C Ephemeral Runner AAD Çözümleme ve MAC Doğrulama
-- [ ] **Commit 3 (Mehmet8-Dev):** `feat(runner/session): implement 20-byte binary header AAD serialization in C11`
-  - [`runner/include/protocol.h`](file:///home/mehmet/Rric00/runner/include/protocol.h) ve [`runner/src/session.c`](file:///home/mehmet/Rric00/runner/src/session.c) içerisine `serialize_frame_header_aad(const frame_header_t *hdr, uint8_t out[20])` fonksiyonunun eklenmesi.
-- [ ] **Commit 4 (Mehmet8-Dev):** `feat(runner/crypto): enforce 20-byte AAD in crypto_chacha20_poly1305_encrypt/decrypt in C`
+#### Blok 2: RFC 5869 HKDF-SHA256 Salt Standardizasyonu ve Ephemeral Yön Anahtarları (Go)
+
+- **Commit 3 (0x4nyroot):** `feat(protocol/handshake): standardize HKDF-SHA256 salt with client_nonce in Go Control Plane`
+  - `[control-plane/pkg/protocol/handshake.go](file:///home/mehmet/Rric00/control-plane/pkg/protocol/handshake.go)` satır 173'teki `DeriveSessionKey` çağrısına `client_nonce` parametresinin `salt` olarak geçirilmesi.
+- **Commit 4 (0x4nyroot):** `feat(protocol/handshake): derive directional session keys (C2S/S2C) in Go Control Plane`
+  - İstemciden sunucuya (C2S) ve sunucudan istemciye (S2C) yönlü anahtarların bağımsız HKDF info etiketleriyle türetilmesi ve oturum yapısına atanması.
+
+#### Blok 3: Protobuf & Go Kanıt Tasdik (Attestation) Şeması ve İnceleme Modeli
+
+- **Commit 5 (0x4nyroot):** `feat(proto/v3): define FRAME_EVIDENCE_STREAM attestation metadata schema in evidence.proto`
+  - `[api/proto/v3/evidence.proto](file:///home/mehmet/Rric00/api/proto/v3/evidence.proto)` ve Go veri modellerine `AttestationPublicKey [32]byte` ve `AttestationSignature [64]byte` alanlarının eklenmesi.
+- **Commit 6 (0x4nyroot):** `feat(evidence/ingester): verify ephemeral Ed25519 evidence attestation signature in Ingester`
+  - `[control-plane/internal/evidence/ingester.go](file:///home/mehmet/Rric00/control-plane/internal/evidence/ingester.go)` içerisine imza doğrulama mantığının eklenmesi; imza geçersizse `ATTESTATION_FAILED` hatasıyla kanıtın reddedilmesi.
+
+#### Blok 4: WORM Audit Ledger İnkâr Edilemezlik Mühürleme & Go MITM Tamper Testleri
+
+- **Commit 7 (0x4nyroot):** `feat(evidence/ledger): seal attestation public key and signature into audit_ledger block`
+  - `[control-plane/internal/evidence/ledger_service.go](file:///home/mehmet/Rric00/control-plane/internal/evidence/ledger_service.go)` içinde `audit_ledger` bloğuna tasdik imzası ve anahtarının hash zincirine bağlanarak mühürlenmesi.
+- **Commit 8 (0x4nyroot):** `test(protocol/security): implement MITM frame header bit-flipping and stream ID tamper tests in Go`
+  - `control-plane/pkg/protocol/` altında başlığın 1. baytından 20. baytına kadar tek bit çevrilerek Poly1305 MAC reddinin ampirik olarak test edilmesi.
+
+---
+
+### [BÖLÜM 2: Mehmet8-Dev] Commit 9 - 16: C Ephemeral Runner, Anti-Replay & Uçtan Uca Doğrulama
+
+#### Blok 5: C Ephemeral Runner 20-Bayt AAD Serileştirme ve MAC Doğrulama
+
+- **Commit 9 (Mehmet8-Dev):** `feat(runner/session): implement 20-byte binary header AAD serialization in C11`
+  - `[runner/include/protocol.h](file:///home/mehmet/Rric00/runner/include/protocol.h)` ve `[runner/src/session.c](file:///home/mehmet/Rric00/runner/src/session.c)` içerisine `serialize_frame_header_aad(const frame_header_t *hdr, uint8_t out[20])` fonksiyonunun eklenmesi.
+- **Commit 10 (Mehmet8-Dev):** `feat(runner/crypto): enforce 20-byte AAD in crypto_chacha20_poly1305_encrypt/decrypt in C`
   - `runner/src/session.c` satır 426 ve 713'teki `NULL, 0` parametrelerinin 20 baytlık AAD tamponuyla güncellenmesi.
-  - Birim test: [`runner/tests/test_crypto.c`](file:///home/mehmet/Rric00/runner/tests/test_crypto.c) içerisinde C tarafı AAD MAC doğrulamasının test edilmesi.
+  - Birim test: `[runner/tests/test_crypto.c](file:///home/mehmet/Rric00/runner/tests/test_crypto.c)` içerisinde C tarafı AAD MAC doğrulamasının test edilmesi.
 
-### Blok 3: RFC 5869 HKDF-SHA256 Salt Standardizasyonu ve Ephemeral Yön Anahtarları
-- [ ] **Commit 5 (0x4nyroot):** `feat(protocol/handshake): standardize HKDF-SHA256 salt with client_nonce in Go Control Plane`
-  - [`control-plane/pkg/protocol/handshake.go`](file:///home/mehmet/Rric00/control-plane/pkg/protocol/handshake.go) satır 173'teki `DeriveSessionKey` çağrısına `client_nonce` parametresinin `salt` olarak geçirilmesi.
-- [ ] **Commit 6 (Mehmet8-Dev):** `feat(runner/crypto): bind client_nonce salt to session key derivation in C runner`
-  - [`runner/src/crypto.c`](file:///home/mehmet/Rric00/runner/src/crypto.c) ve [`runner/src/session.c`](file:///home/mehmet/Rric00/runner/src/session.c) içerisinde `crypto_hkdf_sha256` fonksiyonuna `client_nonce`'un tuz olarak bağlanması.
+#### Blok 6: C Runner HKDF Salt ve Ephemeral Ed25519 Kanıt İmzalama Motoru
+
+- **Commit 11 (Mehmet8-Dev):** `feat(runner/crypto): bind client_nonce salt to session key derivation in C runner`
+  - `[runner/src/crypto.c](file:///home/mehmet/Rric00/runner/src/crypto.c)` ve `[runner/src/session.c](file:///home/mehmet/Rric00/runner/src/session.c)` içerisinde `crypto_hkdf_sha256` fonksiyonuna `client_nonce`'un tuz olarak bağlanması.
   - RFC 5869 test vektörleriyle Go ve C çıktılarının karşılıklı doğrulanması.
-
-### Blok 4: Runner Ephemeral Ed25519 Kanıt Tasdik Anahtarı (Attestation Key)
-- [ ] **Commit 7 (0x4nyroot):** `feat(protocol/v3): define FRAME_EVIDENCE_STREAM attestation metadata schema in Go`
-  - [`api/proto/v3/evidence.proto`](file:///home/mehmet/Rric00/api/proto/v3/evidence.proto) ve Go yapısına `AttestationPublicKey [32]byte` ve `AttestationSignature [64]byte` alanlarının eklenmesi.
-- [ ] **Commit 8 (Mehmet8-Dev):** `feat(runner/evidence): generate ephemeral Ed25519 keypair and sign evidence chunks in C`
+- **Commit 12 (Mehmet8-Dev):** `feat(runner/evidence): generate ephemeral Ed25519 keypair and sign evidence chunks in C`
   - Runner başlangıcında `crypto_ed25519_keypair` ile tek kullanımlık tasdik anahtarı üretilmesi.
   - Gönderilen her kanıt parçasının `SHA256(ArtifactSHA || TaskID || ChunkSeq)` özetinin bu anahtarla imzalanması ve çerçeveye eklenmesi.
 
-### Blok 5: Go Control Plane Kanıt Tasdik Doğrulayıcısı ve WORM Entegrasyonu
-- [ ] **Commit 9 (0x4nyroot):** `feat(evidence/ingester): verify ephemeral Ed25519 evidence attestation signature in Ingester`
-  - [`control-plane/internal/evidence/ingester.go`](file:///home/mehmet/Rric00/control-plane/internal/evidence/ingester.go) içerisine imza doğrulama mantığının eklenmesi; imza geçersizse `ATTESTATION_FAILED` hatasıyla kanıtın reddedilmesi.
-- [ ] **Commit 10 (0x4nyroot):** `feat(evidence/ledger): seal attestation public key and signature into audit_ledger block`
-  - [`control-plane/internal/evidence/ledger_service.go`](file:///home/mehmet/Rric00/control-plane/internal/evidence/ledger_service.go) içinde `audit_ledger` bloğuna tasdik imzası ve anahtarının hash zincirine bağlanarak mühürlenmesi.
+#### Blok 7: RFC 6479 64-Bit Kayar Pencereli Anti-Replay ve C Manipülasyon Testleri
 
-### Blok 6: RFC 6479 64-Bit Kayar Pencereli Anti-Replay ve Nonce Güvenliği
-- [ ] **Commit 11 (Mehmet8-Dev):** `feat(runner/protocol): enforce RFC 6479 64-bit sliding window anti-replay verification`
-  - [`runner/src/protocol.c`](file:///home/mehmet/Rric00/runner/src/protocol.c) içinde 64-bit bitmap kayar pencere algoritmasının sıkılaştırılması; geçmiş veya tekrarlanan sıra numaralarının derhal düşürülmesi.
-- [ ] **Commit 12 (Mehmet8-Dev):** `feat(protocol/v3): implement deterministic RFC 8439 96-bit nonce progression in Go and C`
-  - Her iki tarafta sequence ID ve epoch bazlı deterministik IV üretim kuralının bağlanması; nonce-reuse zafiyetinin matematiksel olarak engellenmesi.
-
-### Blok 7: Çerçeve Başlığı Manipülasyonu ve Sahtecilik Savunma Testleri
-- [ ] **Commit 13 (0x4nyroot):** `test(protocol/security): add MITM frame header bit-flipping and stream ID tamper tests in Go`
-  - `control-plane/pkg/protocol/` altında başlığın 1. baytından 20. baytına kadar tek bit çevrilerek Poly1305 MAC reddinin test edilmesi.
-- [ ] **Commit 14 (Mehmet8-Dev):** `test(runner/security): add frame header tampering and invalid attestation rejection tests in C`
+- **Commit 13 (Mehmet8-Dev):** `feat(runner/protocol): enforce RFC 6479 64-bit sliding window anti-replay verification`
+  - `[runner/src/protocol.c](file:///home/mehmet/Rric00/runner/src/protocol.c)` içinde 64-bit bitmap kayar pencere algoritmasının sıkılaştırılması; geçmiş veya tekrarlanan sıra numaralarının derhal düşürülmesi.
+- **Commit 14 (Mehmet8-Dev):** `test(runner/security): add frame header tampering and invalid attestation rejection tests in C`
   - `runner/tests/test_crypto.c` altında bozuk AAD ve sahte Ed25519 kanıt imzalarının C Runner tarafından reddedilmesinin test edilmesi.
 
-### Blok 8: Faz 8 Uçtan Uca Doğrulama, Karşılıklı Test Vektörleri ve Kabul Duman Testi
-- [ ] **Commit 15 (0x4nyroot):** `test(e2e/e2ee): verify end-to-end X25519 + AAD ChaCha20 + Attestation wire exchange`
+#### Blok 8: Faz 8 Uçtan Uca Doğrulama, E2E Wire Test Süiti ve Kabul Duman Testi
+
+- **Commit 15 (Mehmet8-Dev):** `test(e2e/e2ee): verify end-to-end X25519 + AAD ChaCha20 + Attestation wire exchange`
   - Control Plane ile C Runner arasında tam döngü TCP üzerinden canlı oturum kurulması; AAD doğrulaması ve kanıt tasdik imzasının uçtan uca doğrulanması.
-- [ ] **Commit 16 (Mehmet8-Dev):** `test(smoke): implement and verify scripts/phase8_e2ee_smoke_test.sh`
+- **Commit 16 (Mehmet8-Dev):** `test(smoke): implement and verify scripts/phase8_e2ee_smoke_test.sh`
   - Tüm Faz 8 kriptografik güvencelerini tek komutla denetleyen yürütülebilir kabul duman testi betiğinin yazılması ve CI'ya bağlanması.
 
 ---
 
 ## 5. Faz 8 Kabul Kriterleri ve Başarı Metrikleri
 
-| Metrik | Hedef Değer | Doğrulama Yöntemi |
-| :--- | :--- | :--- |
-| **AAD Başlık MAC Doğrulaması** | **%100 Başarı** | 20 baytlık ikili başlıkta 1 bit dahi manipüle edilse Poly1305 MAC paketi düşürür |
-| **Kanıt İnkâr Edilemezliği (Attestation)**| **%100 Doğrulama** | Runner'ın geçici Ed25519 imzası Control Plane Ingester tarafından doğrulanır |
-| **Anti-Replay Koruması** | **%100 Tekrar Reddi** | Pencere dışı veya mükerrer sıra numaralı paketler sessizce değil, sertçe düşürülür |
-| **Go & C Test Uyumu** | **0 Hata** | `go test -v ./...` ve `make -C runner test` sıfır uyarı ve sıfır hata ile geçer |
-| **Bellek Güvenliği (Zero Leak)** | **0 Bayt Kaçak** | Valgrind ve ASan denetimlerinde 0 bayt kaçak |
+
+| Metrik                                     | Hedef Değer           | Doğrulama Yöntemi                                                                  |
+| ------------------------------------------ | --------------------- | ---------------------------------------------------------------------------------- |
+| **AAD Başlık MAC Doğrulaması**             | **%100 Başarı**       | 20 baytlık ikili başlıkta 1 bit dahi manipüle edilse Poly1305 MAC paketi düşürür   |
+| **Kanıt İnkâr Edilemezliği (Attestation)** | **%100 Doğrulama**    | Runner'ın geçici Ed25519 imzası Control Plane Ingester tarafından doğrulanır       |
+| **Anti-Replay Koruması**                   | **%100 Tekrar Reddi** | Pencere dışı veya mükerrer sıra numaralı paketler sessizce değil, sertçe düşürülür |
+| **Go & C Test Uyumu**                      | **0 Hata**            | `go test -v ./...` ve `make -C runner test` sıfır uyarı ve sıfır hata ile geçer    |
+| **Bellek Güvenliği (Zero Leak)**           | **0 Bayt Kaçak**      | Valgrind ve ASan denetimlerinde 0 bayt kaçak                                       |
+
+
