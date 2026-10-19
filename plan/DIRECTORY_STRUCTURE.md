@@ -28,7 +28,13 @@ Rric00/
 │   ├── THREAT_MODEL.md             # STRIDE Tehdit Modeli ve Scope Gatekeeper
 │   ├── STORAGE_AND_EVIDENCE.md     # PostgreSQL 5099 DDL ve Kanıt Defteri
 │   ├── TESTING_AND_VERIFICATION.md # Çok Katmanlı Test ve Valgrind/ASan Stratejisi
-│   └── DIRECTORY_STRUCTURE.md      # Bu dosya: Dizin ve Dosya Organizasyonu
+│   ├── DIRECTORY_STRUCTURE.md      # Bu dosya: Dizin ve Dosya Organizasyonu
+│   ├── ENTERPRISE_WORM_OBJECT_STORAGE.md     # WORM Nesne Depolama & DB BLOB Ayrıştırma
+│   ├── FAIL_CLOSED_SCOPE_SPECIFICATION.md    # Fail-Closed Kapsam Motoru & Port 5099 Güvencesi
+│   ├── CROSS_PLATFORM_RUNNER_HAL.md          # Çapraz Platform Ephemeral Runner HAL (Linux musl & Windows)
+│   ├── MEMORY_SAFETY_AND_ASAN_PIPELINE.md    # Valgrind XML Eşik Kapısı & ASan/UBSan Pipeline
+│   ├── EXTENDED_MITRE_ATTACK_MATRIX.md       # Genişletilmiş MITRE ATT&CK Matrisi & Rollback Probları
+│   └── END_TO_END_ENCRYPTION_AND_INTEGRITY.md # Uçtan Uca Şifreleme (E2EE), 20B AAD & Attestation
 │
 ├── api/                            # Paylaşılan Arayüz ve Şema Tanımları
 │   ├── proto/

@@ -1,7 +1,7 @@
 # 🧭 Rric00 (Rico) — Architecture & Production-Readiness Master Blueprint
 
 > **Platform:** Evidence-Driven Security Validation Platform (Kanıta Dayalı Güvenlik Doğrulama Platformu)  
-> **Status:** Production-Readiness Refactor & Engineering Transformation  
+> **Status:** Production-Readiness Refactor & Modular Architecture Specifications  
 > **Branch:** `refactor/production-readiness`  
 > **Compliance & Engineering Rules:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md)
 
@@ -17,12 +17,12 @@ Rric00 (Rico), geleneksel monolitik C tabanlı bir Ters Kabuk / C2 (Command & Co
 | :--- | :--- | :--- |
 | **Rol & Amaç** | Ters kabuk yönetimi, C2 komut icrası | Kurumsal güvenlik kontrollerini (EDR, SIEM, WAF, DLP) test eden, kanıt üreten doğrulama platformu |
 | **Control Plane** | C ile yazılmış monolitik TCP listener (`src/server/`) | **Go** tabanlı; modüler, yüksek eşzamanlılıklı (goroutines), FSM orkestratör, gRPC/REST API |
-| **Agent / Probe** | Kalıcı (persistent) bağlantı bekleyen C istemcisi | **C Ephemeral Runner**; in-memory/in-situ, sıfır harici bağımlılık, görev bitiminde kendini sıfırlayıp yok eden geçici probe |
-| **Eklenti Sistemi** | C koduna gömülü hardcoded komutlar | **YAML Manifest** (şema, yetki, MITRE ATT&CK) + **Python Execution** (kapsamlı doğrulama ve kanıt toplama mantığı) |
-| **Veritabanı & Durum** | Bellek içi dizi (in-memory struct dizisi) | **PostgreSQL (Port: 5099)**; ACID garantili, kriptografik kanıt zincirli (audit ledger) ilişkisel veri modeli |
-| **Kapsam Güvenliği** | Yok (bağlanan her makinede tam komut icrası) | **Fail-Closed Scope Gatekeeper**; imzalı yetki tokenları, CIDR/zaman penceresi ve katı sınır denetimi |
-| **Protokol & Kripto** | Özel paket (`0xGH`) + AES-CBC (Pre-shared key) | **Wire Protocol v3**; mTLS 1.3 / ChaCha20-Poly1305 + Ed25519 / X25519, replay pencereli, TLV çerçeveleme |
-| **Kalıntı Politikası** | Hedefte süreç ve soket açık kalır | **Zero-Residue Policy**; bellek silme (`explicit_bzero`), sıfır disk izi, zorunlu idempotent cleanup |
+| **Agent / Probe** | Kalıcı (persistent) bağlantı bekleyen C istemcisi | **C Ephemeral Runner (HAL)**; in-memory/in-situ, sıfır harici bağımlılık, Linux (musl-static) ve Windows (Win32 Job Objects) desteği |
+| **Eklenti Sistemi** | C koduna gömülü hardcoded komutlar | **YAML Manifest** (şema, yetki, MITRE ATT&CK) + **Python Execution** (kapsamlı doğrulama ve %100 geri alınabilir cleanup mantığı) |
+| **Veri & Kanıt Depolama** | Bellek içi dizi / Doğrudan DB BLOB | **Ayrıştırılmış Hibrit Katman**: PostgreSQL 16+ (**Port: 5099** [ACID Durum & WORM Hash Zinciri]) + MinIO/S3 (**WORM Object Lock Compliance Mode** [Tamper-Proof Kanıt Kasası]) |
+| **Kapsam Güvenliği** | Yok (bağlanan her makinede tam komut icrası) | **Fail-Closed Scope Gatekeeper**; yerel NIC arayüzü IP eşleme (`getifaddrs` / `GetAdaptersAddresses`), IP sabitleme (DNS Rebinding önleme), acil iptal listesi (CRL) |
+| **Protokol & Kripto** | Özel paket (`0xGH`) + AES-CBC (Pre-shared key) | **Wire Protocol v3 E2EE**; Ephemeral X25519 el sıkışması, Ed25519 kanıt inkâr edilemezliği, ChaCha20-Poly1305 AEAD (20-baytlık ikili başlık AAD doğrulaması), RFC 6479 anti-replay |
+| **Kalıntı Politikası** | Hedefte süreç ve soket açık kalır | **Zero-Residue Policy**; çekirdek düzeyinde bellek silme (`explicit_bzero` / `SecureZeroMemory`), sıfır disk izi, zorunlu idempotent cleanup |
 
 ---
 
@@ -32,41 +32,70 @@ Aşağıda, sistemin tüm katmanlarını bilgisayar, ağ ve red team mühendisli
 
 ```
 plan/
-├── README.md                   # Bu dosya: Master Mimari ve Dizin Haritası
-├── SCOPE.md                    # Yeni Kapsam Dokümanı, Fazlar, Kabul Kriterleri (Eski kök SCOPE.md yerine)
-├── ARCHITECTURE.md             # Genel Sistem Mimarisi, C4 Şemaları, Ağ Topolojisi, Uçtan Uca Akış
-├── CONTROL_PLANE.md            # Go Control Plane: Paket yapısı, FSM, Orchestrator, Job Queue, API
-├── EPHEMERAL_RUNNER.md         # C Ephemeral Runner: Sıfır bağımlılık, bellek güvenliği, yaşam döngüsü, cleanup
-├── PLUGIN_SPECIFICATION.md     # Eklenti Sözleşmesi: YAML Manifest Şeması + Python Execution SDK
-├── WIRE_PROTOCOL.md            # Wire Protocol v3: İkili çerçeve düzeni, el sıkışma, AEAD, anti-replay
-├── THREAT_MODEL.md             # Tehdit Modeli: STRIDE analizi, Scope Enforcement, Fail-closed prensipleri
-├── STORAGE_AND_EVIDENCE.md     # PostgreSQL (Port 5099) Şeması, DDL, Kriptografik Kanıt Zinciri
-├── TESTING_AND_VERIFICATION.md # Çok Katmanlı Test Stratejisi: Birim, Entegrasyon, Valgrind/ASan, Fuzzing
-├── DIRECTORY_STRUCTURE.md      # Hedef Kod Tabanı Modüler Dizin ve Dosya Hiyerarşisi
-├── PHASE3_IMPLEMENTATION_PLAN.md # Faz 3: Wire Protocol v3 Eşit Görev Dağılımı ve Mühendislik Planı
-├── PHASE4_IMPLEMENTATION_PLAN.md # Faz 4: Orkestrasyon, Kapsam ve FSM Eşit Görev Dağılım Planı
-├── PHASE5_IMPLEMENTATION_PLAN.md # Faz 5: YAML + Python Eklenti Motoru ve MITRE ATT&CK Planı
-├── PHASE6_IMPLEMENTATION_PLAN.md # Faz 6: Üretim Seviyesi Doğrulama ve CI/CD Sertleştirme Planı
-└── PHASE7_IMPLEMENTATION_PLAN.md # Faz 7: Mimari Ayrım (v2/v3), Birleşik DevEx (CLI) ve Fiziksel Üretim Entegrasyonu Planı
+├── README.md                              # Bu dosya: Master Mimari ve Dizin Haritası
+│
+├── [TEMEL MİMARİ VE PROTOKOL ŞARTNAMELERİ]
+├── SCOPE.md                               # Kapsam Tanımı, Kabul Kriterleri ve Metrik Standartları
+├── ARCHITECTURE.md                        # Genel Sistem Mimarisi, C4 Şemaları, Ağ Topolojisi
+├── CONTROL_PLANE.md                       # Go Control Plane: Paket yapısı, FSM, Orchestrator, Job Queue, API
+├── EPHEMERAL_RUNNER.md                    # C Ephemeral Runner: Sıfır bağımlılık, bellek güvenliği, yaşam döngüsü
+├── PLUGIN_SPECIFICATION.md                # Eklenti Sözleşmesi: YAML Manifest Şeması + Python Execution SDK
+├── WIRE_PROTOCOL.md                       # Wire Protocol v3: İkili çerçeve düzeni, el sıkışma, AEAD, anti-replay
+├── THREAT_MODEL.md                        # Tehdit Modeli: STRIDE analizi, Scope Enforcement, Fail-closed prensipleri
+├── STORAGE_AND_EVIDENCE.md                # PostgreSQL (Port 5099) Şeması, DDL, Kriptografik Kanıt Zinciri
+├── TESTING_AND_VERIFICATION.md            # Çok Katmanlı Test Stratejisi: Birim, Entegrasyon, Valgrind/ASan, Fuzzing
+├── DIRECTORY_STRUCTURE.md                 # Hedef Kod Tabanı Modüler Dizin ve Dosya Hiyerarşisi
+│
+├── [MODÜLER ÜRETİME GEÇİŞ ŞARTNAMELERİ (PRODUCTION-READINESS MODULES)]
+├── ENTERPRISE_WORM_OBJECT_STORAGE.md     # WORM Nesne Depolama (MinIO/S3 Compliance) & DB BLOB Ayrıştırma
+├── FAIL_CLOSED_SCOPE_SPECIFICATION.md    # Fail-Closed Kapsam Motoru, NIC IP Eşleşmesi ve Port 5099 Güvencesi
+├── CROSS_PLATFORM_RUNNER_HAL.md          # Çapraz Platform Ephemeral Runner HAL (Linux musl & Windows Win32 Jobs)
+├── MEMORY_SAFETY_AND_ASAN_PIPELINE.md    # Valgrind XML Eşik Kapısı, ASan/UBSan ve Makefile Sertleştirme
+├── EXTENDED_MITRE_ATTACK_MATRIX.md       # Genişletilmiş Kurumsal MITRE ATT&CK Matrisi ve Geri Alınabilir Problar
+├── END_TO_END_ENCRYPTION_AND_INTEGRITY.md # Uçtan Uca Şifreleme (E2EE), 20B AAD Bütünlüğü ve Ephemeral Attestation
+│
+└── [TAMAMLANAN FAZ PLANLARI (HISTORICAL PHASE ROADMAPS)]
+    ├── PHASE3_IMPLEMENTATION_PLAN.md      # Faz 3: Wire Protocol v3 Eşit Görev Dağılımı ve Mühendislik Planı
+    ├── PHASE4_IMPLEMENTATION_PLAN.md      # Faz 4: Orkestrasyon, Kapsam ve FSM Eşit Görev Dağılım Planı
+    ├── PHASE5_IMPLEMENTATION_PLAN.md      # Faz 5: YAML + Python Eklenti Motoru ve MITRE ATT&CK Planı
+    ├── PHASE6_IMPLEMENTATION_PLAN.md      # Faz 6: Üretim Seviyesi Doğrulama ve CI/CD Sertleştirme Planı
+    └── PHASE7_IMPLEMENTATION_PLAN.md      # Faz 7: Mimari Ayrım (v2/v3), Birleşik DevEx (CLI) ve Fiziksel Üretim Entegrasyonu
 ```
 
-### Hızlı Erişim Bağlantıları
+---
 
-1. 🎯 [**`plan/SCOPE.md`**](file:///home/mehmet/Rric00/plan/SCOPE.md): Yeni nesil güvenlik doğrulama kapsamı, faz yol haritası ve ölçülebilir başarı hedefleri.
-2. 🏛️ [**`plan/ARCHITECTURE.md`**](file:///home/mehmet/Rric00/plan/ARCHITECTURE.md): Sistem genel mimarisi, C4 konteyner ve bileşen diyagramları, uçtan uca veri hattı.
-3. ⚙️ [**`plan/CONTROL_PLANE.md`**](file:///home/mehmet/Rric00/plan/CONTROL_PLANE.md): Go dilinde orkestrasyon, state machine, job queue, gRPC/REST gateway.
-4. ⚡ [**`plan/EPHEMERAL_RUNNER.md`**](file:///home/mehmet/Rric00/plan/EPHEMERAL_RUNNER.md): C dili ile yazılmış sıfır kalıntılı, in-memory, kendi kendini yok eden ephemeral probe.
-5. 🧩 [**`plan/PLUGIN_SPECIFICATION.md`**](file:///home/mehmet/Rric00/plan/PLUGIN_SPECIFICATION.md): YAML manifest ve Python doğrulama motoru sözleşmesi, MITRE ATT&CK eşleşmesi.
-6. 📡 [**`plan/WIRE_PROTOCOL.md`**](file:///home/mehmet/Rric00/plan/WIRE_PROTOCOL.md): v3 İkili ağ protokolü, şifreleme katmanı, el sıkışma FSM'si.
-7. 🛡️ [**`plan/THREAT_MODEL.md`**](file:///home/mehmet/Rric00/plan/THREAT_MODEL.md): STRIDE analizi, fail-closed kapsam bekçisi, güvenlik sınırları.
-8. 🗄️ [**`plan/STORAGE_AND_EVIDENCE.md`**](file:///home/mehmet/Rric00/plan/STORAGE_AND_EVIDENCE.md): PostgreSQL (Port 5099) ilişkisel modeli ve WORM kanıt defteri.
-9. 🧪 [**`plan/TESTING_AND_VERIFICATION.md`**](file:///home/mehmet/Rric00/plan/TESTING_AND_VERIFICATION.md): ASan, Valgrind, netns, stres ve benchmarking metodolojisi.
-10. 📁 [**`plan/DIRECTORY_STRUCTURE.md`**](file:///home/mehmet/Rric00/plan/DIRECTORY_STRUCTURE.md): Refactor sonrası hedeflenen temiz, modüler dizin ve dosya mimarisi.
-11. 🚀 [**`plan/PHASE3_IMPLEMENTATION_PLAN.md`**](file:///home/mehmet/Rric00/plan/PHASE3_IMPLEMENTATION_PLAN.md): Faz 3 (Wire Protocol v3) detaylı mühendislik uygulama ve eşit görev paylaşım planı.
-12. 🔄 [**`plan/PHASE4_IMPLEMENTATION_PLAN.md`**](file:///home/mehmet/Rric00/plan/PHASE4_IMPLEMENTATION_PLAN.md): Faz 4 (Orkestrasyon, Kapsam Denetimi ve FSM) detaylı mühendislik uygulama ve eşit görev paylaşım planı.
-13. 🧩 [**`plan/PHASE5_IMPLEMENTATION_PLAN.md`**](file:///home/mehmet/Rric00/plan/PHASE5_IMPLEMENTATION_PLAN.md): Faz 5 (YAML + Python Eklenti Motoru ve MITRE ATT&CK) detaylı mühendislik ve eşit görev paylaşım planı.
-14. 🛡️ [**`plan/PHASE6_IMPLEMENTATION_PLAN.md`**](file:///home/mehmet/Rric00/plan/PHASE6_IMPLEMENTATION_PLAN.md): Faz 6 (Üretim Seviyesi Doğrulama ve CI/CD Sertleştirme) detaylı mühendislik ve eşit görev paylaşım planı.
-15. 🚀 [**`plan/PHASE7_IMPLEMENTATION_PLAN.md`**](file:///home/mehmet/Rric00/plan/PHASE7_IMPLEMENTATION_PLAN.md): Faz 7 (Mimari Ayrım v2/v3, Birleşik DevEx CLI ve Fiziksel Üretim Entegrasyonu) detaylı mühendislik ve eşit görev paylaşım planı.
+### Modüler Üretime Geçiş Belgeleri (Production-Readiness Modules)
+
+1. 🔒 [**`plan/ENTERPRISE_WORM_OBJECT_STORAGE.md`**](file:///home/mehmet/Rric00/plan/ENTERPRISE_WORM_OBJECT_STORAGE.md):
+   - PostgreSQL (Port 5099) üzerindeki `raw_output TEXT` BLOB yükünün kaldırılarak WAL amplifikasyonunun ve TOAST şişmesinin önlenmesi.
+   - S3/MinIO Object Lock `COMPLIANCE` modu ile SEC 17a-4 uyumlu adli kanıt kasası.
+   - Go `io.Pipe` ve streaming multipart upload ile sıfır kopyalamalı (zero-copy) kanıt işleme hattı.
+2. 🛡️ [**`plan/FAIL_CLOSED_SCOPE_SPECIFICATION.md`**](file:///home/mehmet/Rric00/plan/FAIL_CLOSED_SCOPE_SPECIFICATION.md):
+   - Runner tarafında `target_ip` adresinin yerel makine arayüzleri ile (`getifaddrs` / `GetAdaptersAddresses`) zorunlu eşleştirilmesi.
+   - Token'da IP sabitleme (IP pinning) ile DNS Rebinding saldırı vektörlerinin yok edilmesi.
+   - Control Plane bağlantı sanitizer'ı ile [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) kuralı olan PostgreSQL **Port 5099** mutlak güvencesi.
+   - Acil durum kapsam iptal listesi (CRL / SRL) protokolü.
+3. ⚡ [**`plan/CROSS_PLATFORM_RUNNER_HAL.md`**](file:///home/mehmet/Rric00/plan/CROSS_PLATFORM_RUNNER_HAL.md):
+   - Linux (`fork/execve/memfd_create/prctl`) ve Windows (`CreateProcessA`, Win32 Job Objects) donanım/işletim sistemi soyutlama katmanı (HAL).
+   - Windows üzerinde `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` ile yetim süreç kalmasının fiziksel olarak engellenmesi.
+   - `SecureZeroMemory` ve `explicit_bzero` ile garantili bellek temizliği.
+   - Linux musl-static ve Windows `/MT` ile sıfır harici bağımlılık garantisi.
+4. 🧪 [**`plan/MEMORY_SAFETY_AND_ASAN_PIPELINE.md`**](file:///home/mehmet/Rric00/plan/MEMORY_SAFETY_AND_ASAN_PIPELINE.md):
+   - `runner/Makefile` içerisindeki sessiz yedeklemelerin (silent fallback) kaldırılarak katı hata moduna (`fail-fast`) geçilmesi.
+   - Valgrind XML raporlarını ayrıştıran ve sıfır bayt sızıntı eşiği dayatan otomatik CI bekçisi (`valgrind_threshold_gate.py`).
+   - GitHub Actions üzerinde Linux GCC ASan/UBSan ve Windows MSVC AddressSanitizer boru hattı.
+5. 🎯 [**`plan/EXTENDED_MITRE_ATTACK_MATRIX.md`**](file:///home/mehmet/Rric00/plan/EXTENDED_MITRE_ATTACK_MATRIX.md):
+   - Credential Access (T1003.001 LSASS bellek erişim denetimi [diske döküm kesinlikle yok], T1003.008, T1555.003).
+   - Lateral Movement (T1021.001 RDP, T1021.002 SMB Admin Shares, T1021.004 SSH).
+   - Persistence (T1543.002 Systemd, T1547.001 Registry Run Keys, T1053.005 Scheduled Tasks).
+   - Command and Control / Exfiltration (T1071.004 DNS Tünelleme telemetri probu, T1048 ICMP sızıntı probu).
+   - %100 geri alınabilirlik (rollback) ve iki katmanlı cleanup garantisi.
+6. 🔐 [**`plan/END_TO_END_ENCRYPTION_AND_INTEGRITY.md`**](file:///home/mehmet/Rric00/plan/END_TO_END_ENCRYPTION_AND_INTEGRITY.md):
+   - ChaCha20-Poly1305 AEAD şifrelemesinde 20 baytlık ikili başlığın (Header) AAD olarak doğrulanması (Header Bit-Flipping ve Frame Type sahteciliği açığının kapatılması).
+   - Karşılıklı X25519 ECDH el sıkışması ve HKDF-SHA256 ile bağımsız C2S / S2C yön anahtarları türetimi.
+   - Deterministik 96-bit RFC 8439 nonce düzeni ile nonce-reuse zafiyetinin imkansız kılınması.
+   - Runner geçici Ed25519 anahtar çifti ile kanıt inkâr edilemezliği (attestation) imzası.
+   - RFC 6479 64-bit kayar pencereli anti-replay savunması.
 
 ---
 
@@ -74,50 +103,57 @@ plan/
 
 ```mermaid
 flowchart TB
-    subgraph ManagementTier ["1. Operasyon & Kontrol"]
-        Operator["🧑‍💻 Operatör (Red/Purple Team)"]
+    subgraph ManagementTier ["1. Operasyon & Kontrol Katmanı"]
+        Operator["🧑‍💻 Güvenlik Mühendisi / Denetçi"]
         CLI_UI["Rico CLI & REST Konsolu"]
         Operator --> CLI_UI
     end
 
     subgraph ControlPlaneTier ["2. Go Control Plane (Merkezi Orkestratör)"]
-        APIGateway["API Gateway (REST & gRPC)"]
-        ScopeEngine["Scope Gatekeeper (Fail-Closed)"]
+        APIGateway["API Gateway (REST & gRPC / Auth)"]
+        ScopeEngine["Scope Gatekeeper (Fail-Closed & CRL)"]
         JobQueue["Priority Job Queue & Rate Limiter"]
         FSM["Validation State Machine"]
-        EvidenceIngest["Evidence Ingestion & Verifier"]
+        StreamingIngest["Streaming Evidence Ingester (Zero-Copy)"]
+        LedgerChainer["Audit Ledger Chainer (SHA-256)"]
 
         CLI_UI --> APIGateway
         APIGateway --> ScopeEngine
-        ScopeEngine -->|"Onaylı Kapsam"| JobQueue
+        ScopeEngine -->|"Onaylı ve İmzalı Görevler"| JobQueue
         JobQueue --> FSM
     end
 
-    subgraph DataStoreTier ["3. Veri Katmanı (Port: 5099)"]
-        PostgresDB[("🗄️ PostgreSQL (Port: 5099)<br/>ACID Durum & WORM Kanıt Defteri")]
+    subgraph DataStoreTier ["3. Ayrıştırılmış Veri ve Kanıt Katmanı"]
+        PostgresDB[("🗄️ PostgreSQL 16+ (Port: 5099)<br/>ACID Durum, Kapsam, Kampanyalar,<br/>WORM Referansları & Audit Ledger")]
+        WORMVault[("🔒 MinIO / S3 WORM Vault<br/>S3 Object Lock (Compliance Mode)<br/>Ham Kanıtlar: pcap, stdout, loglar")]
+
         FSM <-->|"State Okuma/Yazma"| PostgresDB
-        EvidenceIngest -->|"Kanıt Defter Kaydı"| PostgresDB
+        StreamingIngest ==>|"Zero-Copy Streaming Multipart"| WORMVault
+        StreamingIngest -->|"Digest & Key Referansı"| LedgerChainer
+        LedgerChainer -->|"WORM Blok Kaydı"| PostgresDB
     end
 
     subgraph ExecutionTier ["4. Hedef Ortam & Doğrulama (Target Host)"]
-        Runner["C Ephemeral Runner<br/>(Saf C11 / In-Memory / Zero-Residue)"]
-        PluginRuntime["Python Plugin Engine<br/>(YAML Manifest & Sandbox)"]
-        Defenses["🛡️ Hedef Savunmalar<br/>(EDR / SIEM / Firewall)"]
+        RunnerHAL["C Ephemeral Runner (HAL)<br/>Linux musl / Windows Win32 Jobs"]
+        NICVerify["Yerel NIC IP Doğrulayıcı<br/>(getifaddrs / GetAdaptersAddresses)"]
+        PluginRuntime["Python Plugin Engine (Sandbox SDK)"]
+        Defenses["🛡️ Kurumsal Savunmalar<br/>(EDR / SIEM / Firewall)"]
 
-        Runner -->|"İzole Yürütme"| PluginRuntime
-        PluginRuntime -->|"Atomik Doğrulama Tekniği"| Defenses
+        RunnerHAL --> NICVerify
+        NICVerify -->|"Kapsam Onayı"| PluginRuntime
+        PluginRuntime -->|"Geri Alınabilir Atomik Teknik"| Defenses
     end
 
-    FSM ==>|"Wire Protocol v3 (mTLS / AEAD)"| Runner
-    PluginRuntime -->|"Toplanan Kanıt Çıktıları"| Runner
-    Runner ==>|"Kriptografik Kanıt & Temizlik Onayı"| EvidenceIngest
+    FSM ==>|"Wire Protocol v3 E2EE (X25519 + ChaCha20/20B AAD)"| RunnerHAL
+    PluginRuntime -->|"Toplanan Kanıt Çıktıları"| RunnerHAL
+    RunnerHAL ==>|"Ed25519 İmzalı Kanıt Akışı"| StreamingIngest
 ```
 
 ---
 
 ## 4. Mühendislik ve Benchmark Dürüstlük Taahhüdü
 
-Bu mimari tasarım ve gelecekteki kodlama aşamaları, kök dizinde bulunan [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) kurallarına %100 riayet eder:
-1. **Prod-Grade İddiası Şartı:** Tüm bileşenler uçtan uca ağ testlerinden, Linux netns izole ortamlarından, Valgrind bellek kaçak denetimlerinden ve fuzzing testlerinden sıfır hata ile geçmeden asla "production-grade" ilan edilmeyecektir.
-2. **PostgreSQL 5099:** Tüm Docker, servis ve konfigürasyon yapılarında veritabanı portu istisnasız `5099` olacaktır.
-3. **Zararsızlık ve Kalıntısızlık:** Test edilen hedef kurumsal sistemlerde hiçbir kalıcı arka kapı bırakılamaz; başarısız testler dahi zorunlu geri alma (cleanup) protokolüne tabidir.
+Bu mimari şartnameler ve kod tabanına uygulanacak tüm geliştirmeler, kök dizinde bulunan [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) ilkelerine %100 riayet eder:
+1. **Prod-Grade İddiası Şartı:** Tüm bileşenler uçtan uca ağ testlerinden, Linux netns izole ortamlarından, Valgrind XML sıfır kaçak eşik kapılarından ve fuzzing testlerinden sıfır hata ile geçmeden asla "production-grade" ilan edilmeyecektir.
+2. **PostgreSQL 5099:** Tüm Docker, servis, migrasyon ve bağlantı havuzu konfigürasyonlarında veritabanı portu istisnasız `5099` olarak doğrulanacaktır.
+3. **Zararsızlık ve Kalıntısızlık:** Kurumsal ortamlarda çalıştırılan hiçbir doğrulama testi arkasında yetim süreç, servis veya kayıt defteri kalıntısı bırakamaz; başarısız testler dahi zorunlu geri alma (cleanup) protokolüne tabidir.
