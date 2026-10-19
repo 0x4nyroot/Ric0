@@ -300,10 +300,55 @@ static void test_arena_oom_boundary(void) {
     printf("    ✓ Arena out-of-memory error correctly reported.\n");
 }
 
+static void test_frame_header_serialize_aad(void) {
+    printf("  [TEST] 20-byte binary header AAD serialization...\n");
+
+    frame_header_t hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic = RICO_PROTO_MAGIC;
+    hdr.version = RICO_PROTO_VERSION;
+    hdr.frame_type = FRAME_TASK_ASSIGN;
+    hdr.flags = FLAG_ENCRYPTED | FLAG_LAST_CHUNK;
+    hdr.reserved = 0;
+    hdr.stream_id = 0x1234;
+    hdr.padding = 0;
+    hdr.sequence_number = 0x0ABCDEF0;
+    hdr.payload_length = 512;
+    for (int i = 0; i < 12; i++) hdr.nonce[i] = (uint8_t)(i + 1);
+
+    uint8_t aad[RICO_AAD_SIZE];
+    assert(frame_header_serialize_aad(NULL, aad, sizeof(aad)) == RICO_PROTO_ERR_NULL_PTR);
+    assert(frame_header_serialize_aad(&hdr, NULL, sizeof(aad)) == RICO_PROTO_ERR_NULL_PTR);
+    assert(frame_header_serialize_aad(&hdr, aad, RICO_AAD_SIZE - 1) == RICO_PROTO_ERR_BUFFER_SMALL);
+
+    assert(frame_header_serialize_aad(&hdr, aad, sizeof(aad)) == RICO_PROTO_OK);
+
+    // Verify against full header encode
+    uint8_t wire_bytes[RICO_HEADER_SIZE];
+    assert(frame_header_encode(&hdr, wire_bytes, sizeof(wire_bytes)) == RICO_PROTO_OK);
+
+    // First 20 bytes of wire_bytes must exactly equal aad
+    assert(memcmp(wire_bytes, aad, RICO_AAD_SIZE) == 0);
+
+    // Big-Endian verification
+    assert(aad[0] == 0x52 && aad[1] == 0x49 && aad[2] == 0x43 && aad[3] == 0x4F);
+    assert(aad[4] == RICO_PROTO_VERSION);
+    assert(aad[5] == FRAME_TASK_ASSIGN);
+    assert(aad[6] == (FLAG_ENCRYPTED | FLAG_LAST_CHUNK));
+    assert(aad[7] == 0);
+    assert(aad[8] == 0x12 && aad[9] == 0x34);
+    assert(aad[10] == 0 && aad[11] == 0);
+    assert(aad[12] == 0x0A && aad[13] == 0xBC && aad[14] == 0xDE && aad[15] == 0xF0);
+    assert(aad[16] == 0x00 && aad[17] == 0x00 && aad[18] == 0x02 && aad[19] == 0x00);
+
+    printf("    ✓ 20-byte binary header AAD serialization verified.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running protocol and anti-replay tests...\n");
     test_replay_window_and_nonce();
     test_header_encode_decode_zerocopy();
+    test_frame_header_serialize_aad();
     test_header_validation_errors();
     test_streaming_parser_with_arena();
     test_back_to_back_frames_in_stream();

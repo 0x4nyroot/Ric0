@@ -129,6 +129,26 @@ int frame_header_encode(const frame_header_t *hdr, uint8_t *buf_out, size_t buf_
     return RICO_PROTO_OK;
 }
 
+int frame_header_serialize_aad(const frame_header_t *hdr, uint8_t *aad_out, size_t aad_len) {
+    if (!hdr || !aad_out) return RICO_PROTO_ERR_NULL_PTR;
+    if (aad_len < RICO_AAD_SIZE) return RICO_PROTO_ERR_BUFFER_SMALL;
+
+    int rc = frame_header_validate(hdr);
+    if (rc != RICO_PROTO_OK) return rc;
+
+    write_be32(aad_out + 0, hdr->magic);
+    aad_out[4] = hdr->version;
+    aad_out[5] = hdr->frame_type;
+    aad_out[6] = hdr->flags;
+    aad_out[7] = hdr->reserved;
+    write_be16(aad_out + 8, hdr->stream_id);
+    write_be16(aad_out + 10, hdr->padding);
+    write_be32(aad_out + 12, hdr->sequence_number);
+    write_be32(aad_out + 16, hdr->payload_length);
+
+    return RICO_PROTO_OK;
+}
+
 int frame_header_decode(const uint8_t *raw_buf, size_t raw_len, frame_header_t *hdr_out) {
     if (!raw_buf || !hdr_out) return RICO_PROTO_ERR_NULL_PTR;
     if (raw_len < RICO_HEADER_SIZE) return RICO_PROTO_ERR_BUFFER_SMALL;
