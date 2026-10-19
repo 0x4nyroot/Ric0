@@ -44,6 +44,63 @@ static void test_replay_window_and_nonce(void) {
     printf("    ✓ Replay window & deterministic nonce verified.\n");
 }
 
+static void test_rfc6479_sliding_window_comprehensive(void) {
+    printf("  [TEST] RFC 6479 64-bit sliding window edge cases & wraparound...\n");
+
+    replay_window_t w;
+    replay_window_init(&w);
+
+    // 0. NULL safety
+    assert(replay_check_and_update(NULL, 100) == false);
+
+    // 1. In-order sequence 1..64
+    for (uint32_t i = 1; i <= 64; i++) {
+        assert(replay_check_and_update(&w, i) == true);
+    }
+    // Replay check for each packet in the current window (1..64)
+    for (uint32_t i = 1; i <= 64; i++) {
+        assert(replay_check_and_update(&w, i) == false);
+    }
+
+    // 2. Out-of-order within 64-bit sliding window
+    assert(replay_check_and_update(&w, 200) == true);
+    // last_seq is now 200. Window covers [137..200]
+    assert(replay_check_and_update(&w, 199) == true);
+    assert(replay_check_and_update(&w, 199) == false); // duplicate
+    assert(replay_check_and_update(&w, 150) == true);  // 50 behind < 64
+    assert(replay_check_and_update(&w, 150) == false); // duplicate
+    assert(replay_check_and_update(&w, 137) == true);  // 63 behind < 64
+    assert(replay_check_and_update(&w, 137) == false); // duplicate
+    assert(replay_check_and_update(&w, 136) == false); // 64 behind >= 64 (left of window drop)
+    assert(replay_check_and_update(&w, 100) == false); // 100 behind >= 64 (ancient drop)
+
+    // 3. Large jump (> 64 frames)
+    assert(replay_check_and_update(&w, 500) == true);
+    assert(replay_check_and_update(&w, 500) == false); // duplicate
+    assert(replay_check_and_update(&w, 499) == true);  // 1 behind
+    assert(replay_check_and_update(&w, 499) == false); // duplicate
+    assert(replay_check_and_update(&w, 436) == false); // 64 behind (500 - 436 = 64) -> drop
+    assert(replay_check_and_update(&w, 200) == false); // ancient drop
+
+    // 4. Modulo 2^32 wraparound handling (RFC 1982 / RFC 4303 / RFC 6479)
+    replay_window_t wrap_w;
+    replay_window_init(&wrap_w);
+    assert(replay_check_and_update(&wrap_w, 0xFFFFFFFEU) == true);
+    assert(replay_check_and_update(&wrap_w, 0xFFFFFFFFU) == true);
+    // Wrap to 0x00000000
+    assert(replay_check_and_update(&wrap_w, 0x00000000U) == true);
+    // Advance forward across boundary
+    assert(replay_check_and_update(&wrap_w, 0x00000005U) == true);
+    // Replays across boundary must be rejected
+    assert(replay_check_and_update(&wrap_w, 0x00000000U) == false); // duplicate
+    assert(replay_check_and_update(&wrap_w, 0xFFFFFFFFU) == false); // duplicate across 2^32 boundary
+    assert(replay_check_and_update(&wrap_w, 0xFFFFFFFEU) == false); // duplicate across 2^32 boundary
+    // Pre-boundary packet beyond 64 frames
+    assert(replay_check_and_update(&wrap_w, 0xFFFFFFB0U) == false); // ancient drop
+
+    printf("    ✓ RFC 6479 64-bit sliding window edge cases & wraparound verified.\n");
+}
+
 static void test_header_encode_decode_zerocopy(void) {
     printf("  [TEST] Header Big-Endian encoding & zero-copy parsing...\n");
 
@@ -347,6 +404,7 @@ static void test_frame_header_serialize_aad(void) {
 int main(void) {
     printf("[RUNNER TEST] Running protocol and anti-replay tests...\n");
     test_replay_window_and_nonce();
+    test_rfc6479_sliding_window_comprehensive();
     test_header_encode_decode_zerocopy();
     test_frame_header_serialize_aad();
     test_header_validation_errors();
