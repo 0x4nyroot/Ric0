@@ -102,14 +102,16 @@ type EvidenceArtifact struct {
 
 // AuditLedgerEntry represents an immutable WORM ledger block recorded in PostgreSQL.
 type AuditLedgerEntry struct {
-	SequenceID       uint64    `json:"sequence_id"`
-	RunID            *string   `json:"run_id,omitempty"`
-	EventType        string    `json:"event_type"`
-	PrevBlockHash    string    `json:"prev_block_hash"`
-	CurrentBlockHash string    `json:"current_block_hash"`
-	ArtifactSHA      string    `json:"artifact_sha"`
-	PayloadData      *string   `json:"payload_data,omitempty"`
-	BlockTimestamp   time.Time `json:"block_timestamp"`
+	SequenceID           uint64    `json:"sequence_id"`
+	RunID                *string   `json:"run_id,omitempty"`
+	EventType            string    `json:"event_type"`
+	PrevBlockHash        string    `json:"prev_block_hash"`
+	CurrentBlockHash     string    `json:"current_block_hash"`
+	ArtifactSHA          string    `json:"artifact_sha"`
+	PayloadData          *string   `json:"payload_data,omitempty"`
+	AttestationPublicKey string    `json:"attestation_public_key,omitempty"`
+	AttestationSignature string    `json:"attestation_signature,omitempty"`
+	BlockTimestamp       time.Time `json:"block_timestamp"`
 }
 
 func isHex64(s string) bool {

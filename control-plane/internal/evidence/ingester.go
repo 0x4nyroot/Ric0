@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -118,7 +119,9 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 				runIDForLedger = effectiveRunID
 			}
 			payloadStr := art.RawOutput
-			if _, err := e.ledgerSvc.RecordEvent(ctx, runIDForLedger, "EVIDENCE_CAPTURED", art.SHA256Digest, &payloadStr); err != nil {
+			attestPubHex := hex.EncodeToString(art.AttestationPublicKey)
+			attestSigHex := hex.EncodeToString(art.AttestationSignature)
+			if _, err := e.ledgerSvc.RecordAttestedEvent(ctx, runIDForLedger, "EVIDENCE_CAPTURED", art.SHA256Digest, &payloadStr, attestPubHex, attestSigHex); err != nil {
 				return nil, fmt.Errorf("failed recording evidence in WORM ledger: %w", err)
 			}
 		}
@@ -213,7 +216,9 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 			runIDForLedger = effectiveRunID
 		}
 		payloadStr := art.RawOutput
-		if _, err := e.ledgerSvc.RecordEvent(ctx, runIDForLedger, "EVIDENCE_CAPTURED", art.SHA256Digest, &payloadStr); err != nil {
+		attestPubHex := hex.EncodeToString(art.AttestationPublicKey)
+		attestSigHex := hex.EncodeToString(art.AttestationSignature)
+		if _, err := e.ledgerSvc.RecordAttestedEvent(ctx, runIDForLedger, "EVIDENCE_CAPTURED", art.SHA256Digest, &payloadStr, attestPubHex, attestSigHex); err != nil {
 			return nil, fmt.Errorf("failed recording reassembled evidence in WORM ledger: %w", err)
 		}
 	}

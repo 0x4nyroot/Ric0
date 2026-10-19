@@ -57,9 +57,13 @@ func (s *LedgerService) EnsureGenesis(ctx context.Context) (*store.AuditLedgerEn
 }
 
 // RecordEvent records an atomic verification event into the cryptographic WORM ledger.
-// It enforces microsecond timestamp truncation, derives the deterministic SHA-256 hash,
-// writes the block via advisory-locked repository, and conducts an inline integrity check.
 func (s *LedgerService) RecordEvent(ctx context.Context, runID string, eventType string, artifactSHA string, payloadData *string) (*store.AuditLedgerEntry, error) {
+	return s.RecordAttestedEvent(ctx, runID, eventType, artifactSHA, payloadData, "", "")
+}
+
+// RecordAttestedEvent records an atomic verification event into the cryptographic WORM ledger,
+// cryptographically sealing the ephemeral Ed25519 attestation public key and signature into the block hash.
+func (s *LedgerService) RecordAttestedEvent(ctx context.Context, runID string, eventType string, artifactSHA string, payloadData *string, attestPubKey, attestSig string) (*store.AuditLedgerEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -77,14 +81,14 @@ func (s *LedgerService) RecordEvent(ctx context.Context, runID string, eventType
 		return nil, fmt.Errorf("genesis verification failed: %w", err)
 	}
 
-	// 2. Derive next hash
+	// 2. Derive next hash (cryptographically sealing attestation metadata if present)
 	now := time.Now().Truncate(time.Microsecond)
 	runIDForHash := runID
 	if runIDForHash == "" {
 		runIDForHash = "system"
 	}
 
-	nextHash := ComputeNextLedgerHash(latest.CurrentBlockHash, runIDForHash, eventType, artifactSHA, now)
+	nextHash := ComputeNextAttestedLedgerHash(latest.CurrentBlockHash, runIDForHash, eventType, artifactSHA, attestPubKey, attestSig, now)
 
 	var runIDPtr *string
 	if runID != "" {
@@ -92,13 +96,15 @@ func (s *LedgerService) RecordEvent(ctx context.Context, runID string, eventType
 	}
 
 	entry := &store.AuditLedgerEntry{
-		RunID:            runIDPtr,
-		EventType:        eventType,
-		PrevBlockHash:    latest.CurrentBlockHash,
-		CurrentBlockHash: nextHash,
-		ArtifactSHA:      artifactSHA,
-		PayloadData:      payloadData,
-		BlockTimestamp:   now,
+		RunID:                runIDPtr,
+		EventType:            eventType,
+		PrevBlockHash:        latest.CurrentBlockHash,
+		CurrentBlockHash:     nextHash,
+		ArtifactSHA:          artifactSHA,
+		PayloadData:          payloadData,
+		AttestationPublicKey: attestPubKey,
+		AttestationSignature: attestSig,
+		BlockTimestamp:       now,
 	}
 
 	// 3. Append to storage
@@ -221,13 +227,15 @@ func entriesToBlocks(entries []store.AuditLedgerEntry) []LedgerBlock {
 		}
 
 		blocks[i] = LedgerBlock{
-			SequenceID:     e.SequenceID,
-			RunID:          runID,
-			EventType:      e.EventType,
-			ArtifactSHA:    strings.TrimSpace(e.ArtifactSHA),
-			PrevBlockHash:  e.PrevBlockHash,
-			CurrentHash:    e.CurrentBlockHash,
-			BlockTimestamp: e.BlockTimestamp,
+			SequenceID:           e.SequenceID,
+			RunID:                runID,
+			EventType:            e.EventType,
+			ArtifactSHA:          strings.TrimSpace(e.ArtifactSHA),
+			PrevBlockHash:        e.PrevBlockHash,
+			CurrentHash:          e.CurrentBlockHash,
+			AttestationPublicKey: e.AttestationPublicKey,
+			AttestationSignature: e.AttestationSignature,
+			BlockTimestamp:       e.BlockTimestamp,
 		}
 	}
 	return blocks
@@ -255,7 +263,7 @@ func verifyChainSlice(blocks []LedgerBlock, isGenesisIncluded bool) error {
 			}
 		}
 
-		expectedHash := ComputeNextLedgerHash(b.PrevBlockHash, b.RunID, b.EventType, b.ArtifactSHA, b.BlockTimestamp)
+		expectedHash := ComputeNextAttestedLedgerHash(b.PrevBlockHash, b.RunID, b.EventType, b.ArtifactSHA, b.AttestationPublicKey, b.AttestationSignature, b.BlockTimestamp)
 		if b.CurrentHash != expectedHash {
 			return fmt.Errorf("LEDGER_DATA_MUTATED: block #%d hash mismatch (expected %s, got %s)",
 				b.SequenceID, expectedHash, b.CurrentHash)

@@ -11,21 +11,36 @@ import (
 const GenesisHash = "0000000000000000000000000000000000000000000000000000000000000000"
 
 type LedgerBlock struct {
-	SequenceID     uint64
-	RunID          string
-	EventType      string
-	ArtifactSHA    string
-	PrevBlockHash  string
-	CurrentHash    string
-	BlockTimestamp time.Time
+	SequenceID           uint64
+	RunID                string
+	EventType            string
+	ArtifactSHA          string
+	PrevBlockHash        string
+	CurrentHash          string
+	AttestationPublicKey string
+	AttestationSignature string
+	BlockTimestamp       time.Time
 }
 
-// ComputeNextLedgerHash produces deterministic SHA-256 block hashes aligned with PostgreSQL TIMESTAMPTZ microsecond resolution.
-func ComputeNextLedgerHash(prevHash string, runID string, eventType string, artifactSHA string, t time.Time) string {
+// ComputeNextAttestedLedgerHash produces deterministic SHA-256 block hashes aligned with PostgreSQL TIMESTAMPTZ microsecond resolution,
+// cryptographically sealing the ephemeral Ed25519 attestation public key and signature into the WORM chain.
+func ComputeNextAttestedLedgerHash(prevHash string, runID string, eventType string, artifactSHA string, attestPubKey string, attestSig string, t time.Time) string {
 	artifactSHA = strings.TrimSpace(artifactSHA)
-	payload := fmt.Sprintf("%s|%s|%s|%s|%d", prevHash, runID, eventType, artifactSHA, t.UnixMicro())
+	attestPubKey = strings.TrimSpace(attestPubKey)
+	attestSig = strings.TrimSpace(attestSig)
+	var payload string
+	if attestPubKey != "" || attestSig != "" {
+		payload = fmt.Sprintf("%s|%s|%s|%s|%s|%s|%d", prevHash, runID, eventType, artifactSHA, attestPubKey, attestSig, t.UnixMicro())
+	} else {
+		payload = fmt.Sprintf("%s|%s|%s|%s|%d", prevHash, runID, eventType, artifactSHA, t.UnixMicro())
+	}
 	digest := sha256.Sum256([]byte(payload))
 	return hex.EncodeToString(digest[:])
+}
+
+// ComputeNextLedgerHash produces deterministic SHA-256 block hashes aligned with PostgreSQL TIMESTAMPTZ microsecond resolution without attestation metadata.
+func ComputeNextLedgerHash(prevHash string, runID string, eventType string, artifactSHA string, t time.Time) string {
+	return ComputeNextAttestedLedgerHash(prevHash, runID, eventType, artifactSHA, "", "", t)
 }
 
 // VerifyLedgerChain walks the block ledger and mathematically verifies tamper-free cryptographic hash continuity.
@@ -47,7 +62,7 @@ func VerifyLedgerChain(blocks []LedgerBlock) error {
 			}
 		}
 
-		expectedHash := ComputeNextLedgerHash(b.PrevBlockHash, b.RunID, b.EventType, b.ArtifactSHA, b.BlockTimestamp)
+		expectedHash := ComputeNextAttestedLedgerHash(b.PrevBlockHash, b.RunID, b.EventType, b.ArtifactSHA, b.AttestationPublicKey, b.AttestationSignature, b.BlockTimestamp)
 		if b.CurrentHash != expectedHash {
 			return fmt.Errorf("LEDGER_DATA_MUTATED: block #%d hash mismatch (expected %s, got %s)",
 				b.SequenceID, expectedHash, b.CurrentHash)
