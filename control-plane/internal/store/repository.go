@@ -93,6 +93,7 @@ type EvidenceArtifactRepository interface {
 	GetByID(ctx context.Context, id string) (*EvidenceArtifact, error)
 	GetByRunID(ctx context.Context, runID string) ([]EvidenceArtifact, error)
 	GetBySHA256(ctx context.Context, digest string) ([]EvidenceArtifact, error)
+	ListRecent(ctx context.Context, limit int) ([]EvidenceArtifact, error)
 	CountByRunID(ctx context.Context, runID string) (int64, error)
 	Delete(ctx context.Context, id string) error
 }

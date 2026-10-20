@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -618,6 +619,29 @@ func (m *memoryEvidenceArtifactRepo) GetBySHA256(ctx context.Context, digest str
 		if a.SHA256Digest == digest {
 			result = append(result, *a)
 		}
+	}
+	return result, nil
+}
+
+func (m *memoryEvidenceArtifactRepo) ListRecent(ctx context.Context, limit int) ([]EvidenceArtifact, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	if limit <= 0 {
+		limit = 50
+	}
+
+	result := make([]EvidenceArtifact, 0, len(m.data))
+	for _, a := range m.data {
+		result = append(result, *a)
+	}
+
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].CapturedAt.After(result[j].CapturedAt)
+	})
+
+	if len(result) > limit {
+		result = result[:limit]
 	}
 	return result, nil
 }

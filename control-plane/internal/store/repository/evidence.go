@@ -285,6 +285,41 @@ func (r *pgEvidenceArtifactRepo) CountByRunID(ctx context.Context, runID string)
 	return count, nil
 }
 
+// ListRecent returns up to limit recent evidence artifacts ordered by capture time descending.
+func (r *pgEvidenceArtifactRepo) ListRecent(ctx context.Context, limit int) ([]store.EvidenceArtifact, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+
+	query := `
+		SELECT ` + evidenceArtifactSelectColumns + `
+		FROM evidence_artifacts
+		ORDER BY captured_at DESC
+		LIMIT $1;
+	`
+
+	rows, err := r.db.Query(ctx, query, limit)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query recent evidence artifacts: %w", err)
+	}
+	defer rows.Close()
+
+	var artifacts []store.EvidenceArtifact
+	for rows.Next() {
+		ea, err := scanEvidenceArtifactRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("failed to scan evidence artifact row: %w", err)
+		}
+		artifacts = append(artifacts, *ea)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating evidence artifacts rows: %w", err)
+	}
+
+	return artifacts, nil
+}
+
 // Delete removes an evidence artifact by UUID.
 func (r *pgEvidenceArtifactRepo) Delete(ctx context.Context, id string) error {
 	if !store.IsValidUUID(id) {
