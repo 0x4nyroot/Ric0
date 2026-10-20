@@ -1,14 +1,19 @@
 package evidence
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/minio/minio-go/v7"
 	"github.com/rric00/control-plane/internal/store"
+	"github.com/rric00/control-plane/internal/store/worm"
 	"github.com/rric00/control-plane/pkg/protocol"
 )
 
@@ -395,5 +400,204 @@ func TestEvidenceIngester_AttestationVerification(t *testing.T) {
 	}
 	if !errors.Is(err, ErrAttestationFailed) {
 		t.Fatalf("expected ErrAttestationFailed, got %v", err)
+	}
+}
+
+type mockIngesterWORMStorage struct {
+	uploadedBytes []byte
+	lastInfo      *worm.WORMObjectInfo
+}
+
+func (m *mockIngesterWORMStorage) EnsureBucket(ctx context.Context) error { return nil }
+func (m *mockIngesterWORMStorage) PutObjectStream(ctx context.Context, objectKey string, reader io.Reader, size int64, contentType string, metadata map[string]string, retentionUntil time.Time) (*worm.WORMObjectInfo, error) {
+	buf := new(bytes.Buffer)
+	n, err := io.Copy(buf, reader)
+	if err != nil {
+		return nil, err
+	}
+	m.uploadedBytes = buf.Bytes()
+	m.lastInfo = &worm.WORMObjectInfo{
+		BucketName:     "rric00-evidence-vault",
+		ObjectKey:      objectKey,
+		Size:           n,
+		ETag:           "mock-etag",
+		VersionID:      "v1",
+		ContentType:    contentType,
+		UserMetadata:   metadata,
+		RetentionUntil: retentionUntil,
+		RetentionMode:  "COMPLIANCE",
+	}
+	return m.lastInfo, nil
+}
+func (m *mockIngesterWORMStorage) GetObjectStream(ctx context.Context, objectKey string) (io.ReadCloser, *worm.WORMObjectInfo, error) {
+	return io.NopCloser(bytes.NewReader(m.uploadedBytes)), m.lastInfo, nil
+}
+func (m *mockIngesterWORMStorage) StatObject(ctx context.Context, objectKey string) (*worm.WORMObjectInfo, error) {
+	return m.lastInfo, nil
+}
+func (m *mockIngesterWORMStorage) SetLegalHold(ctx context.Context, objectKey string, versionID string, enabled bool) error {
+	return nil
+}
+func (m *mockIngesterWORMStorage) DeleteObject(ctx context.Context, objectKey string, versionID string) error {
+	return nil
+}
+func (m *mockIngesterWORMStorage) RawClient() *minio.Client { return nil }
+func (m *mockIngesterWORMStorage) BucketName() string       { return "rric00-evidence-vault" }
+
+func TestEvidenceIngester_WithWORMStreamer_SingleChunk(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockEvidenceArtifactRepo()
+	mockStore := &mockIngesterWORMStorage{}
+	streamer := NewStreamingIngester(mockStore, WORMStorageConfig{
+		BucketName:    "rric00-evidence-vault",
+		RetentionDays: 365,
+	})
+	ingester := NewEvidenceIngesterWithStreamer(repo, nil, streamer)
+
+	data := []byte("COMMAND_STDOUT_WORM_STREAMING_VALIDATION")
+	checksum := protocol.ComputeEvidenceChecksum(data)
+	taskID := "run-worm-001"
+
+	chunk := &protocol.EvidenceChunkPayload{
+		TaskID:         taskID,
+		ChunkIndex:     0,
+		TotalChunks:    1,
+		IsLastChunk:    true,
+		SHA256Checksum: checksum,
+		Data:           data,
+	}
+
+	res, err := ingester.IngestChunk(ctx, taskID, chunk)
+	if err != nil {
+		t.Fatalf("IngestChunk with WORM streamer failed: %v", err)
+	}
+
+	if !res.IsComplete {
+		t.Fatal("expected result to be complete")
+	}
+
+	// Verify BLOB was decoupled from RawOutput in DB
+	if res.Artifact.RawOutput != "" {
+		t.Fatalf("expected RawOutput to be empty string for zero-copy decouple, got %q", res.Artifact.RawOutput)
+	}
+
+	// Verify WORM storage received bytes
+	if string(mockStore.uploadedBytes) != string(data) {
+		t.Fatalf("WORM storage did not receive exact chunk bytes")
+	}
+
+	// Verify metadata contains S3 WORM reference
+	metaStr := string(res.Artifact.Metadata)
+	if !strings.Contains(metaStr, "s3_worm") || !strings.Contains(metaStr, "rric00-evidence-vault") {
+		t.Fatalf("metadata missing WORM fields: %s", metaStr)
+	}
+}
+
+func TestEvidenceIngester_WithWORMStreamer_MultiChunk(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockEvidenceArtifactRepo()
+	mockStore := &mockIngesterWORMStorage{}
+	streamer := NewStreamingIngester(mockStore, WORMStorageConfig{
+		BucketName:    "rric00-evidence-vault",
+		RetentionDays: 365,
+	})
+	ingester := NewEvidenceIngesterWithStreamer(repo, nil, streamer)
+
+	taskID := "run-worm-multi-002"
+	c1Data := []byte("PART_1_")
+	c2Data := []byte("PART_2")
+	fullData := []byte("PART_1_PART_2")
+
+	chunk1 := &protocol.EvidenceChunkPayload{
+		TaskID:         taskID,
+		ChunkIndex:     0,
+		TotalChunks:    2,
+		SHA256Checksum: protocol.ComputeEvidenceChecksum(c1Data),
+		Data:           c1Data,
+	}
+	chunk2 := &protocol.EvidenceChunkPayload{
+		TaskID:         taskID,
+		ChunkIndex:     1,
+		TotalChunks:    2,
+		IsLastChunk:    true,
+		SHA256Checksum: protocol.ComputeEvidenceChecksum(c2Data),
+		Data:           c2Data,
+	}
+
+	res1, err := ingester.IngestChunk(ctx, taskID, chunk1)
+	if err != nil {
+		t.Fatalf("chunk 1 failed: %v", err)
+	}
+	if res1.IsComplete {
+		t.Fatal("chunk 1 should not complete multi-chunk stream")
+	}
+
+	res2, err := ingester.IngestChunk(ctx, taskID, chunk2)
+	if err != nil {
+		t.Fatalf("chunk 2 failed: %v", err)
+	}
+	if !res2.IsComplete {
+		t.Fatal("chunk 2 must complete multi-chunk stream")
+	}
+
+	// Verify zero-copy decouple and full stream saved to WORM
+	if res2.Artifact.RawOutput != "" {
+		t.Fatalf("expected empty RawOutput, got %q", res2.Artifact.RawOutput)
+	}
+	if string(mockStore.uploadedBytes) != string(fullData) {
+		t.Fatalf("WORM uploaded bytes mismatch: got %q, want %q", string(mockStore.uploadedBytes), string(fullData))
+	}
+	if res2.Artifact.SHA256Digest != protocol.ComputeEvidenceChecksum(fullData) {
+		t.Fatalf("checksum mismatch on reassembled artifact")
+	}
+}
+
+func TestEvidenceIngester_DirectStream(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockEvidenceArtifactRepo()
+	mockStore := &mockIngesterWORMStorage{}
+	streamer := NewStreamingIngester(mockStore, WORMStorageConfig{
+		BucketName:    "rric00-evidence-vault",
+		RetentionDays: 365,
+	})
+	ingester := NewEvidenceIngesterWithStreamer(repo, nil, streamer)
+
+	data := []byte("DIRECT_STREAM_FORENSIC_MEMORY_DUMP")
+	checksum := protocol.ComputeEvidenceChecksum(data)
+	taskID := "run-direct-stream-003"
+
+	pub, priv, err := protocol.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatalf("failed generating ed25519 pair: %v", err)
+	}
+	sig, err := protocol.SignEvidenceAttestation(priv, taskID, 0, checksum)
+	if err != nil {
+		t.Fatalf("failed signing attestation: %v", err)
+	}
+
+	res, err := ingester.IngestEvidenceStreamDirect(
+		ctx,
+		taskID,
+		"memory_dump",
+		bytes.NewReader(data),
+		checksum,
+		pub,
+		sig,
+	)
+	if err != nil {
+		t.Fatalf("IngestEvidenceStreamDirect failed: %v", err)
+	}
+
+	if !res.IsComplete {
+		t.Fatal("expected direct stream result to be complete")
+	}
+	if res.Artifact.RawOutput != "" {
+		t.Fatal("expected RawOutput to be empty for decoupled stream")
+	}
+	if res.Artifact.ArtifactType != "memory_dump" {
+		t.Fatalf("expected artifact type 'memory_dump', got %s", res.Artifact.ArtifactType)
+	}
+	if string(mockStore.uploadedBytes) != string(data) {
+		t.Fatalf("WORM uploaded data mismatch")
 	}
 }

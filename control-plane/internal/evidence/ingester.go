@@ -1,11 +1,13 @@
 package evidence
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -45,6 +47,7 @@ type EvidenceIngester struct {
 	repo         store.EvidenceArtifactRepository
 	validator    *EvidenceValidator
 	ledgerSvc    *LedgerService
+	streamer     *StreamingIngester
 	mu           sync.Mutex
 	reassemblies map[string]*ReassemblyBuffer
 }
@@ -57,6 +60,31 @@ func NewEvidenceIngester(repo store.EvidenceArtifactRepository, ledgerSvc *Ledge
 		ledgerSvc:    ledgerSvc,
 		reassemblies: make(map[string]*ReassemblyBuffer),
 	}
+}
+
+// NewEvidenceIngesterWithStreamer instantiates an EvidenceIngester with WORM StreamingIngester integration.
+func NewEvidenceIngesterWithStreamer(repo store.EvidenceArtifactRepository, ledgerSvc *LedgerService, streamer *StreamingIngester) *EvidenceIngester {
+	return &EvidenceIngester{
+		repo:         repo,
+		validator:    NewValidator(),
+		ledgerSvc:    ledgerSvc,
+		streamer:     streamer,
+		reassemblies: make(map[string]*ReassemblyBuffer),
+	}
+}
+
+// SetStreamer configures the WORM StreamingIngester backend.
+func (e *EvidenceIngester) SetStreamer(streamer *StreamingIngester) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.streamer = streamer
+}
+
+// Streamer returns the active WORM StreamingIngester, if configured.
+func (e *EvidenceIngester) Streamer() *StreamingIngester {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.streamer
 }
 
 // IngestChunk validates a single EvidenceChunkPayload, buffers it if part of a multi-chunk stream,
@@ -91,16 +119,39 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 
 	// 3. Single-chunk fast path
 	if chunk.TotalChunks == 1 {
-		meta, _ := json.Marshal(map[string]any{
+		var rawOutput string
+		var wormResult *WORMUploadResult
+		if e.streamer != nil {
+			res, err := e.streamer.IngestEvidenceStream(ctx, effectiveRunID, "execution_evidence", bytes.NewReader(chunk.Data), chunk.SHA256Checksum)
+			if err != nil {
+				return nil, fmt.Errorf("WORM streaming ingestion failed: %w", err)
+			}
+			wormResult = res
+			rawOutput = "" // Zero-copy decouple: BLOB removed from database row
+		} else {
+			rawOutput = string(chunk.Data)
+		}
+
+		metaMap := map[string]any{
 			"total_chunks": 1,
 			"chunk_index":  0,
 			"verified":     true,
-		})
+		}
+		if wormResult != nil {
+			metaMap["storage_backend"] = "s3_worm"
+			metaMap["bucket_name"] = wormResult.BucketName
+			metaMap["object_key"] = wormResult.ObjectKey
+			metaMap["size_bytes"] = wormResult.Size
+			metaMap["s3_etag"] = wormResult.ETag
+			metaMap["worm_retention_until"] = wormResult.RetentionUntil
+			metaMap["worm_lock_mode"] = "COMPLIANCE"
+		}
+		meta, _ := json.Marshal(metaMap)
 
 		art := &store.EvidenceArtifact{
 			RunID:                effectiveRunID,
 			ArtifactType:         "execution_evidence",
-			RawOutput:            string(chunk.Data),
+			RawOutput:            rawOutput,
 			SHA256Digest:         chunk.SHA256Checksum,
 			AttestationPublicKey: chunk.AttestationPublicKey,
 			AttestationSignature: chunk.AttestationSignature,
@@ -119,6 +170,9 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 				runIDForLedger = effectiveRunID
 			}
 			payloadStr := art.RawOutput
+			if wormResult != nil {
+				payloadStr = fmt.Sprintf("s3://%s/%s", wormResult.BucketName, wormResult.ObjectKey)
+			}
 			attestPubHex := hex.EncodeToString(art.AttestationPublicKey)
 			attestSigHex := hex.EncodeToString(art.AttestationSignature)
 			if _, err := e.ledgerSvc.RecordAttestedEvent(ctx, runIDForLedger, "EVIDENCE_CAPTURED", art.SHA256Digest, &payloadStr, attestPubHex, attestSigHex); err != nil {
@@ -188,16 +242,40 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 	delete(e.reassemblies, effectiveRunID)
 
 	combinedChecksum := protocol.ComputeEvidenceChecksum(combinedData)
-	meta, _ := json.Marshal(map[string]any{
+
+	var rawOutput string
+	var wormResult *WORMUploadResult
+	if e.streamer != nil {
+		res, err := e.streamer.IngestEvidenceStream(ctx, effectiveRunID, "execution_evidence", bytes.NewReader(combinedData), combinedChecksum)
+		if err != nil {
+			return nil, fmt.Errorf("WORM streaming ingestion failed: %w", err)
+		}
+		wormResult = res
+		rawOutput = ""
+	} else {
+		rawOutput = string(combinedData)
+	}
+
+	metaMap := map[string]any{
 		"total_chunks":  buf.TotalChunks,
 		"reconstructed": true,
 		"verified":      true,
-	})
+	}
+	if wormResult != nil {
+		metaMap["storage_backend"] = "s3_worm"
+		metaMap["bucket_name"] = wormResult.BucketName
+		metaMap["object_key"] = wormResult.ObjectKey
+		metaMap["size_bytes"] = wormResult.Size
+		metaMap["s3_etag"] = wormResult.ETag
+		metaMap["worm_retention_until"] = wormResult.RetentionUntil
+		metaMap["worm_lock_mode"] = "COMPLIANCE"
+	}
+	meta, _ := json.Marshal(metaMap)
 
 	art := &store.EvidenceArtifact{
 		RunID:                effectiveRunID,
 		ArtifactType:         "execution_evidence",
-		RawOutput:            string(combinedData),
+		RawOutput:            rawOutput,
 		SHA256Digest:         combinedChecksum,
 		AttestationPublicKey: buf.AttestationPublicKey,
 		AttestationSignature: buf.AttestationSignature,
@@ -216,6 +294,9 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 			runIDForLedger = effectiveRunID
 		}
 		payloadStr := art.RawOutput
+		if wormResult != nil {
+			payloadStr = fmt.Sprintf("s3://%s/%s", wormResult.BucketName, wormResult.ObjectKey)
+		}
 		attestPubHex := hex.EncodeToString(art.AttestationPublicKey)
 		attestSigHex := hex.EncodeToString(art.AttestationSignature)
 		if _, err := e.ledgerSvc.RecordAttestedEvent(ctx, runIDForLedger, "EVIDENCE_CAPTURED", art.SHA256Digest, &payloadStr, attestPubHex, attestSigHex); err != nil {
@@ -228,6 +309,95 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 		Artifact:   created,
 		Received:   buf.TotalChunks,
 		Total:      buf.TotalChunks,
+	}, nil
+}
+
+// IngestEvidenceStreamDirect accepts an io.Reader stream for full zero-copy streaming of large forensic evidence
+// directly into the WORM vault and stores the resulting artifact metadata in the repository and audit ledger.
+func (e *EvidenceIngester) IngestEvidenceStreamDirect(
+	ctx context.Context,
+	runID string,
+	artifactType string,
+	stream io.Reader,
+	expectedSHA256 string,
+	attestPubKey, attestSig []byte,
+) (*IngestionResult, error) {
+	if e.repo == nil {
+		return nil, ErrNilEvidenceRepo
+	}
+	if e.streamer == nil {
+		return nil, errors.New("streaming ingester is not configured on EvidenceIngester")
+	}
+	if stream == nil {
+		return nil, ErrNilChunk
+	}
+
+	effectiveRunID := runID
+	if effectiveRunID == "" {
+		effectiveRunID = "system"
+	}
+	if artifactType == "" {
+		artifactType = "execution_evidence"
+	}
+
+	// Attestation verification if keys/signature provided
+	if len(attestPubKey) > 0 || len(attestSig) > 0 {
+		if expectedSHA256 != "" && !protocol.VerifyEvidenceAttestation(attestPubKey, attestSig, effectiveRunID, 0, expectedSHA256) {
+			return nil, ErrAttestationFailed
+		}
+	}
+
+	res, err := e.streamer.IngestEvidenceStream(ctx, effectiveRunID, artifactType, stream, expectedSHA256)
+	if err != nil {
+		return nil, fmt.Errorf("WORM streaming failed: %w", err)
+	}
+
+	metaMap := map[string]any{
+		"storage_backend":      "s3_worm",
+		"bucket_name":          res.BucketName,
+		"object_key":           res.ObjectKey,
+		"size_bytes":           res.Size,
+		"s3_etag":              res.ETag,
+		"worm_retention_until": res.RetentionUntil,
+		"worm_lock_mode":       "COMPLIANCE",
+		"stream_direct":        true,
+	}
+	meta, _ := json.Marshal(metaMap)
+
+	art := &store.EvidenceArtifact{
+		RunID:                effectiveRunID,
+		ArtifactType:         artifactType,
+		RawOutput:            "", // Zero-copy decouple
+		SHA256Digest:         res.SHA256Digest,
+		AttestationPublicKey: attestPubKey,
+		AttestationSignature: attestSig,
+		Metadata:             meta,
+		CapturedAt:           time.Now(),
+	}
+
+	created, err := e.repo.Create(ctx, art)
+	if err != nil {
+		return nil, fmt.Errorf("failed saving direct stream evidence artifact: %w", err)
+	}
+
+	if e.ledgerSvc != nil {
+		var runIDForLedger string
+		if store.IsValidUUID(effectiveRunID) {
+			runIDForLedger = effectiveRunID
+		}
+		payloadRef := fmt.Sprintf("s3://%s/%s", res.BucketName, res.ObjectKey)
+		attestPubHex := hex.EncodeToString(attestPubKey)
+		attestSigHex := hex.EncodeToString(attestSig)
+		if _, err := e.ledgerSvc.RecordAttestedEvent(ctx, runIDForLedger, "EVIDENCE_CAPTURED", art.SHA256Digest, &payloadRef, attestPubHex, attestSigHex); err != nil {
+			return nil, fmt.Errorf("failed recording direct stream evidence in WORM ledger: %w", err)
+		}
+	}
+
+	return &IngestionResult{
+		IsComplete: true,
+		Artifact:   created,
+		Received:   1,
+		Total:      1,
 	}, nil
 }
 
