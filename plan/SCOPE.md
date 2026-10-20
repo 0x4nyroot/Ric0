@@ -172,6 +172,7 @@ gantt
   - Go Control Plane Ingester'da `io.Pipe()` ve streaming multipart upload ile $O(1)$ sıfır-kopyalama (zero-copy) kanıt işleme hattı.
   - `deployments/docker/docker-compose.yml` içine MinIO (Port 9000/9001) entegrasyonu ve canlı PostgreSQL 5099 + WORM testleri.
 - **Şartname:** [`plan/ENTERPRISE_WORM_OBJECT_STORAGE.md`](file:///home/mehmet/Rric00/plan/ENTERPRISE_WORM_OBJECT_STORAGE.md).
+- **Uygulama Planı:** [`plan/PHASE9_IMPLEMENTATION_PLAN.md`](file:///home/mehmet/Rric00/plan/PHASE9_IMPLEMENTATION_PLAN.md) (16 Atomik Commit / 8 Blok / %50-%50 Dağılım).
 
 #### Faz 10: İki Aşamalı Fail-Closed Kapsam Motoru, Yerel NIC IP Eşleme & Ağ Sınırları (Planlanan)
 - **Amaç:** Yetkisiz makinede test icrasını ve DNS Rebinding üzerinden kapsam ihlallerini matematiksel kesinlikle engellemek.
