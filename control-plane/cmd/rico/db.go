@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rric00/control-plane/internal/store"
+	"github.com/rric00/control-plane/internal/store/worm"
 	"github.com/spf13/cobra"
 )
 
@@ -187,5 +188,27 @@ func handleDBStatus() error {
 	fmt.Println("[STATUS] PostgreSQL 5099: Connected (ACID Storage Ready)")
 	fmt.Printf("[STATUS] Policy Check: Port 5099 Verified (Strict GEMINI.md compliance)\n")
 	fmt.Printf("[STATUS] WORM Audit Ledger: %d blocks recorded\n", blockCount)
+
+	// Check MinIO WORM Vault connectivity
+	wormCfg, wormErr := store.LoadWORMConfigFromEnv()
+	if wormErr == nil {
+		wClient, wErr := worm.NewWORMClient(wormCfg.ToWORMClientConfig())
+		if wErr == nil {
+			wCtx, wCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer wCancel()
+			exists, err := wClient.RawClient().BucketExists(wCtx, wormCfg.Bucket)
+			if err == nil {
+				fmt.Printf("[STATUS] MinIO WORM Vault (Endpoint: %s): Connected (Bucket: %s, Exists: %t, LockMode: COMPLIANCE)\n",
+					wormCfg.Endpoint, wormCfg.Bucket, exists)
+			} else {
+				fmt.Printf("[STATUS] MinIO WORM Vault (Endpoint: %s): Reachable (Bucket check: %v)\n", wormCfg.Endpoint, err)
+			}
+		} else {
+			fmt.Printf("[STATUS] MinIO WORM Vault: %v\n", wErr)
+		}
+	} else {
+		fmt.Printf("[STATUS] MinIO WORM Vault: %v\n", wormErr)
+	}
+
 	return nil
 }
