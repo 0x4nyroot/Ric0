@@ -99,24 +99,24 @@ COMMIT;
 
 #### Blok 1: MinIO / S3 WORM İstemci Katmanı ve Yapılandırma
 
-- [ ] **Commit 1 (0x4nyroot):** `feat(store/worm): implement MinIO/S3 Object Lock COMPLIANCE storage client`
+- [x] **Commit 1 (0x4nyroot):** `feat(store/worm): implement MinIO/S3 Object Lock COMPLIANCE storage client`
   - [`control-plane/internal/store/worm/client.go`](file:///home/mehmet/Rric00/control-plane/internal/store/worm/client.go) dosyasının oluşturulması (`minio.Client` wrapper).
   - Kova başlatma, otomatik `COMPLIANCE` modu Object Lock etkinleştirme ve varsayılan saklama (365 gün) kurallarının kodlanması.
   - Streaming `PutObject` ve `GetObjectStream` fonksiyonlarının yazılması; Legal Hold (`PutObjectLegalHold`) bayrağı desteği.
   - Birim test: [`control-plane/internal/store/worm/client_test.go`](file:///home/mehmet/Rric00/control-plane/internal/store/worm/client_test.go) (mock S3 API ile).
-- [ ] **Commit 2 (0x4nyroot):** `feat(store/config): add WORM S3 configuration and environment variables`
+- [x] **Commit 2 (0x4nyroot):** `feat(store/config): add WORM S3 configuration and environment variables`
   - [`control-plane/internal/store/config.go`](file:///home/mehmet/Rric00/control-plane/internal/store/config.go) içine S3 yapılandırma alanlarının eklenmesi: `RICO_S3_ENDPOINT` (varsayılan: `127.0.0.1:9000`), `RICO_S3_BUCKET` (`rric00-evidence-vault`), `RICO_S3_ACCESS_KEY`, `RICO_S3_SECRET_KEY`, `RICO_S3_USE_SSL`, `RICO_S3_RETENTION_DAYS` (365).
   - Port 5099 PostgreSQL konfigürasyonu ile WORM konfigürasyonunun ayrıştırılması.
   - Birim test: [`control-plane/internal/store/config_test.go`](file:///home/mehmet/Rric00/control-plane/internal/store/config_test.go) güncellenmesi.
 
 #### Blok 2: Sıfır Kopyalamalı (Zero-Copy) Streaming Ingestion Motoru
 
-- [ ] **Commit 3 (0x4nyroot):** `feat(evidence/worm): implement StreamingIngester with io.Pipe and in-flight SHA-256`
+- [x] **Commit 3 (0x4nyroot):** `feat(evidence/worm): implement StreamingIngester with io.Pipe and in-flight SHA-256`
   - [`control-plane/internal/evidence/worm_streamer.go`](file:///home/mehmet/Rric00/control-plane/internal/evidence/worm_streamer.go) dosyasının kodlanması.
   - `io.TeeReader` ile gelen soket akışının aynı anda hem `sha256.New()` motoruna hem de `io.PipeWriter` üzerinden MinIO/S3 aktarımına yönlendirilmesi.
   - Hata durumunda `pipeWriter.CloseWithError(err)` ile S3 yüklemesinin derhal iptal ettirilmesi (fail-closed stream).
   - Birim test: [`control-plane/internal/evidence/worm_streamer_test.go`](file:///home/mehmet/Rric00/control-plane/internal/evidence/worm_streamer_test.go).
-- [ ] **Commit 4 (0x4nyroot):** `feat(evidence/ingester): integrate StreamingIngester into EvidenceIngester workflow`
+- [x] **Commit 4 (0x4nyroot):** `feat(evidence/ingester): integrate StreamingIngester into EvidenceIngester workflow`
   - [`control-plane/internal/evidence/ingester.go`](file:///home/mehmet/Rric00/control-plane/internal/evidence/ingester.go) içerisindeki `raw_output` RAM tamponlamasının kaldırılması.
   - Tek parçalı (single-chunk) ve çok parçalı (multi-chunk) kanıtların RAM'de devasa byte dilimleri tutulmadan streaming olarak WORM deposuna aktarılması.
   - İmzalı kanıt tasdiki (Ed25519) ile canlı in-flight SHA-256 özetinin doğrulanması.
@@ -124,22 +124,22 @@ COMMIT;
 
 #### Blok 3: PostgreSQL 5099 Şema Evrimi (Migrasyon 006) ve Model Güncellemesi
 
-- [ ] **Commit 5 (0x4nyroot):** `feat(migrations): create 006_worm_object_storage SQL migration for Port 5099`
+- [x] **Commit 5 (0x4nyroot):** `feat(migrations): create 006_worm_object_storage SQL migration for Port 5099`
   - [`deployments/migrations/006_worm_object_storage.up.sql`](file:///home/mehmet/Rric00/deployments/migrations/006_worm_object_storage.up.sql) ve `006_worm_object_storage.down.sql` dosyalarının oluşturulması.
   - `raw_output` sütununun kaldırılması, WORM nesne referansları (`storage_backend`, `bucket_name`, `object_key`, `size_bytes`, `s3_etag`, `worm_retention_until`, `worm_lock_mode`) eklenmesi.
   - İndeksler ve benzersizlik kısıtlarının (`uq_evidence_object_key`) tanımlanması.
-- [ ] **Commit 6 (0x4nyroot):** `feat(store/models): update EvidenceArtifact entity for WORM decoupled references`
+- [x] **Commit 6 (0x4nyroot):** `feat(store/models): update EvidenceArtifact entity for WORM decoupled references`
   - [`control-plane/internal/store/models.go`](file:///home/mehmet/Rric00/control-plane/internal/store/models.go) içindeki `EvidenceArtifact` yapısından `RawOutput` alanının çıkartılması, yeni WORM metaveri alanlarının (`ObjectKey`, `BucketName`, `StorageBackend`, `SizeBytes`, `S3ETag`, `RetentionUntil`, vb.) eklenmesi.
   - JSON etiketleri, serileştirme ve model doğrulayıcılarının güncellenmesi.
   - Birim test: [`control-plane/internal/store/models_test.go`](file:///home/mehmet/Rric00/control-plane/internal/store/models_test.go).
 
 #### Blok 4: Repository ve Bellek İçi (Dev Mode) Katmanlarının Güncellenmesi
 
-- [ ] **Commit 7 (0x4nyroot):** `feat(store/repository): refactor EvidenceRepository for WORM metadata persistence`
+- [x] **Commit 7 (0x4nyroot):** `feat(store/repository): refactor EvidenceRepository for WORM metadata persistence`
   - [`control-plane/internal/store/repository/evidence.go`](file:///home/mehmet/Rric00/control-plane/internal/store/repository/evidence.go) içerisindeki `INSERT` ve `SELECT` SQL sorgularının yeni WORM şemasına uyarlanması.
   - PostgreSQL 5099 üzerinde BLOB yazımının kesin olarak sonlandırılması.
   - Birim test: [`control-plane/internal/store/repository/evidence_test.go`](file:///home/mehmet/Rric00/control-plane/internal/store/repository/evidence_test.go).
-- [ ] **Commit 8 (0x4nyroot):** `feat(store/memory): adapt MemoryStore for Zero-DB dev mode WORM emulation`
+- [x] **Commit 8 (0x4nyroot):** `feat(store/memory): adapt MemoryStore for Zero-DB dev mode WORM emulation`
   - [`control-plane/internal/store/memory_store.go`](file:///home/mehmet/Rric00/control-plane/internal/store/memory_store.go) içinde WORM alanlarının simüle edilmesi (`--dev` Zero-DB modunun kesintisiz çalışması için).
   - Bellek içi WORM referans sözlüğünün oluşturulması.
   - Birim test: [`control-plane/internal/store/memory_store_test.go`](file:///home/mehmet/Rric00/control-plane/internal/store/memory_store_test.go).
@@ -150,38 +150,38 @@ COMMIT;
 
 #### Blok 5: Kurcalanamaz Denetim Defteri (Audit Ledger) Ayrıştırması & Hash Bağlama
 
-- [ ] **Commit 9 (Mehmet8-Dev):** `feat(evidence/ledger): decouple payload data from audit_ledger and bind S3 WORM digests`
+- [x] **Commit 9 (Mehmet8-Dev):** `feat(evidence/ledger): decouple payload data from audit_ledger and bind S3 WORM digests`
   - [`control-plane/internal/evidence/ledger_service.go`](file:///home/mehmet/Rric00/control-plane/internal/evidence/ledger_service.go) ve [`ledger.go`](file:///home/mehmet/Rric00/control-plane/internal/evidence/ledger.go) güncellenmesi.
   - `audit_ledger` tablosuna devasa ham metin yazılması yerine yalnızca `s3://` URI referansı ve SHA-256 özetinin bağlanması; mikrosaniye hassasiyetli deterministik zincirin korunması.
-- [ ] **Commit 10 (Mehmet8-Dev):** `test(evidence/ledger): verify microsecond ledger integrity with decoupled WORM references`
+- [x] **Commit 10 (Mehmet8-Dev):** `test(evidence/ledger): verify microsecond ledger integrity with decoupled WORM references`
   - [`control-plane/internal/evidence/ledger_service_test.go`](file:///home/mehmet/Rric00/control-plane/internal/evidence/ledger_service_test.go) ve `ledger_test.go` içine WORM referans zincirleme testlerinin eklenmesi.
   - Tahrif edilmiş nesne anahtarı veya SHA-256 uyuşmazlığında zincir kırılmasının (`LEDGER_INTEGRITY_BREACH`) ampirik olarak doğrulanması.
 
 #### Blok 6: Arıza Modları, Geriye Basınç (Backpressure) ve Tahrifat Savunması
 
-- [ ] **Commit 11 (Mehmet8-Dev):** `feat(evidence/guard): implement storage down fail-closed backpressure and corruption tagging`
+- [x] **Commit 11 (Mehmet8-Dev):** `feat(evidence/guard): implement storage down fail-closed backpressure and corruption tagging`
   - [`control-plane/internal/evidence/worm_streamer.go`](file:///home/mehmet/Rric00/control-plane/internal/evidence/worm_streamer.go) içinde MinIO/S3 servisi erişilemez olduğunda `ErrStorageDown` ile TCP soketine geriye basınç (backpressure) uygulanması; sınırsız RAM birikiminin engellenmesi (16 MB katı tavan).
   - SHA-256 hash uyuşmazlığında nesnenin S3 üzerinde `x-rric00-corrupted: true` olarak etiketlenmesi, DB kaydının iptali ve deftere `CORRUPTED_EVIDENCE_REJECTED` kaydı düşülmesi.
-- [ ] **Commit 12 (Mehmet8-Dev):** `test(evidence/security): add in-flight checksum mismatch and WORM immutability tests`
+- [x] **Commit 12 (Mehmet8-Dev):** `test(evidence/security): add in-flight checksum mismatch and WORM immutability tests`
   - MinIO Object Lock `COMPLIANCE` modunda saklanan bir nesnenin silinmeye (`DeleteObject`) veya üzerine yazılmaya çalışıldığında S3 API'sinin sertçe `403 Forbidden` döndürdüğünün test edilmesi.
   - Canlı akışta 1 bit manipüle edildiğinde `ErrChecksumMismatch` fırlatıldığının doğrulanması.
 
 #### Blok 7: Konteyner Altyapısı, Ortam Değişkenleri & Operatör CLI
 
-- [ ] **Commit 13 (Mehmet8-Dev):** `feat(deployments/docker): add MinIO service with Object Lock compliance to docker-compose`
+- [x] **Commit 13 (Mehmet8-Dev):** `feat(deployments/docker): add MinIO service with Object Lock compliance to docker-compose`
   - [`deployments/docker/docker-compose.yml`](file:///home/mehmet/Rric00/deployments/docker/docker-compose.yml) ve `docker-compose.e2e.yml` içerisine `minio:RELEASE.2024` servisinin eklenmesi (Portlar: `9000:9000` S3 API, `9001:9001` Konsol).
   - MinIO başlatma komutunda Object Lock'un aktif edilmesi (`--object-lock-enabled-for-bucket`).
   - PostgreSQL 5099 ile MinIO servislerinin aynı izole ağda eşzamanlı ayağa kaldırılması.
-- [ ] **Commit 14 (Mehmet8-Dev):** `feat(cli/evidence): add 'rico evidence' CLI commands for WORM inspection and fetch`
+- [x] **Commit 14 (Mehmet8-Dev):** `feat(cli/evidence): add 'rico evidence' CLI commands for WORM inspection and fetch`
   - [`control-plane/cmd/rico/evidence.go`](file:///home/mehmet/Rric00/control-plane/cmd/rico/evidence.go) ve `evidence_test.go` dosyalarının oluşturulması.
   - Alt komutlar: `rico evidence list`, `rico evidence get <artifact-id>`, `rico evidence verify <artifact-id>` (S3'teki dosya ile DB SHA-256 ve defter zincirini karşılaştıran adli teftiş aracı).
 
 #### Blok 8: Faz 9 Uçtan Uca Entegrasyon, Benchmark & Kabul Duman Testi
 
-- [ ] **Commit 15 (Mehmet8-Dev):** `test(e2e/worm): verify end-to-end evidence streaming from runner to MinIO WORM and Postgres 5099`
+- [x] **Commit 15 (Mehmet8-Dev):** `test(e2e/worm): verify end-to-end evidence streaming from runner to MinIO WORM and Postgres 5099`
   - [`control-plane/tests/e2e/worm_storage_test.go`](file:///home/mehmet/Rric00/control-plane/tests/e2e/worm_storage_test.go) dosyasının kodlanması.
   - C Runner'dan gelen Wire v3 çerçevelerinin Control Plane Ingester tarafından alınıp MinIO WORM kasasına sıfır-kopyalama ile akıtılması; PostgreSQL 5099'da `raw_output` sütununun bulunmadığının ve metadata kaydının başarıyla oluştuğunun doğrulanması.
-- [ ] **Commit 16 (Mehmet8-Dev):** `test(smoke): implement and verify scripts/phase9_worm_smoke_test.sh`
+- [x] **Commit 16 (Mehmet8-Dev):** `test(smoke): implement and verify scripts/phase9_worm_smoke_test.sh`
   - [`scripts/phase9_worm_smoke_test.sh`](file:///home/mehmet/Rric00/scripts/phase9_worm_smoke_test.sh) kabul betiğinin yazılması.
   - Canlı PostgreSQL 5099 + MinIO 9000 ortamını ayağa kaldırma, migrasyon 006'yı yürütme, streaming kanıt yükleme, WORM silme korumasını (403 Forbidden) denetleme, PostgreSQL WAL/BLOB yükünün 0 bayt olduğunu doğrulama ve temiz çıkış yapma.
 

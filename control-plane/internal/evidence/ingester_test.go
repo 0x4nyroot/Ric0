@@ -97,6 +97,22 @@ func (m *mockEvidenceArtifactRepo) Delete(ctx context.Context, id string) error 
 	return nil
 }
 
+func (m *mockEvidenceArtifactRepo) ListRecent(ctx context.Context, limit int) ([]store.EvidenceArtifact, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit <= 0 {
+		limit = 50
+	}
+	var res []store.EvidenceArtifact
+	for _, a := range m.artifacts {
+		res = append(res, *a)
+		if len(res) >= limit {
+			break
+		}
+	}
+	return res, nil
+}
+
 func TestEvidenceIngester_SingleChunk(t *testing.T) {
 	ctx := context.Background()
 	repo := newMockEvidenceArtifactRepo()
