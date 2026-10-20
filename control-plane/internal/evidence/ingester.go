@@ -349,6 +349,14 @@ func (e *EvidenceIngester) IngestEvidenceStreamDirect(
 
 	res, err := e.streamer.IngestEvidenceStream(ctx, effectiveRunID, artifactType, stream, expectedSHA256)
 	if err != nil {
+		if errors.Is(err, ErrChecksumMismatch) && e.ledgerSvc != nil {
+			var runIDForLedger string
+			if store.IsValidUUID(effectiveRunID) {
+				runIDForLedger = effectiveRunID
+			}
+			failMsg := fmt.Sprintf("CORRUPTED_EVIDENCE_REJECTED: expected=%s, err=%v", expectedSHA256, err)
+			_, _ = e.ledgerSvc.RecordEvent(ctx, runIDForLedger, "CORRUPTED_EVIDENCE_REJECTED", expectedSHA256, &failMsg)
+		}
 		return nil, fmt.Errorf("WORM streaming failed: %w", err)
 	}
 

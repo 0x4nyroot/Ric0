@@ -438,6 +438,9 @@ func (m *mockIngesterWORMStorage) StatObject(ctx context.Context, objectKey stri
 func (m *mockIngesterWORMStorage) SetLegalHold(ctx context.Context, objectKey string, versionID string, enabled bool) error {
 	return nil
 }
+func (m *mockIngesterWORMStorage) TagObject(ctx context.Context, objectKey string, versionID string, tags map[string]string) error {
+	return nil
+}
 func (m *mockIngesterWORMStorage) DeleteObject(ctx context.Context, objectKey string, versionID string) error {
 	return nil
 }

@@ -165,6 +165,12 @@ func (s *StreamingIngester) IngestEvidenceStream(
 	calculatedSHA256 := hex.EncodeToString(hasher.Sum(nil))
 	if expectedSHA256 != "" {
 		if subtle.ConstantTimeCompare([]byte(calculatedSHA256), []byte(expectedSHA256)) != 1 {
+			// Quarantine corrupted artifact in WORM vault by tagging with corruption metadata
+			_ = s.storage.TagObject(ctx, info.ObjectKey, info.VersionID, map[string]string{
+				"x-rric00-corrupted":    "true",
+				"x-rric00-expected-sha": expectedSHA256,
+				"x-rric00-actual-sha":   calculatedSHA256,
+			})
 			return nil, fmt.Errorf("%w: expected=%s, got=%s", ErrChecksumMismatch, expectedSHA256, calculatedSHA256)
 		}
 	}

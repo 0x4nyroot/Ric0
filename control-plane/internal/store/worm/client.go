@@ -9,6 +9,7 @@ import (
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"github.com/minio/minio-go/v7/pkg/tags"
 )
 
 var (
@@ -50,6 +51,7 @@ type WORMStorage interface {
 	GetObjectStream(ctx context.Context, objectKey string) (io.ReadCloser, *WORMObjectInfo, error)
 	StatObject(ctx context.Context, objectKey string) (*WORMObjectInfo, error)
 	SetLegalHold(ctx context.Context, objectKey string, versionID string, enabled bool) error
+	TagObject(ctx context.Context, objectKey string, versionID string, tags map[string]string) error
 	DeleteObject(ctx context.Context, objectKey string, versionID string) error
 	RawClient() *minio.Client
 	BucketName() string
@@ -253,6 +255,18 @@ func (c *WORMClient) SetLegalHold(ctx context.Context, objectKey string, version
 		VersionID: versionID,
 	}
 	return c.client.PutObjectLegalHold(ctx, c.bucketName, objectKey, opts)
+}
+
+// TagObject applies metadata tags to an object version in the WORM storage.
+func (c *WORMClient) TagObject(ctx context.Context, objectKey string, versionID string, tagMap map[string]string) error {
+	otags, err := tags.MapToObjectTags(tagMap)
+	if err != nil {
+		return fmt.Errorf("%w: invalid tags: %v", ErrInvalidConfig, err)
+	}
+	opts := minio.PutObjectTaggingOptions{
+		VersionID: versionID,
+	}
+	return c.client.PutObjectTagging(ctx, c.bucketName, objectKey, otags, opts)
 }
 
 // DeleteObject attempts to delete an object. In COMPLIANCE mode before retention expires, S3 will reject this.
