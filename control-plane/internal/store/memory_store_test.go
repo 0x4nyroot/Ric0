@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"errors"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -162,5 +164,77 @@ func TestMemoryStore_AllRepositories(t *testing.T) {
 	plugins, err := repos.Plugins.ListPlugins(ctx, true)
 	if err != nil || len(plugins) != 1 {
 		t.Errorf("Plugin.ListPlugins expected 1 active plugin, got %d", len(plugins))
+	}
+}
+
+func TestMemoryStore_WORMEmulation(t *testing.T) {
+	ctx := context.Background()
+	repos := NewMemoryRepositories()
+	hex64 := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+	art, err := repos.Evidence.Create(ctx, &EvidenceArtifact{
+		RunID:        "run-dev-001",
+		ArtifactType: "audit_log",
+		SHA256Digest: hex64,
+	})
+	if err != nil {
+		t.Fatalf("Evidence.Create failed: %v", err)
+	}
+
+	// Verify WORM emulation defaults
+	if art.StorageBackend != "memory_dev" {
+		t.Errorf("expected storage_backend memory_dev, got %s", art.StorageBackend)
+	}
+	if art.BucketName != "dev-memory-vault" {
+		t.Errorf("expected bucket dev-memory-vault, got %s", art.BucketName)
+	}
+	if !strings.HasPrefix(art.ObjectKey, "runs/run-dev-001/audit_log_") {
+		t.Errorf("unexpected emulated object key: %s", art.ObjectKey)
+	}
+	if art.WORMLockMode != "COMPLIANCE" {
+		t.Errorf("expected lock mode COMPLIANCE, got %s", art.WORMLockMode)
+	}
+	if art.WORMRetentionUntil.Before(time.Now()) {
+		t.Errorf("expected future retention date, got %v", art.WORMRetentionUntil)
+	}
+	if !strings.HasPrefix(art.S3ETag, "dev-etag-") {
+		t.Errorf("expected dev-etag prefix, got %s", art.S3ETag)
+	}
+}
+
+func TestMemoryStore_WORMDuplicateObjectKey(t *testing.T) {
+	ctx := context.Background()
+	repos := NewMemoryRepositories()
+	hex64 := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+	art1 := &EvidenceArtifact{
+		RunID:          "run-dev-002",
+		ArtifactType:   "pcap",
+		BucketName:     "dev-memory-vault",
+		ObjectKey:      "fixed/path/traffic.pcap",
+		StorageBackend: "memory_dev",
+		SHA256Digest:   hex64,
+	}
+
+	if _, err := repos.Evidence.Create(ctx, art1); err != nil {
+		t.Fatalf("first artifact creation failed: %v", err)
+	}
+
+	// Second artifact with same bucket and object key must fail with ErrDuplicateKey
+	art2 := &EvidenceArtifact{
+		RunID:          "run-dev-003",
+		ArtifactType:   "pcap",
+		BucketName:     "dev-memory-vault",
+		ObjectKey:      "fixed/path/traffic.pcap",
+		StorageBackend: "memory_dev",
+		SHA256Digest:   hex64,
+	}
+
+	_, err := repos.Evidence.Create(ctx, art2)
+	if err == nil {
+		t.Fatal("expected ErrDuplicateKey for duplicate object key, got nil")
+	}
+	if !errors.Is(err, ErrDuplicateKey) {
+		t.Fatalf("expected error wrapping ErrDuplicateKey, got: %v", err)
 	}
 }

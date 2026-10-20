@@ -544,6 +544,37 @@ func (m *memoryEvidenceArtifactRepo) Create(ctx context.Context, artifact *Evide
 	if a.CapturedAt.IsZero() {
 		a.CapturedAt = time.Now().UTC()
 	}
+
+	// Dev Mode WORM Emulation: auto-populate compliant WORM metadata if not explicitly provided
+	if a.StorageBackend == "" {
+		a.StorageBackend = "memory_dev"
+	}
+	if a.BucketName == "" {
+		a.BucketName = "dev-memory-vault"
+	}
+	if a.ObjectKey == "" {
+		a.ObjectKey = fmt.Sprintf("runs/%s/%s_%d.bin", a.RunID, a.ArtifactType, a.CapturedAt.UnixMicro())
+	}
+	if a.ContentType == "" {
+		a.ContentType = "application/octet-stream"
+	}
+	if a.WORMLockMode == "" {
+		a.WORMLockMode = "COMPLIANCE"
+	}
+	if a.WORMRetentionUntil.IsZero() {
+		a.WORMRetentionUntil = a.CapturedAt.AddDate(0, 0, 365)
+	}
+	if a.S3ETag == "" && len(a.SHA256Digest) >= 16 {
+		a.S3ETag = fmt.Sprintf("dev-etag-%s", a.SHA256Digest[:16])
+	}
+
+	// Enforce uniqueness of (bucket_name, object_key) emulating PostgreSQL uq_evidence_object_key constraint
+	for _, existing := range m.data {
+		if existing.BucketName == a.BucketName && existing.ObjectKey == a.ObjectKey {
+			return nil, fmt.Errorf("%w: duplicate object key '%s' in bucket '%s'", ErrDuplicateKey, a.ObjectKey, a.BucketName)
+		}
+	}
+
 	if err := a.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrValidation, err)
 	}
