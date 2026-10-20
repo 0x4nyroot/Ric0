@@ -17,6 +17,9 @@ ALTER TABLE evidence_artifacts
     ADD COLUMN worm_lock_mode VARCHAR(32) NOT NULL DEFAULT 'COMPLIANCE',
     ADD COLUMN legal_hold_active BOOLEAN NOT NULL DEFAULT FALSE;
 
+-- Ensure legacy rows have unique object keys before applying unique constraint
+UPDATE evidence_artifacts SET object_key = 'legacy/' || id::text WHERE object_key = '';
+
 ALTER TABLE evidence_artifacts
     ADD CONSTRAINT uq_evidence_object_key UNIQUE (bucket_name, object_key);
 

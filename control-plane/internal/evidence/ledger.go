@@ -43,6 +43,11 @@ func ComputeNextLedgerHash(prevHash string, runID string, eventType string, arti
 	return ComputeNextAttestedLedgerHash(prevHash, runID, eventType, artifactSHA, "", "", t)
 }
 
+// FormatWORMReference returns canonical s3:// URI representation for decoupled WORM evidence objects.
+func FormatWORMReference(bucket, key string) string {
+	return fmt.Sprintf("s3://%s/%s", bucket, key)
+}
+
 // VerifyLedgerChain walks the block ledger and mathematically verifies tamper-free cryptographic hash continuity.
 func VerifyLedgerChain(blocks []LedgerBlock) error {
 	if len(blocks) == 0 {
