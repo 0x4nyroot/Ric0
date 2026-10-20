@@ -126,3 +126,14 @@ func TestLedger_AttestationSealingAndTamperDetection(t *testing.T) {
 		t.Fatalf("Expected tamper detection on mutated attestation public key, got nil")
 	}
 }
+
+func TestLedger_FormatWORMReference(t *testing.T) {
+	bucket := "rric00-evidence-vault"
+	key := "runs/uuid-1/stdout.bin"
+	expected := "s3://rric00-evidence-vault/runs/uuid-1/stdout.bin"
+
+	ref := FormatWORMReference(bucket, key)
+	if ref != expected {
+		t.Fatalf("expected %s, got %s", expected, ref)
+	}
+}
