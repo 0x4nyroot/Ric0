@@ -158,6 +158,10 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 			Metadata:             meta,
 			CapturedAt:           time.Now(),
 		}
+		if wormResult != nil {
+			art.SetWORMDefaults(wormResult.BucketName, wormResult.ObjectKey, wormResult.ETag, wormResult.Size, 365)
+			art.WORMRetentionUntil = wormResult.RetentionUntil
+		}
 
 		created, err := e.repo.Create(ctx, art)
 		if err != nil {
@@ -282,6 +286,10 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 		Metadata:             meta,
 		CapturedAt:           time.Now(),
 	}
+	if wormResult != nil {
+		art.SetWORMDefaults(wormResult.BucketName, wormResult.ObjectKey, wormResult.ETag, wormResult.Size, 365)
+		art.WORMRetentionUntil = wormResult.RetentionUntil
+	}
 
 	created, err := e.repo.Create(ctx, art)
 	if err != nil {
@@ -382,6 +390,8 @@ func (e *EvidenceIngester) IngestEvidenceStreamDirect(
 		Metadata:             meta,
 		CapturedAt:           time.Now(),
 	}
+	art.SetWORMDefaults(res.BucketName, res.ObjectKey, res.ETag, res.Size, 365)
+	art.WORMRetentionUntil = res.RetentionUntil
 
 	created, err := e.repo.Create(ctx, art)
 	if err != nil {

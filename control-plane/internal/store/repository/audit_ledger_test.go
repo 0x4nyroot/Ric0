@@ -123,8 +123,8 @@ func TestAuditLedgerRepo_ReadChain(t *testing.T) {
 	mockDB := &mockDB{
 		queryFn: func(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 			data := [][]any{
-				{uint64(1), nil, "SYSTEM_GENESIS", validHex64, validHex64_2, "", nil, now},
-				{uint64(2), runID, "EVENT_1", validHex64_2, validHex64, validHex64, payload, now},
+				{uint64(1), nil, "SYSTEM_GENESIS", validHex64, validHex64_2, "", nil, "", "", now},
+				{uint64(2), runID, "EVENT_1", validHex64_2, validHex64, validHex64, payload, "", "", now},
 			}
 			return newMockRows(data), nil
 		},
@@ -164,7 +164,9 @@ func TestAuditLedgerRepo_GetLatestBlock(t *testing.T) {
 					*dest[4].(*string) = validHex64
 					*dest[5].(*string) = ""
 					*dest[6].(**string) = nil
-					*dest[7].(*time.Time) = now
+					*dest[7].(*string) = ""
+					*dest[8].(*string) = ""
+					*dest[9].(*time.Time) = now
 					return nil
 				},
 			}

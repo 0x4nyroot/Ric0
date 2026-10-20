@@ -20,4 +20,8 @@ ALTER TABLE evidence_artifacts
     DROP COLUMN IF EXISTS storage_backend,
     ADD COLUMN raw_output TEXT NOT NULL DEFAULT '';
 
+ALTER TABLE audit_ledger
+    DROP COLUMN IF EXISTS attestation_public_key,
+    DROP COLUMN IF EXISTS attestation_signature;
+
 COMMIT;

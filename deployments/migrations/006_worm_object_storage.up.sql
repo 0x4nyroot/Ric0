@@ -26,6 +26,10 @@ ALTER TABLE evidence_artifacts
 CREATE INDEX idx_evidence_retention ON evidence_artifacts(worm_retention_until);
 CREATE INDEX idx_evidence_storage_backend ON evidence_artifacts(storage_backend);
 
+ALTER TABLE audit_ledger
+    ADD COLUMN IF NOT EXISTS attestation_public_key VARCHAR(64) NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS attestation_signature VARCHAR(128) NOT NULL DEFAULT '';
+
 COMMENT ON COLUMN evidence_artifacts.object_key IS 'S3 WORM object key path (e.g. runs/{run_id}/{type}_{ts}.bin)';
 COMMENT ON COLUMN evidence_artifacts.sha256_digest IS 'Cryptographic SHA-256 digest of object payload; strictly bound to WORM audit ledger';
 COMMENT ON COLUMN evidence_artifacts.worm_lock_mode IS 'S3 Object Lock retention mode (strictly COMPLIANCE)';
