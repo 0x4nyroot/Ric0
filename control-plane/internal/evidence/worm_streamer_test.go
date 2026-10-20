@@ -22,6 +22,7 @@ type mockWORMStorage struct {
 	putErr        error
 	uploadedBytes []byte
 	lastInfo      *worm.WORMObjectInfo
+	lastTags      map[string]string
 }
 
 func (m *mockWORMStorage) EnsureBucket(ctx context.Context) error {
@@ -71,6 +72,11 @@ func (m *mockWORMStorage) StatObject(ctx context.Context, objectKey string) (*wo
 }
 
 func (m *mockWORMStorage) SetLegalHold(ctx context.Context, objectKey string, versionID string, enabled bool) error {
+	return nil
+}
+
+func (m *mockWORMStorage) TagObject(ctx context.Context, objectKey string, versionID string, tags map[string]string) error {
+	m.lastTags = tags
 	return nil
 }
 
@@ -211,5 +217,62 @@ func TestStreamingIngester_StreamBrokenFailClosed(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "socket broken by network partition") {
 		t.Fatalf("expected broken socket message, got: %v", err)
+	}
+}
+
+func TestStreamingIngester_CorruptedEvidenceTaggingAndQuarantine(t *testing.T) {
+	mockStore := &mockWORMStorage{bucketName: "rric00-evidence-vault"}
+	cfg := evidence.WORMStorageConfig{BucketName: "rric00-evidence-vault"}
+	ingester := evidence.NewStreamingIngester(mockStore, cfg)
+
+	payload := []byte("legitimate forensic payload from runner")
+	expectedSHA256 := "0000000000000000000000000000000000000000000000000000000000000000" // Deliberate mismatch
+
+	_, err := ingester.IngestEvidenceStream(
+		context.Background(),
+		"run-corrupt-1",
+		"stdout",
+		bytes.NewReader(payload),
+		expectedSHA256,
+	)
+	if err == nil {
+		t.Fatal("expected ErrChecksumMismatch, got nil")
+	}
+	if !errors.Is(err, evidence.ErrChecksumMismatch) {
+		t.Fatalf("expected ErrChecksumMismatch, got: %v", err)
+	}
+
+	// Verify that the uploaded object in WORM vault was tagged as corrupted for quarantine
+	if mockStore.lastTags == nil || mockStore.lastTags["x-rric00-corrupted"] != "true" {
+		t.Fatalf("expected x-rric00-corrupted=true tag on quarantined object, got %v", mockStore.lastTags)
+	}
+}
+
+func TestStreamingIngester_BitFlipTamperingFailClosed(t *testing.T) {
+	mockStore := &mockWORMStorage{bucketName: "rric00-evidence-vault"}
+	cfg := evidence.WORMStorageConfig{BucketName: "rric00-evidence-vault"}
+	ingester := evidence.NewStreamingIngester(mockStore, cfg)
+
+	original := []byte("kernel audit log stream data block")
+	// Expected hash of original
+	expectedDigest := "2bc083515438c82ce025b34015690b84c8be1a8c983a4c4314aa7c570b542037"
+
+	// Manipulate 1 bit in transit
+	tampered := make([]byte, len(original))
+	copy(tampered, original)
+	tampered[5] ^= 0x01
+
+	_, err := ingester.IngestEvidenceStream(
+		context.Background(),
+		"run-tamper-bitflip",
+		"auditd",
+		bytes.NewReader(tampered),
+		expectedDigest,
+	)
+	if err == nil {
+		t.Fatal("expected fail-closed ErrChecksumMismatch on 1-bit tampering, got nil")
+	}
+	if !errors.Is(err, evidence.ErrChecksumMismatch) {
+		t.Fatalf("expected ErrChecksumMismatch, got: %v", err)
 	}
 }

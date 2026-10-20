@@ -74,6 +74,11 @@ func TestWORMClient_MockS3Lifecycle(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 				return
 			}
+			if strings.Contains(r.URL.RawQuery, "tagging") {
+				// PutObjectTagging
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 			// PutObject
 			capturedLockMode = r.Header.Get("X-Amz-Object-Lock-Mode")
 			capturedRetainDate = r.Header.Get("X-Amz-Object-Lock-Retain-Until-Date")
@@ -228,5 +233,107 @@ func TestWORMClient_PutObjectValidation(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "object key cannot be empty") {
 		t.Fatalf("unexpected error message: %v", err)
+	}
+}
+
+func TestWORMClient_ComplianceImmutabilityDeleteRejection(t *testing.T) {
+	// Mock S3 server simulating S3 Object Lock 403 Access Denied
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.Contains(r.URL.RawQuery, "location") {
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><LocationConstraint xmlns="http://s3.amazonaws.com/doc/2006-03-01/">us-east-1</LocationConstraint>`))
+			return
+		}
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method == http.MethodDelete {
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<Error>
+    <Code>AccessDenied</Code>
+    <Message>Object is WORM compliance locked and cannot be deleted until retention period expires</Message>
+    <Resource>/rric00-evidence-vault/runs/run-1/evidence.bin</Resource>
+</Error>`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer mockServer.Close()
+
+	endpoint := strings.TrimPrefix(mockServer.URL, "http://")
+	minioClient, err := minio.New(endpoint, &minio.Options{
+		Creds:  credentials.NewStaticV4("minioadmin", "minioadmin", ""),
+		Secure: false,
+	})
+	if err != nil {
+		t.Fatalf("failed creating minio client: %v", err)
+	}
+
+	client := worm.NewWORMClientWithRaw(minioClient, worm.WORMClientConfig{
+		Endpoint:   endpoint,
+		BucketName: "rric00-evidence-vault",
+	})
+
+	ctx := context.Background()
+	delErr := client.DeleteObject(ctx, "runs/run-1/evidence.bin", "v1")
+	if delErr == nil {
+		t.Fatal("expected 403 Forbidden deletion error for compliance locked object, got nil")
+	}
+
+	if !strings.Contains(delErr.Error(), "AccessDenied") && !strings.Contains(delErr.Error(), "WORM compliance locked") {
+		t.Fatalf("expected compliance lock error message, got: %v", delErr)
+	}
+}
+
+func TestWORMClient_TagObject(t *testing.T) {
+	var capturedTagQuery bool
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.Contains(r.URL.RawQuery, "location") {
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><LocationConstraint xmlns="http://s3.amazonaws.com/doc/2006-03-01/">us-east-1</LocationConstraint>`))
+			return
+		}
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method == http.MethodPut && strings.Contains(r.URL.RawQuery, "tagging") {
+			capturedTagQuery = true
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer mockServer.Close()
+
+	endpoint := strings.TrimPrefix(mockServer.URL, "http://")
+	minioClient, err := minio.New(endpoint, &minio.Options{
+		Creds:  credentials.NewStaticV4("minioadmin", "minioadmin", ""),
+		Secure: false,
+	})
+	if err != nil {
+		t.Fatalf("failed creating minio client: %v", err)
+	}
+
+	client := worm.NewWORMClientWithRaw(minioClient, worm.WORMClientConfig{
+		Endpoint:   endpoint,
+		BucketName: "rric00-evidence-vault",
+	})
+
+	ctx := context.Background()
+	tagMap := map[string]string{
+		"x-rric00-corrupted": "true",
+	}
+	if err := client.TagObject(ctx, "runs/run-1/evidence.bin", "v1", tagMap); err != nil {
+		t.Fatalf("TagObject failed: %v", err)
+	}
+
+	if !capturedTagQuery {
+		t.Fatal("expected tagging query to be sent to S3 server")
 	}
 }
