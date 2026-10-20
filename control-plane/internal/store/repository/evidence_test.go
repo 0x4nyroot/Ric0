@@ -30,11 +30,19 @@ func TestPgEvidenceArtifactRepo_Create(t *testing.T) {
 						*dest[0].(*string) = artifactUUID
 						*dest[1].(*string) = runUUID
 						*dest[2].(*string) = "stdout"
-						raw := "root"
-						*dest[3].(**string) = &raw
-						*dest[4].(*string) = validSHA
-						*dest[5].(*[]byte) = []byte(metaRaw)
-						*dest[6].(*time.Time) = now
+						*dest[3].(*string) = "s3_worm"
+						*dest[4].(*string) = "rric00-evidence-vault"
+						*dest[5].(*string) = "runs/run-1/stdout.bin"
+						*dest[6].(*string) = "application/octet-stream"
+						*dest[7].(*int64) = 1024
+						*dest[8].(*string) = "etag-12345"
+						*dest[9].(**string) = nil
+						*dest[10].(*time.Time) = now.Add(365 * 24 * time.Hour)
+						*dest[11].(*string) = "COMPLIANCE"
+						*dest[12].(*bool) = false
+						*dest[13].(*string) = validSHA
+						*dest[14].(*[]byte) = []byte(metaRaw)
+						*dest[15].(*time.Time) = now
 						return nil
 					},
 				}
@@ -43,11 +51,16 @@ func TestPgEvidenceArtifactRepo_Create(t *testing.T) {
 
 		repo := repository.NewEvidenceArtifactRepository(db)
 		artifact := &store.EvidenceArtifact{
-			RunID:        runUUID,
-			ArtifactType: "stdout",
-			RawOutput:    "root",
-			SHA256Digest: validSHA,
-			Metadata:     metaRaw,
+			RunID:          runUUID,
+			ArtifactType:   "stdout",
+			StorageBackend: "s3_worm",
+			BucketName:     "rric00-evidence-vault",
+			ObjectKey:      "runs/run-1/stdout.bin",
+			SizeBytes:      1024,
+			S3ETag:         "etag-12345",
+			WORMLockMode:   "COMPLIANCE",
+			SHA256Digest:   validSHA,
+			Metadata:       metaRaw,
 		}
 
 		created, err := repo.Create(ctx, artifact)
@@ -56,6 +69,9 @@ func TestPgEvidenceArtifactRepo_Create(t *testing.T) {
 		}
 		if created.ID != artifactUUID || created.SHA256Digest != validSHA {
 			t.Errorf("unexpected artifact created: %+v", created)
+		}
+		if created.ObjectKey != "runs/run-1/stdout.bin" || created.StorageBackend != "s3_worm" {
+			t.Errorf("WORM fields mismatch on created artifact: %+v", created)
 		}
 		if string(created.Metadata) != string(metaRaw) {
 			t.Errorf("metadata mismatch: got %s, want %s", string(created.Metadata), string(metaRaw))
@@ -144,6 +160,99 @@ func TestPgEvidenceArtifactRepo_Create(t *testing.T) {
 		_, err := repo.Create(ctx, artifact)
 		if !errors.Is(err, store.ErrForeignKeyViolation) {
 			t.Errorf("expected ErrForeignKeyViolation, got %v", err)
+		}
+	})
+
+	t.Run("duplicate object key violation", func(t *testing.T) {
+		db := &mockDB{
+			queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
+				return &mockRow{
+					scanFn: func(dest ...any) error {
+						return &pgconn.PgError{Code: "23505", Message: "uq_evidence_object_key"}
+					},
+				}
+			},
+		}
+
+		repo := repository.NewEvidenceArtifactRepository(db)
+		artifact := &store.EvidenceArtifact{
+			RunID:        runUUID,
+			ArtifactType: "stdout",
+			SHA256Digest: validSHA,
+		}
+
+		_, err := repo.Create(ctx, artifact)
+		if !errors.Is(err, store.ErrDuplicateKey) {
+			t.Errorf("expected ErrDuplicateKey, got %v", err)
+		}
+	})
+}
+
+func TestPgEvidenceArtifactRepo_GetByID(t *testing.T) {
+	ctx := context.Background()
+	runUUID := "f0000000-0000-0000-0000-000000000001"
+	artifactUUID := "f0000000-0000-0000-0000-000000000002"
+	now := time.Now().UTC()
+	validSHA := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+	t.Run("success get by ID with WORM metadata", func(t *testing.T) {
+		db := &mockDB{
+			queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
+				return &mockRow{
+					scanFn: func(dest ...any) error {
+						*dest[0].(*string) = artifactUUID
+						*dest[1].(*string) = runUUID
+						*dest[2].(*string) = "pcap"
+						*dest[3].(*string) = "s3_worm"
+						*dest[4].(*string) = "rric00-evidence-vault"
+						*dest[5].(*string) = "runs/run-1/traffic.pcap"
+						*dest[6].(*string) = "application/vnd.tcpdump.pcap"
+						*dest[7].(*int64) = 65536
+						*dest[8].(*string) = "etag-pcap"
+						*dest[9].(**string) = nil
+						*dest[10].(*time.Time) = now.Add(365 * 24 * time.Hour)
+						*dest[11].(*string) = "COMPLIANCE"
+						*dest[12].(*bool) = true
+						*dest[13].(*string) = validSHA
+						*dest[14].(*[]byte) = []byte(`{"packets": 42}`)
+						*dest[15].(*time.Time) = now
+						return nil
+					},
+				}
+			},
+		}
+
+		repo := repository.NewEvidenceArtifactRepository(db)
+		art, err := repo.GetByID(ctx, artifactUUID)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if art.ObjectKey != "runs/run-1/traffic.pcap" {
+			t.Errorf("expected object key runs/run-1/traffic.pcap, got %s", art.ObjectKey)
+		}
+		if art.LegalHoldActive != true {
+			t.Errorf("expected legal hold active true")
+		}
+		if art.WORMLockMode != "COMPLIANCE" {
+			t.Errorf("expected lock mode COMPLIANCE, got %s", art.WORMLockMode)
+		}
+	})
+
+	t.Run("not found", func(t *testing.T) {
+		db := &mockDB{
+			queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
+				return &mockRow{
+					scanFn: func(dest ...any) error {
+						return pgx.ErrNoRows
+					},
+				}
+			},
+		}
+
+		repo := repository.NewEvidenceArtifactRepository(db)
+		_, err := repo.GetByID(ctx, artifactUUID)
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("expected ErrNotFound, got %v", err)
 		}
 	})
 }

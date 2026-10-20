@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -33,10 +34,17 @@ func isHex64(s string) bool {
 	return true
 }
 
+const evidenceArtifactSelectColumns = `
+	id, run_id, artifact_type, storage_backend, bucket_name, object_key,
+	content_type, size_bytes, s3_etag, s3_version_id,
+	worm_retention_until, worm_lock_mode, legal_hold_active,
+	sha256_digest, metadata, captured_at
+`
+
 func scanEvidenceArtifactRow(s rowScanner) (*store.EvidenceArtifact, error) {
 	var (
 		ea            store.EvidenceArtifact
-		rawOutput     *string
+		s3VersionID   *string
 		metadataBytes []byte
 	)
 
@@ -44,7 +52,16 @@ func scanEvidenceArtifactRow(s rowScanner) (*store.EvidenceArtifact, error) {
 		&ea.ID,
 		&ea.RunID,
 		&ea.ArtifactType,
-		&rawOutput,
+		&ea.StorageBackend,
+		&ea.BucketName,
+		&ea.ObjectKey,
+		&ea.ContentType,
+		&ea.SizeBytes,
+		&ea.S3ETag,
+		&s3VersionID,
+		&ea.WORMRetentionUntil,
+		&ea.WORMLockMode,
+		&ea.LegalHoldActive,
 		&ea.SHA256Digest,
 		&metadataBytes,
 		&ea.CapturedAt,
@@ -53,9 +70,7 @@ func scanEvidenceArtifactRow(s rowScanner) (*store.EvidenceArtifact, error) {
 		return nil, err
 	}
 
-	if rawOutput != nil {
-		ea.RawOutput = *rawOutput
-	}
+	ea.S3VersionID = s3VersionID
 
 	if len(metadataBytes) > 0 {
 		ea.Metadata = json.RawMessage(metadataBytes)
@@ -64,7 +79,8 @@ func scanEvidenceArtifactRow(s rowScanner) (*store.EvidenceArtifact, error) {
 	return &ea, nil
 }
 
-// Create inserts a forensic evidence artifact with SHA-256 digest and JSONB metadata.
+// Create inserts a forensic evidence artifact with WORM metadata and SHA-256 digest into PostgreSQL 5099.
+// BLOB payload storage is eliminated in Migration 006; raw bytes are referenced via S3 WORM object key.
 func (r *pgEvidenceArtifactRepo) Create(ctx context.Context, artifact *store.EvidenceArtifact) (*store.EvidenceArtifact, error) {
 	if artifact == nil {
 		return nil, fmt.Errorf("%w: evidence artifact cannot be nil", store.ErrValidation)
@@ -76,27 +92,60 @@ func (r *pgEvidenceArtifactRepo) Create(ctx context.Context, artifact *store.Evi
 		return nil, fmt.Errorf("%w: %s", store.ErrValidation, err.Error())
 	}
 
+	storageBackend := artifact.StorageBackend
+	if storageBackend == "" {
+		storageBackend = "s3_worm"
+	}
+	bucketName := artifact.BucketName
+	if bucketName == "" {
+		bucketName = "rric00-evidence-vault"
+	}
+	contentType := artifact.ContentType
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	lockMode := artifact.WORMLockMode
+	if lockMode == "" {
+		lockMode = "COMPLIANCE"
+	}
+	retentionUntil := artifact.WORMRetentionUntil
+	if retentionUntil.IsZero() {
+		retentionUntil = time.Now().UTC().AddDate(0, 0, 365)
+	}
+
 	var metadataVal any
 	if len(artifact.Metadata) > 0 {
 		metadataVal = []byte(artifact.Metadata)
 	}
 
-	var rawOutputVal *string
-	if artifact.RawOutput != "" {
-		rawOutputVal = &artifact.RawOutput
-	}
-
 	query := `
 		INSERT INTO evidence_artifacts (
-			run_id, artifact_type, raw_output, sha256_digest, metadata
-		) VALUES ($1, $2, $3, $4, $5)
-		RETURNING id, run_id, artifact_type, raw_output, sha256_digest, metadata, captured_at;
+			run_id, artifact_type, storage_backend, bucket_name, object_key,
+			content_type, size_bytes, s3_etag, s3_version_id,
+			worm_retention_until, worm_lock_mode, legal_hold_active,
+			sha256_digest, metadata
+		) VALUES (
+			$1, $2, $3, $4, $5,
+			$6, $7, $8, $9,
+			$10, $11, $12,
+			$13, $14
+		)
+		RETURNING ` + evidenceArtifactSelectColumns + `;
 	`
 
 	row := r.db.QueryRow(ctx, query,
 		artifact.RunID,
 		artifact.ArtifactType,
-		rawOutputVal,
+		storageBackend,
+		bucketName,
+		artifact.ObjectKey,
+		contentType,
+		artifact.SizeBytes,
+		artifact.S3ETag,
+		artifact.S3VersionID,
+		retentionUntil,
+		lockMode,
+		artifact.LegalHoldActive,
 		artifact.SHA256Digest,
 		metadataVal,
 	)
@@ -107,6 +156,9 @@ func (r *pgEvidenceArtifactRepo) Create(ctx context.Context, artifact *store.Evi
 		if errors.As(err, &pgErr) {
 			if pgErr.Code == "23503" {
 				return nil, fmt.Errorf("%w: validation run '%s' does not exist", store.ErrForeignKeyViolation, artifact.RunID)
+			}
+			if pgErr.Code == "23505" {
+				return nil, fmt.Errorf("%w: duplicate evidence object key: %s", store.ErrDuplicateKey, pgErr.Message)
 			}
 			if pgErr.Code == "23514" {
 				return nil, fmt.Errorf("%w: invalid sha256_digest constraint violation: %s", store.ErrValidation, pgErr.Message)
@@ -125,7 +177,7 @@ func (r *pgEvidenceArtifactRepo) GetByID(ctx context.Context, id string) (*store
 	}
 
 	query := `
-		SELECT id, run_id, artifact_type, raw_output, sha256_digest, metadata, captured_at
+		SELECT ` + evidenceArtifactSelectColumns + `
 		FROM evidence_artifacts
 		WHERE id = $1;
 	`
@@ -149,7 +201,7 @@ func (r *pgEvidenceArtifactRepo) GetByRunID(ctx context.Context, runID string) (
 	}
 
 	query := `
-		SELECT id, run_id, artifact_type, raw_output, sha256_digest, metadata, captured_at
+		SELECT ` + evidenceArtifactSelectColumns + `
 		FROM evidence_artifacts
 		WHERE run_id = $1
 		ORDER BY captured_at ASC;
@@ -177,14 +229,14 @@ func (r *pgEvidenceArtifactRepo) GetByRunID(ctx context.Context, runID string) (
 	return artifacts, nil
 }
 
-// GetBySHA256 queries evidence artifacts by their cryptographic SHA-256 digest using index idx_evidence_sha256.
+// GetBySHA256 queries evidence artifacts by their cryptographic SHA-256 digest.
 func (r *pgEvidenceArtifactRepo) GetBySHA256(ctx context.Context, digest string) ([]store.EvidenceArtifact, error) {
 	if !isHex64(digest) {
 		return nil, fmt.Errorf("%w: sha256 digest must be strictly 64 hexadecimal characters, got '%s'", store.ErrValidation, digest)
 	}
 
 	query := `
-		SELECT id, run_id, artifact_type, raw_output, sha256_digest, metadata, captured_at
+		SELECT ` + evidenceArtifactSelectColumns + `
 		FROM evidence_artifacts
 		WHERE sha256_digest = $1
 		ORDER BY captured_at ASC;
