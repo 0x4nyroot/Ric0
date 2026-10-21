@@ -56,11 +56,6 @@ func NewPostgresPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 		return nil, err
 	}
 
-	poolCfg, err := pgxpool.ParseConfig(connStr)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse connection pool configuration: %w", err)
-	}
-
-	return pgxpool.NewWithConfig(ctx, poolCfg)
+	return NewStrictConnectionPool(ctx, connStr)
 }
 
