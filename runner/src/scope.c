@@ -184,9 +184,22 @@ int runner_scope_verify_and_parse_at_time(
         return RICO_SCOPE_ERR_MALFORMED;
     }
 
-    // 3. Fail-Closed: Expiry check against system/reference time
+    // 3. Fail-Closed: Clock drift check (±60 seconds window)
+    if (payload.issued_at > 0) {
+        if ((int64_t)current_time < (payload.issued_at - 60)) {
+            return RICO_SCOPE_ERR_TIME_DRIFT;
+        }
+    }
+
+    // 4. Fail-Closed: Expiry check against system/reference time
     if (payload.valid_until < (int64_t)current_time) {
         return RICO_SCOPE_ERR_EXPIRED;
+    }
+
+    // 5. Fail-Closed: Verify target_ip matches an active local network interface (NIC)
+    int nic_res = runner_verify_local_interface_ip(payload.target_ip);
+    if (nic_res != RICO_SCOPE_OK) {
+        return nic_res;
     }
 
     if (out_payload) {

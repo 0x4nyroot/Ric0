@@ -20,12 +20,13 @@ static void test_scope_valid_token(void) {
     crypto_generate_ed25519_keypair(master_pub, master_priv, seed);
 
     time_t now = time(NULL);
+    time_t issued_at = now;
     time_t valid_until = now + 300; // valid for 5 minutes
 
     char json_buf[512];
     int n = snprintf(json_buf, sizeof(json_buf),
-                     "{\"task_id\":\"task-prod-01\",\"scope_id\":\"scope-vlan-40\",\"target_ip\":\"192.168.40.10\",\"plugin_id\":\"plugin-recon\",\"valid_until\":%lld,\"nonce\":\"a1b2c3d4e5f60718\"}",
-                     (long long)valid_until);
+                     "{\"task_id\":\"task-prod-01\",\"scope_id\":\"scope-vlan-40\",\"target_ip\":\"127.0.0.1\",\"plugin_id\":\"plugin-recon\",\"issued_at\":%lld,\"valid_until\":%lld,\"nonce\":\"a1b2c3d4e5f60718\"}",
+                     (long long)issued_at, (long long)valid_until);
     assert(n > 0 && (size_t)n < sizeof(json_buf));
     size_t json_len = (size_t)n;
 
@@ -38,8 +39,9 @@ static void test_scope_valid_token(void) {
 
     assert(strcmp(payload.task_id, "task-prod-01") == 0);
     assert(strcmp(payload.scope_id, "scope-vlan-40") == 0);
-    assert(strcmp(payload.target_ip, "192.168.40.10") == 0);
+    assert(strcmp(payload.target_ip, "127.0.0.1") == 0);
     assert(strcmp(payload.plugin_id, "plugin-recon") == 0);
+    assert(payload.issued_at == (int64_t)issued_at);
     assert(payload.valid_until == (int64_t)valid_until);
     assert(strcmp(payload.nonce, "a1b2c3d4e5f60718") == 0);
 
@@ -156,6 +158,52 @@ static void test_scope_expiry_rejection(void) {
     printf("    ✓ Expired tokens correctly rejected.\n");
 }
 
+static void test_scope_clock_drift_and_nic(void) {
+    printf("  [TEST] Clock drift window and local NIC matching...\n");
+
+    uint8_t seed[32] = {0x77};
+    uint8_t pub[32];
+    uint8_t priv[64];
+    crypto_generate_ed25519_keypair(pub, priv, seed);
+
+    time_t base_time = 1700000000;
+    time_t issued_at = base_time;
+    time_t valid_until = base_time + 3600;
+
+    // 1. Token from the future (> 60s ahead of local clock)
+    char json_buf[512];
+    int n = snprintf(json_buf, sizeof(json_buf),
+                     "{\"task_id\":\"task-drift\",\"scope_id\":\"sc-1\",\"target_ip\":\"127.0.0.1\",\"plugin_id\":\"p1\",\"issued_at\":%lld,\"valid_until\":%lld,\"nonce\":\"n1\"}",
+                     (long long)issued_at, (long long)valid_until);
+    assert(n > 0);
+    size_t json_len = (size_t)n;
+
+    uint8_t sig[64];
+    crypto_sign_ed25519(sig, priv, (const uint8_t*)json_buf, json_len);
+
+    runner_scope_payload_t payload;
+    // Current time is base_time - 61 (61s before issued_at -> drift error)
+    time_t skewed_past = base_time - 61;
+    assert(runner_scope_verify_and_parse_at_time((const uint8_t*)json_buf, json_len, sig, pub, skewed_past, &payload) == RICO_SCOPE_ERR_TIME_DRIFT);
+
+    // Current time is base_time - 30 (within 60s drift window -> valid)
+    time_t tolerated_past = base_time - 30;
+    assert(runner_scope_verify_and_parse_at_time((const uint8_t*)json_buf, json_len, sig, pub, tolerated_past, &payload) == RICO_SCOPE_OK);
+
+    // 2. Token with unassigned non-local host IP
+    n = snprintf(json_buf, sizeof(json_buf),
+                 "{\"task_id\":\"task-mismatch\",\"scope_id\":\"sc-1\",\"target_ip\":\"198.51.100.99\",\"plugin_id\":\"p1\",\"issued_at\":%lld,\"valid_until\":%lld,\"nonce\":\"n2\"}",
+                 (long long)issued_at, (long long)valid_until);
+    assert(n > 0);
+    json_len = (size_t)n;
+    crypto_sign_ed25519(sig, priv, (const uint8_t*)json_buf, json_len);
+
+    assert(runner_scope_verify_and_parse_at_time((const uint8_t*)json_buf, json_len, sig, pub, base_time, &payload) == RICO_SCOPE_ERR_HOST_MISMATCH);
+
+    crypto_secure_wipe(priv, sizeof(priv));
+    printf("    ✓ Clock drift window (±60s) and local NIC host mismatch strictly enforced.\n");
+}
+
 static void test_scope_arena_and_malformed(void) {
     printf("  [TEST] Malformed JSON & Memory Arena integration...\n");
 
@@ -200,7 +248,7 @@ static void test_scope_bundle_sha256(void) {
 
     char json_buf[512];
     int n = snprintf(json_buf, sizeof(json_buf),
-                     "{\"task_id\":\"task-bundle-01\",\"scope_id\":\"scope-bundle\",\"target_ip\":\"10.0.0.1\",\"plugin_id\":\"plugin-t1082\",\"valid_until\":%lld,\"nonce\":\"n1\",\"bundle_sha256\":\"%s\"}",
+                     "{\"task_id\":\"task-bundle-01\",\"scope_id\":\"scope-bundle\",\"target_ip\":\"127.0.0.1\",\"plugin_id\":\"plugin-t1082\",\"valid_until\":%lld,\"nonce\":\"n1\",\"bundle_sha256\":\"%s\"}",
                      (long long)valid_until, expected_bsha);
     assert(n > 0);
     size_t json_len = (size_t)n;
@@ -224,6 +272,7 @@ int main(void) {
     test_scope_tamper_rejection();
     test_scope_wrong_pubkey_rejection();
     test_scope_expiry_rejection();
+    test_scope_clock_drift_and_nic();
     test_scope_arena_and_malformed();
     printf("  ✓ All C runner scope token tests passed successfully.\n");
     return 0;
