@@ -70,4 +70,14 @@ const char *runner_find_json_key(const char *json, size_t len, const char *key);
 int runner_extract_json_string(const char *val_start, const char *json_end, char *out_buf, size_t max_len);
 int runner_extract_json_int64(const char *val_start, const char *json_end, int64_t *out_val);
 
+/**
+ * Verifies that target_ip matches at least one active local network interface (NIC)
+ * on the host system (fail-closed).
+ *
+ * @param target_ip IPv4 or IPv6 string to verify.
+ * @return RICO_SCOPE_OK (0) if target_ip is assigned to an active local interface,
+ *         RICO_SCOPE_ERR_HOST_MISMATCH (-6) if not matched, or RICO_SCOPE_ERR_INVALID_ARGS (-1).
+ */
+int runner_verify_local_interface_ip(const char *target_ip);
+
 #endif // RUNNER_SCOPE_H
