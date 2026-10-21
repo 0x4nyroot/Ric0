@@ -807,20 +807,115 @@ func (m *memoryPluginRepo) DeactivatePlugin(ctx context.Context, id string) erro
 }
 
 // ============================================================================
+// 9. Memory Scope Revocation Repository
+// ============================================================================
+
+type memoryScopeRevocationRepo struct {
+	mu   sync.RWMutex
+	data map[string]*ScopeRevocation
+}
+
+func newMemoryScopeRevocationRepo() *memoryScopeRevocationRepo {
+	return &memoryScopeRevocationRepo{data: make(map[string]*ScopeRevocation)}
+}
+
+func (m *memoryScopeRevocationRepo) CreateRevocation(ctx context.Context, rev *ScopeRevocation) error {
+	if rev == nil {
+		return fmt.Errorf("%w: revocation entity cannot be nil", ErrValidation)
+	}
+	if err := rev.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if _, exists := m.data[rev.TaskID]; exists {
+		return fmt.Errorf("%w: task_id %s is already revoked", ErrDuplicateKey, rev.TaskID)
+	}
+
+	if rev.ID == "" {
+		rev.ID = generateMemoryUUID()
+	}
+	if rev.RevokedBy == "" {
+		rev.RevokedBy = "operator"
+	}
+	if rev.RevokedAt.IsZero() {
+		rev.RevokedAt = time.Now().UTC()
+	}
+	if rev.CreatedAt.IsZero() {
+		rev.CreatedAt = time.Now().UTC()
+	}
+
+	copied := *rev
+	m.data[rev.TaskID] = &copied
+	return nil
+}
+
+func (m *memoryScopeRevocationRepo) IsTaskRevoked(ctx context.Context, taskID string) (bool, error) {
+	if taskID == "" {
+		return false, nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	_, exists := m.data[taskID]
+	return exists, nil
+}
+
+func (m *memoryScopeRevocationRepo) GetRevocationByTaskID(ctx context.Context, taskID string) (*ScopeRevocation, error) {
+	if taskID == "" {
+		return nil, ErrNotFound
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	rev, ok := m.data[taskID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	copied := *rev
+	return &copied, nil
+}
+
+func (m *memoryScopeRevocationRepo) ListRecentRevocations(ctx context.Context, limit int) ([]ScopeRevocation, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var result []ScopeRevocation
+	for _, rev := range m.data {
+		result = append(result, *rev)
+	}
+
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].RevokedAt.After(result[j].RevokedAt)
+	})
+
+	if len(result) > limit {
+		result = result[:limit]
+	}
+	return result, nil
+}
+
+// ============================================================================
 // Repositories Aggregation Factory
 // ============================================================================
 
-// NewMemoryRepositories instantiates in-memory thread-safe repositories for all 8 domains.
+// NewMemoryRepositories instantiates in-memory thread-safe repositories for all 9 domains.
 // This enables rapid local execution, testing, and zero-db development workflows.
 func NewMemoryRepositories() *Repositories {
 	return &Repositories{
-		Workspaces:     newMemoryWorkspaceRepo(),
-		Scopes:         newMemoryScopeRepo(),
-		Targets:        newMemoryTargetRepo(),
-		Campaigns:      newMemoryCampaignRepo(),
-		ValidationRuns: newMemoryValidationRunRepo(),
-		Evidence:       newMemoryEvidenceArtifactRepo(),
-		AuditLedger:    newMemoryAuditLedgerRepo(),
-		Plugins:        newMemoryPluginRepo(),
+		Workspaces:       newMemoryWorkspaceRepo(),
+		Scopes:           newMemoryScopeRepo(),
+		Targets:          newMemoryTargetRepo(),
+		Campaigns:        newMemoryCampaignRepo(),
+		ValidationRuns:   newMemoryValidationRunRepo(),
+		Evidence:         newMemoryEvidenceArtifactRepo(),
+		AuditLedger:      newMemoryAuditLedgerRepo(),
+		Plugins:          newMemoryPluginRepo(),
+		ScopeRevocations: newMemoryScopeRevocationRepo(),
 	}
 }

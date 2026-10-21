@@ -238,3 +238,61 @@ func TestMemoryStore_WORMDuplicateObjectKey(t *testing.T) {
 		t.Fatalf("expected error wrapping ErrDuplicateKey, got: %v", err)
 	}
 }
+
+func TestMemoryStore_ScopeRevocations(t *testing.T) {
+	ctx := context.Background()
+	repos := NewMemoryRepositories()
+
+	rev := &ScopeRevocation{
+		TaskID:    "task-rev-001",
+		ScopeID:   "scope-alpha",
+		Reason:    "Operator manual emergency killswitch",
+		RevokedBy: "sec-admin",
+		RevokedAt: time.Now().UTC(),
+	}
+
+	// 1. Initial check: not revoked
+	isRev, err := repos.ScopeRevocations.IsTaskRevoked(ctx, "task-rev-001")
+	if err != nil {
+		t.Fatalf("IsTaskRevoked failed: %v", err)
+	}
+	if isRev {
+		t.Fatalf("expected task not to be revoked initially")
+	}
+
+	// 2. Create revocation
+	if err := repos.ScopeRevocations.CreateRevocation(ctx, rev); err != nil {
+		t.Fatalf("CreateRevocation failed: %v", err)
+	}
+
+	// 3. Duplicate revocation check
+	if err := repos.ScopeRevocations.CreateRevocation(ctx, rev); err == nil {
+		t.Fatalf("expected duplicate revocation error, got nil")
+	} else if !errors.Is(err, ErrDuplicateKey) {
+		t.Fatalf("expected ErrDuplicateKey, got: %v", err)
+	}
+
+	// 4. Verify IsTaskRevoked returns true
+	isRev, err = repos.ScopeRevocations.IsTaskRevoked(ctx, "task-rev-001")
+	if err != nil || !isRev {
+		t.Fatalf("expected task to be revoked, isRev=%v, err=%v", isRev, err)
+	}
+
+	// 5. GetRevocationByTaskID
+	fetched, err := repos.ScopeRevocations.GetRevocationByTaskID(ctx, "task-rev-001")
+	if err != nil {
+		t.Fatalf("GetRevocationByTaskID failed: %v", err)
+	}
+	if fetched.TaskID != "task-rev-001" || fetched.Reason != rev.Reason {
+		t.Errorf("mismatched fetched revocation: %+v", fetched)
+	}
+
+	// 6. ListRecentRevocations
+	list, err := repos.ScopeRevocations.ListRecentRevocations(ctx, 10)
+	if err != nil {
+		t.Fatalf("ListRecentRevocations failed: %v", err)
+	}
+	if len(list) != 1 || list[0].TaskID != "task-rev-001" {
+		t.Errorf("unexpected revocation list: %+v", list)
+	}
+}

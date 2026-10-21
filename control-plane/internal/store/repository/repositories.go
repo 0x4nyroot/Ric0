@@ -10,8 +10,9 @@ func NewRepositories(db store.DBTX) *store.Repositories {
 		Targets:        NewTargetRepository(db),
 		Campaigns:      NewCampaignRepository(db),
 		ValidationRuns: NewValidationRunRepository(db),
-		Evidence:       NewEvidenceArtifactRepository(db),
-		AuditLedger:    NewAuditLedgerRepository(db),
-		Plugins:        NewPluginRepository(db),
+		Evidence:         NewEvidenceArtifactRepository(db),
+		AuditLedger:      NewAuditLedgerRepository(db),
+		Plugins:          NewPluginRepository(db),
+		ScopeRevocations: NewScopeRevocationRepository(db),
 	}
 }

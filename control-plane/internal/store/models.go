@@ -377,3 +377,35 @@ func (p *Plugin) Validate() error {
 	return nil
 }
 
+// ScopeRevocation models a task scope revocation record.
+type ScopeRevocation struct {
+	ID        string    `json:"id"`
+	TaskID    string    `json:"task_id"`
+	ScopeID   string    `json:"scope_id"`
+	Reason    string    `json:"reason"`
+	RevokedBy string    `json:"revoked_by"`
+	RevokedAt time.Time `json:"revoked_at"`
+	Signature []byte    `json:"signature,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Validate performs integrity checks on a ScopeRevocation entity.
+func (r *ScopeRevocation) Validate() error {
+	if r.TaskID == "" {
+		return fmt.Errorf("task_id cannot be empty")
+	}
+	if len(r.TaskID) > 128 {
+		return fmt.Errorf("task_id cannot exceed 128 characters")
+	}
+	if r.ScopeID == "" {
+		return fmt.Errorf("scope_id cannot be empty")
+	}
+	if len(r.ScopeID) > 128 {
+		return fmt.Errorf("scope_id cannot exceed 128 characters")
+	}
+	if r.Reason == "" {
+		return fmt.Errorf("reason cannot be empty")
+	}
+	return nil
+}
+
