@@ -132,6 +132,7 @@ int runner_scope_verify_and_parse_at_time(
     const char *p_scope = find_json_key(json_str, json_len, "scope_id");
     const char *p_ip = find_json_key(json_str, json_len, "target_ip");
     const char *p_plugin = find_json_key(json_str, json_len, "plugin_id");
+    const char *p_issued = find_json_key(json_str, json_len, "issued_at");
     const char *p_until = find_json_key(json_str, json_len, "valid_until");
     const char *p_nonce = find_json_key(json_str, json_len, "nonce");
 
@@ -146,6 +147,10 @@ int runner_scope_verify_and_parse_at_time(
         extract_json_int64(p_until, json_end, &payload.valid_until) != 0)
     {
         return RICO_SCOPE_ERR_MALFORMED;
+    }
+
+    if (p_issued) {
+        (void)extract_json_int64(p_issued, json_end, &payload.issued_at);
     }
 
     if (p_nonce) {

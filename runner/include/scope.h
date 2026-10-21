@@ -12,11 +12,15 @@
 #define RICO_SCOPE_NONCE_LEN  64
 
 // Scope evaluation result codes
-#define RICO_SCOPE_OK               0
+#define RICO_SCOPE_OK                0
 #define RICO_SCOPE_ERR_INVALID_ARGS -1
 #define RICO_SCOPE_ERR_SIG_FAIL     -2
 #define RICO_SCOPE_ERR_EXPIRED      -3
 #define RICO_SCOPE_ERR_MALFORMED    -4
+#define RICO_SCOPE_ERR_TIME_DRIFT   -5
+#define RICO_SCOPE_ERR_HOST_MISMATCH -6
+#define RICO_SCOPE_ERR_PORT_FORBIDDEN -7
+#define RICO_SCOPE_ERR_REVOKED      -8
 
 // Structured scope token payload representation in C
 typedef struct {
@@ -24,6 +28,7 @@ typedef struct {
     char scope_id[RICO_SCOPE_MAX_ID_LEN];
     char target_ip[RICO_SCOPE_MAX_IP_LEN];
     char plugin_id[RICO_SCOPE_MAX_ID_LEN];
+    int64_t issued_at;
     int64_t valid_until;
     char nonce[RICO_SCOPE_NONCE_LEN];
     char bundle_sha256[65];
