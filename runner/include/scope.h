@@ -10,6 +10,7 @@
 #define RICO_SCOPE_MAX_ID_LEN 128
 #define RICO_SCOPE_MAX_IP_LEN 64
 #define RICO_SCOPE_NONCE_LEN  64
+#define RICO_SCOPE_CRL_MAX_ENTRIES 256
 
 // Scope evaluation result codes
 #define RICO_SCOPE_OK                0
@@ -79,5 +80,29 @@ int runner_extract_json_int64(const char *val_start, const char *json_end, int64
  *         RICO_SCOPE_ERR_HOST_MISMATCH (-6) if not matched, or RICO_SCOPE_ERR_INVALID_ARGS (-1).
  */
 int runner_verify_local_interface_ip(const char *target_ip);
+
+// In-Memory Scope Revocation List (CRL) tracking revoked task IDs
+typedef struct {
+    char task_ids[RICO_SCOPE_CRL_MAX_ENTRIES][RICO_SCOPE_MAX_ID_LEN];
+    size_t count;
+} runner_scope_crl_t;
+
+void runner_scope_crl_init(runner_scope_crl_t *crl);
+int runner_scope_crl_add_revoked(runner_scope_crl_t *crl, const char *task_id);
+bool runner_scope_crl_is_revoked(const runner_scope_crl_t *crl, const char *task_id);
+void runner_scope_crl_clear(runner_scope_crl_t *crl);
+
+/**
+ * Verifies scope token and ensures task_id has not been revoked in the local CRL.
+ */
+int runner_scope_verify_and_parse_with_crl(
+    const uint8_t *raw_json,
+    size_t json_len,
+    const uint8_t sig[RICO_ED25519_SIG_SIZE],
+    const uint8_t master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+    time_t current_time,
+    const runner_scope_crl_t *crl,
+    runner_scope_payload_t *out_payload
+);
 
 #endif // RUNNER_SCOPE_H
