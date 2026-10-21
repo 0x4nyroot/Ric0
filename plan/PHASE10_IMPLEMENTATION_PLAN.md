@@ -105,43 +105,43 @@ COMMIT;
 ### [BÖLÜM 1: 0x4nyroot] Commit 1 - 9: Çekirdek Kapsam Şeması, C Yerel NIC Eşleme, Drift Denetimi, CRL Modülü & Port 5099 Havuzu
 
 #### Blok 1: Planlama, Token Şeması ve Hata Kodları
-- **Commit 1:** `docs(plan): add Phase 10 Fail-Closed Scope, NIC Matching & Revocation implementation plan`
+- [x] **Commit 1:** `docs(plan): add Phase 10 Fail-Closed Scope, NIC Matching & Revocation implementation plan`
   - `plan/PHASE10_IMPLEMENTATION_PLAN.md` oluşturulması.
   - `plan/SCOPE.md` yol haritası ve metrik matrisinin güncellenmesi.
-- **Commit 2:** `feat(scope/schema): update ScopeTokenPayload with issued_at and add scope status codes in C/Go`
+- [x] **Commit 2:** `feat(scope/schema): update ScopeTokenPayload with issued_at and add scope status codes in C/Go`
   - `runner/include/scope.h`: `RICO_SCOPE_ERR_TIME_DRIFT (-5)`, `RICO_SCOPE_ERR_HOST_MISMATCH (-6)`, `RICO_SCOPE_ERR_PORT_FORBIDDEN (-7)`, `RICO_SCOPE_ERR_REVOKED (-8)` hata sabitlerinin ve `issued_at` alanının eklenmesi.
   - `control-plane/internal/scope/token_signer.go`: `ScopeTokenPayload.IssuedAt` alanı, kanonik JSON serileştirme ve imzalama mantığı.
 
 #### Blok 2: C Runner Yerel Ağ Arayüzü (NIC) Eşleme Motoru
-- **Commit 3:** `feat(runner/scope): implement runner_verify_local_interface_ip for Linux and Windows`
+- [x] **Commit 3:** `feat(runner/scope): implement runner_verify_local_interface_ip for Linux and Windows`
   - `runner/src/scope.c` ve `runner/include/scope.h`: `runner_verify_local_interface_ip(const char *target_ip)` fonksiyonu.
   - Linux: `getifaddrs()`, `freeifaddrs()`, AF_INET ve AF_INET6 desteği, aktif (`IFF_UP`) kontrolü, loopback ve harici IP'lerin eşit taranması.
   - Windows: `GetAdaptersAddresses()`, `GAA_FLAG_SKIP_ANYCAST`, Unicast IP listesi taraması.
-- **Commit 4:** `feat(runner/scope): enforce clock drift window and issued_at validation in runner_scope_verify_and_parse_at_time`
+- [x] **Commit 4:** `feat(runner/scope): enforce clock drift window and issued_at validation in runner_scope_verify_and_parse_at_time`
   - `runner/src/scope.c`: `issued_at` ayrıştırması, `issued_at - 60s <= current_time <= valid_until` denetimi.
   - Saat sapması 60 saniyeyi aştığında `RICO_SCOPE_ERR_TIME_DRIFT` (-5), süre bittiğinde `RICO_SCOPE_ERR_EXPIRED` (-4).
   - Yerel NIC IP eşleme entegrasyonu: `runner_verify_local_interface_ip` başarısız olursa `RICO_SCOPE_ERR_HOST_MISMATCH` (-6).
 
 #### Blok 3: C Bellek İçi İptal Listesi (CRL) ve Go Veritabanı Port 5099 Sanitizer'ı
-- **Commit 5:** `feat(runner/scope): implement in-memory Scope Revocation List (CRL) bitmap and query in C`
+- [x] **Commit 5:** `feat(runner/scope): implement in-memory Scope Revocation List (CRL) bitmap and query in C`
   - `runner/include/scope.h` ve `runner/src/scope.c`: `runner_scope_crl_t` yapısı, `runner_scope_crl_add_revoked`, `runner_scope_crl_is_revoked`.
   - Görev kimliği (UUID/TaskID) karma eşleşmesiyle iptal edilen görevlerin yerel olarak anında tespiti.
-- **Commit 6:** `feat(store/sanitizer): implement ValidateDatabaseDSN and strict Port 5099 connection pool in Go`
+- [x] **Commit 6:** `feat(store/sanitizer): implement ValidateDatabaseDSN and strict Port 5099 connection pool in Go`
   - `control-plane/internal/store/db_sanitizer.go`: `ValidateDatabaseDSN(dsn string) error`, URL ve key-value format ayrıştırma, `MandatoryDatabasePort = 5099` kontrolü.
   - `NewStrictConnectionPool(dsn string) (*pgxpool.Pool, error)` ile 5099 harici veya portsuz bağlantıların engellenmesi.
   - `control-plane/internal/store/postgres.go` entegrasyonu.
 
 #### Blok 4: PostgreSQL 5099 Migrasyonu 007 ve Go Repository Katmanı
-- **Commit 7:** `feat(migrations): create 007_scope_revocations SQL migration for PostgreSQL Port 5099`
+- [x] **Commit 7:** `feat(migrations): create 007_scope_revocations SQL migration for PostgreSQL Port 5099`
   - `deployments/migrations/007_scope_revocations.up.sql` ve `007_scope_revocations.down.sql`.
   - `task_id` tekillik (UNIQUE), indeksler, audit zaman damgaları.
-- **Commit 8:** `feat(store/repository): implement ScopeRevocationRepository and models in Go`
+- [x] **Commit 8:** `feat(store/repository): implement ScopeRevocationRepository and models in Go`
   - `control-plane/internal/store/models.go`: `ScopeRevocation` veri modeli.
   - `control-plane/internal/store/repository/scope_revocation.go`: `CreateRevocation`, `IsRevoked`, `ListRevocations` metotları.
   - `control-plane/internal/store/repository.go` arayüz tanımları ve `control-plane/internal/store/memory/store.go` dev-store adaptasyonu.
 
 #### Blok 5: C Unit Testleri (Kapsam, NIC & Drift)
-- **Commit 9:** `test(runner/scope): add C unit tests for NIC matching, clock drift and local CRL revocation`
+- [x] **Commit 9:** `test(runner/scope): add C unit tests for NIC matching, clock drift and local CRL revocation`
   - `tests/runner/test_scope_phase10.c`: Yerel loopback IP (`127.0.0.1`, `::1`) kabul testi, uyuşmayan sahte IP (`198.51.100.99`) reddi, saat sapması (ileri ve geri 61 saniye) reddi, geçerli aralık kabulü, CRL iptal sorgusu testi.
   - `Makefile` test hedefine ekleme ve ASan/UBSan altında çalıştırma.
 
