@@ -182,6 +182,7 @@ gantt
   - Control Plane seviyesinde PostgreSQL **Port 5099** katı DSN sanitizer'ı (5432 bağlantılarını sertçe reddetme).
   - Acil durum görev iptal listesi (CRL / SRL) yayını ve SCADA/AD port kısıtlama kuralları.
 - **Şartname:** [`plan/FAIL_CLOSED_SCOPE_SPECIFICATION.md`](file:///home/mehmet/Rric00/plan/FAIL_CLOSED_SCOPE_SPECIFICATION.md).
+- **Uygulama Planı:** [`plan/PHASE10_IMPLEMENTATION_PLAN.md`](file:///home/mehmet/Rric00/plan/PHASE10_IMPLEMENTATION_PLAN.md) (18 Atomik Commit / 9 Blok / %50-%50 Dağılım).
 
 #### Faz 11: Çapraz Platform Ephemeral C Runner HAL (Linux musl & Windows Win32) (Planlanan)
 - **Amaç:** Kurumsal ortamlarda hedef sistem bağımsız (Linux & Windows) sıfır harici bağımlılıkla ve sıfır yetim süreçle çalışabilmek.
