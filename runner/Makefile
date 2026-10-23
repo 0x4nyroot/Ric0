@@ -5,7 +5,7 @@ CRYPTO_SRC = src/crypto/monocypher.c src/crypto/monocypher-ed25519.c src/crypto.
 COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c $(CRYPTO_SRC)
 COMMON_OBJ = $(COMMON_SRC:.c=.o)
 
-TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience
+TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience
 RUNNER_BIN = bin/rico-runner
 
 all: $(RUNNER_BIN)
@@ -52,6 +52,9 @@ bin/test_scope: tests/test_scope.c src/scope.c src/arena.c src/cleanup.c $(CRYPT
 bin/test_scope_phase10: tests/test_scope_phase10.c src/scope.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
+bin/test_scope_security: tests/test_scope_security.c src/scope.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin
+	$(CC) $(CFLAGS) $^ -o $@
+
 bin/test_e2e_lifecycle: tests/test_e2e_lifecycle.c $(COMMON_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
@@ -89,6 +92,7 @@ test: $(TEST_BINS)
 	./bin/test_interop_client
 	./bin/test_scope
 	./bin/test_scope_phase10
+	./bin/test_scope_security
 	./bin/test_e2e_lifecycle
 	./bin/test_plugin_lifecycle_valgrind
 	./bin/test_valgrind_lifecycle
