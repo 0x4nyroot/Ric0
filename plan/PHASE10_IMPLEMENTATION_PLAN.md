@@ -147,36 +147,36 @@ COMMIT;
 
 ---
 
-### [BÖLÜM 2: Mehmet8-Dev] Commit 10 - 18: Wire Protocol v3 Çerçeveleri, In-Band İptal, Runner Killswitch, CLI & E2E Doğrulama
+### [BÖLÜM 2: 0x4nyroot] Commit 10 - 18: Wire Protocol v3 Çerçeveleri, In-Band İptal, Runner Killswitch, CLI & E2E Doğrulama [TAMAMLANDI]
 
 #### Blok 6: Wire Protocol v3 FRAME_SCOPE_REVOKE Çerçeveleri ve Control Plane Servisi
-- **Commit 10:** `feat(protocol): define FrameScopeRevoke (0x1F) and FrameScopeRevokeAck wire frames in Go and C`
+- [x] **Commit 10:** `feat(protocol): define FrameScopeRevoke (0x1F) and FrameScopeRevokeAck wire frames in Go and C`
   - `control-plane/pkg/protocol/frame.go`: `FrameScopeRevoke FrameType = 0x1F`, `FrameScopeRevokeAck FrameType = 0x1E` sabitleri ve serileştirme fonksiyonları.
   - `runner/include/protocol.h`: `FRAME_SCOPE_REVOKE = 0x1F`, `FRAME_SCOPE_REVOKE_ACK = 0x1E` başlık sabitleri.
-- **Commit 11:** `feat(scope/revocation): implement RevocationService with in-band FRAME_SCOPE_REVOKE dispatch`
+- [x] **Commit 11:** `feat(scope/revocation): implement RevocationService with in-band FRAME_SCOPE_REVOKE dispatch`
   - `control-plane/internal/scope/revocation_service.go`: Veritabanına iptal kaydı yazma, bağlı aktif oturumları tespit etme ve ilgili Runner'a `FRAME_SCOPE_REVOKE` çerçevesi basma motoru.
 
 #### Blok 7: Runner Çerçeve Dinleyicisi, İki Yönlü Onaylı İptal ve CLI Komutları
-- **Commit 12:** `feat(runner/protocol): handle FRAME_SCOPE_REVOKE with immediate cleanup, abort frame and memory wipe`
+- [x] **Commit 12:** `feat(runner/protocol): handle FRAME_SCOPE_REVOKE with immediate cleanup, abort frame and memory wipe`
   - `runner/src/session.c` ve `runner/src/main.c`: Çerçeve dinleme döngüsüne `FRAME_SCOPE_REVOKE` işleyicisinin eklenmesi.
   - İptal emri geldiğinde alt sürecin sonlandırılması (`SIGKILL`), eklenti cleanup rutinlerinin çalıştırılması, Control Plane'e onay olarak `FRAME_ABORT_EMERGENCY` (veya `FRAME_SCOPE_REVOKE_ACK`) iletilmesi ve `explicit_bzero` ile çıkış yapılması.
-- **Commit 13:** `feat(cli/scope): add 'rico scope revoke' and 'rico scope list-revocations' CLI commands`
+- [x] **Commit 13:** `feat(cli/scope): add 'rico scope revoke' and 'rico scope list-revocations' CLI commands`
   - `control-plane/cmd/rico/scope.go`: Operatörün CLI üzerinden görev iptali gerçekleştirmesi (`rico scope revoke --task-id <UUID> --reason <REASON>`) ve iptalleri listelemesi (`rico scope list-revocations`).
   - `control-plane/cmd/rico/root.go` komut ağacına entegrasyon.
 
 #### Blok 8: Go Unit Testleri (Port 5099 DSN Sanitizer & Revocation Service)
-- **Commit 14:** `test(store/sanitizer): add comprehensive Go unit tests for Port 5099 DSN validation and fail-closed errors`
+- [x] **Commit 14:** `test(store/sanitizer): add comprehensive Go unit tests for Port 5099 DSN validation and fail-closed errors`
   - `control-plane/internal/store/db_sanitizer_test.go`: `ValidateDatabaseDSN` testleri (Port 5099 geçerli, Port 5432 ihlali, portsuz DSN reddi, key-value DSN testleri).
-- **Commit 15:** `test(scope/revocation): add unit tests for ScopeRevocationRepository and RevocationService`
+- [x] **Commit 15:** `test(scope/revocation): add unit tests for ScopeRevocationRepository and RevocationService`
   - `control-plane/internal/scope/revocation_service_test.go`: Veritabanı ve in-memory store üzerinde iptal kaydı oluşturma, sorgulama ve mükerrer iptal denetimleri.
   - `control-plane/cmd/rico/scope_test.go`: CLI komutlarının birim testleri.
 
 #### Blok 9: Uçtan Uca (E2E) Güvenlik Doğrulaması ve Duman Testi
-- **Commit 16:** `test(runner/security): add tests for local interface mismatch and in-band revocation rejection`
+- [x] **Commit 16:** `test(runner/security): add tests for local interface mismatch and in-band revocation rejection`
   - `tests/runner/test_scope_security.c`: Kapsam manipülasyonu, token sahteciliği, arayüz eşleşmeme durumlarında bellek sızıntısız (`valgrind`/ASan) derhal kapanma testleri.
-- **Commit 17:** `test(e2e/scope): verify end-to-end host mismatch rejection and live in-band scope revocation`
+- [x] **Commit 17:** `test(e2e/scope): verify end-to-end host mismatch rejection and live in-band scope revocation`
   - `tests/e2e/phase10_scope_e2e_test.go`: Gerçek Wire v3 oturumu üzerinden token gönderimi, host IP uyuşmazlığında Runner'ın `RICO_SCOPE_ERR_HOST_MISMATCH` ile durması, aktif çalışan görevde `FRAME_SCOPE_REVOKE` ile killswitch'in devreye girmesi.
-- **Commit 18:** `test(smoke): implement and verify scripts/phase10_scope_smoke_test.sh`
+- [x] **Commit 18:** `test(smoke): implement and verify scripts/phase10_scope_smoke_test.sh`
   - `scripts/phase10_scope_smoke_test.sh`: PostgreSQL Port 5099 sanitization, C runner NIC eşleme, saat sapması toleransı, Wire v3 frame 0x1F iptal akışı ve CLI komutlarını uçtan uca çalıştırıp doğrulayan resmi duman testi betiği.
 
 ---
