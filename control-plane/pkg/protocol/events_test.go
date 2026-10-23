@@ -344,3 +344,88 @@ func TestEvents_EvidenceAttestationSignature(t *testing.T) {
 	}
 }
 
+// TestEvents_ScopeRevokeAndAckSerialization verifies that FRAME_SCOPE_REVOKE (0x1F) and
+// FRAME_SCOPE_REVOKE_ACK (0x1E) frames are properly built, encrypted, and decrypted.
+func TestEvents_ScopeRevokeAndAckSerialization(t *testing.T) {
+	sessionKey := make([]byte, protocol.SessionKeySize)
+	for i := range sessionKey {
+		sessionKey[i] = byte(i + 44)
+	}
+
+	taskID := "task-revocation-test-01"
+	scopeID := "scope-dc-prod"
+	reason := "Emergency containment requested by SecOps"
+
+	revokePayload := &protocol.ScopeRevokePayload{
+		TaskID:    taskID,
+		ScopeID:   scopeID,
+		Reason:    reason,
+		RevokedAt: 1729700000000,
+	}
+
+	// 1. Build & Decrypt Scope Revoke Frame (0x1F)
+	frame, err := protocol.BuildScopeRevokeFrame(1, 100, revokePayload, sessionKey)
+	if err != nil {
+		t.Fatalf("BuildScopeRevokeFrame failed: %v", err)
+	}
+	if frame.Header.FrameType != protocol.FrameScopeRevoke {
+		t.Fatalf("FrameType mismatch: got 0x%02X, want 0x%02X", frame.Header.FrameType, protocol.FrameScopeRevoke)
+	}
+	if (frame.Header.Flags & protocol.FlagEmergencyAbort) == 0 {
+		t.Fatal("expected FlagEmergencyAbort to be set on scope revoke frame")
+	}
+
+	decrypted, err := protocol.DecryptFrame(frame, sessionKey)
+	if err != nil {
+		t.Fatalf("DecryptFrame failed: %v", err)
+	}
+	decodedRevoke, err := protocol.DecodeJSON[protocol.ScopeRevokePayload](decrypted)
+	if err != nil {
+		t.Fatalf("DecodeJSON failed: %v", err)
+	}
+	if decodedRevoke.TaskID != taskID || decodedRevoke.ScopeID != scopeID || decodedRevoke.Reason != reason {
+		t.Fatalf("Decoded revoke payload mismatch: %+v", decodedRevoke)
+	}
+
+	// 2. Build & Decrypt Scope Revoke ACK Frame (0x1E)
+	ackPayload := &protocol.ScopeRevokeAckPayload{
+		TaskID:       taskID,
+		Status:       "REVOKED",
+		ResidualZero: true,
+		Timestamp:    1729700001000,
+	}
+	ackFrame, err := protocol.BuildScopeRevokeAckFrame(1, 101, ackPayload, sessionKey)
+	if err != nil {
+		t.Fatalf("BuildScopeRevokeAckFrame failed: %v", err)
+	}
+	if ackFrame.Header.FrameType != protocol.FrameScopeRevokeAck {
+		t.Fatalf("FrameType mismatch: got 0x%02X, want 0x%02X", ackFrame.Header.FrameType, protocol.FrameScopeRevokeAck)
+	}
+
+	decryptedAck, err := protocol.DecryptFrame(ackFrame, sessionKey)
+	if err != nil {
+		t.Fatalf("DecryptFrame failed: %v", err)
+	}
+	decodedAck, err := protocol.DecodeJSON[protocol.ScopeRevokeAckPayload](decryptedAck)
+	if err != nil {
+		t.Fatalf("DecodeJSON failed: %v", err)
+	}
+	if decodedAck.TaskID != taskID || decodedAck.Status != "REVOKED" || !decodedAck.ResidualZero {
+		t.Fatalf("Decoded ack payload mismatch: %+v", decodedAck)
+	}
+
+	// 3. Validation errors
+	if _, err := protocol.BuildScopeRevokeFrame(1, 1, nil, sessionKey); err == nil {
+		t.Fatal("expected error on nil revoke payload, got nil")
+	}
+	if _, err := protocol.BuildScopeRevokeFrame(1, 1, &protocol.ScopeRevokePayload{}, sessionKey); err == nil {
+		t.Fatal("expected error on empty TaskID, got nil")
+	}
+	if _, err := protocol.BuildScopeRevokeAckFrame(1, 1, nil, sessionKey); err == nil {
+		t.Fatal("expected error on nil ack payload, got nil")
+	}
+	if _, err := protocol.BuildScopeRevokeAckFrame(1, 1, &protocol.ScopeRevokeAckPayload{}, sessionKey); err == nil {
+		t.Fatal("expected error on empty TaskID, got nil")
+	}
+}
+

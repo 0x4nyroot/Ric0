@@ -66,6 +66,10 @@ const (
 	FrameTaskAssign FrameType = 0x10 // CP -> Runner: İmzalı görev atama yükü
 	FrameTaskAck    FrameType = 0x11 // Runner -> CP: Görev alındı ve kapsam onaylandı
 
+	// Kapsam İptali (Scope Revocation)
+	FrameScopeRevokeAck FrameType = 0x1E // Runner -> CP: Kapsam iptali onaylandı, süreç durduruldu
+	FrameScopeRevoke    FrameType = 0x1F // CP -> Runner: Acil görev/kapsam iptal emri (In-Band Killswitch)
+
 	// Kanıt & Telemetri Akışı
 	FrameEvidenceStream FrameType = 0x20 // Runner -> CP: Toplanan kanıt akış parçası
 	FrameEvidenceAck    FrameType = 0x21 // CP -> Runner: Kanıt parçası SHA-256 doğrulandı

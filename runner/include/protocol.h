@@ -28,6 +28,9 @@ typedef enum {
     FRAME_TASK_ASSIGN          = 0x10,
     FRAME_TASK_ACK             = 0x11,
 
+    FRAME_SCOPE_REVOKE_ACK     = 0x1E,
+    FRAME_SCOPE_REVOKE         = 0x1F,
+
     FRAME_EVIDENCE_STREAM      = 0x20,
     FRAME_EVIDENCE_ACK         = 0x21,
 

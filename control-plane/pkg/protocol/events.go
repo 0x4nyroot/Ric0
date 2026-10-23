@@ -93,6 +93,24 @@ type EmergencyAbortPayload struct {
 	Timestamp int64  `json:"timestamp"`
 }
 
+// ScopeRevokePayload represents an in-band scope/task revocation command.
+type ScopeRevokePayload struct {
+	TaskID    string `json:"task_id"`
+	ScopeID   string `json:"scope_id"`
+	Reason    string `json:"reason"`
+	RevokedAt int64  `json:"revoked_at"` // UnixMicro
+	Signature []byte `json:"signature,omitempty"`
+}
+
+// ScopeRevokeAckPayload represents runner confirmation of task termination and clean state.
+type ScopeRevokeAckPayload struct {
+	TaskID       string `json:"task_id"`
+	Status       string `json:"status"` // e.g. "REVOKED", "TERMINATED"
+	ResidualZero bool   `json:"residual_zero"`
+	Timestamp    int64  `json:"timestamp"`
+	ErrorMessage string `json:"error_message,omitempty"`
+}
+
 /* ============================================================================
  * KANIT DOĞRULAMA YARDIMCILARI (EVIDENCE FIDELITY HELPERS)
  * ============================================================================ */
@@ -281,6 +299,46 @@ func BuildEmergencyAbortFrame(streamID uint16, seq uint32, reason string, sessio
 	frame := NewEncryptedFrame(FrameAbortEmergency, streamID, seq, nonce, nil, nil, FlagEmergencyAbort)
 	if err := EncryptFrame(frame, payloadBytes, sessionKey); err != nil {
 		return nil, fmt.Errorf("abort encryption failed: %w", err)
+	}
+
+	return frame, nil
+}
+
+// BuildScopeRevokeFrame constructs an encrypted FRAME_SCOPE_REVOKE frame (0x1F).
+func BuildScopeRevokeFrame(streamID uint16, seq uint32, revoke *ScopeRevokePayload, sessionKey []byte) (*Frame, error) {
+	if revoke == nil || revoke.TaskID == "" {
+		return nil, errors.New("scope revoke payload cannot be nil and task_id is required")
+	}
+
+	payloadBytes, err := EncodeJSON(revoke)
+	if err != nil {
+		return nil, err
+	}
+
+	nonce := ConstructRFC8439Nonce(uint32(streamID), false, uint64(seq))
+	frame := NewEncryptedFrame(FrameScopeRevoke, streamID, seq, nonce, nil, nil, FlagEmergencyAbort)
+	if err := EncryptFrame(frame, payloadBytes, sessionKey); err != nil {
+		return nil, fmt.Errorf("scope revoke encryption failed: %w", err)
+	}
+
+	return frame, nil
+}
+
+// BuildScopeRevokeAckFrame constructs an encrypted FRAME_SCOPE_REVOKE_ACK frame (0x1E).
+func BuildScopeRevokeAckFrame(streamID uint16, seq uint32, ack *ScopeRevokeAckPayload, sessionKey []byte) (*Frame, error) {
+	if ack == nil || ack.TaskID == "" {
+		return nil, errors.New("scope revoke ack payload cannot be nil and task_id is required")
+	}
+
+	payloadBytes, err := EncodeJSON(ack)
+	if err != nil {
+		return nil, err
+	}
+
+	nonce := ConstructRFC8439Nonce(uint32(streamID), true, uint64(seq))
+	frame := NewEncryptedFrame(FrameScopeRevokeAck, streamID, seq, nonce, nil, nil, 0)
+	if err := EncryptFrame(frame, payloadBytes, sessionKey); err != nil {
+		return nil, fmt.Errorf("scope revoke ack encryption failed: %w", err)
 	}
 
 	return frame, nil
