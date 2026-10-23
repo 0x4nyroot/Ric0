@@ -117,6 +117,14 @@ static const char *scope_err_to_string(int err) {
             return "SCOPE_VIOLATION: malformed scope token payload";
         case RICO_SCOPE_ERR_INVALID_ARGS:
             return "SCOPE_VIOLATION: invalid arguments";
+        case RICO_SCOPE_ERR_TIME_DRIFT:
+            return "SCOPE_VIOLATION: excessive clock drift detected";
+        case RICO_SCOPE_ERR_HOST_MISMATCH:
+            return "SCOPE_VIOLATION: target IP does not match local interface";
+        case RICO_SCOPE_ERR_PORT_FORBIDDEN:
+            return "SCOPE_VIOLATION: forbidden target port";
+        case RICO_SCOPE_ERR_REVOKED:
+            return "SCOPE_VIOLATION: task has been revoked in CRL";
         default:
             return "SCOPE_VIOLATION: unauthorized target or plugin";
     }
@@ -170,6 +178,7 @@ static int verify_incoming_task_scope(
     const char *task_json,
     size_t task_json_len,
     const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+    const runner_scope_crl_t *crl,
     char *verified_task_id,
     size_t verified_task_id_max,
     runner_scope_payload_t *out_scope_payload
@@ -276,11 +285,13 @@ static int verify_incoming_task_scope(
     }
 
     runner_scope_payload_t scope_payload;
-    int res = runner_scope_verify_and_parse(
+    int res = runner_scope_verify_and_parse_with_crl(
         (const uint8_t*)raw_json_buf,
         strlen(raw_json_buf),
         sig,
         cp_master_pubkey,
+        time(NULL),
+        crl,
         &scope_payload
     );
 
@@ -383,6 +394,8 @@ int runner_session_run_client(const char *server_host,
     replay_window_init(&replay_win);
     uint64_t packet_counter = 10;
     char current_task_id[RICO_SCOPE_MAX_ID_LEN] = "task-ephemeral";
+    runner_scope_crl_t session_crl;
+    runner_scope_crl_init(&session_crl);
 
     // Generate ephemeral Ed25519 keypair for evidence chunk attestation
     uint8_t attest_pub[RICO_ED25519_PUBKEY_SIZE];
@@ -440,8 +453,63 @@ int runner_session_run_client(const char *server_host,
         }
         decrypted[rx_frame.payload_len] = '\0';
 
-        // D. Kriptografik Olarak Doğrulanmış Öncelikli Acil Killswitch Denetimi
-        if (rx_frame.header.frame_type == FRAME_ABORT_EMERGENCY ||
+        // D. Kriptografik Olarak Doğrulanmış Öncelikli Acil Killswitch / Scope Revocation Denetimi
+        if (rx_frame.header.frame_type == FRAME_SCOPE_REVOKE) {
+            fprintf(stderr, "[SECURITY] In-band FRAME_SCOPE_REVOKE received. Terminating task and cleaning up.\n");
+            runner_terminate_tracked_child();
+            runner_cleanup_verify_python_artifacts();
+            int residual_res = runner_cleanup_verify_residual();
+
+            char revoke_task_id[RICO_SCOPE_MAX_ID_LEN] = {0};
+            const char *p_tid = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "task_id");
+            if (p_tid) {
+                runner_extract_json_string(p_tid, (const char *)decrypted + rx_frame.payload_len, revoke_task_id, sizeof(revoke_task_id));
+            }
+            if (revoke_task_id[0] == '\0' && current_task_id[0] != '\0') {
+                snprintf(revoke_task_id, sizeof(revoke_task_id), "%s", current_task_id);
+            }
+
+            if (revoke_task_id[0] != '\0') {
+                runner_scope_crl_add_revoked(&session_crl, revoke_task_id);
+            }
+
+            char ack_json[256];
+            int ack_n = snprintf(ack_json, sizeof(ack_json),
+                                 "{\"task_id\":\"%s\",\"status\":\"REVOKED\",\"residual_zero\":%s,\"timestamp\":%lld}",
+                                 revoke_task_id,
+                                 (residual_res == 0) ? "true" : "false",
+                                 (long long)time(NULL));
+            size_t ack_len = (ack_n > 0 && (size_t)ack_n < sizeof(ack_json)) ? (size_t)ack_n : strlen(ack_json);
+
+            uint8_t ack_nonce[12];
+            construct_rfc8439_nonce(ack_nonce, stream_id, true, ++packet_counter);
+            frame_header_t ack_hdr = {
+                .magic = RICO_PROTO_MAGIC,
+                .version = RICO_PROTO_VERSION,
+                .frame_type = FRAME_SCOPE_REVOKE_ACK,
+                .flags = FLAG_ENCRYPTED,
+                .reserved = 0,
+                .stream_id = (uint16_t)(stream_id & 0xFFFF),
+                .padding = 0,
+                .sequence_number = (uint32_t)packet_counter,
+                .payload_length = (uint32_t)ack_len
+            };
+            memcpy(ack_hdr.nonce, ack_nonce, 12);
+            uint8_t ack_aad[RICO_AAD_SIZE];
+            frame_header_serialize_aad(&ack_hdr, ack_aad, sizeof(ack_aad));
+
+            uint8_t ack_cipher[256];
+            uint8_t ack_tag[16] = {0};
+            if (crypto_aead_encrypt(ack_cipher, ack_tag, (const uint8_t*)ack_json, ack_len,
+                                    hs_ctx.session_key, ack_nonce, ack_aad, sizeof(ack_aad)) == 0) {
+                runner_socket_send_frame(fd, &ack_hdr, ack_cipher, ack_tag);
+            }
+
+            handshake_client_wipe(&hs_ctx);
+            runner_socket_close(fd);
+            exit_status = RICO_SCOPE_ERR_REVOKED;
+            break;
+        } else if (rx_frame.header.frame_type == FRAME_ABORT_EMERGENCY ||
             (rx_frame.header.flags & FLAG_EMERGENCY_ABORT)) {
             handshake_client_wipe(&hs_ctx);
             runner_socket_close(fd);
@@ -484,7 +552,7 @@ int runner_session_run_client(const char *server_host,
             runner_scope_payload_t scope_payload;
             memset(&scope_payload, 0, sizeof(scope_payload));
             int scope_res = verify_incoming_task_scope((const char *)decrypted, rx_frame.payload_len,
-                                                       cp_master_pubkey, current_task_id, sizeof(current_task_id),
+                                                       cp_master_pubkey, &session_crl, current_task_id, sizeof(current_task_id),
                                                        &scope_payload);
             if (scope_res != 0) {
                 fprintf(stderr, "[SECURITY] Scope violation detected on task [%s]: %s (code %d)\n",
@@ -825,6 +893,7 @@ int runner_session_run_client(const char *server_host,
         crypto_secure_wipe(attest_pub, sizeof(attest_pub));
     }
 
+    runner_scope_crl_clear(&session_crl);
     handshake_client_wipe(&hs_ctx);
     runner_socket_close(fd);
     return exit_status;

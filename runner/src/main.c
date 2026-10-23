@@ -9,6 +9,7 @@
 #include "cleanup.h"
 #include "executor.h"
 #include "protocol.h"
+#include "scope.h"
 #include "session.h"
 
 /* Rric00 Ephemeral Runner Sürüm Bilgisi */
@@ -139,6 +140,9 @@ int main(int argc, char *argv[]) {
                                           cp_master_pubkey, timeout_seconds, &arena);
         alarm(0);
         arena_destroy_and_wipe(&arena);
+        if (rc == RICO_SCOPE_ERR_REVOKED) {
+            printf("[INFO] Ephemeral runner session terminated due to in-band scope revocation (zero residue confirmed).\n");
+        }
         return rc;
     }
 
