@@ -1,6 +1,13 @@
 #ifndef RICO_HAL_MEMORY_H
 #define RICO_HAL_MEMORY_H
 
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -13,6 +20,7 @@ static inline void rico_hal_secure_zero(void *ptr, size_t len) {
 }
 #elif defined(__linux__)
 #include <string.h>
+#include <strings.h>
 static inline void rico_hal_secure_zero(void *ptr, size_t len) {
     if (ptr && len > 0) {
 #if defined(__GLIBC__) && !defined(__UCLIBC__)
