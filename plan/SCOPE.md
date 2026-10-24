@@ -191,7 +191,8 @@ gantt
   - Linux HAL: musl-static, `memfd_create`, `fork/execve`, `prctl`, `explicit_bzero`.
   - Windows HAL: MSVC `/MT` / MinGW, Win32 **Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`)** ile yetim süreç kalmasının fiziksel olarak engellenmesi.
   - Anonymous Pipe tampon tıkanması (deadlock) önleme döngüsü (`PeekNamedPipe` / non-blocking poll) ve `SecureZeroMemory`.
-- **Şartname:** [`plan/CROSS_PLATFORM_RUNNER_HAL.md`](file:///home/mehmet/Rric00/plan/CROSS_PLATFORM_RUNNER_HAL.md).
+- **Şartname:** [`plan/CROSS_PLATFORM_RUNNER_HAL.md`](file:///home/ghost/Masaüstü/Rric00/plan/CROSS_PLATFORM_RUNNER_HAL.md).
+- **Uygulama Planı:** [`plan/PHASE11_IMPLEMENTATION_PLAN.md`](file:///home/ghost/Masaüstü/Rric00/plan/PHASE11_IMPLEMENTATION_PLAN.md) (18 Atomik Commit / 9 Blok / %50-%50 Dağılım).
 
 #### Faz 12: Bellek Güvenliği Sertleştirmesi, Valgrind XML Eşik Kapısı & CI/CD (Planlanan)
 - **Amaç:** CI/CD sürecinde sahte güvenlik algısını yok ederek sıfır sızıntı garantisini otomatik kapılara bağlamak.
