@@ -1,15 +1,36 @@
 CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O2 -Iinclude -Iinclude/crypto
 
+MUSL_CC ?= musl-gcc
+WIN_CC ?= x86_64-w64-mingw32-gcc
+WIN_CFLAGS ?= -Wall -Wextra -Werror -std=c11 -O2 -Iinclude -Iinclude/crypto
+WIN_LDFLAGS ?= -lws2_32 -liphlpapi
+
 CRYPTO_SRC = src/crypto/monocypher.c src/crypto/monocypher-ed25519.c src/crypto.c
 HAL_LINUX_SRC = src/hal/linux/hal_linux_process.c src/hal/linux/hal_linux_net.c src/hal/linux/hal_linux_memory.c src/hal/linux/hal_linux_time.c src/hal/linux/hal_linux_interface.c
+HAL_WINDOWS_SRC = src/hal/windows/hal_windows_process.c src/hal/windows/hal_windows_net.c src/hal/windows/hal_windows_memory.c src/hal/windows/hal_windows_time.c src/hal/windows/hal_windows_interface.c
+
 COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c $(CRYPTO_SRC) $(HAL_LINUX_SRC)
+COMMON_WIN_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c $(CRYPTO_SRC) $(HAL_WINDOWS_SRC)
+
 COMMON_OBJ = $(COMMON_SRC:.c=.o)
 
 TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience
 RUNNER_BIN = bin/rico-runner
+MUSL_BIN = bin/rico_runner_musl
+WIN_BIN = bin/rico_runner.exe
 
 all: $(RUNNER_BIN)
+
+musl: $(MUSL_BIN)
+
+$(MUSL_BIN): src/main.c $(COMMON_SRC) | bin
+	$(MUSL_CC) $(CFLAGS) -static $^ -o $@
+
+windows: $(WIN_BIN)
+
+$(WIN_BIN): src/main.c $(COMMON_WIN_SRC) | bin
+	$(WIN_CC) $(WIN_CFLAGS) $^ $(WIN_LDFLAGS) -o $@
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -141,13 +162,8 @@ static: CFLAGS += -static
 static: clean $(RUNNER_BIN)
 	strip $(RUNNER_BIN)
 
-musl: CC = musl-gcc
-musl: CFLAGS += -static
-musl: clean $(RUNNER_BIN)
-	strip $(RUNNER_BIN)
-
 clean:
 	rm -rf src/*.o bin
 
-.PHONY: all test test_asan test_asan_full test_valgrind_full valgrind static musl clean
+.PHONY: all test test_asan test_asan_full test_valgrind_full valgrind static musl windows clean
 

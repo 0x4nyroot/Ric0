@@ -1,23 +1,13 @@
 #define _DEFAULT_SOURCE
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 
 #include "scope.h"
 #include "crypto.h"
+#include "hal/rico_hal.h"
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
-
-#if defined(__linux__)
-#include <ifaddrs.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-#include <net/if.h>
-#elif defined(_WIN32)
-#include <winsock2.h>
-#include <iphlpapi.h>
-#include <ws2tcpip.h>
-#pragma comment(lib, "iphlpapi.lib")
-#endif
 
 const char *runner_find_json_key(const char *json, size_t len, const char *key) {
     if (!json || !key || len == 0) return NULL;
@@ -291,101 +281,9 @@ int runner_scope_verify_and_parse(
     );
 }
 
-#if defined(__linux__)
 int runner_verify_local_interface_ip(const char *target_ip) {
     if (!target_ip || target_ip[0] == '\0') {
         return RICO_SCOPE_ERR_INVALID_ARGS;
     }
-
-    struct ifaddrs *ifaddr = NULL;
-    if (getifaddrs(&ifaddr) == -1) {
-        return RICO_SCOPE_ERR_HOST_MISMATCH; // Fail-closed
-    }
-
-    bool matched = false;
-    char host_ip[INET6_ADDRSTRLEN];
-
-    for (struct ifaddrs *ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
-        if (!ifa->ifa_addr) continue;
-
-        // Interface must be up (IFF_UP)
-        if (!(ifa->ifa_flags & IFF_UP)) continue;
-
-        int family = ifa->ifa_addr->sa_family;
-        if (family == AF_INET) {
-            struct sockaddr_in *p = (struct sockaddr_in *)ifa->ifa_addr;
-            if (inet_ntop(AF_INET, &(p->sin_addr), host_ip, sizeof(host_ip))) {
-                if (strcmp(host_ip, target_ip) == 0) {
-                    matched = true;
-                    break;
-                }
-            }
-        } else if (family == AF_INET6) {
-            struct sockaddr_in6 *p = (struct sockaddr_in6 *)ifa->ifa_addr;
-            if (inet_ntop(AF_INET6, &(p->sin6_addr), host_ip, sizeof(host_ip))) {
-                if (strcmp(host_ip, target_ip) == 0) {
-                    matched = true;
-                    break;
-                }
-            }
-        }
-    }
-
-    freeifaddrs(ifaddr);
-    return matched ? RICO_SCOPE_OK : RICO_SCOPE_ERR_HOST_MISMATCH;
+    return rico_hal_verify_local_interface_ip(target_ip) ? RICO_SCOPE_OK : RICO_SCOPE_ERR_HOST_MISMATCH;
 }
-
-#elif defined(_WIN32)
-int runner_verify_local_interface_ip(const char *target_ip) {
-    if (!target_ip || target_ip[0] == '\0') return RICO_SCOPE_ERR_INVALID_ARGS;
-
-    ULONG buf_len = 15000;
-    PIP_ADAPTER_ADDRESSES adapters = (IP_ADAPTER_ADDRESSES *)malloc(buf_len);
-    if (!adapters) return RICO_SCOPE_ERR_HOST_MISMATCH;
-
-    ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
-    DWORD ret = GetAdaptersAddresses(AF_UNSPEC, flags, NULL, adapters, &buf_len);
-    if (ret == ERROR_BUFFER_OVERFLOW) {
-        free(adapters);
-        adapters = (IP_ADAPTER_ADDRESSES *)malloc(buf_len);
-        if (!adapters) return RICO_SCOPE_ERR_HOST_MISMATCH;
-        ret = GetAdaptersAddresses(AF_UNSPEC, flags, NULL, adapters, &buf_len);
-    }
-
-    if (ret != NO_ERROR) {
-        if (adapters) free(adapters);
-        return RICO_SCOPE_ERR_HOST_MISMATCH;
-    }
-
-    bool matched = false;
-    char host_ip[INET6_ADDRSTRLEN];
-
-    for (PIP_ADAPTER_ADDRESSES curr = adapters; curr != NULL; curr = curr->Next) {
-        if (curr->OperStatus != IfOperStatusUp) continue;
-
-        for (PIP_ADAPTER_UNICAST_ADDRESS u = curr->FirstUnicastAddress; u != NULL; u = u->Next) {
-            int family = u->Address.lpSockaddr->sa_family;
-            if (family == AF_INET) {
-                struct sockaddr_in *sin = (struct sockaddr_in *)u->Address.lpSockaddr;
-                if (inet_ntop(AF_INET, &(sin->sin_addr), host_ip, sizeof(host_ip))) {
-                    if (strcmp(host_ip, target_ip) == 0) { matched = true; break; }
-                }
-            } else if (family == AF_INET6) {
-                struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)u->Address.lpSockaddr;
-                if (inet_ntop(AF_INET6, &(sin6->sin6_addr), host_ip, sizeof(host_ip))) {
-                    if (strcmp(host_ip, target_ip) == 0) { matched = true; break; }
-                }
-            }
-        }
-        if (matched) break;
-    }
-
-    free(adapters);
-    return matched ? RICO_SCOPE_OK : RICO_SCOPE_ERR_HOST_MISMATCH;
-}
-#else
-int runner_verify_local_interface_ip(const char *target_ip) {
-    (void)target_ip;
-    return RICO_SCOPE_ERR_HOST_MISMATCH;
-}
-#endif

@@ -5,13 +5,23 @@
 #include "hal/rico_hal_net.h"
 
 #include <string.h>
+#include <stdio.h>
+#include <errno.h>
+
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#define poll WSAPoll
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+#else
 #include <unistd.h>
 #include <fcntl.h>
-#include <errno.h>
 #include <poll.h>
 #include <sys/types.h>
 #include <sys/socket.h>
-#include <stdio.h>
+#endif
 
 /* ============================================================================
  * Düşük Seviyeli Zaman Aşımı Yönetimli I/O Transferleri
@@ -42,7 +52,7 @@ int runner_socket_send_all(int fd, const uint8_t *data, size_t len, int timeout_
         }
 
         if (pfd.revents & POLLOUT) {
-            ssize_t n = send(fd, data + sent, len - sent, MSG_NOSIGNAL);
+            ssize_t n = send(fd, (const char *)(data + sent), (int)(len - sent), MSG_NOSIGNAL);
             if (n > 0) {
                 sent += (size_t)n;
             } else if (n < 0) {
@@ -85,7 +95,7 @@ int runner_socket_recv_all(int fd, uint8_t *buf, size_t len, int timeout_ms) {
         }
 
         if (pfd.revents & POLLIN) {
-            ssize_t n = recv(fd, buf + recvd, len - recvd, 0);
+            ssize_t n = recv(fd, (char *)(buf + recvd), (int)(len - recvd), 0);
             if (n > 0) {
                 recvd += (size_t)n;
             } else if (n == 0) {

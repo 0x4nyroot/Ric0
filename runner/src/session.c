@@ -4,9 +4,12 @@
 #include "crypto.h"
 #include "scope.h"
 #include "executor_python.h"
+#include "hal/rico_hal.h"
 #include <stdio.h>
 #include <string.h>
+#if defined(__linux__) || !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <time.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -837,12 +840,10 @@ int runner_session_run_client(const char *server_host,
             }
         } else if (rx_frame.header.frame_type == FRAME_CLEANUP_ORDER) {
             // 1. Sıfır kalıntı temizliğini doğrula ve süresini ölç
-            struct timespec t_start, t_end;
-            clock_gettime(CLOCK_MONOTONIC, &t_start);
+            uint64_t t_start = rico_hal_get_monotonic_ms();
             int residual_res = runner_cleanup_verify_residual();
-            clock_gettime(CLOCK_MONOTONIC, &t_end);
-            uint64_t duration_ms = (uint64_t)((t_end.tv_sec - t_start.tv_sec) * 1000 +
-                                              (t_end.tv_nsec - t_start.tv_nsec) / 1000000);
+            uint64_t t_end = rico_hal_get_monotonic_ms();
+            uint64_t duration_ms = (t_end >= t_start) ? (t_end - t_start) : 0;
 
             int success = (residual_res == 0) ? 1 : 0;
             int residual_zero = (residual_res == 0) ? 1 : 0;

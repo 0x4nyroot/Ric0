@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__linux__) || !defined(_WIN32)
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -16,6 +17,14 @@
 #ifdef __linux__
 #include <sys/prctl.h>
 #include <signal.h>
+#endif
+#else
+#include <windows.h>
+#include <io.h>
+#define access _access
+#ifndef X_OK
+#define X_OK 0
+#endif
 #endif
 
 extern char **environ;
@@ -151,6 +160,7 @@ int runner_execute_python_plugin(const uint8_t *code,
     result->stdout_buf[0] = '\0';
     result->stderr_buf[0] = '\0';
 
+#if defined(__linux__) || !defined(_WIN32)
     /* 2. Create anonymous memfd descriptor for Python code */
     int memfd = memfd_create("rico_py_plugin", 0);
     if (memfd < 0) {
@@ -286,4 +296,10 @@ int runner_execute_python_plugin(const uint8_t *code,
     }
 
     return 0;
+#else
+    (void)python_path; (void)code; (void)code_len; (void)stdin_params; (void)timeout_sec;
+    result->execution_failed = true;
+    snprintf(result->error_message, sizeof(result->error_message), "Python memfd execution not supported on Windows");
+    return ERR_PYTHON_EXEC_FAILED;
+#endif
 }

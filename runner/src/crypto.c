@@ -3,9 +3,18 @@
 #include "crypto/monocypher-ed25519.h"
 
 #include <string.h>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <wincrypt.h>
+#else
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/random.h>
+#endif
 
 /* ============================================================================
  * Kriptografik Rastgelelik ve Bellek Temizliği
@@ -14,6 +23,15 @@
 int crypto_random_bytes(uint8_t *buf, size_t len) {
     if (!buf || len == 0) return -1;
 
+#if defined(_WIN32)
+    HCRYPTPROV hProv = 0;
+    if (!CryptAcquireContextA(&hProv, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT | CRYPT_SILENT)) {
+        return -1;
+    }
+    BOOL ok = CryptGenRandom(hProv, (DWORD)len, (BYTE *)buf);
+    CryptReleaseContext(hProv, 0);
+    return ok ? 0 : -1;
+#else
     size_t total = 0;
     while (total < len) {
         ssize_t ret = getrandom(buf + total, len - total, 0);
@@ -36,6 +54,7 @@ int crypto_random_bytes(uint8_t *buf, size_t len) {
         }
     }
     return 0;
+#endif
 }
 
 void crypto_secure_wipe(void *sec, size_t len) {

@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__linux__) || !defined(_WIN32)
 #include <unistd.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -15,9 +16,12 @@
 #include <time.h>
 #include <sys/wait.h>
 #include <sys/mman.h>
-
 #ifdef __linux__
 #include <sys/prctl.h>
+#endif
+#else
+#include <windows.h>
+#include <io.h>
 #endif
 
 extern char **environ;
@@ -26,6 +30,7 @@ extern char **environ;
  * executor_drain_and_reap:
  * Geriye dönük uyumluluk ve düşük seviyeli boru boşaltma yardımcısı.
  */
+#if defined(__linux__) || !defined(_WIN32)
 bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
                             uint32_t timeout_sec, size_t max_out,
                             executor_result_t *result) {
@@ -170,6 +175,18 @@ bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
 
     return true;
 }
+#else
+bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
+                            uint32_t timeout_sec, size_t max_out,
+                            executor_result_t *result) {
+    (void)pid; (void)stdout_pipe; (void)stderr_pipe; (void)timeout_sec; (void)max_out;
+    if (result) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message), "executor_drain_and_reap not supported on Windows");
+    }
+    return false;
+}
+#endif
 
 /**
  * executor_run:
