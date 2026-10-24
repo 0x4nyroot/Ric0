@@ -113,6 +113,8 @@ int rico_hal_process_spawn_sandboxed(
     memset(out_result, 0, sizeof(rico_hal_process_result_t));
 
     size_t max_out = (params->max_output_bytes > 0) ? params->max_output_bytes : RICO_HAL_MAX_OUTPUT_BYTES;
+    uint32_t timeout_sec = (params->timeout_seconds > 0) ? params->timeout_seconds : 30;
+
     out_result->stdout_buf = (char *)calloc(1, max_out + 1);
     out_result->stderr_buf = (char *)calloc(1, max_out + 1);
     if (!out_result->stdout_buf || !out_result->stderr_buf) {
@@ -264,19 +266,140 @@ int rico_hal_process_spawn_sandboxed(
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
 
-    /* WaitForSingleObject ve drain işlemleri bir sonraki blokta (Commit 12) bağlanacak */
-    WaitForSingleObject(pi.hProcess, INFINITE);
+    /* 64 KB Boru Tıkanması (Deadlock) Önleme ve Monotonik Watchdog Döngüsü */
+    uint64_t start_ms = rico_hal_get_monotonic_ms();
+    uint64_t timeout_ms = (uint64_t)timeout_sec * 1000ULL;
 
-    DWORD exit_code = 0;
-    GetExitCodeProcess(pi.hProcess, &exit_code);
-    out_result->exit_code = (int)exit_code;
+    bool stdout_open = true;
+    bool stderr_open = true;
 
+    while (stdout_open || stderr_open) {
+        uint64_t elapsed = rico_hal_get_monotonic_ms() - start_ms;
+        if (elapsed >= timeout_ms) {
+            out_result->timed_out = true;
+            out_result->execution_failed = true;
+            snprintf(out_result->error_message, sizeof(out_result->error_message),
+                     "Process timed out after %u seconds (watchdog enforced)", timeout_sec);
+            TerminateJobObject(h_job, 142);
+            WaitForSingleObject(pi.hProcess, 1000);
+            break;
+        }
+
+        /* Stdout tüketimi (PeekNamedPipe ile non-blocking kontrol) */
+        if (stdout_open && h_stdout_read) {
+            DWORD bytes_avail = 0;
+            if (PeekNamedPipe(h_stdout_read, NULL, 0, NULL, &bytes_avail, NULL)) {
+                if (bytes_avail > 0) {
+                    char temp_buf[4096];
+                    DWORD to_read = (bytes_avail > sizeof(temp_buf)) ? (DWORD)sizeof(temp_buf) : bytes_avail;
+                    DWORD bytes_read = 0;
+                    if (ReadFile(h_stdout_read, temp_buf, to_read, &bytes_read, NULL) && bytes_read > 0) {
+                        size_t space = (out_result->stdout_len < max_out) ? (max_out - out_result->stdout_len) : 0;
+                        size_t to_copy = ((size_t)bytes_read < space) ? (size_t)bytes_read : space;
+                        if (to_copy > 0) {
+                            memcpy(out_result->stdout_buf + out_result->stdout_len, temp_buf, to_copy);
+                            out_result->stdout_len += to_copy;
+                        }
+                    }
+                }
+            } else {
+                DWORD err = GetLastError();
+                if (err == ERROR_BROKEN_PIPE || err == ERROR_HANDLE_EOF) {
+                    stdout_open = false;
+                    CloseHandle(h_stdout_read);
+                    h_stdout_read = NULL;
+                }
+            }
+        }
+
+        /* Stderr tüketimi (PeekNamedPipe ile non-blocking kontrol) */
+        if (stderr_open && h_stderr_read) {
+            DWORD bytes_avail = 0;
+            if (PeekNamedPipe(h_stderr_read, NULL, 0, NULL, &bytes_avail, NULL)) {
+                if (bytes_avail > 0) {
+                    char temp_buf[4096];
+                    DWORD to_read = (bytes_avail > sizeof(temp_buf)) ? (DWORD)sizeof(temp_buf) : bytes_avail;
+                    DWORD bytes_read = 0;
+                    if (ReadFile(h_stderr_read, temp_buf, to_read, &bytes_read, NULL) && bytes_read > 0) {
+                        size_t space = (out_result->stderr_len < max_out) ? (max_out - out_result->stderr_len) : 0;
+                        size_t to_copy = ((size_t)bytes_read < space) ? (size_t)bytes_read : space;
+                        if (to_copy > 0) {
+                            memcpy(out_result->stderr_buf + out_result->stderr_len, temp_buf, to_copy);
+                            out_result->stderr_len += to_copy;
+                        }
+                    }
+                }
+            } else {
+                DWORD err = GetLastError();
+                if (err == ERROR_BROKEN_PIPE || err == ERROR_HANDLE_EOF) {
+                    stderr_open = false;
+                    CloseHandle(h_stderr_read);
+                    h_stderr_read = NULL;
+                }
+            }
+        }
+
+        /* 50 ms zaman diliminde sürecin tamamlanmasını bekle */
+        DWORD wait_res = WaitForSingleObject(pi.hProcess, 50);
+        if (wait_res == WAIT_OBJECT_0) {
+            /* Süreç sonlandı: Borudaki kalan son baytları tamamen boşalt */
+            if (stdout_open && h_stdout_read) {
+                DWORD bytes_avail = 0;
+                while (PeekNamedPipe(h_stdout_read, NULL, 0, NULL, &bytes_avail, NULL) && bytes_avail > 0) {
+                    char temp[4096];
+                    DWORD to_read = (bytes_avail > sizeof(temp)) ? (DWORD)sizeof(temp) : bytes_avail;
+                    DWORD bytes_read = 0;
+                    if (!ReadFile(h_stdout_read, temp, to_read, &bytes_read, NULL) || bytes_read == 0) break;
+                    size_t space = (out_result->stdout_len < max_out) ? (max_out - out_result->stdout_len) : 0;
+                    size_t to_copy = ((size_t)bytes_read < space) ? (size_t)bytes_read : space;
+                    if (to_copy > 0) {
+                        memcpy(out_result->stdout_buf + out_result->stdout_len, temp, to_copy);
+                        out_result->stdout_len += to_copy;
+                    }
+                }
+                CloseHandle(h_stdout_read);
+                h_stdout_read = NULL;
+                stdout_open = false;
+            }
+
+            if (stderr_open && h_stderr_read) {
+                DWORD bytes_avail = 0;
+                while (PeekNamedPipe(h_stderr_read, NULL, 0, NULL, &bytes_avail, NULL) && bytes_avail > 0) {
+                    char temp[4096];
+                    DWORD to_read = (bytes_avail > sizeof(temp)) ? (DWORD)sizeof(temp) : bytes_avail;
+                    DWORD bytes_read = 0;
+                    if (!ReadFile(h_stderr_read, temp, to_read, &bytes_read, NULL) || bytes_read == 0) break;
+                    size_t space = (out_result->stderr_len < max_out) ? (max_out - out_result->stderr_len) : 0;
+                    size_t to_copy = ((size_t)bytes_read < space) ? (size_t)bytes_read : space;
+                    if (to_copy > 0) {
+                        memcpy(out_result->stderr_buf + out_result->stderr_len, temp, to_copy);
+                        out_result->stderr_len += to_copy;
+                    }
+                }
+                CloseHandle(h_stderr_read);
+                h_stderr_read = NULL;
+                stderr_open = false;
+            }
+            break;
+        }
+    }
+
+    if (!out_result->timed_out) {
+        DWORD exit_code = 0;
+        if (GetExitCodeProcess(pi.hProcess, &exit_code)) {
+            out_result->exit_code = (int)exit_code;
+        }
+    }
+
+    if (h_stdout_read) CloseHandle(h_stdout_read);
+    if (h_stderr_read) CloseHandle(h_stderr_read);
     CloseHandle(pi.hProcess);
     CloseHandle(h_job);
-    CloseHandle(h_stdout_read);
-    CloseHandle(h_stderr_read);
     g_hal_active_process = NULL;
     g_hal_active_job = NULL;
+
+    if (out_result->stdout_buf) out_result->stdout_buf[out_result->stdout_len] = '\0';
+    if (out_result->stderr_buf) out_result->stderr_buf[out_result->stderr_len] = '\0';
 
     return 0;
 }
