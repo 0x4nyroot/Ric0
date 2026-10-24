@@ -291,13 +291,13 @@ int  rico_hal_socket_close(rico_socket_t s);
 
 ## 4. 18 Atomik Commit / 9 Blok Uygulama Planı (Yukarıdan Aşağıya Dağılım)
 
-### [BÖLÜM 1: 0x4nyroot] Commit 1 - 9: HAL Mimari İskeleti, Linux HAL, Windows HAL Çekirdeği, Refaktör ve Linux Birim Testleri
+### [BÖLÜM 1: 0x4nyroot] Commit 1 - 9: HAL Mimari İskeleti, Linux HAL, Windows HAL Çekirdeği, Refaktör ve Linux Birim Testleri [TAMAMLANDI]
 
 #### Blok 1: Planlama, HAL Ana Arayüzleri ve Dizin Hiyerarşisi
-- [ ] **Commit 1:** `docs(plan): add Phase 11 Cross-Platform Runner HAL implementation plan`
+- [x] **Commit 1:** `docs(plan): add Phase 11 Cross-Platform Runner HAL implementation plan`
   - `plan/PHASE11_IMPLEMENTATION_PLAN.md` oluşturulması.
   - `plan/SCOPE.md` yol haritası ve Faz 11 durumunun güncellenmesi.
-- [ ] **Commit 2:** `feat(runner/hal): define core HAL header interfaces for process, net, memory, time and interface`
+- [x] **Commit 2:** `feat(runner/hal): define core HAL header interfaces for process, net, memory, time and interface`
   - `runner/include/hal/rico_hal.h`: Ana kapsayıcı başlık dosyası.
   - `runner/include/hal/rico_hal_process.h`: Süreç başlatma, sınırlandırma ve parametre yapıları.
   - `runner/include/hal/rico_hal_net.h`: `rico_socket_t` ve soket yaşam döngüsü arayüzü.
@@ -306,33 +306,33 @@ int  rico_hal_socket_close(rico_socket_t s);
   - `runner/include/hal/rico_hal_interface.h`: Yerel IP keşfi ve doğrulama arayüzü.
 
 #### Blok 2: Linux HAL İmplementasyonu (Süreç, Bellek, Zaman, Ağ ve Arayüz)
-- [ ] **Commit 3:** `feat(runner/hal/linux): implement Linux process HAL with fork, execve, pipe and prctl PDEATHSIG`
+- [x] **Commit 3:** `feat(runner/hal/linux): implement Linux process HAL with fork, execve, pipe and prctl PDEATHSIG`
   - `runner/src/hal/linux/hal_linux_process.c`: POSIX `fork`, `execve`, çift anonim boru (pipe), `prctl(PR_SET_PDEATHSIG, SIGKILL)` alt süreç güvenliği ve `poll()` ile non-blocking okuma döngüsü.
   - `rico_hal_process_terminate_active` ile `kill(pid, SIGKILL)` ve zombi temizliği (`waitpid`).
-- [ ] **Commit 4:** `feat(runner/hal/linux): implement Linux memory, time, net and interface HAL modules`
+- [x] **Commit 4:** `feat(runner/hal/linux): implement Linux memory, time, net and interface HAL modules`
   - `runner/src/hal/linux/hal_linux_memory.c`: `explicit_bzero` / glibc & musl uyumlu bellek sıfırlama.
   - `runner/src/hal/linux/hal_linux_time.c`: `clock_gettime(CLOCK_MONOTONIC)` ile milisaniye hesabı.
   - `runner/src/hal/linux/hal_linux_net.c`: POSIX TCP soket bağlantısı, `SO_RCVTIMEO`/`SO_SNDTIMEO`, send/recv sarmalayıcıları.
   - `runner/src/hal/linux/hal_linux_interface.c`: Faz 10 `getifaddrs` mantığının HAL arayüzüne taşınması.
 
 #### Blok 3: Windows HAL Bellek, Monotonik Zaman ve Winsock2 Ağ Modülü
-- [ ] **Commit 5:** `feat(runner/hal/windows): implement Windows memory with SecureZeroMemory and monotonic time HAL`
+- [x] **Commit 5:** `feat(runner/hal/windows): implement Windows memory with SecureZeroMemory and monotonic time HAL`
   - `runner/src/hal/windows/hal_windows_memory.c`: `SecureZeroMemory` çağrısı ile derleyici DCE eliminasyonunu engelleyen bellek temizliği.
   - `runner/src/hal/windows/hal_windows_time.c`: `GetTickCount64()` veya `QueryPerformanceCounter()` ile saat kaymasından etkilenmeyen monotonik zaman ölçümü.
-- [ ] **Commit 6:** `feat(runner/hal/windows): implement Windows network HAL with Winsock2 initialization and sockets`
+- [x] **Commit 6:** `feat(runner/hal/windows): implement Windows network HAL with Winsock2 initialization and sockets`
   - `runner/src/hal/windows/hal_windows_net.c`: `rico_hal_net_init` içinde `WSAStartup(MAKEWORD(2,2))`, `rico_hal_net_cleanup` içinde `WSACleanup()`.
   - `rico_hal_socket_connect`, `rico_hal_socket_send`, `rico_hal_socket_recv`, `rico_hal_socket_close` Winsock2 implementasyonları (`closesocket`, `WSAEWOULDBLOCK` denetimleri).
 
 #### Blok 4: C Runner Çekirdeğinin HAL Arayüzlerine Refaktör Edilmesi
-- [ ] **Commit 7:** `refactor(runner/executor): decouple executor from direct POSIX calls and integrate with rico_hal_process`
+- [x] **Commit 7:** `refactor(runner/executor): decouple executor from direct POSIX calls and integrate with rico_hal_process`
   - `runner/src/executor.c` ve `runner/include/executor.h`: Doğrudan `fork()`, `execve()`, `pipe()` bağımlılıklarının temizlenmesi; tüm süreç çalıştırma mantığının `rico_hal_process_spawn_sandboxed` üzerinden yürütülmesi.
   - Linux `memfd_create` mantığının Linux HAL altında modülerleştirilmesi.
-- [ ] **Commit 8:** `refactor(runner/network): decouple network.c and integrate with rico_hal_net abstraction`
+- [x] **Commit 8:** `refactor(runner/network): decouple network.c and integrate with rico_hal_net abstraction`
   - `runner/src/network.c` ve `runner/include/network.h`: Doğrudan `sys/socket.h` yerine `rico_hal_net.h` soyutlamasına bağlanması.
   - Taşınabilir soket tipi `rico_socket_t` ve hata yönetimi dönüşümü.
 
 #### Blok 5: Linux HAL Birim Testleri & ASan/UBSan Doğrulaması
-- [ ] **Commit 9:** `test(runner/hal): add comprehensive C unit tests for Linux HAL implementations under ASan`
+- [x] **Commit 9:** `test(runner/hal): add comprehensive C unit tests for Linux HAL implementations under ASan`
   - `tests/runner/test_hal_linux.c`: Linux süreç çalıştırma (`echo`, `sleep`), zaman aşımı watchdog sonlandırması (`SIGKILL`), bellek sıfırlama doğrulaması, monotonik zaman tutarlılığı, yerel IP keşfi ve döngüsel TCP soket testleri.
   - `Makefile` test hedefine ekleme; AddressSanitizer (`-fsanitize=address,undefined`) altında 0 sızıntı ile doğrulama.
 

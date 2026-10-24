@@ -8,6 +8,9 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <poll.h>
+#include <sys/types.h>
+#include <sys/socket.h>
 #include <stdio.h>
 
 /* ============================================================================
@@ -15,25 +18,85 @@
  * ============================================================================ */
 
 int runner_socket_send_all(int fd, const uint8_t *data, size_t len, int timeout_ms) {
-    (void)timeout_ms;
     if (fd < 0 || !data) return RICO_NET_ERR_INVALID_ARG;
     if (len == 0) return RICO_NET_OK;
 
-    int rc = rico_hal_socket_send((rico_socket_t)fd, data, len);
-    if (rc != 0) {
-        return RICO_NET_ERR_SEND;
+    size_t sent = 0;
+    while (sent < len) {
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+
+        int p = poll(&pfd, 1, timeout_ms);
+        if (p == 0) {
+            return RICO_NET_ERR_TIMEOUT;
+        }
+        if (p < 0) {
+            if (errno == EINTR) continue;
+            return RICO_NET_ERR_SEND;
+        }
+
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            return RICO_NET_ERR_CLOSED;
+        }
+
+        if (pfd.revents & POLLOUT) {
+            ssize_t n = send(fd, data + sent, len - sent, MSG_NOSIGNAL);
+            if (n > 0) {
+                sent += (size_t)n;
+            } else if (n < 0) {
+                if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                    continue;
+                }
+                return RICO_NET_ERR_SEND;
+            } else {
+                return RICO_NET_ERR_CLOSED;
+            }
+        }
     }
     return RICO_NET_OK;
 }
 
 int runner_socket_recv_all(int fd, uint8_t *buf, size_t len, int timeout_ms) {
-    (void)timeout_ms;
     if (fd < 0 || !buf) return RICO_NET_ERR_INVALID_ARG;
     if (len == 0) return RICO_NET_OK;
 
-    int rc = rico_hal_socket_recv((rico_socket_t)fd, buf, len);
-    if (rc != 0) {
-        return RICO_NET_ERR_RECV;
+    size_t recvd = 0;
+    while (recvd < len) {
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+
+        int p = poll(&pfd, 1, timeout_ms);
+        if (p == 0) {
+            return RICO_NET_ERR_TIMEOUT;
+        }
+        if (p < 0) {
+            if (errno == EINTR) continue;
+            return RICO_NET_ERR_RECV;
+        }
+
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            if (!(pfd.revents & POLLIN)) {
+                return RICO_NET_ERR_CLOSED;
+            }
+        }
+
+        if (pfd.revents & POLLIN) {
+            ssize_t n = recv(fd, buf + recvd, len - recvd, 0);
+            if (n > 0) {
+                recvd += (size_t)n;
+            } else if (n == 0) {
+                return RICO_NET_ERR_CLOSED;
+            } else {
+                if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                    continue;
+                }
+                return RICO_NET_ERR_RECV;
+            }
+        }
     }
     return RICO_NET_OK;
 }

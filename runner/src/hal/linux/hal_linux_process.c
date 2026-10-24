@@ -204,6 +204,7 @@ int rico_hal_process_spawn_sandboxed(
         uint64_t elapsed = rico_hal_get_monotonic_ms() - start_ms;
         if (elapsed >= timeout_ms) {
             out_result->timed_out = true;
+            out_result->execution_failed = true;
             kill(pid, SIGKILL);
             waitpid(pid, NULL, 0);
             g_hal_active_child_pid = 0;

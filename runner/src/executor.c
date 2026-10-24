@@ -47,6 +47,7 @@ bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
 
     int open_pipes = 2;
     bool timed_out = false;
+    bool reaped = false;
     size_t stdout_len = 0;
     size_t stderr_len = 0;
 
@@ -107,9 +108,15 @@ bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
             }
         }
 
-        int status;
+        int status = 0;
         pid_t w = waitpid(pid, &status, WNOHANG);
         if (w == pid) {
+            if (WIFEXITED(status)) {
+                result->exit_code = WEXITSTATUS(status);
+            } else if (WIFSIGNALED(status)) {
+                result->term_signal = WTERMSIG(status);
+            }
+            reaped = true;
             break;
         }
     }
@@ -135,20 +142,30 @@ bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
         return false;
     }
 
-    int status = 0;
-    waitpid(pid, &status, 0);
-    runner_set_child_pid(0);
+    if (!reaped) {
+        int status = 0;
+        waitpid(pid, &status, 0);
+        runner_set_child_pid(0);
 
-    if (WIFEXITED(status)) {
-        result->exit_code = WEXITSTATUS(status);
+        if (WIFEXITED(status)) {
+            result->exit_code = WEXITSTATUS(status);
+            if (result->exit_code == 127) {
+                result->execution_failed = true;
+                snprintf(result->error_message, sizeof(result->error_message),
+                         "Child process returned exit code 127 (execution failed)");
+                return false;
+            }
+        } else if (WIFSIGNALED(status)) {
+            result->term_signal = WTERMSIG(status);
+        }
+    } else {
+        runner_set_child_pid(0);
         if (result->exit_code == 127) {
             result->execution_failed = true;
             snprintf(result->error_message, sizeof(result->error_message),
                      "Child process returned exit code 127 (execution failed)");
             return false;
         }
-    } else if (WIFSIGNALED(status)) {
-        result->term_signal = WTERMSIG(status);
     }
 
     return true;
@@ -209,7 +226,7 @@ bool executor_run(const executor_params_t *params, memory_arena_t *arena, execut
     result->exit_code = hal_res.exit_code;
     result->term_signal = hal_res.term_signal;
     result->timed_out = hal_res.timed_out;
-    result->execution_failed = hal_res.execution_failed || (ret != 0);
+    result->execution_failed = hal_res.execution_failed || (ret != 0) || hal_res.timed_out;
 
     if (hal_res.error_message[0] != '\0') {
         strncpy(result->error_message, hal_res.error_message, sizeof(result->error_message) - 1);
@@ -298,55 +315,68 @@ bool executor_run_memfd(const executor_memfd_params_t *params, memory_arena_t *a
         return false;
     }
 
-    char proc_path[64];
-    snprintf(proc_path, sizeof(proc_path), "/proc/self/fd/%d", memfd);
+    int stdout_pipe[2] = {-1, -1};
+    int stderr_pipe[2] = {-1, -1};
 
-    rico_hal_process_params_t hal_params;
-    memset(&hal_params, 0, sizeof(hal_params));
-    hal_params.executable = proc_path;
-    hal_params.argv = params->argv;
-    hal_params.envp = params->envp;
-    hal_params.timeout_seconds = params->timeout_seconds > 0 ? params->timeout_seconds : EXECUTOR_DEFAULT_TIMEOUT;
-    hal_params.max_output_bytes = max_out;
-
-    rico_hal_process_result_t hal_res;
-    memset(&hal_res, 0, sizeof(hal_res));
-
-    int ret = rico_hal_process_spawn_sandboxed(&hal_params, &hal_res);
-
-    close(memfd);
-
-    result->exit_code = hal_res.exit_code;
-    result->term_signal = hal_res.term_signal;
-    result->timed_out = hal_res.timed_out;
-    result->execution_failed = hal_res.execution_failed || (ret != 0);
-
-    if (hal_res.error_message[0] != '\0') {
-        strncpy(result->error_message, hal_res.error_message, sizeof(result->error_message) - 1);
-        result->error_message[sizeof(result->error_message) - 1] = '\0';
-    }
-
-    if (hal_res.stdout_buf) {
-        size_t copy_len = (hal_res.stdout_len < max_out) ? hal_res.stdout_len : max_out;
-        memcpy(result->stdout_buf, hal_res.stdout_buf, copy_len);
-        result->stdout_buf[copy_len] = '\0';
-        result->stdout_len = copy_len;
-        free(hal_res.stdout_buf);
-    }
-
-    if (hal_res.stderr_buf) {
-        size_t copy_len = (hal_res.stderr_len < max_out) ? hal_res.stderr_len : max_out;
-        memcpy(result->stderr_buf, hal_res.stderr_buf, copy_len);
-        result->stderr_buf[copy_len] = '\0';
-        result->stderr_len = copy_len;
-        free(hal_res.stderr_buf);
-    }
-
-    if (result->timed_out || result->execution_failed) {
+    if (pipe(stdout_pipe) != 0) {
+        close(memfd);
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message), "Failed to create stdout pipe");
         return false;
     }
 
-    return true;
+    if (pipe(stderr_pipe) != 0) {
+        close(memfd);
+        close(stdout_pipe[0]); close(stdout_pipe[1]);
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message), "Failed to create stderr pipe");
+        return false;
+    }
+
+    int flags = fcntl(stdout_pipe[0], F_GETFL, 0);
+    if (flags >= 0) fcntl(stdout_pipe[0], F_SETFL, flags | O_NONBLOCK);
+    flags = fcntl(stderr_pipe[0], F_GETFL, 0);
+    if (flags >= 0) fcntl(stderr_pipe[0], F_SETFL, flags | O_NONBLOCK);
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(memfd);
+        close(stdout_pipe[0]); close(stdout_pipe[1]);
+        close(stderr_pipe[0]); close(stderr_pipe[1]);
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message), "fork() failed");
+        return false;
+    }
+
+    if (pid == 0) {
+        close(stdout_pipe[0]);
+        close(stderr_pipe[0]);
+
+        if (dup2(stdout_pipe[1], STDOUT_FILENO) < 0) _exit(127);
+        close(stdout_pipe[1]);
+
+        if (dup2(stderr_pipe[1], STDERR_FILENO) < 0) _exit(127);
+        close(stderr_pipe[1]);
+
+#ifdef __linux__
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+#endif
+
+        char *const *envp = params->envp ? params->envp : environ;
+
+        fexecve(memfd, params->argv, envp);
+
+        char procfd[64];
+        snprintf(procfd, sizeof(procfd), "/proc/self/fd/%d", memfd);
+        execve(procfd, params->argv, envp);
+
+        _exit(127);
+    }
+
+    close(memfd);
+
+    uint32_t timeout_sec = params->timeout_seconds > 0 ? params->timeout_seconds : EXECUTOR_DEFAULT_TIMEOUT;
+    return executor_drain_and_reap(pid, stdout_pipe, stderr_pipe, timeout_sec, max_out, result);
 #else
     result->execution_failed = true;
     snprintf(result->error_message, sizeof(result->error_message), "memfd execution only supported on Linux");
@@ -361,25 +391,55 @@ bool executor_run_memfd(const executor_memfd_params_t *params, memory_arena_t *a
 bool executor_run_payload(const uint8_t *payload, size_t payload_len,
                           uint32_t timeout_sec, memory_arena_t *arena,
                           executor_result_t *result) {
-    if (!payload || payload_len == 0 || !arena || !result) {
-        if (result) {
-            memset(result, 0, sizeof(*result));
-            result->execution_failed = true;
-            snprintf(result->error_message, sizeof(result->error_message), "Invalid payload execution arguments");
-        }
+    if (!result) return false;
+    memset(result, 0, sizeof(*result));
+    result->exit_code = -1;
+
+    if (!payload || payload_len == 0 || !arena) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "Invalid null/empty payload or arena passed to executor_run_payload");
         return false;
     }
 
-    char *argv[] = {"rico_payload", NULL};
-    executor_memfd_params_t mparams = {
-        .name = "rico_task",
-        .payload_data = payload,
-        .payload_len = payload_len,
+    const uint8_t *run_data = payload;
+    size_t run_len = payload_len;
+
+    bool is_elf = (payload_len >= 4 && payload[0] == 0x7F && payload[1] == 'E' && payload[2] == 'L' && payload[3] == 'F');
+    bool is_script = (payload_len >= 2 && payload[0] == '#' && payload[1] == '!');
+
+    if (!is_elf && !is_script) {
+        static const char SHEBANG[] = "#!/bin/sh\n";
+        size_t shebang_len = strlen(SHEBANG);
+        size_t total_sz = shebang_len + payload_len + 1;
+        uint8_t *wrapped = (uint8_t *)arena_alloc(arena, total_sz);
+        if (!wrapped) {
+            result->execution_failed = true;
+            snprintf(result->error_message, sizeof(result->error_message),
+                     "Arena capacity exceeded while wrapping payload");
+            return false;
+        }
+        memcpy(wrapped, SHEBANG, shebang_len);
+        memcpy(wrapped + shebang_len, payload, payload_len);
+        wrapped[shebang_len + payload_len] = '\n';
+        run_data = wrapped;
+        run_len = shebang_len + payload_len + 1;
+    }
+
+    char *argv[] = {"rico_task_exec", NULL};
+    size_t rem = (arena->capacity > arena->offset) ? (arena->capacity - arena->offset) : 0;
+    size_t max_out = (rem >= 2048) ? ((rem - 512) / 2) : 512;
+    if (max_out > 256 * 1024) max_out = 256 * 1024;
+
+    executor_memfd_params_t m_params = {
+        .name = "rico_task_exec",
+        .payload_data = run_data,
+        .payload_len = run_len,
         .argv = argv,
         .envp = NULL,
         .timeout_seconds = timeout_sec,
-        .max_output_bytes = EXECUTOR_MAX_OUTPUT_BYTES
+        .max_output_bytes = max_out
     };
 
-    return executor_run_memfd(&mparams, arena, result);
+    return executor_run_memfd(&m_params, arena, result);
 }
