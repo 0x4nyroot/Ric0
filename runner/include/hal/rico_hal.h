@@ -6,9 +6,9 @@
  * Platform Bağımsız Taşınabilir C11 Çekirdek Arayüzleri
  */
 
+#include "rico_hal_net.h"
 #include "rico_hal_time.h"
 #include "rico_hal_memory.h"
-#include "rico_hal_net.h"
 #include "rico_hal_interface.h"
 #include "rico_hal_process.h"
 

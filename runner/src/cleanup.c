@@ -1,23 +1,33 @@
+#define _DEFAULT_SOURCE
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "cleanup.h"
+#include "hal/rico_hal.h"
+
 #include <stdint.h>
-#include <unistd.h>
-#include <signal.h>
 #include <stdlib.h>
-#include <sys/wait.h>
 #include <string.h>
-#include <dirent.h>
 #include <stdio.h>
+#include <signal.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#include <io.h>
+#include <process.h>
+#define unlink _unlink
+#define rmdir  _rmdir
+#else
+#include <unistd.h>
+#include <sys/wait.h>
+#include <dirent.h>
+#endif
 
 static volatile pid_t g_tracked_child_pid = 0;
 static memory_arena_t *g_tracked_arena = NULL;
 
 void secure_wipe(void *v, size_t n) {
     if (!v || n == 0) return;
-    volatile uint8_t *p = (volatile uint8_t *)v;
-    while (n--) {
-        *p++ = 0;
-    }
+    rico_hal_secure_zero(v, n);
 }
 
 void runner_set_child_pid(pid_t pid) {
@@ -28,13 +38,20 @@ void runner_register_arena(memory_arena_t *arena) {
     g_tracked_arena = arena;
 }
 
-void runner_emergency_cleanup(int sig) {
-    // 1. Terminate running child process to guarantee zero residual processes
+void runner_terminate_tracked_child(void) {
+#if defined(__linux__) || !defined(_WIN32)
     if (g_tracked_child_pid > 0) {
         kill(g_tracked_child_pid, SIGKILL);
         waitpid(g_tracked_child_pid, NULL, WNOHANG);
         g_tracked_child_pid = 0;
     }
+#endif
+    rico_hal_process_terminate_active();
+}
+
+void runner_emergency_cleanup(int sig) {
+    // 1. Terminate running child process / job object to guarantee zero residual processes
+    runner_terminate_tracked_child();
 
     // 2. Wipe memory arena if registered to erase any sensitive data
     if (g_tracked_arena && g_tracked_arena->buffer) {
@@ -43,15 +60,11 @@ void runner_emergency_cleanup(int sig) {
     }
 
     // 3. Immediate exit
+#if defined(_WIN32)
+    ExitProcess(128 + sig);
+#else
     _exit(128 + sig);
-}
-
-void runner_terminate_tracked_child(void) {
-    if (g_tracked_child_pid > 0) {
-        kill(g_tracked_child_pid, SIGKILL);
-        waitpid(g_tracked_child_pid, NULL, WNOHANG);
-        g_tracked_child_pid = 0;
-    }
+#endif
 }
 
 void runner_abort_emergency(void) {
@@ -60,7 +73,11 @@ void runner_abort_emergency(void) {
         arena_destroy_and_wipe(g_tracked_arena);
         g_tracked_arena = NULL;
     }
+#if defined(_WIN32)
+    ExitProcess(0);
+#else
     _exit(0);
+#endif
 }
 
 void runner_abort_with_code(int code) {
@@ -69,10 +86,18 @@ void runner_abort_with_code(int code) {
         arena_destroy_and_wipe(g_tracked_arena);
         g_tracked_arena = NULL;
     }
+#if defined(_WIN32)
+    ExitProcess((UINT)code);
+#else
     _exit(code);
+#endif
 }
 
 void runner_setup_watchdog(unsigned int timeout_seconds) {
+#if defined(_WIN32)
+    (void)timeout_seconds;
+    rico_hal_setup_emergency_handlers(runner_abort_emergency);
+#else
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = runner_emergency_cleanup;
@@ -84,11 +109,15 @@ void runner_setup_watchdog(unsigned int timeout_seconds) {
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGABRT, &sa, NULL);
 
+    rico_hal_setup_emergency_handlers(runner_abort_emergency);
+
     if (timeout_seconds > 0) {
         alarm(timeout_seconds);
     }
+#endif
 }
 
+#if defined(__linux__) || !defined(_WIN32)
 static void cleanup_scan_dir_prefix(const char *dir_path, const char *prefix) {
     DIR *d = opendir(dir_path);
     if (!d) return;
@@ -173,21 +202,19 @@ int runner_cleanup_verify_python_artifacts(void) {
 
     return residual_count;
 }
+#else
+int runner_cleanup_verify_python_artifacts(void) {
+    return 0;
+}
+#endif
 
 int runner_cleanup_verify_residual(void) {
     int residual_errors = 0;
 
     // 1. Terminate tracked child process if alive and reap all children
-    if (g_tracked_child_pid > 0) {
-        if (kill(g_tracked_child_pid, 0) == 0) {
-            kill(g_tracked_child_pid, SIGKILL);
-            waitpid(g_tracked_child_pid, NULL, 0);
-        } else {
-            waitpid(g_tracked_child_pid, NULL, WNOHANG);
-        }
-        g_tracked_child_pid = 0;
-    }
+    runner_terminate_tracked_child();
 
+#if defined(__linux__) || !defined(_WIN32)
     // Reap all terminated child processes to prevent zombies
     while (waitpid(-1, NULL, WNOHANG) > 0) {}
 
@@ -204,6 +231,7 @@ int runner_cleanup_verify_residual(void) {
 
     // 3. Scan and remove python-specific artifacts and pycache
     runner_cleanup_verify_python_artifacts();
+#endif
 
     // 4. Securely wipe arena memory if registered to erase residual task data
     if (g_tracked_arena != NULL && g_tracked_arena->buffer != NULL) {

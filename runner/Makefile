@@ -20,10 +20,10 @@ bin:
 $(RUNNER_BIN): src/main.c $(COMMON_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
-bin/test_arena: tests/test_arena.c src/arena.c src/cleanup.c | bin
+bin/test_arena: tests/test_arena.c src/arena.c src/cleanup.c $(HAL_LINUX_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
-bin/test_protocol: tests/test_protocol.c src/protocol.c src/arena.c src/cleanup.c | bin
+bin/test_protocol: tests/test_protocol.c src/protocol.c src/arena.c src/cleanup.c $(HAL_LINUX_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
 bin/test_executor: tests/test_executor.c $(COMMON_SRC) | bin
@@ -32,13 +32,13 @@ bin/test_executor: tests/test_executor.c $(COMMON_SRC) | bin
 bin/test_executor_python: tests/test_executor_python.c $(COMMON_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
-bin/test_cleanup_python: tests/test_cleanup_python.c src/cleanup.c src/arena.c | bin
+bin/test_cleanup_python: tests/test_cleanup_python.c src/cleanup.c src/arena.c $(HAL_LINUX_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
-bin/test_crypto: tests/test_crypto.c src/protocol.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin
+bin/test_crypto: tests/test_crypto.c src/protocol.c src/arena.c src/cleanup.c $(CRYPTO_SRC) $(HAL_LINUX_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
-bin/test_handshake: tests/test_handshake.c src/handshake.c src/protocol.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin
+bin/test_handshake: tests/test_handshake.c src/handshake.c src/protocol.c src/arena.c src/cleanup.c $(CRYPTO_SRC) $(HAL_LINUX_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
 bin/test_network: tests/test_network.c $(COMMON_SRC) | bin
@@ -47,13 +47,13 @@ bin/test_network: tests/test_network.c $(COMMON_SRC) | bin
 bin/test_interop_client: tests/test_interop_client.c $(COMMON_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
-bin/test_scope: tests/test_scope.c src/scope.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin
+bin/test_scope: tests/test_scope.c src/scope.c src/arena.c src/cleanup.c $(CRYPTO_SRC) $(HAL_LINUX_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
-bin/test_scope_phase10: tests/test_scope_phase10.c src/scope.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin
+bin/test_scope_phase10: tests/test_scope_phase10.c src/scope.c src/arena.c src/cleanup.c $(CRYPTO_SRC) $(HAL_LINUX_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
-bin/test_scope_security: tests/test_scope_security.c src/scope.c src/arena.c src/cleanup.c $(CRYPTO_SRC) | bin
+bin/test_scope_security: tests/test_scope_security.c src/scope.c src/arena.c src/cleanup.c $(CRYPTO_SRC) $(HAL_LINUX_SRC) | bin
 	$(CC) $(CFLAGS) $^ -o $@
 
 bin/test_hal_linux: tests/test_hal_linux.c $(HAL_LINUX_SRC) | bin
