@@ -338,37 +338,37 @@ int  rico_hal_socket_close(rico_socket_t s);
 
 ---
 
-### [BÖLÜM 2: Mehmet8-Dev] Commit 10 - 18: Win32 Job Object İzolasyonu, Deadlock Önleme, Konsol Olayları, Çapraz Derleme ve Kabul Testi
+### [BÖLÜM 2: Mehmet8-Dev] Commit 10 - 18: Win32 Job Object İzolasyonu, Deadlock Önleme, Konsol Olayları, Çapraz Derleme ve Kabul Testi [TAMAMLANDI]
 
 #### Blok 6: Windows Win32 Job Objects ve Sandboxed Süreç İzolasyonu
-- [ ] **Commit 10:** `feat(runner/hal/windows): implement Win32 Job Object confinement with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
+- [x] **Commit 10:** `feat(runner/hal/windows): implement Win32 Job Object confinement with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
   - `runner/src/hal/windows/hal_windows_process.c`: `CreateJobObjectA` oluşturma, `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` yapılandırması.
   - `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` limit bayraklarının çekirdeğe tescil edilmesi.
-- [ ] **Commit 11:** `feat(runner/hal/windows): implement Windows process spawning with CREATE_SUSPENDED and job assignment`
+- [x] **Commit 11:** `feat(runner/hal/windows): implement Windows process spawning with CREATE_SUSPENDED and job assignment`
   - `runner/src/hal/windows/hal_windows_process.c`: `CreateProcessA` çağrısının `CREATE_SUSPENDED | CREATE_NO_WINDOW` bayraklarıyla icra edilmesi.
   - Alt sürecin ana iş parçacığı serbest bırakılmadan önce `AssignProcessToJobObject(h_job, pi.hProcess)` ile kilitlenmesi, ardından `ResumeThread(pi.hThread)` ile başlatılması.
 
 #### Blok 7: Windows Anonymous Pipe Non-blocking Okuma & Deadlock Önleme
-- [ ] **Commit 12:** `feat(runner/hal/windows): implement concurrent pipe draining with PeekNamedPipe and timeout watchdog`
+- [x] **Commit 12:** `feat(runner/hal/windows): implement concurrent pipe draining with PeekNamedPipe and timeout watchdog`
   - `runner/src/hal/windows/hal_windows_process.c`: 64 KB boru tıkanması deadlock krizini çözen asenkron tüketim motoru.
   - `PeekNamedPipe` ile borudaki bayt miktarını sorgulama, `ReadFile` ile parçalı okuma, 50 ms dilimlerle `WaitForSingleObject` döngüsü ve zaman aşımında `TerminateJobObject(h_job, 142)` ile tüm alt ağacı budama.
-- [ ] **Commit 13:** `feat(runner/hal/windows): implement Windows local network interface enumeration using GetAdaptersAddresses`
+- [x] **Commit 13:** `feat(runner/hal/windows): implement Windows local network interface enumeration using GetAdaptersAddresses`
   - `runner/src/hal/windows/hal_windows_interface.c`: `GetAdaptersAddresses(AF_UNSPEC, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST, ...)` ile adaptör taraması, Unicast IP adreslerinin token hedef IP'si ile eşleştirilmesi (`iphlpapi.lib` bağımlılığı).
 
 #### Blok 8: Sinyal & Acil Durum Konsol İşleyicileri ve Temizlik Entegrasyonu
-- [ ] **Commit 14:** `feat(runner/cleanup): integrate SetConsoleCtrlHandler for Windows and unify emergency abort in HAL`
+- [x] **Commit 14:** `feat(runner/cleanup): integrate SetConsoleCtrlHandler for Windows and unify emergency abort in HAL`
   - `runner/src/cleanup.c`: Windows üzerinde `SetConsoleCtrlHandler` kaydı (`CTRL_C_EVENT`, `CTRL_CLOSE_EVENT`, `CTRL_LOGOFF_EVENT`, `CTRL_SHUTDOWN_EVENT`).
   - Acil durumda aktif Job Object veya child process'in sonlandırılması, RAM arenanın `rico_hal_secure_zero` ile sıfırlanması.
-- [ ] **Commit 15:** `refactor(runner/main): adapt runner main entry point to use unified HAL initialization and cleanup`
+- [x] **Commit 15:** `refactor(runner/main): adapt runner main entry point to use unified HAL initialization and cleanup`
   - `runner/src/main.c`: Başlangıçta `rico_hal_net_init()` ve `rico_hal_setup_emergency_handlers()`, sonlanırken `rico_hal_net_cleanup()` çağrılarının eklenmesi; platformlar arası temiz giriş/çıkış hattı.
 
 #### Blok 9: Derleme Pipeline'ı, E2E Testler ve Kabul Duman Testi
-- [ ] **Commit 16:** `build(runner): add musl-static and MinGW cross-compilation targets to Makefile`
+- [x] **Commit 16:** `build(runner): add musl-static and MinGW cross-compilation targets to Makefile`
   - `runner/Makefile`: `musl-gcc` ile `%100 bağımsız statik Linux ikilisi` (`make musl`), `x86_64-w64-mingw32-gcc` ile `Windows PE EXE` (`make windows`) hedefleri.
   - Windows hedefine `-lws2_32 -liphlpapi` bağlama bayraklarının eklenmesi.
-- [ ] **Commit 17:** `test(runner/hal): add Windows/MinGW HAL unit tests and process confinement verification`
+- [x] **Commit 17:** `test(runner/hal): add Windows/MinGW HAL unit tests and process confinement verification`
   - `tests/runner/test_hal_windows_mock.c`: Windows HAL süreç mantığı, mock pipe akışı, Job Object konfigürasyon doğrulaması ve Winsock2 yaşam döngüsü testleri.
-- [ ] **Commit 18:** `test(smoke): implement and verify scripts/phase11_runner_hal_smoke_test.sh`
+- [x] **Commit 18:** `test(smoke): implement and verify scripts/phase11_runner_hal_smoke_test.sh`
   - `scripts/phase11_runner_hal_smoke_test.sh`: Linux musl-static derlemesi, MinGW Windows PE derlemesi, Linux HAL süreç/watchdog testi, 1 MB pipe tampon testi (deadlock yok), bellek sıfırlama denetimi ve ASan 0-sızıntı doğrulamasını uçtan uca çalıştıran duman testi betiği.
 
 ---
