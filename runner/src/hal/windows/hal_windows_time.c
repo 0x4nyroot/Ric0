@@ -3,8 +3,10 @@
 #include <windows.h>
 
 uint64_t rico_hal_get_monotonic_ms(void) {
-    /* GetTickCount64 sistem başlangıcından bu yana geçen milisaniyeyi döner.
-     * Monotoniktir; sistem saatinin ileri/geri alınmasından etkilenmez. */
+    LARGE_INTEGER freq, counter;
+    if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0 && QueryPerformanceCounter(&counter)) {
+        return (uint64_t)((counter.QuadPart * 1000ULL) / freq.QuadPart);
+    }
     return (uint64_t)GetTickCount64();
 }
 

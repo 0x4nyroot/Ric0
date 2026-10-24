@@ -19,6 +19,7 @@ TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor
 RUNNER_BIN = bin/rico-runner
 MUSL_BIN = bin/rico_runner_musl
 WIN_BIN = bin/rico_runner.exe
+WIN_TEST_BIN = bin/test_hal_windows_mock.exe
 
 all: $(RUNNER_BIN)
 
@@ -27,10 +28,16 @@ musl: $(MUSL_BIN)
 $(MUSL_BIN): src/main.c $(COMMON_SRC) | bin
 	$(MUSL_CC) $(CFLAGS) -static $^ -o $@
 
-windows: $(WIN_BIN)
+windows: $(WIN_BIN) $(WIN_TEST_BIN)
 
 $(WIN_BIN): src/main.c $(COMMON_WIN_SRC) | bin
 	$(WIN_CC) $(WIN_CFLAGS) $^ $(WIN_LDFLAGS) -o $@
+
+$(WIN_TEST_BIN): tests/test_hal_windows_mock.c $(HAL_WINDOWS_SRC) | bin
+	$(WIN_CC) $(WIN_CFLAGS) $^ $(WIN_LDFLAGS) -o $@
+
+test_windows: $(WIN_TEST_BIN)
+	wine $(WIN_TEST_BIN)
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
