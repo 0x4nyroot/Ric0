@@ -216,10 +216,10 @@ Rric00/
 ### [BÖLÜM 2: 0x4nyroot] Commit 13 - 24: Linux GCC & Clang ASan/UBSan, Windows MSVC ASan (Makefile.win), Statik Analiz Sertleştirmesi, libFuzzer ve CI Matrisi
 
 #### Blok 7: Linux GCC AddressSanitizer & UndefinedBehaviorSanitizer Katı Kapısı
-- [ ] **Commit 13:** `feat(runner/asan): implement test_asan_strict target with strict ASAN_OPTIONS and UBSAN_OPTIONS`
+- [x] **Commit 13:** `feat(runner/asan): implement test_asan_strict target with strict ASAN_OPTIONS and UBSAN_OPTIONS`
   - `runner/Makefile`: `test_asan_strict` hedefi; `-Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer`.
   - Zorunlu ortam değişkenleri: `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1:halt_on_error=1:strict_string_checks=1` ve `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`.
-- [ ] **Commit 14:** `test(runner/asan): verify all C runner test suites pass test_asan_strict with zero memory errors`
+- [x] **Commit 14:** `test(runner/asan): verify all C runner test suites pass test_asan_strict with zero memory errors`
   - Tüm 18 C runner test ikilisinin `build/asan/` nesneleri üzerinden derlenerek `test_asan_strict` altında hatasız çalışmasının teyit edilmesi.
 
 #### Blok 8: Linux Clang/LLVM Sanitizer Matrisi (Clang ASan & UBSan)
