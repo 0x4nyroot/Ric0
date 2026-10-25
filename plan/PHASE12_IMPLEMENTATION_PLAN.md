@@ -251,7 +251,7 @@ Rric00/
   - libFuzzer'ın tohum girdileri (`corpus/`) üzerinde koşturulması; bellek aşımı, döngü kilitlenmesi veya tanımsız davranış olmadan sıfır çökme (`0 crashes`) ile tamamlanması.
 
 #### Blok 12: GitHub Actions `memory_safety.yml` İş Akışı, Duman Testi ve Sürüm Onayı
-- [ ] **Commit 23:** `ci(actions): implement 4-job matrix memory_safety.yml workflow and retire legacy c_runner_verification.yml`
+- [x] **Commit 23:** `ci(actions): implement 4-job matrix memory_safety.yml workflow and retire legacy c_runner_verification.yml`
   - `.github/workflows/memory_safety.yml`:
     - İş 1: `linux-valgrind-gate` (Ubuntu + Valgrind + `make valgrind_strict` + XML artifact upload + Step Summary).
     - İş 2: `linux-gcc-asan` (Ubuntu + GCC + `make test_asan_strict`).
