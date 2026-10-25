@@ -197,7 +197,7 @@ Rric00/
   - Sızıntı veya başlatılmamış bayt okuması tespit edildiğinde XML içindeki `<stack>` etiketinden dosya adı, fonksiyon ve satır numarasını ayrıştırıp ekrana basma.
 
 #### Blok 5: Valgrind Bastırma Dosyası (`valgrind.supp`) ve Eşik Kapısı Birim Testleri
-- [ ] **Commit 9:** `feat(runner/valgrind): create official valgrind.supp profile for glibc dynamic linker and runtime internals`
+- [x] **Commit 9:** `feat(runner/valgrind): create official valgrind.supp profile for glibc dynamic linker and runtime internals`
   - `runner/valgrind.supp`: glibc'nin `_dl_init`, `dlopen`, `call_init`, `_dl_allocate_tls` ve `libc_start_main` sahte alarmlarını filtreleyen katı suppression kural kümesi.
   - Platformun kendi modülleri (`src/*`, `src/hal/*`, `src/crypto/*`) için hiçbir bastırma yapılmaması (%100 sıfır sızıntı denetimi).
 - [ ] **Commit 10:** `test(scripts/valgrind): implement comprehensive unit test suite for valgrind_threshold_gate.py edge cases`
