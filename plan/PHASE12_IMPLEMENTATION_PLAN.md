@@ -258,7 +258,7 @@ Rric00/
     - İş 3: `linux-clang-sanitizer` (Ubuntu + Clang + `make test_clang_asan` + `make test_clang_ubsan`).
     - İş 4: `windows-msvc-asan` (windows-latest + MSVC + `nmake -f Makefile.win test_asan`).
   - Eski `c_runner_verification.yml` dosyasının silinmesi.
-- [ ] **Commit 24:** `test(smoke): implement comprehensive scripts/phase12_memory_safety_smoke_test.sh and verify all gates`
+- [x] **Commit 24:** `test(smoke): implement comprehensive scripts/phase12_memory_safety_smoke_test.sh and verify all gates`
   - `scripts/phase12_memory_safety_smoke_test.sh`: Fail-fast kuralı, nesne önbellekli derleme hızı, Valgrind XML kapısı, GCC ASan, Clang sanitizer, statik analiz ve libFuzzer kontrollerini tek komutta doğrulayan duman testi betiği.
   - `CHANGELOG.md` güncellemesi ve Faz 12 sürüm onayı.
 
