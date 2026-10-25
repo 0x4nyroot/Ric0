@@ -57,9 +57,9 @@ plan/
 ├── [KURUMSAL ÜRETİME GEÇİŞ UYGULAMA VE YOL HARİTASI (FAZ 8 - FAZ 13)]
 │   ├── PHASE8_IMPLEMENTATION_PLAN.md      # Faz 8 (Tamamlandı): Wire Protocol v3 E2EE, 20B AAD Mühürleme ve Kanıt Tasdik İmzası
 │   ├── PHASE9_IMPLEMENTATION_PLAN.md      # Faz 9 (Tamamlandı): Kurumsal WORM Nesne Depolama & DB Decoupling (16 Commit / 8 Blok)
-│   ├── PHASE10_IMPLEMENTATION_PLAN.md     # Faz 10 (Aktif): İki Aşamalı Fail-Closed Kapsam & NIC Bind (18 Commit / 9 Blok)
-│   ├── (Faz 11 Planı Hazırlanacak)        # Faz 11: Çapraz Platform Runner HAL (Linux musl & Windows Jobs) (CROSS_PLATFORM_RUNNER_HAL.md)
-│   ├── (Faz 12 Planı Hazırlanacak)        # Faz 12: Bellek Güvenliği & ASan CI Kapısı (MEMORY_SAFETY_AND_ASAN_PIPELINE.md)
+│   ├── PHASE10_IMPLEMENTATION_PLAN.md     # Faz 10 (Tamamlandı): İki Aşamalı Fail-Closed Kapsam & NIC Bind (18 Commit / 9 Blok)
+│   ├── PHASE11_IMPLEMENTATION_PLAN.md     # Faz 11 (Tamamlandı): Çapraz Platform Runner HAL (Linux musl & Windows Jobs) (18 Commit / 9 Blok)
+│   ├── PHASE12_IMPLEMENTATION_PLAN.md     # Faz 12 (Aktif): Bellek Güvenliği, Valgrind XML Eşik Kapısı, ASan CI, Fuzzing & Lint (24 Commit / 12 Blok)
 │   └── (Faz 13 Planı Hazırlanacak)        # Faz 13: Genişletilmiş ATT&CK Matrisi & Duman Testi (EXTENDED_MITRE_ATTACK_MATRIX.md)
 │
 └── [TAMAMLANAN FAZ PLANLARI (HISTORICAL PHASE ROADMAPS)]
