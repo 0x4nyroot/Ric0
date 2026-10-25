@@ -200,7 +200,7 @@ Rric00/
 - [x] **Commit 9:** `feat(runner/valgrind): create official valgrind.supp profile for glibc dynamic linker and runtime internals`
   - `runner/valgrind.supp`: glibc'nin `_dl_init`, `dlopen`, `call_init`, `_dl_allocate_tls` ve `libc_start_main` sahte alarmlarını filtreleyen katı suppression kural kümesi.
   - Platformun kendi modülleri (`src/*`, `src/hal/*`, `src/crypto/*`) için hiçbir bastırma yapılmaması (%100 sıfır sızıntı denetimi).
-- [ ] **Commit 10:** `test(scripts/valgrind): implement comprehensive unit test suite for valgrind_threshold_gate.py edge cases`
+- [x] **Commit 10:** `test(scripts/valgrind): implement comprehensive unit test suite for valgrind_threshold_gate.py edge cases`
   - `tests/scripts/test_valgrind_threshold_gate.py`: Python birim test paketi.
   - Test senaryoları: Sıfır sızıntılı temiz XML (PASS), `definitely_lost > 0` XML (FAIL), başlatılmamış bellek XML (FAIL), bozuk XML sözdizimi (FAIL), çoklu dosya dizin tarama doğrulaması.
 
