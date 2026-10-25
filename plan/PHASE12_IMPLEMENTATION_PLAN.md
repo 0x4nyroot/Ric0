@@ -245,9 +245,9 @@ Rric00/
   - `runner/.clang-tidy`: Sertleştirilmiş C11 kontrolleri; üçüncü taraf `monocypher.c` kütüphanesinin analizden izole edilmesi, platform kaynak kodlarındaki tüm uyarıların sıfırlanması.
 
 #### Blok 11: Wire Protocol v3 libFuzzer ASan Kapısı Entegrasyonu
-- [ ] **Commit 21:** `feat(tests/fuzz): integrate libFuzzer with ASan/UBSan and corpus validation in fuzz test harness`
+- [x] **Commit 21:** `feat(tests/fuzz): integrate libFuzzer with ASan/UBSan and corpus validation in fuzz test harness`
   - `tests/fuzz/Makefile`: `fuzz_strict` hedefi; `clang -fsanitize=fuzzer,address,undefined` ile protokol çerçeve ayrıştırıcısını (`fuzz_protocol_frame.c`) ve el sıkışma motorunu (`fuzz_handshake_init.c`) derleme.
-- [ ] **Commit 22:** `test(tests/fuzz): verify seed corpus ingestion and 60-second crash-free fuzzing execution`
+- [x] **Commit 22:** `test(tests/fuzz): verify seed corpus ingestion and 60-second crash-free fuzzing execution`
   - libFuzzer'ın tohum girdileri (`corpus/`) üzerinde koşturulması; bellek aşımı, döngü kilitlenmesi veya tanımsız davranış olmadan sıfır çökme (`0 crashes`) ile tamamlanması.
 
 #### Blok 12: GitHub Actions `memory_safety.yml` İş Akışı, Duman Testi ve Sürüm Onayı
