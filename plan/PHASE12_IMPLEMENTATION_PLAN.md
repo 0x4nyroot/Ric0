@@ -223,10 +223,10 @@ Rric00/
   - Tüm 18 C runner test ikilisinin `build/asan/` nesneleri üzerinden derlenerek `test_asan_strict` altında hatasız çalışmasının teyit edilmesi.
 
 #### Blok 8: Linux Clang/LLVM Sanitizer Matrisi (Clang ASan & UBSan)
-- [ ] **Commit 15:** `feat(runner/clang): add test_clang_asan and test_clang_ubsan compilation targets to Makefile`
+- [x] **Commit 15:** `feat(runner/clang): add test_clang_asan and test_clang_ubsan compilation targets to Makefile`
   - `runner/Makefile`: Clang derleyicisi (`clang`) ile ASan ve UBSan nesnelerini `build/clang/` altında derleyen ve bağlayan kuralların eklenmesi.
   - LLVM tabanlı adres sanitizasyonu ve tanımsız davranış denetimlerinin GCC ile çapraz doğrulanması.
-- [ ] **Commit 16:** `test(runner/clang): verify pure C runner binaries under Clang sanitizer toolchain`
+- [x] **Commit 16:** `test(runner/clang): verify pure C runner binaries under Clang sanitizer toolchain`
   - Clang araç zinciri altında tüm runner testlerinin icrası; derleyici farklılıklarından kaynaklanabilecek bellek hizalama ve tamsayı taşması durumlarının sıfır hata ile geçmesi.
 
 #### Blok 9: Windows Yerel MSVC AddressSanitizer Derleme Altyapısı (`Makefile.win`)
