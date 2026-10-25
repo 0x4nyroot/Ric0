@@ -173,7 +173,7 @@ Rric00/
   - Dokümantasyon indeksindeki durum tablolarının senkronize edilmesi.
 
 #### Blok 2: runner/Makefile Derleme Optimizasyonu & Modüler `build/` Dizin Mimarisi
-- [ ] **Commit 3:** `refactor(runner/build): introduce modular build/ directory structure and isolated object targets`
+- [x] **Commit 3:** `refactor(runner/build): introduce modular build/ directory structure and isolated object targets`
   - `runner/Makefile`: `build/obj/`, `build/asan/`, `build/win/`, `build/clang/` dizin tanımları.
   - Ortak C modülleri (`COMMON_SRC`) için derleme türüne göre izole nesne dosya kurallarının (`build/obj/%.o`, `build/asan/%.o`) yazılması.
 - [ ] **Commit 4:** `perf(runner/build): optimize test compilation via precompiled object caching to eliminate redundant crypto builds`

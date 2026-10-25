@@ -13,7 +13,15 @@ HAL_WINDOWS_SRC = src/hal/windows/hal_windows_process.c src/hal/windows/hal_wind
 COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c $(CRYPTO_SRC) $(HAL_LINUX_SRC)
 COMMON_WIN_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c $(CRYPTO_SRC) $(HAL_WINDOWS_SRC)
 
-COMMON_OBJ = $(COMMON_SRC:.c=.o)
+BUILD_DIR ?= build
+OBJ_DIR = $(BUILD_DIR)/obj
+ASAN_OBJ_DIR = $(BUILD_DIR)/asan
+WIN_OBJ_DIR = $(BUILD_DIR)/win
+REPORTS_DIR = reports
+VALGRIND_XML_DIR = $(REPORTS_DIR)/valgrind
+
+COMMON_OBJS = $(patsubst src/%.c, $(OBJ_DIR)/%.o, $(COMMON_SRC))
+COMMON_OBJ = $(COMMON_OBJS)
 
 TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience
 RUNNER_BIN = bin/rico-runner
@@ -38,6 +46,13 @@ $(WIN_TEST_BIN): tests/test_hal_windows_mock.c $(HAL_WINDOWS_SRC) | bin
 
 test_windows: $(WIN_TEST_BIN)
 	wine $(WIN_TEST_BIN)
+
+$(BUILD_DIR):
+	mkdir -p $(OBJ_DIR) $(ASAN_OBJ_DIR) $(WIN_OBJ_DIR)
+
+$(OBJ_DIR)/%.o: src/%.c | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -170,7 +185,7 @@ static: clean $(RUNNER_BIN)
 	strip $(RUNNER_BIN)
 
 clean:
-	rm -rf src/*.o bin
+	rm -rf $(BUILD_DIR) $(REPORTS_DIR) bin src/*.o
 
 .PHONY: all test test_asan test_asan_full test_valgrind_full valgrind static musl windows clean
 
