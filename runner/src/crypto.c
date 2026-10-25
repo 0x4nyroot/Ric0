@@ -237,7 +237,7 @@ int crypto_hkdf_sha256(uint8_t *out, size_t out_len,
     if (!ikm && ikm_len > 0) return -1;
 
     uint8_t prk[32];
-    uint8_t zero_salt[32] = {0};
+    static const uint8_t zero_salt[32] = {0};
     if (!salt || salt_len == 0) {
         salt = zero_salt;
         salt_len = 32;

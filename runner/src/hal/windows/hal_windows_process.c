@@ -359,7 +359,6 @@ int rico_hal_process_spawn_sandboxed(
                 }
                 CloseHandle(h_stdout_read);
                 h_stdout_read = NULL;
-                stdout_open = false;
             }
 
             if (stderr_open && h_stderr_read) {
@@ -378,7 +377,6 @@ int rico_hal_process_spawn_sandboxed(
                 }
                 CloseHandle(h_stderr_read);
                 h_stderr_read = NULL;
-                stderr_open = false;
             }
             break;
         }

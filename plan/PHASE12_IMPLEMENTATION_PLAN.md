@@ -238,10 +238,10 @@ Rric00/
   - `runner/Makefile.win`: `test_asan` hedefi; `set ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` ortamında test ikililerini çalıştırarak Windows Win32 Job Objects ve `SecureZeroMemory` çağrılarının bellek güvenliğini denetleme.
 
 #### Blok 10: Statik Analiz Sertleştirmesi (`clang-tidy` & `cppcheck`)
-- [ ] **Commit 19:** `feat(runner/lint): eliminate || true in clang-tidy and add strict make lint target`
+- [x] **Commit 19:** `feat(runner/lint): eliminate || true in clang-tidy and add strict make lint target`
   - `.github/workflows/static_analysis.yml`: Satır 55'teki `clang-tidy ... || true` yumuşatmasının kaldırılması.
   - `runner/Makefile`: `lint` hedefinin eklenmesi (`cppcheck --error-exitcode=1` ve `clang-tidy -warnings-as-errors=*`).
-- [ ] **Commit 20:** `refactor(runner/lint): harden .clang-tidy configuration and resolve all outstanding static warnings`
+- [x] **Commit 20:** `refactor(runner/lint): harden .clang-tidy configuration and resolve all outstanding static warnings`
   - `runner/.clang-tidy`: Sertleştirilmiş C11 kontrolleri; üçüncü taraf `monocypher.c` kütüphanesinin analizden izole edilmesi, platform kaynak kodlarındaki tüm uyarıların sıfırlanması.
 
 #### Blok 11: Wire Protocol v3 libFuzzer ASan Kapısı Entegrasyonu

@@ -232,7 +232,7 @@ int rico_hal_process_spawn_sandboxed(
                     memcpy(out_result->stdout_buf + out_result->stdout_len, temp_buf, to_copy);
                     out_result->stdout_len += to_copy;
                 }
-            } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+            } else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
                 stdout_open = false;
                 close(stdout_pipe[0]);
                 fds[0].fd = -1;
@@ -249,7 +249,7 @@ int rico_hal_process_spawn_sandboxed(
                     memcpy(out_result->stderr_buf + out_result->stderr_len, temp_buf, to_copy);
                     out_result->stderr_len += to_copy;
                 }
-            } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+            } else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
                 stderr_open = false;
                 close(stderr_pipe[0]);
                 fds[1].fd = -1;

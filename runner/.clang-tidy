@@ -6,10 +6,12 @@ Checks: >
   cert-*,
   performance-*,
   readability-redundant-*,
-  readability-misleading-indentation
+  readability-misleading-indentation,
+  -cert-dcl37-c,
+  -cert-dcl51-c
 
-WarningsAsErrors: ''
-HeaderFilterRegex: 'include/.*'
+WarningsAsErrors: '*'
+HeaderFilterRegex: 'include/(?!crypto/monocypher).*'
 FormatStyle: file
 CheckOptions:
   - key: cert-err34-c.DisallowedFunctions

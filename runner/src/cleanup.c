@@ -214,7 +214,11 @@ int runner_cleanup_verify_residual(void) {
     // 1. Terminate tracked child process if alive and reap all children
     runner_terminate_tracked_child();
 
-#if defined(__linux__) || !defined(_WIN32)
+#if defined(_WIN32)
+    if (g_tracked_child_pid != 0) {
+        residual_errors++;
+    }
+#elif defined(__linux__) || !defined(_WIN32)
     // Reap all terminated child processes to prevent zombies
     while (waitpid(-1, NULL, WNOHANG) > 0) {}
 

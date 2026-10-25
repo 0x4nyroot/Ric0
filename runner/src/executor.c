@@ -64,7 +64,6 @@ bool executor_drain_and_reap(pid_t pid, int stdout_pipe[2], int stderr_pipe[2],
         }
 
         int remaining_ms = (int)(timeout_ms - elapsed);
-        if (remaining_ms < 1) remaining_ms = 1;
         if (remaining_ms > 50) remaining_ms = 50;
 
         int poll_res = poll(fds, 2, remaining_ms);
