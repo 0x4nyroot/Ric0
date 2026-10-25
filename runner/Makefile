@@ -60,68 +60,11 @@ $(OBJ_DIR)/%.o: src/%.c | $(BUILD_DIR)
 bin:
 	mkdir -p bin
 
-$(RUNNER_BIN): src/main.c $(COMMON_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
+$(RUNNER_BIN): src/main.c $(COMMON_OBJS) | bin
+	$(CC) $(CFLAGS) $< $(COMMON_OBJS) -o $@
 
-bin/test_arena: tests/test_arena.c src/arena.c src/cleanup.c $(HAL_LINUX_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_protocol: tests/test_protocol.c src/protocol.c src/arena.c src/cleanup.c $(HAL_LINUX_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_executor: tests/test_executor.c $(COMMON_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_executor_python: tests/test_executor_python.c $(COMMON_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_cleanup_python: tests/test_cleanup_python.c src/cleanup.c src/arena.c $(HAL_LINUX_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_crypto: tests/test_crypto.c src/protocol.c src/arena.c src/cleanup.c $(CRYPTO_SRC) $(HAL_LINUX_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_handshake: tests/test_handshake.c src/handshake.c src/protocol.c src/arena.c src/cleanup.c $(CRYPTO_SRC) $(HAL_LINUX_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_network: tests/test_network.c $(COMMON_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_interop_client: tests/test_interop_client.c $(COMMON_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_scope: tests/test_scope.c src/scope.c src/arena.c src/cleanup.c $(CRYPTO_SRC) $(HAL_LINUX_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_scope_phase10: tests/test_scope_phase10.c src/scope.c src/arena.c src/cleanup.c $(CRYPTO_SRC) $(HAL_LINUX_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_scope_security: tests/test_scope_security.c src/scope.c src/arena.c src/cleanup.c $(CRYPTO_SRC) $(HAL_LINUX_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_hal_linux: tests/test_hal_linux.c $(HAL_LINUX_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_e2e_lifecycle: tests/test_e2e_lifecycle.c $(COMMON_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_plugin_lifecycle_valgrind: tests/test_plugin_lifecycle_valgrind.c $(COMMON_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_valgrind_lifecycle: tests/test_valgrind_lifecycle.c $(COMMON_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_asan_comprehensive: tests/test_asan_comprehensive.c $(COMMON_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/test_crash_resilience: tests/test_crash_resilience.c $(COMMON_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/benchmark_startup: tests/benchmark_startup.c $(COMMON_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
-
-bin/benchmark_memory: tests/benchmark_memory.c $(COMMON_SRC) | bin
-	$(CC) $(CFLAGS) $^ -o $@
+bin/%: tests/%.c $(COMMON_OBJS) | bin
+	$(CC) $(CFLAGS) $< $(COMMON_OBJS) -o $@
 
 benchmark: bin/benchmark_startup bin/benchmark_memory
 	./bin/benchmark_startup

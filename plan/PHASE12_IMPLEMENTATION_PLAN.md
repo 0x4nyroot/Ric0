@@ -176,7 +176,7 @@ Rric00/
 - [x] **Commit 3:** `refactor(runner/build): introduce modular build/ directory structure and isolated object targets`
   - `runner/Makefile`: `build/obj/`, `build/asan/`, `build/win/`, `build/clang/` dizin tanımları.
   - Ortak C modülleri (`COMMON_SRC`) için derleme türüne göre izole nesne dosya kurallarının (`build/obj/%.o`, `build/asan/%.o`) yazılması.
-- [ ] **Commit 4:** `perf(runner/build): optimize test compilation via precompiled object caching to eliminate redundant crypto builds`
+- [x] **Commit 4:** `perf(runner/build): optimize test compilation via precompiled object caching to eliminate redundant crypto builds`
   - `runner/Makefile`: 18 adet test ikilisinin ortak kaynakları tekrar tekrar sıfırdan derlemek yerine önceden derlenmiş nesnelere bağlanması (`link-only`).
   - Derleme süresinin 15-20 dakikadan ~3 saniyeye düşürülmesi ve gereksiz Monocypher derlemelerinin önlenmesi.
 
