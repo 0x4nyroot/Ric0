@@ -230,11 +230,11 @@ Rric00/
   - Clang araç zinciri altında tüm runner testlerinin icrası; derleyici farklılıklarından kaynaklanabilecek bellek hizalama ve tamsayı taşması durumlarının sıfır hata ile geçmesi.
 
 #### Blok 9: Windows Yerel MSVC AddressSanitizer Derleme Altyapısı (`Makefile.win`)
-- [ ] **Commit 17:** `feat(runner/windows): create runner/Makefile.win for native MSVC cl.exe compilation with /fsanitize=address`
+- [x] **Commit 17:** `feat(runner/windows): create runner/Makefile.win for native MSVC cl.exe compilation with /fsanitize=address`
   - `runner/Makefile.win`: Windows NMake sözdizimine uygun derleme dosyası.
   - Derleyici bayrakları: `cl.exe /nologo /W4 /WX /fsanitize=address /Zi /MDd /Iinclude /Iinclude/crypto`.
   - Hedefler: `bin\rico_runner_msvc.exe` ve `bin\test_hal_windows_msvc.exe`.
-- [ ] **Commit 18:** `feat(runner/windows): implement test_asan target in Makefile.win with Win32 Job Object ASan verification`
+- [x] **Commit 18:** `feat(runner/windows): implement test_asan target in Makefile.win with Win32 Job Object ASan verification`
   - `runner/Makefile.win`: `test_asan` hedefi; `set ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` ortamında test ikililerini çalıştırarak Windows Win32 Job Objects ve `SecureZeroMemory` çağrılarının bellek güvenliğini denetleme.
 
 #### Blok 10: Statik Analiz Sertleştirmesi (`clang-tidy` & `cppcheck`)

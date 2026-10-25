@@ -22,6 +22,14 @@ TEST_HAL_BIN = bin\test_hal_windows_msvc.exe
 
 all: dirs $(RUNNER_BIN) $(TEST_HAL_BIN)
 
+test_asan: $(TEST_HAL_BIN)
+	@echo =================================================================
+	@echo   Rric00 - Windows Native MSVC AddressSanitizer Test Gate
+	@echo =================================================================
+	set ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
+	$(TEST_HAL_BIN)
+	@echo [PASS] Windows MSVC ASan test completed with 0 errors.
+
 dirs:
 	@if not exist bin mkdir bin
 	@if not exist build\msvc mkdir build\msvc
