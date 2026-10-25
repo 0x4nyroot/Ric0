@@ -30,14 +30,35 @@ MUSL_BIN = bin/rico_runner_musl
 WIN_BIN = bin/rico_runner.exe
 WIN_TEST_BIN = bin/test_hal_windows_mock.exe
 
-all: $(RUNNER_BIN)
+all: check_toolchain $(RUNNER_BIN)
 
-musl: $(MUSL_BIN)
+check_toolchain:
+	@which $(CC) > /dev/null 2>&1 || { echo "❌ [FATAL] C compiler '$(CC)' not found in PATH!"; exit 1; }
+
+check_musl:
+	@which $(MUSL_CC) > /dev/null 2>&1 || { \
+		echo "❌ [FATAL] '$(MUSL_CC)' not found in PATH! Install musl-tools (e.g. 'sudo apt-get install musl-tools')."; \
+		exit 1; \
+	}
+
+check_windows_cc:
+	@which $(WIN_CC) > /dev/null 2>&1 || { \
+		echo "❌ [FATAL] MinGW-w64 compiler '$(WIN_CC)' not found in PATH! Install gcc-mingw-w64-x86-64."; \
+		exit 1; \
+	}
+
+check_tools: check_toolchain
+	@echo "✓ Core C compiler '$(CC)' is available."
+	@which $(MUSL_CC) > /dev/null 2>&1 && echo "✓ musl-gcc is available." || echo "ℹ musl-gcc not found (required for static Linux binaries)."
+	@which $(WIN_CC) > /dev/null 2>&1 && echo "✓ MinGW-w64 compiler is available." || echo "ℹ MinGW-w64 not found (required for Windows PE builds)."
+	@which $(VALGRIND_BIN) > /dev/null 2>&1 && echo "✓ Valgrind is available." || echo "ℹ Valgrind not found (required for valgrind_strict target)."
+
+musl: check_musl $(MUSL_BIN)
 
 $(MUSL_BIN): src/main.c $(COMMON_SRC) | bin
 	$(MUSL_CC) $(CFLAGS) -static $^ -o $@
 
-windows: $(WIN_BIN) $(WIN_TEST_BIN)
+windows: check_windows_cc $(WIN_BIN) $(WIN_TEST_BIN)
 
 $(WIN_BIN): src/main.c $(COMMON_WIN_SRC) | bin
 	$(WIN_CC) $(WIN_CFLAGS) $^ $(WIN_LDFLAGS) -o $@
@@ -129,5 +150,5 @@ static: clean $(RUNNER_BIN)
 clean:
 	rm -rf $(BUILD_DIR) $(REPORTS_DIR) bin src/*.o
 
-.PHONY: all test test_asan test_asan_full test_valgrind_full valgrind static musl windows clean
+.PHONY: all test test_asan test_asan_full test_valgrind_full valgrind static musl windows clean check_toolchain check_musl check_windows_cc check_tools
 

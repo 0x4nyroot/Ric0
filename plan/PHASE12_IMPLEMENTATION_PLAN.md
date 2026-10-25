@@ -184,7 +184,7 @@ Rric00/
 - [x] **Commit 5:** `fix(runner/build): eliminate silent fallbacks in valgrind and asan makefile targets`
   - `runner/Makefile`: `valgrind` ve `test_valgrind_full` hedeflerindeki `else $(MAKE) test_asan;` mantığının tamamen kaldırılması.
   - İstenen araç bulunamadığında sessizce test atlamak yerine derhal `exit 1` ile durulmasının sağlanması.
-- [ ] **Commit 6:** `feat(runner/build): implement toolchain discovery and explicit fail-fast assertions in build harness`
+- [x] **Commit 6:** `feat(runner/build): implement toolchain discovery and explicit fail-fast assertions in build harness`
   - `runner/Makefile`: `which $(VALGRIND_BIN)` ve derleyici yetenek denetimleri (`gcc`, `clang`, `musl-gcc`, `x86_64-w64-mingw32-gcc`).
   - Eksik bağımlılık durumunda renkli, açıklayıcı ve çözüm önerisi sunan hata mesajlarının üretilmesi.
 
