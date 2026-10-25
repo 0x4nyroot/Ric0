@@ -3,11 +3,11 @@
 ## Bütünleşik Mühendislik Uygulama ve Eşit Görev Paylaşım Planı (24 Atomik Commit / 12 Blok / %50 - %50)
 
 > **Tarih:** 2026-10-25  
-> **Branch:** `feature/phase12-memory-safety-asan-pipeline`  
+> **Branch:** `feature/phase8-enterprise-readiness`  
 > **Aşama:** Faz 12 — C Ephemeral Runner için Mutlak Bellek Güvenliği (Zero-Leak & Zero-Undefined-Behavior), Valgrind XML Raporlama ve Otomatik Eşik Kapısı (`valgrind_threshold_gate.py`), `runner/Makefile` Sessiz Yedekleme (Silent Fallback) Zafiyetinin Kaldırılması, Modüler `build/` Dizin Hiyerarşisi ile Nesne Önbellekleme (Derleme Hızı Optimizasyonu), glibc Sahte Alarmlarını Önleyen Resmi `valgrind.supp` Bastırma Profili, Linux GCC & Clang ASan/UBSan Katı Kapıları (`test_asan_strict`), Windows Yerel MSVC AddressSanitizer Altyapısı (`runner/Makefile.win` / `cl.exe /fsanitize=address`), Wire Protocol v3 libFuzzer ASan Kapısı (`tests/fuzz/`), Clang-Tidy & Cppcheck Sıfır Uyarı Statik Analiz Kapısı (`clang-tidy || true` Açığının Kapatılması) ve GitHub Actions `.github/workflows/memory_safety.yml` 4 Katmanlı Matris İş Akışı.  
 > **Geliştirici Ekip:**  
-> - **Geliştirici 1 (0x4nyroot):** 1. ile 12. commit arası (Blok 1 - 6: Faz 12 Uygulama Planı ve Master Yol Haritası Senkronizasyonu, Modüler `build/` Nesne Önbellekleme Mimarisi, Makefile Sessiz Fallback Eliminasyonu ve Katı Fail-Fast Kapıları, `valgrind_threshold_gate.py` Dizin Tarama ve Markdown GitHub Step Summary Motoru, Resmi `valgrind.supp` Bastırma Dosyası ve Eşik Kapısı Birim Testleri, Linux `valgrind_strict` XML Üretim ve Yürütme Kuralı).  
-> - **Geliştirici 2 (Mehmet8-Dev):** 13. ile 24. commit arası (Blok 7 - 12: Linux GCC ASan/UBSan Katı Eşik Kapısı, Linux Clang Sanitizer Matrisi, Windows Yerel MSVC AddressSanitizer `Makefile.win` Altyapısı, Clang-Tidy & Cppcheck Statik Analiz Sertleştirmesi, Wire Protocol v3 libFuzzer ASan Entegrasyonu, Çok Katmanlı GitHub Actions `memory_safety.yml` İş Akışı ve Eski CI Konsolidasyonu, Bump-Pointer Arena Sıfır Malloc Denetimi, Faz 12 Duman Testi `scripts/phase12_memory_safety_smoke_test.sh` ve Sürüm Onayı).  
+> - **Geliştirici 1 (Mehmet8-Dev):** 1. ile 12. commit arası (Blok 1 - 6: Faz 12 Uygulama Planı ve Master Yol Haritası Senkronizasyonu, Modüler `build/` Nesne Önbellekleme Mimarisi, Makefile Sessiz Fallback Eliminasyonu ve Katı Fail-Fast Kapıları, `valgrind_threshold_gate.py` Dizin Tarama ve Markdown GitHub Step Summary Motoru, Resmi `valgrind.supp` Bastırma Dosyası ve Eşik Kapısı Birim Testleri, Linux `valgrind_strict` XML Üretim ve Yürütme Kuralı).  
+> - **Geliştirici 2 (0x4nyroot):** 13. ile 24. commit arası (Blok 7 - 12: Linux GCC ASan/UBSan Katı Eşik Kapısı, Linux Clang Sanitizer Matrisi, Windows Yerel MSVC AddressSanitizer `Makefile.win` Altyapısı, Clang-Tidy & Cppcheck Statik Analiz Sertleştirmesi, Wire Protocol v3 libFuzzer ASan Entegrasyonu, Çok Katmanlı GitHub Actions `memory_safety.yml` İş Akışı ve Eski CI Konsolidasyonu, Bump-Pointer Arena Sıfır Malloc Denetimi, Faz 12 Duman Testi `scripts/phase12_memory_safety_smoke_test.sh` ve Sürüm Onayı).  
 > **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) (Mühendislik Dürüstlüğü, Testleri Zayıflatmama, Sahte Prod-Grade İddiaları Yasağı, PostgreSQL Port 5099 Kuralı, Sıfır Kalıntı / Zero-Residue Garantisi, Matematiksel Kesinlik)  
 > **Referans Şartnameler:** [`plan/MEMORY_SAFETY_AND_ASAN_PIPELINE.md`](file:///home/mehmet/Rric00/plan/MEMORY_SAFETY_AND_ASAN_PIPELINE.md), [`plan/CROSS_PLATFORM_RUNNER_HAL.md`](file:///home/mehmet/Rric00/plan/CROSS_PLATFORM_RUNNER_HAL.md) ve [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md)
 
@@ -162,13 +162,13 @@ Rric00/
 
 ## 4. Bütünleşik Uygulama ve Atomik Commit Planı (24 Commit / 12 Blok / %50 - %50)
 
-### [BÖLÜM 1: 0x4nyroot] Commit 1 - 12: Planlama, Makefile Nesne Önbellekleme, Fail-Fast Kapıları, Valgrind XML Eşik Motoru ve valgrind.supp Profili
+### [BÖLÜM 1: Mehmet8-Dev] Commit 1 - 12: Planlama, Makefile Nesne Önbellekleme, Fail-Fast Kapıları, Valgrind XML Eşik Motoru ve valgrind.supp Profili
 
 #### Blok 1: Mimari Planlama & Master Dokümantasyon Senkronizasyonu
-- [ ] **Commit 1:** `docs(plan): create PHASE12_IMPLEMENTATION_PLAN.md with 24 atomic commits and zero-leak gates`
+- [x] **Commit 1:** `docs(plan): create PHASE12_IMPLEMENTATION_PLAN.md with 24 atomic commits and zero-leak gates`
   - `plan/PHASE12_IMPLEMENTATION_PLAN.md` şartnamesinin oluşturulması: 24 atomik commit, 12 blok, %50-%50 ekip dağılımı.
   - Valgrind XML eşik kapısı, nesne önbellekleme mimarisi, MSVC ASan ve libFuzzer gereksinimlerinin tanımlanması.
-- [ ] **Commit 2:** `docs(plan): synchronize README.md and master roadmap reflecting Phase 12 active state`
+- [x] **Commit 2:** `docs(plan): synchronize README.md and master roadmap reflecting Phase 12 active state`
   - `plan/README.md` dosyasında Faz 12'nin "Aktif" olarak güncellenmesi ve referans şartnamelerin bağlanması.
   - Dokümantasyon indeksindeki durum tablolarının senkronize edilmesi.
 
@@ -213,7 +213,7 @@ Rric00/
 
 ---
 
-### [BÖLÜM 2: Mehmet8-Dev] Commit 13 - 24: Linux GCC & Clang ASan/UBSan, Windows MSVC ASan (Makefile.win), Statik Analiz Sertleştirmesi, libFuzzer ve CI Matrisi
+### [BÖLÜM 2: 0x4nyroot] Commit 13 - 24: Linux GCC & Clang ASan/UBSan, Windows MSVC ASan (Makefile.win), Statik Analiz Sertleştirmesi, libFuzzer ve CI Matrisi
 
 #### Blok 7: Linux GCC AddressSanitizer & UndefinedBehaviorSanitizer Katı Kapısı
 - [ ] **Commit 13:** `feat(runner/asan): implement test_asan_strict target with strict ASAN_OPTIONS and UBSAN_OPTIONS`
