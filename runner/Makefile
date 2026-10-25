@@ -23,6 +23,11 @@ VALGRIND_XML_DIR = $(REPORTS_DIR)/valgrind
 
 COMMON_OBJS = $(patsubst src/%.c, $(OBJ_DIR)/%.o, $(COMMON_SRC))
 COMMON_OBJ = $(COMMON_OBJS)
+ASAN_OBJS = $(patsubst src/%.c, $(ASAN_OBJ_DIR)/%.o, $(COMMON_SRC))
+
+ASAN_CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Iinclude/crypto
+ASAN_LDFLAGS ?= -fsanitize=address,undefined
+ASAN_STRICT_ENV = ASAN_OPTIONS="detect_leaks=1:abort_on_error=1:halt_on_error=1:strict_string_checks=1" UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
 
 TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience
 RUNNER_BIN = bin/rico-runner
@@ -76,6 +81,15 @@ $(OBJ_DIR)/%.o: src/%.c | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(ASAN_OBJ_DIR)/%.o: src/%.c | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(ASAN_CFLAGS) -c $< -o $@
+
+ASAN_TEST_BINS = $(patsubst bin/%, bin/asan_%, $(TEST_BINS))
+
+bin/asan_%: tests/%.c $(ASAN_OBJS) | bin
+	$(CC) $(ASAN_CFLAGS) $< $(ASAN_OBJS) $(ASAN_LDFLAGS) -o $@
+
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -114,6 +128,16 @@ test: $(TEST_BINS)
 
 test_asan: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto
 test_asan: clean test
+
+test_asan_strict: check_toolchain $(ASAN_TEST_BINS)
+	@echo "================================================================="
+	@echo "  Rric00 - Strict GCC AddressSanitizer & UBSan Test Gate"
+	@echo "================================================================="
+	@for t in $(ASAN_TEST_BINS); do \
+		echo "[ASAN/UBSAN] Running $$t ..."; \
+		$(ASAN_STRICT_ENV) ./$$t || exit 1; \
+	done
+	@echo "✓ All test suites passed strict GCC ASan/UBSan gate with zero memory errors."
 
 test_asan_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto
 test_asan_full: clean bin/test_asan_comprehensive bin/test_valgrind_lifecycle
@@ -173,5 +197,5 @@ static: clean $(RUNNER_BIN)
 clean:
 	rm -rf $(BUILD_DIR) $(REPORTS_DIR) bin src/*.o
 
-.PHONY: all test test_asan test_asan_full test_valgrind_full valgrind valgrind_strict static musl windows clean check_toolchain check_musl check_windows_cc check_tools
+.PHONY: all test test_asan test_asan_strict test_asan_full test_valgrind_full valgrind valgrind_strict static musl windows clean check_toolchain check_musl check_windows_cc check_tools
 
