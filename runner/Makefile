@@ -2,6 +2,7 @@ CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O2 -Iinclude -Iinclude/crypto
 
 VALGRIND_BIN ?= valgrind
+CLANG_BIN ?= clang
 MUSL_CC ?= musl-gcc
 WIN_CC ?= x86_64-w64-mingw32-gcc
 WIN_CFLAGS ?= -Wall -Wextra -Werror -std=c11 -O2 -Iinclude -Iinclude/crypto
@@ -17,6 +18,8 @@ COMMON_WIN_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handsh
 BUILD_DIR ?= build
 OBJ_DIR = $(BUILD_DIR)/obj
 ASAN_OBJ_DIR = $(BUILD_DIR)/asan
+CLANG_ASAN_OBJ_DIR = $(BUILD_DIR)/clang_asan
+CLANG_UBSAN_OBJ_DIR = $(BUILD_DIR)/clang_ubsan
 WIN_OBJ_DIR = $(BUILD_DIR)/win
 REPORTS_DIR = reports
 VALGRIND_XML_DIR = $(REPORTS_DIR)/valgrind
@@ -24,10 +27,16 @@ VALGRIND_XML_DIR = $(REPORTS_DIR)/valgrind
 COMMON_OBJS = $(patsubst src/%.c, $(OBJ_DIR)/%.o, $(COMMON_SRC))
 COMMON_OBJ = $(COMMON_OBJS)
 ASAN_OBJS = $(patsubst src/%.c, $(ASAN_OBJ_DIR)/%.o, $(COMMON_SRC))
+CLANG_ASAN_OBJS = $(patsubst src/%.c, $(CLANG_ASAN_OBJ_DIR)/%.o, $(COMMON_SRC))
+CLANG_UBSAN_OBJS = $(patsubst src/%.c, $(CLANG_UBSAN_OBJ_DIR)/%.o, $(COMMON_SRC))
 
 ASAN_CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Iinclude/crypto
 ASAN_LDFLAGS ?= -fsanitize=address,undefined
 ASAN_STRICT_ENV = ASAN_OPTIONS="detect_leaks=1:abort_on_error=1:halt_on_error=1:strict_string_checks=1" UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
+
+CLANG_CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto
+CLANG_ASAN_CFLAGS ?= $(CLANG_CFLAGS) -fsanitize=address -fno-omit-frame-pointer
+CLANG_UBSAN_CFLAGS ?= $(CLANG_CFLAGS) -fsanitize=undefined -fno-omit-frame-pointer
 
 TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience
 RUNNER_BIN = bin/rico-runner
@@ -43,6 +52,12 @@ check_toolchain:
 check_musl:
 	@which $(MUSL_CC) > /dev/null 2>&1 || { \
 		echo "❌ [FATAL] '$(MUSL_CC)' not found in PATH! Install musl-tools (e.g. 'sudo apt-get install musl-tools')."; \
+		exit 1; \
+	}
+
+check_clang:
+	@which $(CLANG_BIN) > /dev/null 2>&1 || { \
+		echo "❌ [FATAL] Clang compiler '$(CLANG_BIN)' not found in PATH! Install clang."; \
 		exit 1; \
 	}
 
@@ -75,7 +90,7 @@ test_windows: $(WIN_TEST_BIN)
 	wine $(WIN_TEST_BIN)
 
 $(BUILD_DIR):
-	mkdir -p $(OBJ_DIR) $(ASAN_OBJ_DIR) $(WIN_OBJ_DIR)
+	mkdir -p $(OBJ_DIR) $(ASAN_OBJ_DIR) $(CLANG_ASAN_OBJ_DIR) $(CLANG_UBSAN_OBJ_DIR) $(WIN_OBJ_DIR)
 
 $(OBJ_DIR)/%.o: src/%.c | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
@@ -85,10 +100,26 @@ $(ASAN_OBJ_DIR)/%.o: src/%.c | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(ASAN_CFLAGS) -c $< -o $@
 
+$(CLANG_ASAN_OBJ_DIR)/%.o: src/%.c | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CLANG_BIN) $(CLANG_ASAN_CFLAGS) -c $< -o $@
+
+$(CLANG_UBSAN_OBJ_DIR)/%.o: src/%.c | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CLANG_BIN) $(CLANG_UBSAN_CFLAGS) -c $< -o $@
+
 ASAN_TEST_BINS = $(patsubst bin/%, bin/asan_%, $(TEST_BINS))
+CLANG_ASAN_TEST_BINS = $(patsubst bin/%, bin/clang_asan_%, $(TEST_BINS))
+CLANG_UBSAN_TEST_BINS = $(patsubst bin/%, bin/clang_ubsan_%, $(TEST_BINS))
 
 bin/asan_%: tests/%.c $(ASAN_OBJS) | bin
 	$(CC) $(ASAN_CFLAGS) $< $(ASAN_OBJS) $(ASAN_LDFLAGS) -o $@
+
+bin/clang_asan_%: tests/%.c $(CLANG_ASAN_OBJS) | bin
+	$(CLANG_BIN) $(CLANG_ASAN_CFLAGS) $< $(CLANG_ASAN_OBJS) -fsanitize=address -o $@
+
+bin/clang_ubsan_%: tests/%.c $(CLANG_UBSAN_OBJS) | bin
+	$(CLANG_BIN) $(CLANG_UBSAN_CFLAGS) $< $(CLANG_UBSAN_OBJS) -fsanitize=undefined -o $@
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -138,6 +169,26 @@ test_asan_strict: check_toolchain $(ASAN_TEST_BINS)
 		$(ASAN_STRICT_ENV) ./$$t || exit 1; \
 	done
 	@echo "✓ All test suites passed strict GCC ASan/UBSan gate with zero memory errors."
+
+test_clang_asan: check_clang $(CLANG_ASAN_TEST_BINS)
+	@echo "================================================================="
+	@echo "  Rric00 - Strict Clang AddressSanitizer (ASan) Test Gate"
+	@echo "================================================================="
+	@for t in $(CLANG_ASAN_TEST_BINS); do \
+		echo "[CLANG-ASAN] Running $$t ..."; \
+		ASAN_OPTIONS="detect_leaks=1:abort_on_error=1:halt_on_error=1:strict_string_checks=1" ./$$t || exit 1; \
+	done
+	@echo "✓ All test suites passed Clang AddressSanitizer gate with zero errors."
+
+test_clang_ubsan: check_clang $(CLANG_UBSAN_TEST_BINS)
+	@echo "================================================================="
+	@echo "  Rric00 - Strict Clang UndefinedBehaviorSanitizer (UBSan) Gate"
+	@echo "================================================================="
+	@for t in $(CLANG_UBSAN_TEST_BINS); do \
+		echo "[CLANG-UBSAN] Running $$t ..."; \
+		UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" ./$$t || exit 1; \
+	done
+	@echo "✓ All test suites passed Clang UBSan gate with zero errors."
 
 test_asan_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto
 test_asan_full: clean bin/test_asan_comprehensive bin/test_valgrind_lifecycle
@@ -197,5 +248,5 @@ static: clean $(RUNNER_BIN)
 clean:
 	rm -rf $(BUILD_DIR) $(REPORTS_DIR) bin src/*.o
 
-.PHONY: all test test_asan test_asan_strict test_asan_full test_valgrind_full valgrind valgrind_strict static musl windows clean check_toolchain check_musl check_windows_cc check_tools
+.PHONY: all test test_asan test_asan_strict test_clang_asan test_clang_ubsan test_asan_full test_valgrind_full valgrind valgrind_strict static musl windows clean check_toolchain check_musl check_clang check_windows_cc check_tools
 
