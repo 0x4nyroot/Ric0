@@ -205,7 +205,7 @@ Rric00/
   - Test senaryoları: Sıfır sızıntılı temiz XML (PASS), `definitely_lost > 0` XML (FAIL), başlatılmamış bellek XML (FAIL), bozuk XML sözdizimi (FAIL), çoklu dosya dizin tarama doğrulaması.
 
 #### Blok 6: Linux Valgrind Katı Eşik Kapısı (`valgrind_strict`) İcra Motoru
-- [ ] **Commit 11:** `feat(runner/makefile): implement valgrind_strict target with per-test XML generation in reports/valgrind`
+- [x] **Commit 11:** `feat(runner/makefile): implement valgrind_strict target with per-test XML generation in reports/valgrind`
   - `runner/Makefile`: `valgrind_strict` kuralı; `mkdir -p reports/valgrind` oluşturur, her test ikilisi için `--xml=yes --xml-file=reports/valgrind/$$base_name.xml --suppressions=valgrind.supp` bayraklarıyla Valgrind çalıştırır.
   - Raporlar tamamlandıktan sonra `python3 ../scripts/valgrind_threshold_gate.py reports/valgrind/` kapısını çağırarak tek bir bayt sızıntıda tüm süreci `exit 1` ile kırar.
 - [ ] **Commit 12:** `test(runner/valgrind): verify core C runner test suites under valgrind_strict with zero leaks`

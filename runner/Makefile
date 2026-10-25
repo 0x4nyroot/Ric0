@@ -143,6 +143,29 @@ valgrind: clean $(TEST_BINS)
 	done
 	@echo "✓ Valgrind 0-byte memory leak check passed on all test suites."
 
+valgrind_strict: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto
+valgrind_strict: clean $(TEST_BINS)
+	@which $(VALGRIND_BIN) > /dev/null 2>&1 || { \
+		echo "❌ [FATAL] '$(VALGRIND_BIN)' not found in PATH! Install valgrind to run valgrind_strict."; \
+		exit 1; \
+	}
+	@mkdir -p $(VALGRIND_XML_DIR)
+	@for t in $(TEST_BINS); do \
+		base_name=$$(basename $$t); \
+		echo "[VALGRIND] Analyzing $$base_name ..."; \
+		$(VALGRIND_BIN) \
+			--leak-check=full \
+			--show-leak-kinds=all \
+			--track-origins=yes \
+			--suppressions=valgrind.supp \
+			--error-exitcode=100 \
+			--xml=yes \
+			--xml-file=$(VALGRIND_XML_DIR)/$$base_name.xml \
+			$$t > /dev/null 2>&1 || { echo "❌ $$base_name failed under Valgrind!"; exit 1; }; \
+	done
+	@python3 ../scripts/valgrind_threshold_gate.py $(VALGRIND_XML_DIR) || exit 1
+	@echo "✓ All test suites passed the Valgrind 0-byte memory leak threshold gate."
+
 static: CFLAGS += -static
 static: clean $(RUNNER_BIN)
 	strip $(RUNNER_BIN)
@@ -150,5 +173,5 @@ static: clean $(RUNNER_BIN)
 clean:
 	rm -rf $(BUILD_DIR) $(REPORTS_DIR) bin src/*.o
 
-.PHONY: all test test_asan test_asan_full test_valgrind_full valgrind static musl windows clean check_toolchain check_musl check_windows_cc check_tools
+.PHONY: all test test_asan test_asan_full test_valgrind_full valgrind valgrind_strict static musl windows clean check_toolchain check_musl check_windows_cc check_tools
 
