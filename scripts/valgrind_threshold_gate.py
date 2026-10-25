@@ -167,7 +167,43 @@ def evaluate_valgrind_reports(target_path: str) -> Tuple[bool, List[ValgrindFile
     else:
         print("❌ [KAPI REDDİ] Bir veya daha fazla raporda bellek sızıntısı veya hata tespit edildi!")
 
+    write_github_step_summary(reports, overall_clean)
     return overall_clean, reports
+
+
+def write_github_step_summary(reports: List[ValgrindFileReport], overall_clean: bool) -> None:
+    """GitHub Actions CI ortamında zengin markdown tablosu oluşturur."""
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not summary_path:
+        return
+
+    try:
+        with open(summary_path, "a", encoding="utf-8") as f:
+            f.write("### 🧪 Rric00 Valgrind Zero-Leak Memory Safety Gate Summary\n\n")
+            if overall_clean:
+                f.write("> **Status:** ✅ **PASSED** (0 Byte Memory Leak & 0 Memory Errors Across All Suites)\n\n")
+            else:
+                f.write("> **Status:** ❌ **FAILED** (Memory Leaks or Undefined Memory Access Detected)\n\n")
+
+            f.write("| Test Suite Binary | Status | Errors | Definitely Lost | Indirectly Lost | Possibly Lost | Still Reachable |\n")
+            f.write("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |\n")
+            for rep in reports:
+                icon = "✅ Pass" if rep.is_clean else "❌ Fail"
+                f.write(f"| `{rep.file_name}` | {icon} | {rep.error_count} | {rep.definitely_lost} B | {rep.indirectly_lost} B | {rep.possibly_lost} B | {rep.still_reachable} B |\n")
+
+            f.write("\n")
+            failures = [r for r in reports if not r.is_clean]
+            if failures:
+                f.write("#### ⚠️ Detailed Violation Diagnostics:\n\n")
+                for r in failures:
+                    f.write(f"- **`{r.file_name}`**:\n")
+                    for err in r.errors_details:
+                        f.write(f"  - `{err['kind']}`: {err['text']}\n")
+                        if err["stack"]:
+                            f.write(f"    - *Stacktrace:* `{err['stack']}`\n")
+                f.write("\n")
+    except Exception as e:
+        print(f"⚠️ [UYARI] GITHUB_STEP_SUMMARY yazılamadı: {e}")
 
 
 if __name__ == "__main__":

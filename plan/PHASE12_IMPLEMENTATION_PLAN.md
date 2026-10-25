@@ -192,7 +192,7 @@ Rric00/
 - [x] **Commit 7:** `feat(scripts/valgrind): enhance valgrind_threshold_gate.py with directory scanning and multi-file aggregation`
   - `scripts/valgrind_threshold_gate.py`: Hem tek bir XML dosyasını (`file.xml`) hem de bir dizini (`reports/valgrind/`) parametre olarak alabilme desteği.
   - Tüm XML raporlarının taranarak `definitely_lost`, `indirectly_lost`, `possibly_lost`, `still_reachable` ve `error_count` toplamlarının konsolide edilmesi.
-- [ ] **Commit 8:** `feat(scripts/valgrind): add GitHub Actions Step Summary table generator and detailed error stacktraces`
+- [x] **Commit 8:** `feat(scripts/valgrind): add GitHub Actions Step Summary table generator and detailed error stacktraces`
   - `scripts/valgrind_threshold_gate.py`: `$GITHUB_STEP_SUMMARY` ortam değişkeni mevcutsa GitHub Actions için zengin markdown tablosu oluşturulması.
   - Sızıntı veya başlatılmamış bayt okuması tespit edildiğinde XML içindeki `<stack>` etiketinden dosya adı, fonksiyon ve satır numarasını ayrıştırıp ekrana basma.
 
