@@ -181,7 +181,7 @@ Rric00/
   - Derleme süresinin 15-20 dakikadan ~3 saniyeye düşürülmesi ve gereksiz Monocypher derlemelerinin önlenmesi.
 
 #### Blok 3: Makefile Sessiz Yedekleme (Silent Fallback) Zafiyetinin Yok Edilmesi & Fail-Fast Kapıları
-- [ ] **Commit 5:** `fix(runner/build): eliminate silent fallbacks in valgrind and asan makefile targets`
+- [x] **Commit 5:** `fix(runner/build): eliminate silent fallbacks in valgrind and asan makefile targets`
   - `runner/Makefile`: `valgrind` ve `test_valgrind_full` hedeflerindeki `else $(MAKE) test_asan;` mantığının tamamen kaldırılması.
   - İstenen araç bulunamadığında sessizce test atlamak yerine derhal `exit 1` ile durulmasının sağlanması.
 - [ ] **Commit 6:** `feat(runner/build): implement toolchain discovery and explicit fail-fast assertions in build harness`

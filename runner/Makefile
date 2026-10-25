@@ -1,6 +1,7 @@
 CC ?= gcc
 CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O2 -Iinclude -Iinclude/crypto
 
+VALGRIND_BIN ?= valgrind
 MUSL_CC ?= musl-gcc
 WIN_CC ?= x86_64-w64-mingw32-gcc
 WIN_CFLAGS ?= -Wall -Wextra -Werror -std=c11 -O2 -Iinclude -Iinclude/crypto
@@ -101,27 +102,25 @@ test_asan_full: clean bin/test_asan_comprehensive bin/test_valgrind_lifecycle
 
 test_valgrind_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto
 test_valgrind_full: clean bin/test_valgrind_lifecycle
-	@if command -v valgrind > /dev/null 2>&1; then \
-		echo "[VALGRIND] Running comprehensive full lifecycle zero-leak verification..."; \
-		valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1 ./bin/test_valgrind_lifecycle || exit 1; \
-		echo "✓ Comprehensive Valgrind verification passed with 0 leaks."; \
-	else \
-		echo "[INFO] Valgrind not found in PATH; executing test with ASan..."; \
-		$(MAKE) test_asan; \
-	fi
+	@which $(VALGRIND_BIN) > /dev/null 2>&1 || { \
+		echo "❌ [FATAL] '$(VALGRIND_BIN)' not found in PATH! Silent fallback to ASan is forbidden by GEMINI.md."; \
+		exit 1; \
+	}
+	@echo "[VALGRIND] Running comprehensive full lifecycle zero-leak verification..."
+	$(VALGRIND_BIN) --leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1 ./bin/test_valgrind_lifecycle
+	@echo "✓ Comprehensive Valgrind verification passed with 0 leaks."
 
 valgrind: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto
 valgrind: clean $(TEST_BINS)
-	@if command -v valgrind > /dev/null 2>&1; then \
-		for t in $(TEST_BINS); do \
-			echo "[VALGRIND] Testing $$t..."; \
-			valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./$$t || exit 1; \
-		done; \
-		echo "✓ Valgrind 0-byte memory leak check passed on all test suites."; \
-	else \
-		echo "[INFO] Valgrind not found in path; executing AddressSanitizer leak check (test_asan)..."; \
-		$(MAKE) test_asan; \
-	fi
+	@which $(VALGRIND_BIN) > /dev/null 2>&1 || { \
+		echo "❌ [FATAL] '$(VALGRIND_BIN)' not found in PATH! Silent fallback to ASan is forbidden by GEMINI.md."; \
+		exit 1; \
+	}
+	@for t in $(TEST_BINS); do \
+		echo "[VALGRIND] Testing $$t..."; \
+		$(VALGRIND_BIN) --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./$$t || exit 1; \
+	done
+	@echo "✓ Valgrind 0-byte memory leak check passed on all test suites."
 
 static: CFLAGS += -static
 static: clean $(RUNNER_BIN)
