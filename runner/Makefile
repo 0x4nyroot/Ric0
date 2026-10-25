@@ -241,6 +241,28 @@ valgrind_strict: clean $(TEST_BINS)
 	@python3 ../scripts/valgrind_threshold_gate.py $(VALGRIND_XML_DIR) || exit 1
 	@echo "✓ All test suites passed the Valgrind 0-byte memory leak threshold gate."
 
+CPPCHECK_BIN ?= cppcheck
+CLANG_TIDY_BIN ?= clang-tidy
+
+lint:
+	@which $(CPPCHECK_BIN) > /dev/null 2>&1 || { echo "❌ [FATAL] '$(CPPCHECK_BIN)' not found in PATH!"; exit 1; }
+	@which $(CLANG_TIDY_BIN) > /dev/null 2>&1 || { echo "❌ [FATAL] '$(CLANG_TIDY_BIN)' not found in PATH!"; exit 1; }
+	@echo "=== [1/2] Running strict cppcheck ==="
+	$(CPPCHECK_BIN) --enable=warning,style,performance,portability --inconclusive --error-exitcode=1 \
+		--suppress=missingIncludeSystem \
+		--suppress=unusedFunction \
+		--suppress="*:src/crypto/monocypher*" \
+		--suppress="*:include/crypto/monocypher*" \
+		-I include -I include/crypto \
+		src/
+	@echo "=== [2/2] Running strict clang-tidy ==="
+	$(CLANG_TIDY_BIN) --config-file=.clang-tidy --warnings-as-errors='*' \
+		src/arena.c src/cleanup.c src/protocol.c src/handshake.c \
+		src/network.c src/session.c src/executor.c src/executor_python.c src/scope.c \
+		src/hal/linux/*.c \
+		-- -I include -I include/crypto
+	@echo "✓ Strict static analysis (cppcheck & clang-tidy) passed with zero warnings."
+
 static: CFLAGS += -static
 static: clean $(RUNNER_BIN)
 	strip $(RUNNER_BIN)
@@ -248,5 +270,5 @@ static: clean $(RUNNER_BIN)
 clean:
 	rm -rf $(BUILD_DIR) $(REPORTS_DIR) bin src/*.o
 
-.PHONY: all test test_asan test_asan_strict test_clang_asan test_clang_ubsan test_asan_full test_valgrind_full valgrind valgrind_strict static musl windows clean check_toolchain check_musl check_clang check_windows_cc check_tools
+.PHONY: all test test_asan test_asan_strict test_clang_asan test_clang_ubsan test_asan_full test_valgrind_full valgrind valgrind_strict lint static musl windows clean check_toolchain check_musl check_clang check_windows_cc check_tools
 

@@ -52,7 +52,7 @@ jobs:
       - name: Run clang-tidy
         run: |
           clang-tidy --config-file=runner/.clang-tidy \
-            runner/src/*.c -- -I runner/include -I runner/include/crypto || true
+            runner/src/*.c -- -I runner/include -I runner/include/crypto
 
   python-lint:
     name: Python Lint & Security Scan (ruff & bandit)
