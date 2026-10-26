@@ -282,7 +282,7 @@ Rric00/
 ### [BÖLÜM 2: 0x4nyroot] Commit 15 - 28: Persistence Süiti (T1547.001, T1053.005), Command & Control (T1071.004), Exfiltration (T1048), Go Control Plane / CLI Entegrasyonu, Pytest Regresyon Matrisi ve Duman Kabul Testi
 
 #### Blok 8: Persistence Süiti — T1547.001 (Windows Registry Run Key & Anında Rollback)
-- [ ] **Commit 15:** `feat(plugins/persistence): implement T1547.001 Windows registry run key canary with instant rollback`
+- [x] **Commit 15:** `feat(plugins/persistence): implement T1547.001 Windows registry run key canary with instant rollback`
   - `plugins/persistence/t1547_001_registry_run/plugin.yaml`: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Rric00Canary` hedefi, Sysmon Event 13 beklentisi.
   - `plugins/persistence/t1547_001_registry_run/plugin.py`: `winreg.SetValueEx` ile zararsız canary yazımı, okuma doğrulaması ve `finally` bloğunda `winreg.DeleteValue` ile anında geri alma.
 - [ ] **Commit 16:** `test(plugins/persistence): implement mock registry unit tests for T1547.001 run key modification`
