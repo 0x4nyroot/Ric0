@@ -26,7 +26,7 @@ test_asan: dirs $(TEST_HAL_BIN)
 	@echo =================================================================
 	@echo   Rric00 - Windows Native MSVC AddressSanitizer Test Gate
 	@echo =================================================================
-	set ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
+	set ASAN_OPTIONS=halt_on_error=1
 	$(TEST_HAL_BIN)
 	@echo [PASS] Windows MSVC ASan test completed with 0 errors.
 

@@ -235,7 +235,7 @@ Rric00/
   - Derleyici bayrakları: `cl.exe /nologo /W4 /WX /fsanitize=address /Zi /MDd /Iinclude /Iinclude/crypto`.
   - Hedefler: `bin\rico_runner_msvc.exe` ve `bin\test_hal_windows_msvc.exe`.
 - [x] **Commit 18:** `feat(runner/windows): implement test_asan target in Makefile.win with Win32 Job Object ASan verification`
-  - `runner/Makefile.win`: `test_asan` hedefi; `set ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` ortamında test ikililerini çalıştırarak Windows Win32 Job Objects ve `SecureZeroMemory` çağrılarının bellek güvenliğini denetleme.
+  - `runner/Makefile.win`: `test_asan` hedefi; `set ASAN_OPTIONS=halt_on_error=1` ortamında (MSVC ASan üzerinde LSan/detect_leaks desteklenmediğinden halt_on_error esas alınır) test ikililerini çalıştırarak Windows Win32 Job Objects ve `SecureZeroMemory` çağrılarının bellek güvenliğini denetleme.
 
 #### Blok 10: Statik Analiz Sertleştirmesi (`clang-tidy` & `cppcheck`)
 - [x] **Commit 19:** `feat(runner/lint): eliminate || true in clang-tidy and add strict make lint target`
