@@ -36,3 +36,20 @@ def test_t1543_002_suite_lifecycle_and_zero_residue(tmp_path):
     assert res["cleanup_success"] is True
     assert res["system_residue_detected"] is False
     assert not os.path.exists(os.path.join(unit_dir, "rric00-suite.service"))
+
+
+def test_t1547_001_suite_lifecycle_and_zero_residue():
+    cls = load_plugin("plugins/persistence/t1547_001_registry_run/plugin.py", "RegistryRunPersistence")
+    plugin = cls(
+        parameters={
+            "value_name": "Rric00SuiteCanary",
+            "simulate_on_linux": True,
+        }
+    )
+    out = plugin.run_safe("test-registry-suite")
+    res = json.loads(out)
+    assert res["status"] == PluginStatus.SUCCESS
+    assert res["cleanup_success"] is True
+    assert res["system_residue_detected"] is False
+    assert plugin.verify_zero_residue() is True
+

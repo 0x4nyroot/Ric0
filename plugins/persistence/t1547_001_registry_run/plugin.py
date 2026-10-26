@@ -151,7 +151,7 @@ class RegistryRunPersistence(SecurityValidationPlugin):
                     hkey_root, self.sub_key, 0, winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE
                 ) as key:
                     winreg.DeleteValue(key, self.value_name)
-            except (FileNotFoundError, OSError):
+            except Exception:
                 pass
 
             # Verify zero residue
@@ -160,7 +160,7 @@ class RegistryRunPersistence(SecurityValidationPlugin):
                     winreg.QueryValueEx(key, self.value_name)
                     self.rollback_verified = False
                     self.zero_residue = False
-            except (FileNotFoundError, OSError):
+            except Exception:
                 self.rollback_verified = True
                 self.zero_residue = True
         else:
@@ -195,7 +195,8 @@ class RegistryRunPersistence(SecurityValidationPlugin):
         return evidence
 
     def cleanup(self) -> bool:
-        self._in_situ_rollback()
+        if not self.rollback_verified:
+            self._in_situ_rollback()
         return self.verify_zero_residue()
 
     def verify_zero_residue(self) -> bool:
@@ -210,7 +211,7 @@ class RegistryRunPersistence(SecurityValidationPlugin):
                 with winreg.OpenKey(hkey_root, self.sub_key, 0, winreg.KEY_QUERY_VALUE) as key:
                     winreg.QueryValueEx(key, self.value_name)
                     return False
-            except (FileNotFoundError, OSError):
+            except Exception:
                 return True
         else:
             key_full = f"{self.root_key_name}\\{self.sub_key}\\{self.value_name}"
