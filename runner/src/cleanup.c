@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <dirent.h>
+#include <time.h>
 #endif
 
 static volatile pid_t g_tracked_child_pid = 0;
@@ -41,8 +42,18 @@ void runner_register_arena(memory_arena_t *arena) {
 void runner_terminate_tracked_child(void) {
 #if defined(__linux__) || !defined(_WIN32)
     if (g_tracked_child_pid > 0) {
-        kill(g_tracked_child_pid, SIGKILL);
-        waitpid(g_tracked_child_pid, NULL, WNOHANG);
+        pid_t pid = g_tracked_child_pid;
+        kill(pid, SIGKILL);
+        int status = 0;
+        // Bounded wait loop to guarantee child process terminates and is reaped cleanly
+        for (int i = 0; i < 50; i++) {
+            pid_t wr = waitpid(pid, &status, WNOHANG);
+            if (wr == pid || wr == -1) {
+                break;
+            }
+            struct timespec ts = { .tv_sec = 0, .tv_nsec = 2000000 }; // 2ms
+            nanosleep(&ts, NULL);
+        }
         g_tracked_child_pid = 0;
     }
 #endif
@@ -210,6 +221,9 @@ int runner_cleanup_verify_python_artifacts(void) {
 
 int runner_cleanup_verify_residual(void) {
     int residual_errors = 0;
+#if defined(__linux__) || !defined(_WIN32)
+    pid_t target_pid = g_tracked_child_pid;
+#endif
 
     // 1. Terminate tracked child process if alive and reap all children
     runner_terminate_tracked_child();
@@ -223,7 +237,7 @@ int runner_cleanup_verify_residual(void) {
     while (waitpid(-1, NULL, WNOHANG) > 0) {}
 
     // Verify tracked child is dead
-    if (g_tracked_child_pid > 0 && kill(g_tracked_child_pid, 0) == 0) {
+    if (target_pid > 0 && kill(target_pid, 0) == 0) {
         residual_errors++;
     }
 

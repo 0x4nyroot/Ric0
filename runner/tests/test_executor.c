@@ -8,6 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <time.h>
 
 /**
  * Test 1: Standart Çıktı Yakalama (stdout capture)
@@ -307,6 +308,17 @@ static void test_zero_residual_verification(void) {
     // 5. Verify child process was killed and reaped
     int status = 0;
     pid_t wait_rc = waitpid(child, &status, WNOHANG);
+    if (wait_rc == 0) {
+        // Under ASan or scheduler latency, wait boundedly for termination & reap
+        for (int i = 0; i < 50; i++) {
+            wait_rc = waitpid(child, &status, WNOHANG);
+            if (wait_rc == -1 || wait_rc == child) {
+                break;
+            }
+            struct timespec ts = { .tv_sec = 0, .tv_nsec = 2000000 }; // 2ms
+            nanosleep(&ts, NULL);
+        }
+    }
     assert(wait_rc == -1 || wait_rc == child);
 
     // 6. Verify temp file was removed
