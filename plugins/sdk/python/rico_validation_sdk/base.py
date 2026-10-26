@@ -3,6 +3,7 @@ import json
 import signal
 import time
 from typing import Any
+from .cleanup import CleanupCoordinator, register_rollback
 from .evidence import EvidenceArtifact, ValidationResult
 from .telemetry import SystemTelemetryCollector
 
@@ -49,6 +50,9 @@ class SecurityValidationPlugin:
         self.evidence_list: list[EvidenceArtifact] = []
         self._cleanup_called: bool = False
         self._interrupted: bool = False
+        self.cleanup_commands: list[str] = list(self.parameters.get("cleanup_commands", []))
+        self.cleanup_coordinator: CleanupCoordinator = CleanupCoordinator(auto_atexit=False)
+        self._residue_verified: bool = True
 
     def validate_parameters(self) -> bool:
         """
@@ -76,13 +80,38 @@ class SecurityValidationPlugin:
         """
         raise NotImplementedError
 
+    def verify_zero_residue(self) -> bool:
+        """
+        Verify that the target system is in a pristine zero-residue state
+        after cleanup. Subclasses can override to inspect files, sockets,
+        or registry entries. Returns True if zero residual footprint is confirmed.
+        """
+        return True
+
     def _safe_cleanup(self) -> bool:
-        """Internal wrapper to safely invoke cleanup once and record completion."""
+        """Internal wrapper to safely invoke cleanup and coordinator rollback hooks."""
         self._cleanup_called = True
+        clean_ok = True
         try:
-            return bool(self.cleanup())
+            clean_ok = bool(self.cleanup())
         except Exception:
-            return False
+            clean_ok = False
+
+        try:
+            _, errors = self.cleanup_coordinator.execute_all(ignore_errors=True)
+            if errors:
+                clean_ok = False
+        except Exception:
+            clean_ok = False
+
+        try:
+            residue_clean = self.verify_zero_residue()
+            if not residue_clean:
+                self._residue_verified = False
+        except Exception:
+            self._residue_verified = False
+
+        return clean_ok
 
     def run_safe(self, plugin_id: str) -> str:
         """
@@ -214,7 +243,8 @@ class SecurityValidationPlugin:
 
         end = time.time()
         residue_detected = bool(
-            degradation_report and degradation_report.get("operational_degradation_detected")
+            (degradation_report and degradation_report.get("operational_degradation_detected"))
+            or not self._residue_verified
         )
         result = ValidationResult(
             plugin_id=plugin_id,

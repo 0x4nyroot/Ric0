@@ -18,6 +18,12 @@ from .evidence import (
     ValidationResult,
 )
 from .telemetry import SystemTelemetryCollector
+from .cleanup import (
+    CleanupCoordinator,
+    RollbackHook,
+    get_default_coordinator,
+    register_rollback,
+)
 from .sandbox import (
     RestrictedExecutionSandbox,
     SandboxSecurityViolation,
@@ -34,6 +40,10 @@ __all__ = [
     "EvidenceCollector",
     "ValidationResult",
     "SystemTelemetryCollector",
+    "CleanupCoordinator",
+    "RollbackHook",
+    "register_rollback",
+    "get_default_coordinator",
     "RestrictedExecutionSandbox",
     "SandboxSecurityViolation",
 ]
