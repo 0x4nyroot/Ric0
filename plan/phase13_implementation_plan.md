@@ -227,10 +227,10 @@ Rric00/
 ### [BÖLÜM 1: Mehmet8-Dev] Commit 1 - 14: Planlama, SDK İki Katmanlı Cleanup Altyapısı, Credential Access Süiti (T1003.001, T1003.008, T1555.003), Lateral Movement Süiti (T1021.001, T1021.002, T1021.004) ve Persistence T1543.002
 
 #### Blok 1: Mimari Planlama & Master Dokümantasyon Senkronizasyonu
-- [ ] **Commit 1:** `docs(plan): create phase13_implementation_plan.md with 28 atomic commits and 11 enterprise plugins`
+- [x] **Commit 1:** `docs(plan): create phase13_implementation_plan.md with 28 atomic commits and 11 enterprise plugins`
   - `plan/phase13_implementation_plan.md` şartnamesinin oluşturulması: 28 atomik commit, 14 blok, %50-%50 ekip dağılımı.
   - 11 yeni kurumsal tekniğin (Credential Access, Lateral Movement, Persistence, C2 & Exfiltration) deklaratif mimarisi ve iki katmanlı cleanup sözleşmesi.
-- [ ] **Commit 2:** `docs(plan): synchronize README.md and master roadmap reflecting Phase 13 active state`
+- [x] **Commit 2:** `docs(plan): synchronize README.md and master roadmap reflecting Phase 13 active state`
   - `plan/README.md` dosyasında Faz 13'ün "Aktif" olarak güncellenmesi, referans şartnamelerin bağlanması ve durum tablolarının senkronizasyonu.
 
 #### Blok 2: Python SDK İki Katmanlı Cleanup Altyapısı ve Manifest Şema Genişletmesi
