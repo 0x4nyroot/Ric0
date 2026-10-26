@@ -285,41 +285,41 @@ Rric00/
 - [x] **Commit 15:** `feat(plugins/persistence): implement T1547.001 Windows registry run key canary with instant rollback`
   - `plugins/persistence/t1547_001_registry_run/plugin.yaml`: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Rric00Canary` hedefi, Sysmon Event 13 beklentisi.
   - `plugins/persistence/t1547_001_registry_run/plugin.py`: `winreg.SetValueEx` ile zararsız canary yazımı, okuma doğrulaması ve `finally` bloğunda `winreg.DeleteValue` ile anında geri alma.
-- [ ] **Commit 16:** `test(plugins/persistence): implement mock registry unit tests for T1547.001 run key modification`
+- [x] **Commit 16:** `test(plugins/persistence): implement mock registry unit tests for T1547.001 run key modification`
   - `plugins/persistence/tests/test_t1547_001.py`: Windows winreg mock altyapısı, anında silme (rollback) ve hata anında temizleme doğrulaması.
 
 #### Blok 9: Persistence Süiti — T1053.005 (Windows Zamanlanmış Görev / schtasks)
-- [ ] **Commit 17:** `feat(plugins/persistence): implement T1053.005 Windows scheduled task creation and immediate deletion`
+- [x] **Commit 17:** `feat(plugins/persistence): implement T1053.005 Windows scheduled task creation and immediate deletion`
   - `plugins/persistence/t1053_005_scheduled_task/plugin.yaml`: `Rric00CanaryTask` manifesti, Event 106 ve Event 4698/4699 beklentileri.
   - `plugins/persistence/t1053_005_scheduled_task/plugin.py`: `schtasks /create` ile geçici canary görev kaydı ve anında `schtasks /delete /f` ile kaldırılması; adli kanıt üretimi.
-- [ ] **Commit 18:** `test(plugins/persistence): implement unit tests and residue verification for scheduled task plugin`
+- [x] **Commit 18:** `test(plugins/persistence): implement unit tests and residue verification for scheduled task plugin`
   - `plugins/persistence/tests/test_t1053_005.py`: Görev oluşturma, silme ve `schtasks /query` ile sistemde hiçbir kalıntı kalmadığının testi.
 
 #### Blok 10: Command & Control (C2) Süiti — T1071.004 (DNS Tünelleme Telemetri Probu)
-- [ ] **Commit 19:** `feat(plugins/c2): implement T1071.004 high-entropy DNS tunneling telemetry probe with N=3 cap`
+- [x] **Commit 19:** `feat(plugins/c2): implement T1071.004 high-entropy DNS tunneling telemetry probe with N=3 cap`
   - `plugins/c2/t1071_004_dns_tunneling/plugin.yaml`: Çapraz platform DNS sorgu manifesti, NDR ve DNS sunucu telemetri beklentileri.
   - `plugins/c2/t1071_004_dns_tunneling/plugin.py`: 32-bayt Base32 yüksek entropili canary alt etki alanı sorguları ($N=3$), RTT ve DNS yanıt kodu kaydı; DoS korumalı sabit sorgu tavanı.
-- [ ] **Commit 20:** `test(plugins/c2): implement DNS packet interception and latency verification unit tests`
+- [x] **Commit 20:** `test(plugins/c2): implement DNS packet interception and latency verification unit tests`
   - `plugins/c2/tests/test_t1071_004.py`: Mock DNS sunucusu üzerinde Base32 entropi ayrıştırma, yanıt süresi ve paket tavanı doğrulaması.
 
 #### Blok 11: Exfiltration Süiti — T1048 (Alternatif Protokol ICMP Egress Probu)
-- [ ] **Commit 21:** `feat(plugins/exfiltration): implement T1048 alternative protocol ICMP/UDP canary egress probe`
+- [x] **Commit 21:** `feat(plugins/exfiltration): implement T1048 alternative protocol ICMP/UDP canary egress probe`
   - `plugins/exfiltration/t1048_alternative_protocol/plugin.yaml`: Ağ egress manifesti, Firewall/EDR payload telemetri beklentisi.
   - `plugins/exfiltration/t1048_alternative_protocol/plugin.py`: Sentetik 32-bayt `RICO_EVIDENCE_CANARY` ICMP Echo / UDP egress paketi gönderimi; gerçek veri sızdırmama garantisi.
-- [ ] **Commit 22:** `test(plugins/exfiltration): implement packet inspection and network boundary tests for T1048`
+- [x] **Commit 22:** `test(plugins/exfiltration): implement packet inspection and network boundary tests for T1048`
   - `plugins/exfiltration/tests/test_t1048.py`: ICMP/UDP soket simülasyonu, sabit canary yükü ve izin verilen kapsam sınırları birim testleri.
 
 #### Blok 12: Go Control Plane & CLI `cmd/rico` Eklenti Entegrasyonu (19 Eklentilik Genişletilmiş Katalog)
-- [ ] **Commit 23:** `feat(control-plane/catalog): update plugin catalog parser and REST API for 19 enterprise plugins`
+- [x] **Commit 23:** `feat(control-plane/catalog): update plugin catalog parser and REST API for 19 enterprise plugins`
   - `control-plane/internal/manifest/loader.go`: `credential_access`, `lateral_movement`, `persistence`, `c2`, `exfiltration` dizinlerinin taranması ve doğrulanması.
   - `control-plane/internal/manifest/validator.go`: İki katmanlı `cleanup_commands` ve güvenlik şemasının JSON şema validatörüne eklenmesi.
-- [ ] **Commit 24:** `feat(cli/plugin): update 'rico plugin list' and 'rico test run' CLI commands for new ATT&CK tactics`
+- [x] **Commit 24:** `feat(cli/plugin): update 'rico plugin list' and 'rico test run' CLI commands for new ATT&CK tactics`
   - `control-plane/cmd/rico/`: Yeni taktik kategorilerinin (TA0006, TA0008, TA0003, TA0011, TA0010) renkli CLI çıktılarında listelenmesi ve tek satırda icra edilmesi.
 
 #### Blok 13: Bütünleşik Pytest Regresyon Matrisi (19 Eklenti x 2 Döngü = 38 İdempotent Koşum)
-- [ ] **Commit 25:** `test(plugins/regression): expand PLUGINS_METADATA to include all 19 enterprise plugins in test_all_plugins.py`
+- [x] **Commit 25:** `test(plugins/regression): expand PLUGINS_METADATA to include all 19 enterprise plugins in test_all_plugins.py`
   - `plugins/tests/test_all_plugins.py`: 11 yeni eklentinin meta verilerinin eklenmesi, yaşam döngüsü ve SHA-256 kanıt bütünlüğü doğrulaması.
-- [ ] **Commit 26:** `test(plugins/regression): verify double-cycle idempotent execution and zero-residue across 19 plugins`
+- [x] **Commit 26:** `test(plugins/regression): verify double-cycle idempotent execution and zero-residue across 19 plugins`
   - `plugins/tests/test_all_plugins.py`: 19 eklentinin ardışık iki kez çalıştırılarak hedef sistem durumunda hiçbir mutasyon ve kalıntı bırakmadığının teyidi.
 
 #### Blok 14: Uçtan Uca Duman Kabul Testi, Sürüm Onayı ve CHANGELOG Güncellemesi
