@@ -27,7 +27,9 @@
 #endif
 #endif
 
+#if !defined(_WIN32)
 extern char **environ;
+#endif
 
 static const char *const STANDARD_PYTHON_PATHS[] = {
     "/usr/bin/python3",

@@ -89,7 +89,7 @@ int rico_hal_get_interface_ips(char ip_list[][64], size_t max_ips) {
     if (!pAddresses) return 0;
 
     size_t count = 0;
-    char host_ip[INET6_ADDRSTRLEN];
+    char host_ip[64];
 
     for (PIP_ADAPTER_ADDRESSES pCurr = pAddresses; pCurr != NULL && count < max_ips; pCurr = pCurr->Next) {
         if (pCurr->OperStatus != IfOperStatusUp) continue;

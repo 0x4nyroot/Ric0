@@ -24,7 +24,9 @@
 #include <io.h>
 #endif
 
+#if !defined(_WIN32)
 extern char **environ;
+#endif
 
 /**
  * executor_drain_and_reap:

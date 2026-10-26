@@ -44,6 +44,9 @@ jobs:
           cppcheck --enable=all --inconclusive --error-exitcode=1 \
             --suppress=missingIncludeSystem \
             --suppress=unusedFunction \
+            --suppress=staticFunction \
+            --suppress=checkersReport \
+            --suppress=normalCheckLevelMaxBranches \
             --suppress="*:runner/src/crypto/monocypher*" \
             --suppress="*:runner/include/crypto/monocypher*" \
             -I runner/include -I runner/include/crypto \

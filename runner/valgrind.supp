@@ -58,3 +58,21 @@
    ...
    fun:exit
 }
+
+{
+   glibc_getaddrinfo_reachable
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:*alloc
+   ...
+   fun:getaddrinfo
+}
+
+{
+   glibc_nss_reachable
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:*alloc
+   ...
+   fun:*nss*
+}

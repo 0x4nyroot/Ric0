@@ -8,7 +8,7 @@ CC = cl.exe
 LINK = link.exe
 
 CFLAGS = /nologo /W4 /WX /std:c11 /O2 /Iinclude /Iinclude/crypto /D_CRT_SECURE_NO_WARNINGS /DWIN32_LEAN_AND_MEAN
-ASAN_CFLAGS = /nologo /W4 /WX /std:c11 /Zi /fsanitize=address /MDd /Iinclude /Iinclude/crypto /D_CRT_SECURE_NO_WARNINGS /DWIN32_LEAN_AND_MEAN
+ASAN_CFLAGS = /nologo /W4 /WX /std:c11 /Zi /fsanitize=address /MD /Iinclude /Iinclude/crypto /D_CRT_SECURE_NO_WARNINGS /DWIN32_LEAN_AND_MEAN
 
 LIBS = ws2_32.lib iphlpapi.lib advapi32.lib user32.lib
 
@@ -22,7 +22,7 @@ TEST_HAL_BIN = bin\test_hal_windows_msvc.exe
 
 all: dirs $(RUNNER_BIN) $(TEST_HAL_BIN)
 
-test_asan: $(TEST_HAL_BIN)
+test_asan: dirs $(TEST_HAL_BIN)
 	@echo =================================================================
 	@echo   Rric00 - Windows Native MSVC AddressSanitizer Test Gate
 	@echo =================================================================
@@ -36,9 +36,11 @@ dirs:
 	@if not exist build\msvc_asan mkdir build\msvc_asan
 
 $(RUNNER_BIN): src\main.c $(COMMON_WIN_SRC)
+	@if not exist bin mkdir bin
 	$(CC) $(CFLAGS) $** /Fe:$@ $(LIBS)
 
 $(TEST_HAL_BIN): tests\test_hal_windows_mock.c $(HAL_WIN_SRC)
+	@if not exist bin mkdir bin
 	$(CC) $(ASAN_CFLAGS) $** /Fe:$@ $(LIBS)
 
 clean:
