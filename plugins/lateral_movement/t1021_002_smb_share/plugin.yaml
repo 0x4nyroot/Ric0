@@ -1,0 +1,53 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1021-002-smb-share"
+  name: "Remote Services: SMB Administration Shares IPC$ and C$ Connectivity Probe"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Audits network segmentation and Sysmon Event 3 detection of SMB2 TCP port 445 connectivity and dialect negotiation without file copying or brute forcing."
+  category: "Lateral Movement"
+
+mitre_attack:
+  tactic: "TA0008 - Lateral Movement"
+  technique_id: "T1021.002"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+  binaries_required: []
+
+safety_contract:
+  timeout_seconds: 10
+  reversibility: "full"
+  impact_level: "low"
+  requires_network: true
+
+parameters:
+  target_host:
+    type: "string"
+    default: "127.0.0.1"
+    description: "Target IP or hostname to audit for SMB connectivity."
+  target_port:
+    type: "integer"
+    default: 445
+    description: "Target SMB TCP port (default 445)."
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Closes TCP socket immediately. No SMB file transfers or share mounts performed."
+
+evidence_contract:
+  expected_keys:
+    - "smb_probe_status"
+    - "target_endpoint"
+    - "negotiate_dialect"
+    - "latency_ms"
+    - "os_error_code"
+  sha256_hashing: true
