@@ -23,14 +23,14 @@ SMB2_NEGOTIATE_PACKET = (
     b"\x00\x00\x00\x00"  # Reserved
     b"\x00\x00\x00\x00"  # Tree ID (0)
     b"\x00\x00\x00\x00\x00\x00\x00\x00"  # Session ID (0)
-    b"\x00" * 16  # Signature (16 zeros)
+    b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"  # Signature (16 zeros)
     # Negotiate Request (36 bytes):
     b"\x24\x00"  # Structure Size (36)
     b"\x02\x00"  # Dialect Count (2)
     b"\x01\x00"  # Security Mode (0x01: Signing enabled)
     b"\x00\x00"  # Reserved
     b"\x00\x00\x00\x00"  # Capabilities (0)
-    b"\x00" * 16  # Client GUID
+    b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"  # Client GUID
     b"\x00\x00\x00\x00\x00\x00\x00\x00"  # NegotiateContextOffset / Count
     b"\x02\x02"  # Dialect: SMB 2.0.2 (0x0202)
     b"\x10\x02"  # Dialect: SMB 2.1 (0x0210)
