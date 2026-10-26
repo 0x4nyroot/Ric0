@@ -19,7 +19,7 @@ requirements:
   architectures:
     - "x86_64"
     - "aarch64"
-  privileges_required: "elevated"
+  privileges_required: "system"
   binaries_required: []
 
 safety_contract:
