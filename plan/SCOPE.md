@@ -203,7 +203,7 @@ gantt
   - Network chaos (TCP drop / RST injection) ve çöküş dayanıklılık testlerinin CI'ya bağlanması.
 - **Şartname:** [`plan/MEMORY_SAFETY_AND_ASAN_PIPELINE.md`](file:///home/mehmet/Rric00/plan/MEMORY_SAFETY_AND_ASAN_PIPELINE.md).
 
-#### Faz 13: Genişletilmiş Kurumsal MITRE ATT&CK Matrisi & Geri Alınabilir Eklenti Süiti (Aktif)
+#### Faz 13: Genişletilmiş Kurumsal MITRE ATT&CK Matrisi & Geri Alınabilir Eklenti Süiti (Tamamlandı)
 - **Amaç:** Kurumsal EDR/SIEM/SOC kontrollerini yüksek etkili ancak tahribatsız ve kesinlikle geri alınabilir tekniklerle denetlemek.
 - **Kapsam:**
   - Credential Access: `T1003.001` LSASS bellek okuma erişim testi (kesinlikle diske `.dmp` dökümü alınmaz; sadece tanıtıcı erişimi denetlenir), `T1003.008` `/etc/shadow` denetimi, `T1555.003` DPAPI/Vault denetimi.

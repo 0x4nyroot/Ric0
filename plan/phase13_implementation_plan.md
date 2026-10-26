@@ -323,9 +323,9 @@ Rric00/
   - `plugins/tests/test_all_plugins.py`: 19 eklentinin ardışık iki kez çalıştırılarak hedef sistem durumunda hiçbir mutasyon ve kalıntı bırakmadığının teyidi.
 
 #### Blok 14: Uçtan Uca Duman Kabul Testi, Sürüm Onayı ve CHANGELOG Güncellemesi
-- [ ] **Commit 27:** `test(smoke): implement comprehensive scripts/phase13_acceptance_smoke_test.sh automation`
+- [x] **Commit 27:** `test(smoke): implement comprehensive scripts/phase13_acceptance_smoke_test.sh automation`
   - `scripts/phase13_acceptance_smoke_test.sh`: 19 eklentinin katalog taraması, CLI validasyonu, dry-run, iki katmanlı cleanup testi, WORM kanıt doğrulama ve PostgreSQL 5099 ACID defter denetimini tek komutta icra eden 8 adımlı kabul betiği.
-- [ ] **Commit 28:** `docs(release): compile Phase 13 production readiness sign-off and update CHANGELOG.md`
+- [x] **Commit 28:** `docs(release): compile Phase 13 production readiness sign-off and update CHANGELOG.md`
   - `CHANGELOG.md` güncellemesi, Faz 13 başarı metrikleri ve sürüm kabul mührü.
 
 ---

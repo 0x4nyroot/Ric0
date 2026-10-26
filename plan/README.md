@@ -60,7 +60,7 @@ plan/
 │   ├── PHASE10_IMPLEMENTATION_PLAN.md     # Faz 10 (Tamamlandı): İki Aşamalı Fail-Closed Kapsam & NIC Bind (18 Commit / 9 Blok)
 │   ├── PHASE11_IMPLEMENTATION_PLAN.md     # Faz 11 (Tamamlandı): Çapraz Platform Runner HAL (Linux musl & Windows Jobs) (18 Commit / 9 Blok)
 │   ├── PHASE12_IMPLEMENTATION_PLAN.md     # Faz 12 (Tamamlandı): Bellek Güvenliği, Valgrind XML Eşik Kapısı, ASan CI, Fuzzing & Lint (24 Commit / 12 Blok)
-│   └── phase13_implementation_plan.md     # Faz 13 (Aktif): Genişletilmiş Kurumsal ATT&CK Matrisi, İki Katmanlı Cleanup & Duman Kabul Testi (28 Commit / 14 Blok)
+│   └── phase13_implementation_plan.md     # Faz 13 (Tamamlandı): Genişletilmiş Kurumsal ATT&CK Matrisi, İki Katmanlı Cleanup & Duman Kabul Testi (28 Commit / 14 Blok)
 │
 └── [TAMAMLANAN FAZ PLANLARI (HISTORICAL PHASE ROADMAPS)]
     ├── PHASE3_IMPLEMENTATION_PLAN.md      # Faz 3: Wire Protocol v3 Eşit Görev Dağılımı ve Mühendislik Planı
