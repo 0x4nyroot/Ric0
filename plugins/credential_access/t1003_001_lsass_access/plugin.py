@@ -14,6 +14,19 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 ERROR_ACCESS_DENIED = 5
 TH32CS_SNAPPROCESS = 0x00000002
 
+# Safe ctypes WinDLL resolver for cross-platform execution
+WinDLL = getattr(ctypes, "WinDLL", ctypes.CDLL)
+
+
+def get_last_error_safe() -> int:
+    fn = getattr(ctypes, "get_last_error", None)
+    if fn:
+        try:
+            return fn()
+        except Exception:
+            return 0
+    return 0
+
 
 class LSASSMemoryHandleAudit(SecurityValidationPlugin):
     """
@@ -59,7 +72,7 @@ class LSASSMemoryHandleAudit(SecurityValidationPlugin):
                     ("szExeFile", ctypes.c_char * 260),
                 ]
 
-            k32 = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+            k32 = WinDLL("kernel32.dll", use_last_error=True)
             h_snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
             if h_snap in (-1, 0, None):
                 return 0
@@ -92,7 +105,7 @@ class LSASSMemoryHandleAudit(SecurityValidationPlugin):
                 return PluginStatus.FAILED
 
             try:
-                k32 = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+                k32 = WinDLL("kernel32.dll", use_last_error=True)
                 # Register emergency rollback hook with CleanupCoordinator
                 self.cleanup_coordinator.register_hook(
                     self._close_handle_safe, name="lsass_handle_cleanup"
@@ -111,7 +124,7 @@ class LSASSMemoryHandleAudit(SecurityValidationPlugin):
                     self._close_handle_safe()
                     return PluginStatus.SUCCESS
                 else:
-                    last_err = ctypes.get_last_error()
+                    last_err = get_last_error_safe()
                     self.handle_acquired = False
                     self.os_error_code = last_err
                     if last_err == ERROR_ACCESS_DENIED:
@@ -153,7 +166,7 @@ class LSASSMemoryHandleAudit(SecurityValidationPlugin):
         """Safely close any open process handle."""
         if self._raw_handle:
             try:
-                k32 = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+                k32 = WinDLL("kernel32.dll", use_last_error=True)
                 k32.CloseHandle(self._raw_handle)
             except Exception:
                 pass
@@ -191,4 +204,4 @@ class LSASSMemoryHandleAudit(SecurityValidationPlugin):
 
     def verify_zero_residue(self) -> bool:
         # Zero handle residue and zero .dmp files
-        return self._raw_handle is None
+        return self._raw_handle in (None, 0, -1)

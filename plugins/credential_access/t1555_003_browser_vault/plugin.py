@@ -8,6 +8,7 @@ from typing import Any
 from rico_validation_sdk import EvidenceArtifact, PluginStatus, SecurityValidationPlugin
 
 CANARY_TEST_BLOB = b"RRIC00_DPAPI_CANARY_TEST_PAYLOAD"
+WinDLL = getattr(ctypes, "WinDLL", ctypes.CDLL)
 
 
 class BrowserVaultAudit(SecurityValidationPlugin):
@@ -108,8 +109,8 @@ class BrowserVaultAudit(SecurityValidationPlugin):
                     ("pbData", ctypes.POINTER(ctypes.c_byte)),
                 ]
 
-            crypt32 = ctypes.WinDLL("crypt32.dll", use_last_error=True)
-            k32 = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+            crypt32 = WinDLL("crypt32.dll", use_last_error=True)
+            k32 = WinDLL("kernel32.dll", use_last_error=True)
 
             in_bytes = (ctypes.c_byte * len(CANARY_TEST_BLOB))(*CANARY_TEST_BLOB)
             in_blob = DATA_BLOB(len(CANARY_TEST_BLOB), in_bytes)
