@@ -172,6 +172,15 @@ class TestValgrindThresholdGate(unittest.TestCase):
         self.assertFalse(overall_clean)
         self.assertEqual(len(reports), 3)
 
+    def test_concatenated_xml_recovery(self):
+        # Concatenated XML documents simulating fork without child-silent
+        concatenated_xml = SAMPLE_CLEAN_XML + "\n" + SAMPLE_CLEAN_XML
+        self._write_file("concatenated.xml", concatenated_xml)
+        overall_clean, reports = evaluate_valgrind_reports(self.temp_dir.name)
+        self.assertTrue(overall_clean)
+        self.assertEqual(len(reports), 1)
+        self.assertTrue(reports[0].is_clean)
+
     def test_github_step_summary_output(self):
         xml_clean = self._write_file("clean.xml", SAMPLE_CLEAN_XML)
         xml_leak = self._write_file("leak.xml", SAMPLE_DEFINITE_LEAK_XML)

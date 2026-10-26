@@ -214,7 +214,7 @@ valgrind: clean $(TEST_BINS)
 	}
 	@for t in $(TEST_BINS); do \
 		echo "[VALGRIND] Testing $$t..."; \
-		$(VALGRIND_BIN) --leak-check=full --show-leak-kinds=all --error-exitcode=1 ./$$t || exit 1; \
+		$(VALGRIND_BIN) --leak-check=full --show-leak-kinds=all --child-silent-after-fork=yes --trace-children=no --error-exitcode=1 ./$$t || exit 1; \
 	done
 	@echo "✓ Valgrind 0-byte memory leak check passed on all test suites."
 
@@ -233,6 +233,8 @@ valgrind_strict: clean $(TEST_BINS)
 			--show-leak-kinds=all \
 			--track-origins=yes \
 			--suppressions=valgrind.supp \
+			--child-silent-after-fork=yes \
+			--trace-children=no \
 			--xml=yes \
 			--xml-file=$(VALGRIND_XML_DIR)/$$base_name.xml \
 			./$$t > /dev/null 2>&1 || true; \

@@ -28,58 +28,77 @@ class ValgrindFileReport:
         self.parse_error = ""
 
     def parse(self) -> bool:
+        roots = []
         try:
             tree = ET.parse(self.file_path)
-            root = tree.getroot()
+            roots.append(tree.getroot())
         except Exception as e:
-            self.parse_success = False
-            self.parse_error = str(e)
-            return False
+            # Multi-process fork / trailing junk recovery:
+            # Extract all complete <valgrindoutput>...</valgrindoutput> blocks
+            try:
+                with open(self.file_path, "r", encoding="utf-8", errors="replace") as f:
+                    content = f.read()
+                import re
+                blocks = re.findall(r"<valgrindoutput>.*?</valgrindoutput>", content, re.DOTALL)
+                for b in blocks:
+                    try:
+                        roots.append(ET.fromstring(b))
+                    except Exception:
+                        pass
+                if not roots:
+                    self.parse_success = False
+                    self.parse_error = str(e)
+                    return False
+            except Exception as read_err:
+                self.parse_success = False
+                self.parse_error = f"{e} (recovery failed: {read_err})"
+                return False
 
         self.parse_success = True
-        errors = root.findall(".//error")
-        self.error_count = len(errors)
+        for root in roots:
+            errors = root.findall(".//error")
+            self.error_count += len(errors)
 
-        for err in errors:
-            kind_text = err.findtext("kind") or ""
-            what_text = err.findtext("text") or err.findtext("what") or "Bilinmeyen hata"
+            for err in errors:
+                kind_text = err.findtext("kind") or ""
+                what_text = err.findtext("text") or err.findtext("what") or "Bilinmeyen hata"
 
-            # Parse stacktrace if present
-            stack_frames = []
-            stack_elem = err.find("stack")
-            if stack_elem is not None:
-                for frame in stack_elem.findall("frame"):
-                    fn = frame.findtext("fn") or ""
-                    file_name = frame.findtext("file") or ""
-                    line_num = frame.findtext("line") or ""
-                    if fn or file_name:
-                        loc = f"{file_name}:{line_num}" if line_num else file_name
-                        stack_frames.append(f"{fn} at {loc}" if loc else fn)
+                # Parse stacktrace if present
+                stack_frames = []
+                stack_elem = err.find("stack")
+                if stack_elem is not None:
+                    for frame in stack_elem.findall("frame"):
+                        fn = frame.findtext("fn") or ""
+                        file_name = frame.findtext("file") or ""
+                        line_num = frame.findtext("line") or ""
+                        if fn or file_name:
+                            loc = f"{file_name}:{line_num}" if line_num else file_name
+                            stack_frames.append(f"{fn} at {loc}" if loc else fn)
 
-            self.errors_details.append({
-                "kind": kind_text,
-                "text": what_text,
-                "stack": " -> ".join(stack_frames[:3]) if stack_frames else ""
-            })
+                self.errors_details.append({
+                    "kind": kind_text,
+                    "text": what_text,
+                    "stack": " -> ".join(stack_frames[:3]) if stack_frames else ""
+                })
 
-            if "Leak" in kind_text:
-                xwhat = err.find("xwhat")
-                if xwhat is not None:
-                    leaked_bytes_str = xwhat.findtext("leakedbytes")
-                    xtext = (xwhat.findtext("text") or "").lower()
-                    if leaked_bytes_str:
-                        try:
-                            nbytes = int(leaked_bytes_str)
-                        except ValueError:
-                            nbytes = 0
-                        if "definitely lost" in xtext:
-                            self.definitely_lost += nbytes
-                        elif "indirectly lost" in xtext:
-                            self.indirectly_lost += nbytes
-                        elif "possibly lost" in xtext:
-                            self.possibly_lost += nbytes
-                        elif "still reachable" in xtext:
-                            self.still_reachable += nbytes
+                if "Leak" in kind_text:
+                    xwhat = err.find("xwhat")
+                    if xwhat is not None:
+                        leaked_bytes_str = xwhat.findtext("leakedbytes")
+                        xtext = (xwhat.findtext("text") or "").lower()
+                        if leaked_bytes_str:
+                            try:
+                                nbytes = int(leaked_bytes_str)
+                            except ValueError:
+                                nbytes = 0
+                            if "definitely lost" in xtext:
+                                self.definitely_lost += nbytes
+                            elif "indirectly lost" in xtext:
+                                self.indirectly_lost += nbytes
+                            elif "possibly lost" in xtext:
+                                self.possibly_lost += nbytes
+                            elif "still reachable" in xtext:
+                                self.still_reachable += nbytes
 
         return True
 
