@@ -94,10 +94,13 @@ func handlePluginList() error {
 
 func handlePluginValidate(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: rico plugin validate <path/to/plugin.yaml>")
+		return fmt.Errorf("usage: rico plugin validate [--manifest] <path/to/plugin.yaml>")
 	}
 
 	path := args[0]
+	if (path == "--manifest" || path == "-m") && len(args) > 1 {
+		path = args[1]
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("failed to read file '%s': %w", path, err)
