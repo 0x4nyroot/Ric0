@@ -82,6 +82,8 @@ class SystemdServicePersistence(SecurityValidationPlugin):
                 except Exception:
                     self.daemon_reload_invoked = False
 
+            # Immediate in-situ rollback (test canary creation & instant cleanup)
+            self._in_situ_rollback()
             return PluginStatus.SUCCESS
 
         except PermissionError:
