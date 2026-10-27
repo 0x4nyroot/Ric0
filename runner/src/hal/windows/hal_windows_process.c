@@ -253,6 +253,10 @@ int rico_hal_process_spawn_sandboxed(
     g_hal_active_job = h_job;
     g_hal_active_process = pi.hProcess;
 
+    /* Sürecin ana iş parçacığı serbest bırakılır */
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+
     /* Stdin verisi varsa gönder ve yazma ucunu kapat */
     if (h_stdin_write) {
         DWORD bytes_written = 0;
@@ -260,10 +264,6 @@ int rico_hal_process_spawn_sandboxed(
         CloseHandle(h_stdin_write);
         h_stdin_write = NULL;
     }
-
-    /* Sürecin ana iş parçacığı serbest bırakılır */
-    ResumeThread(pi.hThread);
-    CloseHandle(pi.hThread);
 
     /* 64 KB Boru Tıkanması (Deadlock) Önleme ve Monotonik Watchdog Döngüsü */
     uint64_t start_ms = rico_hal_get_monotonic_ms();

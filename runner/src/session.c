@@ -510,8 +510,6 @@ int runner_session_run_client(const char *server_host,
                 runner_socket_send_frame(fd, &ack_hdr, ack_cipher, ack_tag);
             }
 
-            handshake_client_wipe(&hs_ctx);
-            runner_socket_close(fd);
             exit_status = RICO_SCOPE_ERR_REVOKED;
             break;
         } else if (rx_frame.header.frame_type == FRAME_ABORT_EMERGENCY ||
