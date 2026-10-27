@@ -250,7 +250,12 @@ func (s *TokenSigner) VerifyTokenWithTime(rawJSON []byte, signature []byte, now 
 		return nil, fmt.Errorf("%w: invalid target IP in verified payload", ErrInvalidTargetIP)
 	}
 
-	// 4. Expiration check (fail-closed)
+	// 4. Clock drift check (±60 seconds window, fail-closed)
+	if payload.IssuedAt > 0 && now.Unix() < payload.IssuedAt-60 {
+		return nil, fmt.Errorf("%w: token issued_at (%d) is in the future beyond tolerance (now %d)", ErrTimeDrift, payload.IssuedAt, now.Unix())
+	}
+
+	// 5. Expiration check (fail-closed)
 	if payload.ValidUntil < now.Unix() {
 		return nil, fmt.Errorf("%w: token expired at %d, current time %d", ErrTokenExpired, payload.ValidUntil, now.Unix())
 	}

@@ -194,7 +194,6 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 
 	// 3. Multi-chunk buffering and reassembly
 	e.mu.Lock()
-	defer e.mu.Unlock()
 
 	buf, exists := e.reassemblies[effectiveRunID]
 	if !exists {
@@ -208,11 +207,13 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 	}
 
 	if buf.TotalChunks != chunk.TotalChunks {
+		e.mu.Unlock()
 		return nil, fmt.Errorf("%w: expected %d, got %d",
 			ErrInconsistentTotalChunks, buf.TotalChunks, chunk.TotalChunks)
 	}
 
 	if _, dup := buf.Chunks[chunk.ChunkIndex]; dup {
+		e.mu.Unlock()
 		return nil, fmt.Errorf("%w: index %d for run %s", ErrDuplicateChunk, chunk.ChunkIndex, effectiveRunID)
 	}
 
@@ -225,11 +226,13 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 	receivedCount := uint32(len(buf.Chunks))
 
 	if receivedCount < buf.TotalChunks {
+		total := buf.TotalChunks
+		e.mu.Unlock()
 		return &IngestionResult{
 			IsComplete: false,
 			Artifact:   nil,
 			Received:   receivedCount,
-			Total:      buf.TotalChunks,
+			Total:      total,
 		}, nil
 	}
 
@@ -238,12 +241,17 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 	for i := uint32(0); i < buf.TotalChunks; i++ {
 		chunkData, ok := buf.Chunks[i]
 		if !ok {
+			e.mu.Unlock()
 			return nil, fmt.Errorf("internal reassembly error: missing chunk %d of %d", i, buf.TotalChunks)
 		}
 		combinedData = append(combinedData, chunkData...)
 	}
 
 	delete(e.reassemblies, effectiveRunID)
+	totalChunks := buf.TotalChunks
+	attestPubKey := buf.AttestationPublicKey
+	attestSig := buf.AttestationSignature
+	e.mu.Unlock()
 
 	combinedChecksum := protocol.ComputeEvidenceChecksum(combinedData)
 
@@ -261,7 +269,7 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 	}
 
 	metaMap := map[string]any{
-		"total_chunks":  buf.TotalChunks,
+		"total_chunks":  totalChunks,
 		"reconstructed": true,
 		"verified":      true,
 	}
@@ -281,8 +289,8 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 		ArtifactType:         "execution_evidence",
 		RawOutput:            rawOutput,
 		SHA256Digest:         combinedChecksum,
-		AttestationPublicKey: buf.AttestationPublicKey,
-		AttestationSignature: buf.AttestationSignature,
+		AttestationPublicKey: attestPubKey,
+		AttestationSignature: attestSig,
 		Metadata:             meta,
 		CapturedAt:           time.Now(),
 	}
@@ -315,8 +323,8 @@ func (e *EvidenceIngester) IngestChunk(ctx context.Context, runID string, chunk 
 	return &IngestionResult{
 		IsComplete: true,
 		Artifact:   created,
-		Received:   buf.TotalChunks,
-		Total:      buf.TotalChunks,
+		Received:   totalChunks,
+		Total:      totalChunks,
 	}, nil
 }
 

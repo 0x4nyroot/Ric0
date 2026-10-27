@@ -19,6 +19,18 @@ const (
 	DefaultDBSSLMode  = "verify-full"
 )
 
+// DefaultConfig returns the default configuration for PostgreSQL on mandatory port 5099.
+func DefaultConfig() Config {
+	return Config{
+		Host:     DefaultDBHost,
+		Port:     DefaultDBPort,
+		Database: DefaultDBName,
+		User:     DefaultDBUser,
+		Password: DefaultDBPassword,
+		SSLMode:  ResolveDefaultSSLMode(DefaultDBHost),
+	}
+}
+
 // Default WORM S3 object storage configuration constants.
 const (
 	DefaultS3Endpoint      = "127.0.0.1:9000"

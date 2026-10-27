@@ -67,30 +67,9 @@ Flags for 'get':
 }
 
 func getDBConfig() store.Config {
-	cfg := store.Config{
-		Host:     "127.0.0.1",
-		Port:     5099,
-		Database: "rric00_evidence_db",
-		User:     "rric00_admin",
-		Password: "rric00_secure_pass",
-		SSLMode:  "disable",
-	}
-	if host := os.Getenv("RICO_DB_HOST"); host != "" {
-		cfg.Host = host
-	}
-	if portStr := os.Getenv("RICO_DB_PORT"); portStr != "" {
-		if p, err := strconv.Atoi(portStr); err == nil {
-			cfg.Port = p
-		}
-	}
-	if dbName := os.Getenv("RICO_DB_NAME"); dbName != "" {
-		cfg.Database = dbName
-	}
-	if user := os.Getenv("RICO_DB_USER"); user != "" {
-		cfg.User = user
-	}
-	if pass := os.Getenv("RICO_DB_PASSWORD"); pass != "" {
-		cfg.Password = pass
+	cfg, err := store.LoadConfigFromEnv()
+	if err != nil {
+		return store.DefaultConfig()
 	}
 	return cfg
 }
