@@ -20,11 +20,10 @@ class RegistryRunPersistence(SecurityValidationPlugin):
     and Layer 2 reg delete command fallback. Zero residue guaranteed.
     """
 
-    # In-memory dictionary for Linux/cross-platform simulation mode
-    _simulated_registry: dict[str, str] = {}
-
     def __init__(self, parameters: dict[str, Any] | None = None):
         super().__init__(parameters)
+        # In-memory dictionary for Linux/cross-platform simulation mode
+        self._simulated_registry: dict[str, str] = {}
         self.root_key_name: str = str(
             self.parameters.get("root_key", "HKEY_CURRENT_USER")
         )

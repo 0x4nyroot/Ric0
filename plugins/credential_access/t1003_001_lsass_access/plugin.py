@@ -105,7 +105,14 @@ class LSASSMemoryHandleAudit(SecurityValidationPlugin):
                 return PluginStatus.FAILED
 
             try:
+                from ctypes import wintypes
+
                 k32 = WinDLL("kernel32.dll", use_last_error=True)
+                k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+                k32.OpenProcess.restype = wintypes.HANDLE
+                k32.CloseHandle.argtypes = [wintypes.HANDLE]
+                k32.CloseHandle.restype = wintypes.BOOL
+
                 # Register emergency rollback hook with CleanupCoordinator
                 self.cleanup_coordinator.register_hook(
                     self._close_handle_safe, name="lsass_handle_cleanup"
@@ -166,7 +173,11 @@ class LSASSMemoryHandleAudit(SecurityValidationPlugin):
         """Safely close any open process handle."""
         if self._raw_handle:
             try:
+                from ctypes import wintypes
+
                 k32 = WinDLL("kernel32.dll", use_last_error=True)
+                k32.CloseHandle.argtypes = [wintypes.HANDLE]
+                k32.CloseHandle.restype = wintypes.BOOL
                 k32.CloseHandle(self._raw_handle)
             except Exception:
                 pass
