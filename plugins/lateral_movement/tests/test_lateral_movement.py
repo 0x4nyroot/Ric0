@@ -2,7 +2,6 @@ import importlib.util
 import json
 import os
 import sys
-import pytest
 
 from rico_validation_sdk import PluginStatus
 
@@ -41,8 +40,10 @@ def test_t1021_002_smb_suite_precheck_and_cleanup():
 
 
 def test_t1021_004_ssh_suite_precheck_and_cleanup():
-    cls = load_plugin("plugins/lateral_movement/t1021_004_ssh_probe/plugin.py", "SSHProbe")
-    plugin = cls(parameters={"target_host": "127.0.0.1", "target_port": 1, "audit_agent_socket": False})
+    path = "plugins/lateral_movement/t1021_004_ssh_probe/plugin.py"
+    cls = load_plugin(path, "SSHProbe")
+    params = {"target_host": "127.0.0.1", "target_port": 1, "audit_agent_socket": False}
+    plugin = cls(parameters=params)
     out = plugin.run_safe("test-ssh-suite")
     res = json.loads(out)
     assert res["status"] in (PluginStatus.SUCCESS, PluginStatus.BLOCKED_BY_DEFENSE)

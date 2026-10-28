@@ -67,7 +67,8 @@ class SSHProbe(SecurityValidationPlugin):
             # Send synthetic client identification banner
             sock.sendall(SSH_CLIENT_BANNER)
 
-            # Read server protocol banner (RFC 4253 Section 4.2: Max 255 bytes line ending with \r\n)
+            # Read server protocol banner
+            # (RFC 4253 Section 4.2: Max 255 bytes line ending with \r\n)
             buf = bytearray()
             while len(buf) < 255:
                 chunk = sock.recv(1)
@@ -85,7 +86,7 @@ class SSHProbe(SecurityValidationPlugin):
             self._close_socket()
             return PluginStatus.SUCCESS
 
-        except (ConnectionRefusedError, socket.timeout) as ex:
+        except (TimeoutError, ConnectionRefusedError) as ex:
             self.latency_ms = (time.perf_counter() - start_time) * 1000.0
             self.connected = False
             self.os_error_code = getattr(ex, "errno", 111)

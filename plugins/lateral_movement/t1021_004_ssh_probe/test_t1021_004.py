@@ -5,7 +5,6 @@ import socket
 import threading
 import time
 from unittest.mock import patch
-import pytest
 
 from rico_validation_sdk import PluginStatus
 
@@ -31,7 +30,7 @@ def _run_mock_ssh_server(ready_evt, stop_evt, port_holder):
         # Send OpenSSH banner
         conn.sendall(b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13\r\n")
         # Read client probe banner
-        data = conn.recv(128)
+        conn.recv(128)
         time.sleep(0.05)
         conn.close()
     except Exception:
@@ -76,7 +75,8 @@ def test_t1021_004_agent_socket_detection(tmp_path):
     s.bind(str(mock_sock))
 
     try:
-        plugin = SSHProbe(parameters={"target_host": "127.0.0.1", "target_port": 1, "audit_agent_socket": True})
+        params = {"target_host": "127.0.0.1", "target_port": 1, "audit_agent_socket": True}
+        plugin = SSHProbe(parameters=params)
         with patch.dict(os.environ, {"SSH_AUTH_SOCK": str(mock_sock)}):
             plugin._audit_local_agent_socket()
             assert plugin.ssh_auth_sock_detected is True
