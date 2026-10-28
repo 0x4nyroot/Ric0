@@ -221,7 +221,7 @@ int runner_cleanup_verify_python_artifacts(void) {
 
 int runner_cleanup_verify_residual(void) {
     int residual_errors = 0;
-#if defined(__linux__) || !defined(_WIN32)
+#if !defined(_WIN32)
     pid_t target_pid = g_tracked_child_pid;
 #endif
 
@@ -232,7 +232,7 @@ int runner_cleanup_verify_residual(void) {
     if (g_tracked_child_pid != 0) {
         residual_errors++;
     }
-#elif defined(__linux__) || !defined(_WIN32)
+#else
     // Reap all terminated child processes to prevent zombies
     while (waitpid(-1, NULL, WNOHANG) > 0) {}
 
