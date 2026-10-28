@@ -84,7 +84,8 @@ class SMBShareProbe(SecurityValidationPlugin):
                 # Check for NetBIOS + SMB2 magic header \xfeSMB
                 if resp[4:8] == b"\xfeSMB":
                     self.smb_response_received = True
-                    # Parse dialect revision if response length permits (offset 68: StructureSize 65, SecurityMode, DialectRevision at 72)
+                    # Parse dialect revision if response length permits
+                    # (offset 68: StructureSize 65, SecurityMode, DialectRevision at 72)
                     if len(resp) >= 74:
                         dialect_rev = struct.unpack("<H", resp[72:74])[0]
                         self.negotiate_dialect = f"0x{dialect_rev:04x}"
@@ -94,7 +95,7 @@ class SMBShareProbe(SecurityValidationPlugin):
             self._close_socket()
             return PluginStatus.SUCCESS
 
-        except (ConnectionRefusedError, socket.timeout) as ex:
+        except (TimeoutError, ConnectionRefusedError) as ex:
             self.latency_ms = (time.perf_counter() - start_time) * 1000.0
             self.connected = False
             self.os_error_code = getattr(ex, "errno", 111)

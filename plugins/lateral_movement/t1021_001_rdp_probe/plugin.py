@@ -11,7 +11,8 @@ from rico_validation_sdk import EvidenceArtifact, PluginStatus, SecurityValidati
 X224_CR_PDU = (
     b"\x03\x00\x00\x13"  # TPKT Header (Version 3, Reserved 0, Length 19)
     b"\x0e\xe0\x00\x00\x00\x00\x00"  # COTP CR (Length 14, PDU Type 0xe0 CR, DST/SRC 0, Class 0)
-    b"\x01\x00\x08\x00\x03\x00\x00\x00"  # RDP NegReq (Type 1, Flags 0, Length 8, Protocols SSL|HYBRID)
+    # RDP NegReq (Type 1, Flags 0, Length 8, Protocols SSL|HYBRID)
+    b"\x01\x00\x08\x00\x03\x00\x00\x00"
 )
 
 
@@ -64,7 +65,7 @@ class RDPPortProbe(SecurityValidationPlugin):
             self._abort_socket_rst()
             return PluginStatus.SUCCESS
 
-        except (ConnectionRefusedError, socket.timeout) as ex:
+        except (TimeoutError, ConnectionRefusedError) as ex:
             self.latency_ms = (time.perf_counter() - start_time) * 1000.0
             self.connected = False
             self.os_error_code = getattr(ex, "errno", 111)

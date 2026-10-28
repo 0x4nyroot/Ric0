@@ -5,7 +5,6 @@ import socket
 import struct
 import threading
 import time
-import pytest
 
 from rico_validation_sdk import PluginStatus
 
