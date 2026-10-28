@@ -1,9 +1,7 @@
 import importlib.util
 import json
 import os
-import subprocess
 from unittest.mock import MagicMock, patch
-import pytest
 
 from rico_validation_sdk import PluginStatus
 
@@ -87,7 +85,12 @@ def test_t1053_005_windows_mock_schtasks():
             mock_res.returncode = 0
         return mock_res
 
-    with patch("subprocess.run", side_effect=mock_run), patch("platform.system", return_value="Windows"), patch("shutil.which", return_value="C:\\Windows\\System32\\schtasks.exe"):
+    schtasks_exe = "C:\\Windows\\System32\\schtasks.exe"
+    with (
+        patch("subprocess.run", side_effect=mock_run),
+        patch("platform.system", return_value="Windows"),
+        patch("shutil.which", return_value=schtasks_exe),
+    ):
         plugin = ScheduledTaskPersistence(
             parameters={
                 "task_name": "Rric00MockTask",
@@ -118,7 +121,12 @@ def test_t1053_005_access_denied_blocked_by_defense():
             mock_res.returncode = 0
         return mock_res
 
-    with patch("subprocess.run", side_effect=mock_run_denied), patch("platform.system", return_value="Windows"), patch("shutil.which", return_value="C:\\Windows\\System32\\schtasks.exe"):
+    schtasks_exe = "C:\\Windows\\System32\\schtasks.exe"
+    with (
+        patch("subprocess.run", side_effect=mock_run_denied),
+        patch("platform.system", return_value="Windows"),
+        patch("shutil.which", return_value=schtasks_exe),
+    ):
         plugin = ScheduledTaskPersistence(
             parameters={
                 "task_name": "Rric00BlockedTask",

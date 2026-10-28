@@ -2,7 +2,6 @@ import importlib.util
 import json
 import os
 from unittest.mock import MagicMock, patch
-import pytest
 
 from rico_validation_sdk import PluginStatus
 

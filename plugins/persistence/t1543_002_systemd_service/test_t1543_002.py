@@ -1,7 +1,6 @@
 import importlib.util
 import json
 import os
-import pytest
 
 from rico_validation_sdk import PluginStatus
 

@@ -2,7 +2,6 @@ import importlib.util
 import json
 import os
 import sys
-import pytest
 
 from rico_validation_sdk import PluginStatus
 
@@ -21,7 +20,8 @@ def load_plugin(rel_path: str, class_name: str):
 
 
 def test_t1543_002_suite_lifecycle_and_zero_residue(tmp_path):
-    cls = load_plugin("plugins/persistence/t1543_002_systemd_service/plugin.py", "SystemdServicePersistence")
+    path = "plugins/persistence/t1543_002_systemd_service/plugin.py"
+    cls = load_plugin(path, "SystemdServicePersistence")
     unit_dir = str(tmp_path / "systemd_suite")
     plugin = cls(
         parameters={
@@ -39,7 +39,8 @@ def test_t1543_002_suite_lifecycle_and_zero_residue(tmp_path):
 
 
 def test_t1547_001_suite_lifecycle_and_zero_residue():
-    cls = load_plugin("plugins/persistence/t1547_001_registry_run/plugin.py", "RegistryRunPersistence")
+    path = "plugins/persistence/t1547_001_registry_run/plugin.py"
+    cls = load_plugin(path, "RegistryRunPersistence")
     plugin = cls(
         parameters={
             "value_name": "Rric00SuiteCanary",
@@ -55,7 +56,8 @@ def test_t1547_001_suite_lifecycle_and_zero_residue():
 
 
 def test_t1053_005_suite_lifecycle_and_zero_residue():
-    cls = load_plugin("plugins/persistence/t1053_005_scheduled_task/plugin.py", "ScheduledTaskPersistence")
+    path = "plugins/persistence/t1053_005_scheduled_task/plugin.py"
+    cls = load_plugin(path, "ScheduledTaskPersistence")
     plugin = cls(
         parameters={
             "task_name": "Rric00SuiteTask",
