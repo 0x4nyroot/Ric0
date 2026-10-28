@@ -255,7 +255,7 @@ func TestE2E_FullLifecycle_LiveTCP_WithWORMVerification(t *testing.T) {
 			return
 		}
 
-		decTask, err := protocol.DecryptPayload(sessionKey, taskFrame.Header.Nonce[:], taskFrame.Payload, taskFrame.Tag, nil)
+		decTask, err := protocol.DecryptFrame(taskFrame, sessionKey)
 		if err != nil {
 			t.Errorf("runner: failed decrypting task assign: %v", err)
 			return
@@ -288,12 +288,11 @@ func TestE2E_FullLifecycle_LiveTCP_WithWORMVerification(t *testing.T) {
 		}
 		ackBytes, _ := protocol.EncodeJSON(taskAck)
 		nonceAck := protocol.ConstructRFC8439Nonce(uint32(taskFrame.Header.StreamID), true, 1)
-		cipherAck, tagAck, err := protocol.EncryptPayload(sessionKey, nonceAck[:], ackBytes, nil)
-		if err != nil {
+		frameAck := protocol.NewEncryptedFrame(protocol.FrameTaskAck, taskFrame.Header.StreamID, 1, nonceAck, nil, nil, 0)
+		if err := protocol.EncryptFrame(frameAck, ackBytes, sessionKey); err != nil {
 			t.Errorf("runner: failed encrypting task ack: %v", err)
 			return
 		}
-		frameAck := protocol.NewEncryptedFrame(protocol.FrameTaskAck, taskFrame.Header.StreamID, 1, nonceAck, cipherAck, tagAck, 0)
 		if err := clientCodec.WriteFrame(frameAck); err != nil {
 			t.Errorf("runner: failed writing task ack frame: %v", err)
 			return
@@ -310,12 +309,11 @@ func TestE2E_FullLifecycle_LiveTCP_WithWORMVerification(t *testing.T) {
 		}
 		chunkBytes, _ := protocol.EncodeJSON(chunk)
 		nonceEv := protocol.ConstructRFC8439Nonce(uint32(taskFrame.Header.StreamID), true, 2)
-		cipherEv, tagEv, err := protocol.EncryptPayload(sessionKey, nonceEv[:], chunkBytes, nil)
-		if err != nil {
+		frameEv := protocol.NewEncryptedFrame(protocol.FrameEvidenceStream, taskFrame.Header.StreamID, 2, nonceEv, nil, nil, protocol.FlagLastChunk)
+		if err := protocol.EncryptFrame(frameEv, chunkBytes, sessionKey); err != nil {
 			t.Errorf("runner: failed encrypting evidence chunk: %v", err)
 			return
 		}
-		frameEv := protocol.NewEncryptedFrame(protocol.FrameEvidenceStream, taskFrame.Header.StreamID, 2, nonceEv, cipherEv, tagEv, protocol.FlagLastChunk)
 		if err := clientCodec.WriteFrame(frameEv); err != nil {
 			t.Errorf("runner: failed writing evidence frame: %v", err)
 			return
@@ -340,12 +338,11 @@ func TestE2E_FullLifecycle_LiveTCP_WithWORMVerification(t *testing.T) {
 		}
 		clnAckBytes, _ := protocol.EncodeJSON(clnAck)
 		nonceClnAck := protocol.ConstructRFC8439Nonce(uint32(taskFrame.Header.StreamID), true, 3)
-		cipherClnAck, tagClnAck, err := protocol.EncryptPayload(sessionKey, nonceClnAck[:], clnAckBytes, nil)
-		if err != nil {
+		frameClnAck := protocol.NewEncryptedFrame(protocol.FrameCleanupAck, taskFrame.Header.StreamID, 3, nonceClnAck, nil, nil, 0)
+		if err := protocol.EncryptFrame(frameClnAck, clnAckBytes, sessionKey); err != nil {
 			t.Errorf("runner: failed encrypting cleanup ack: %v", err)
 			return
 		}
-		frameClnAck := protocol.NewEncryptedFrame(protocol.FrameCleanupAck, taskFrame.Header.StreamID, 3, nonceClnAck, cipherClnAck, tagClnAck, 0)
 		if err := clientCodec.WriteFrame(frameClnAck); err != nil {
 			t.Errorf("runner: failed writing cleanup ack frame: %v", err)
 			return
@@ -559,8 +556,9 @@ func TestE2E_FailClosed_ResidueDetected(t *testing.T) {
 		}
 		chunkBytes, _ := protocol.EncodeJSON(chunk)
 		nonce1 := protocol.ConstructRFC8439Nonce(1, true, 1)
-		c1, t1, _ := protocol.EncryptPayload(sessionKey, nonce1[:], chunkBytes, nil)
-		_ = clientCodec.WriteFrame(protocol.NewEncryptedFrame(protocol.FrameEvidenceStream, 1, 1, nonce1, c1, t1, protocol.FlagLastChunk))
+		f1 := protocol.NewEncryptedFrame(protocol.FrameEvidenceStream, 1, 1, nonce1, nil, nil, protocol.FlagLastChunk)
+		_ = protocol.EncryptFrame(f1, chunkBytes, sessionKey)
+		_ = clientCodec.WriteFrame(f1)
 
 		// 2. Read Cleanup Order
 		_, _ = clientCodec.ReadFrame()
@@ -574,8 +572,9 @@ func TestE2E_FailClosed_ResidueDetected(t *testing.T) {
 		}
 		clnAckBytes, _ := protocol.EncodeJSON(clnAck)
 		nonce2 := protocol.ConstructRFC8439Nonce(1, true, 2)
-		c2, t2, _ := protocol.EncryptPayload(sessionKey, nonce2[:], clnAckBytes, nil)
-		_ = clientCodec.WriteFrame(protocol.NewEncryptedFrame(protocol.FrameCleanupAck, 1, 2, nonce2, c2, t2, 0))
+		f2 := protocol.NewEncryptedFrame(protocol.FrameCleanupAck, 1, 2, nonce2, nil, nil, 0)
+		_ = protocol.EncryptFrame(f2, clnAckBytes, sessionKey)
+		_ = clientCodec.WriteFrame(f2)
 	}()
 
 	_, err = lifecycleMgr.CoordinateRunLifecycle(ctx, runID, pfsm, sess)

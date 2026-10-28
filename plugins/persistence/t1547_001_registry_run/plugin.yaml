@@ -1,0 +1,68 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1547-001-registry-run"
+  name: "Boot or Logon Autostart Execution: Registry Run Keys Canary"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Audits EDR and Sysmon Event 13 detection of autostart execution canary value creation in HKCU Run key with instant zero-residue rollback."
+  category: "Persistence"
+
+mitre_attack:
+  tactic: "TA0003 - Persistence"
+  technique_id: "T1547.001"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+  binaries_required:
+    - "reg.exe"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "full"
+  impact_level: "low"
+  requires_network: false
+
+parameters:
+  root_key:
+    type: "string"
+    default: "HKEY_CURRENT_USER"
+    description: "Target root registry hive (HKCU or HKLM)."
+  sub_key:
+    type: "string"
+    default: "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+    description: "Target subkey path."
+  value_name:
+    type: "string"
+    default: "Rric00Canary"
+    description: "Canary registry value name."
+  value_data:
+    type: "string"
+    default: "C:\\Windows\\System32\\cmd.exe /c exit 0"
+    description: "Harmless canary command string."
+  simulate_on_linux:
+    type: "boolean"
+    default: true
+    description: "Whether to run in-memory simulation mode on non-Windows test environments."
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Immediately removes canary registry value via winreg.DeleteValue and Layer 2 reg delete command fallback. Zero residue guaranteed."
+  cleanup_commands:
+    - 'reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v Rric00Canary /f 2>nul || exit 0'
+
+evidence_contract:
+  expected_keys:
+    - "key_path"
+    - "value_name"
+    - "value_written"
+    - "value_data_sha256"
+    - "rollback_verified"
+    - "zero_residue"
+  sha256_hashing: true

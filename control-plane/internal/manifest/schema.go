@@ -98,7 +98,11 @@ const PluginManifestJSONSchema = `{
       "properties": {
         "mandatory": { "type": "boolean", "const": true },
         "action_type": { "type": "string", "enum": ["in_situ", "scripted", "reboot"] },
-        "description": { "type": "string", "minLength": 5 }
+        "description": { "type": "string", "minLength": 5 },
+        "cleanup_commands": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
       },
       "additionalProperties": false
     },

@@ -40,6 +40,8 @@ typedef struct {
     uint8_t  cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE];
     uint8_t  s_pub[RICO_X25519_KEY_SIZE];
     uint8_t  session_key[RICO_AEAD_KEY_SIZE];
+    uint8_t  key_c2s[RICO_AEAD_KEY_SIZE];
+    uint8_t  key_s2c[RICO_AEAD_KEY_SIZE];
     uint32_t stream_id;
     uint32_t sequence_counter;
     bool     established;

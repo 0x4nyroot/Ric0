@@ -144,7 +144,7 @@ func TestWireDispatcher_FullHandshakeAndTaskDispatch(t *testing.T) {
 		t.Errorf("FrameType mismatch: got %v, want %v", taskFrame.Header.FrameType, protocol.FrameTaskAssign)
 	}
 
-	decryptedTask, err := protocol.DecryptPayload(clientSession.SessionKey(), taskFrame.Header.Nonce[:], taskFrame.Payload, taskFrame.Tag, nil)
+	decryptedTask, err := protocol.DecryptFrame(taskFrame, clientSession.SessionKey())
 	if err != nil {
 		t.Fatalf("Client failed to decrypt task: %v", err)
 	}
@@ -155,11 +155,10 @@ func TestWireDispatcher_FullHandshakeAndTaskDispatch(t *testing.T) {
 	// 8. İstemci -> Sunucu: Şifreli ACK Gönder (`FRAME_TASK_ACK`)
 	ackNonce := protocol.ConstructRFC8439Nonce(10, true, 1)
 	ackPlaintext := []byte("ACK_TASK_RECEIVED_AND_VALIDATED")
-	ackCipher, ackTag, err := protocol.EncryptPayload(clientSession.SessionKey(), ackNonce[:], ackPlaintext, nil)
-	if err != nil {
+	ackFrame := protocol.NewEncryptedFrame(protocol.FrameTaskAck, 10, 1, ackNonce, nil, nil, 0)
+	if err := protocol.EncryptFrame(ackFrame, ackPlaintext, clientSession.SessionKey()); err != nil {
 		t.Fatalf("Client failed to encrypt ACK: %v", err)
 	}
-	ackFrame := protocol.NewEncryptedFrame(protocol.FrameTaskAck, 10, 1, ackNonce, ackCipher, ackTag, 0)
 	if err := codec.WriteFrame(ackFrame); err != nil {
 		t.Fatalf("Client failed to write ACK frame: %v", err)
 	}
@@ -311,8 +310,10 @@ func TestWireSession_AntiReplayDetection(t *testing.T) {
 
 	// İstemci: Sıra numarası 42 ile bir paket gönder
 	nonce := protocol.ConstructRFC8439Nonce(1, true, 42)
-	cipher, tag, _ := protocol.EncryptPayload(client.SessionKey(), nonce[:], []byte("PING"), nil)
-	frame := protocol.NewEncryptedFrame(protocol.FrameHeartbeat, 1, 42, nonce, cipher, tag, 0)
+	frame := protocol.NewEncryptedFrame(protocol.FrameHeartbeat, 1, 42, nonce, nil, nil, 0)
+	if err := protocol.EncryptFrame(frame, []byte("PING"), client.SessionKey()); err != nil {
+		t.Fatalf("EncryptFrame failed: %v", err)
+	}
 	_ = codec.WriteFrame(frame)
 
 	// Sunucu: İlk paketi kabul eder
@@ -379,7 +380,10 @@ func TestWireSession_TypedEventLifecycleAndEvidenceFidelity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Client read task frame failed: %v", err)
 	}
-	decryptedTaskData, _ := protocol.DecryptPayload(client.SessionKey(), taskFrame.Header.Nonce[:], taskFrame.Payload, taskFrame.Tag, nil)
+	decryptedTaskData, err := protocol.DecryptFrame(taskFrame, client.SessionKey())
+	if err != nil {
+		t.Fatalf("Client decrypt task frame failed: %v", err)
+	}
 	decodedTask, _ := protocol.DecodeJSON[protocol.TaskAssignPayload](decryptedTaskData)
 	if decodedTask.TaskID != task.TaskID {
 		t.Fatalf("TaskID mismatch: %s", decodedTask.TaskID)
@@ -421,7 +425,10 @@ func TestWireSession_TypedEventLifecycleAndEvidenceFidelity(t *testing.T) {
 	}
 
 	ackFrame, _ := codec.ReadFrame()
-	decryptedAckData, _ := protocol.DecryptPayload(client.SessionKey(), ackFrame.Header.Nonce[:], ackFrame.Payload, ackFrame.Tag, nil)
+	decryptedAckData, err := protocol.DecryptFrame(ackFrame, client.SessionKey())
+	if err != nil {
+		t.Fatalf("Client decrypt ACK frame failed: %v", err)
+	}
 	decodedAck, _ := protocol.DecodeJSON[protocol.EvidenceAckPayload](decryptedAckData)
 	if !decodedAck.Verified || decodedAck.LedgerEntryID != "ledger-block-101" {
 		t.Fatalf("Evidence ACK verification failed")
@@ -436,8 +443,8 @@ func TestWireSession_TypedEventLifecycleAndEvidenceFidelity(t *testing.T) {
 	}
 	corruptBytes, _ := protocol.EncodeJSON(corruptChunk)
 	nonce := protocol.ConstructRFC8439Nonce(1, true, 11)
-	cipher, tag, _ := protocol.EncryptPayload(client.SessionKey(), nonce[:], corruptBytes, nil)
-	badEvidenceFrame := protocol.NewEncryptedFrame(protocol.FrameEvidenceStream, 1, 11, nonce, cipher, tag, 0)
+	badEvidenceFrame := protocol.NewEncryptedFrame(protocol.FrameEvidenceStream, 1, 11, nonce, nil, nil, 0)
+	_ = protocol.EncryptFrame(badEvidenceFrame, corruptBytes, client.SessionKey())
 	_ = codec.WriteFrame(badEvidenceFrame)
 
 	_, err = serverSession.ReceiveEvidenceChunk()
@@ -455,7 +462,10 @@ func TestWireSession_TypedEventLifecycleAndEvidenceFidelity(t *testing.T) {
 	if (abortFrame.Header.Flags & protocol.FlagEmergencyAbort) == 0 {
 		t.Errorf("FlagEmergencyAbort must be set")
 	}
-	decryptedAbortData, _ := protocol.DecryptPayload(client.SessionKey(), abortFrame.Header.Nonce[:], abortFrame.Payload, abortFrame.Tag, nil)
+	decryptedAbortData, err := protocol.DecryptFrame(abortFrame, client.SessionKey())
+	if err != nil {
+		t.Fatalf("Client decrypt abort frame failed: %v", err)
+	}
 	decodedAbort, _ := protocol.DecodeJSON[protocol.EmergencyAbortPayload](decryptedAbortData)
 	if decodedAbort.Reason != reason {
 		t.Fatalf("Abort reason mismatch: got %q, want %q", decodedAbort.Reason, reason)
@@ -467,7 +477,10 @@ func TestWireSession_TypedEventLifecycleAndEvidenceFidelity(t *testing.T) {
 		t.Fatalf("SendCleanupOrderPayload failed: %v", err)
 	}
 	cleanupFrame, _ := codec.ReadFrame()
-	decryptedCleanupData, _ := protocol.DecryptPayload(client.SessionKey(), cleanupFrame.Header.Nonce[:], cleanupFrame.Payload, cleanupFrame.Tag, nil)
+	decryptedCleanupData, err := protocol.DecryptFrame(cleanupFrame, client.SessionKey())
+	if err != nil {
+		t.Fatalf("Client decrypt cleanup frame failed: %v", err)
+	}
 	decodedCleanup, _ := protocol.DecodeJSON[protocol.CleanupOrderPayload](decryptedCleanupData)
 	if !decodedCleanup.Force || decodedCleanup.TaskID != task.TaskID {
 		t.Fatalf("Cleanup order mismatch")

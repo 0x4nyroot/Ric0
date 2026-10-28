@@ -3,9 +3,18 @@
 #include "crypto/monocypher-ed25519.h"
 
 #include <string.h>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <wincrypt.h>
+#else
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/random.h>
+#endif
 
 /* ============================================================================
  * Kriptografik Rastgelelik ve Bellek Temizliği
@@ -14,6 +23,15 @@
 int crypto_random_bytes(uint8_t *buf, size_t len) {
     if (!buf || len == 0) return -1;
 
+#if defined(_WIN32)
+    HCRYPTPROV hProv = 0;
+    if (!CryptAcquireContextA(&hProv, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT | CRYPT_SILENT)) {
+        return -1;
+    }
+    BOOL ok = CryptGenRandom(hProv, (DWORD)len, (BYTE *)buf);
+    CryptReleaseContext(hProv, 0);
+    return ok ? 0 : -1;
+#else
     size_t total = 0;
     while (total < len) {
         ssize_t ret = getrandom(buf + total, len - total, 0);
@@ -36,6 +54,7 @@ int crypto_random_bytes(uint8_t *buf, size_t len) {
         }
     }
     return 0;
+#endif
 }
 
 void crypto_secure_wipe(void *sec, size_t len) {
@@ -75,7 +94,7 @@ static const uint32_t K256[64] = {
 
 static void sha256_transform(sha256_internal_ctx_t *ctx, const uint8_t data[64]) {
     uint32_t a, b, c, d, e, f, g, h, m[64];
-    for (int i = 0; i < 16; i++) {
+    for (size_t i = 0; i < 16; i++) {
         m[i] = ((uint32_t)data[i * 4] << 24) |
                ((uint32_t)data[i * 4 + 1] << 16) |
                ((uint32_t)data[i * 4 + 2] << 8) |
@@ -151,7 +170,7 @@ static void sha256_final(sha256_internal_ctx_t *ctx, uint8_t hash[32]) {
     }
     sha256_transform(ctx, ctx->buffer);
 
-    for (int i = 0; i < 8; i++) {
+    for (size_t i = 0; i < 8; i++) {
         hash[i * 4]     = (uint8_t)((ctx->state[i] >> 24) & 0xff);
         hash[i * 4 + 1] = (uint8_t)((ctx->state[i] >> 16) & 0xff);
         hash[i * 4 + 2] = (uint8_t)((ctx->state[i] >> 8) & 0xff);
@@ -214,11 +233,11 @@ int crypto_hkdf_sha256(uint8_t *out, size_t out_len,
                        const uint8_t *salt, size_t salt_len,
                        const uint8_t *info, size_t info_len)
 {
-    if (!out || out_len == 0 || out_len > 255 * 32) return -1;
+    if (!out || out_len == 0 || out_len > (size_t)255 * 32) return -1;
     if (!ikm && ikm_len > 0) return -1;
 
     uint8_t prk[32];
-    uint8_t zero_salt[32] = {0};
+    static const uint8_t zero_salt[32] = {0};
     if (!salt || salt_len == 0) {
         salt = zero_salt;
         salt_len = 32;
@@ -303,13 +322,33 @@ int crypto_derive_x25519_shared(uint8_t shared[RICO_X25519_KEY_SIZE],
 
 int crypto_derive_hkdf_session_key(uint8_t key_out[RICO_AEAD_KEY_SIZE],
                                    const uint8_t shared[RICO_X25519_KEY_SIZE],
+                                   const uint8_t *salt, size_t salt_len,
                                    const uint8_t *info, size_t info_len)
 {
     if (!key_out || !shared) return -1;
     return crypto_hkdf_sha256(key_out, RICO_AEAD_KEY_SIZE,
                               shared, RICO_X25519_KEY_SIZE,
-                              NULL, 0,
+                              salt, salt_len,
                               info, info_len);
+}
+
+int crypto_derive_directional_session_keys(uint8_t c2s_key[RICO_AEAD_KEY_SIZE],
+                                           uint8_t s2c_key[RICO_AEAD_KEY_SIZE],
+                                           const uint8_t shared[RICO_X25519_KEY_SIZE],
+                                           const uint8_t *salt, size_t salt_len)
+{
+    if (!c2s_key || !s2c_key || !shared) return -1;
+    if (crypto_derive_hkdf_session_key(c2s_key, shared, salt, salt_len,
+                                       (const uint8_t*)RICO_HKDF_INFO_C2S,
+                                       strlen(RICO_HKDF_INFO_C2S)) != 0) {
+        return -1;
+    }
+    if (crypto_derive_hkdf_session_key(s2c_key, shared, salt, salt_len,
+                                       (const uint8_t*)RICO_HKDF_INFO_S2C,
+                                       strlen(RICO_HKDF_INFO_S2C)) != 0) {
+        return -1;
+    }
+    return 0;
 }
 
 /* ============================================================================
@@ -353,6 +392,68 @@ void crypto_sign_ed25519(uint8_t sig[RICO_ED25519_SIG_SIZE],
     if (!sig || !priv) return;
     if (msg_len > 0 && !msg) return;
     crypto_ed25519_sign(sig, priv, msg, msg_len);
+}
+
+int crypto_generate_ephemeral_ed25519_keypair(uint8_t pub[RICO_ED25519_PUBKEY_SIZE],
+                                              uint8_t priv[RICO_ED25519_PRIVKEY_SIZE])
+{
+    if (!pub || !priv) return -1;
+    uint8_t seed[32];
+    if (crypto_random_bytes(seed, 32) != 0) return -1;
+    crypto_generate_ed25519_keypair(pub, priv, seed);
+    crypto_secure_wipe(seed, sizeof(seed));
+    return 0;
+}
+
+void crypto_compute_evidence_attestation_digest(const char *task_id,
+                                                uint32_t chunk_seq,
+                                                const char *artifact_sha,
+                                                uint8_t digest_out[RICO_SHA256_DIGEST_SIZE])
+{
+    if (!digest_out) return;
+    sha256_internal_ctx_t ctx;
+    sha256_init(&ctx);
+    if (task_id) {
+        sha256_update(&ctx, (const uint8_t*)task_id, strlen(task_id));
+    }
+    uint8_t seq_bytes[4];
+    seq_bytes[0] = (uint8_t)((chunk_seq >> 24) & 0xFF);
+    seq_bytes[1] = (uint8_t)((chunk_seq >> 16) & 0xFF);
+    seq_bytes[2] = (uint8_t)((chunk_seq >> 8) & 0xFF);
+    seq_bytes[3] = (uint8_t)(chunk_seq & 0xFF);
+    sha256_update(&ctx, seq_bytes, 4);
+    if (artifact_sha) {
+        sha256_update(&ctx, (const uint8_t*)artifact_sha, strlen(artifact_sha));
+    }
+    sha256_final(&ctx, digest_out);
+}
+
+int crypto_sign_evidence_attestation(uint8_t sig_out[RICO_ED25519_SIG_SIZE],
+                                     const uint8_t priv[RICO_ED25519_PRIVKEY_SIZE],
+                                     const char *task_id,
+                                     uint32_t chunk_seq,
+                                     const char *artifact_sha)
+{
+    if (!sig_out || !priv) return -1;
+    uint8_t digest[RICO_SHA256_DIGEST_SIZE];
+    crypto_compute_evidence_attestation_digest(task_id, chunk_seq, artifact_sha, digest);
+    crypto_sign_ed25519(sig_out, priv, digest, sizeof(digest));
+    crypto_secure_wipe(digest, sizeof(digest));
+    return 0;
+}
+
+int crypto_verify_evidence_attestation(const uint8_t pub[RICO_ED25519_PUBKEY_SIZE],
+                                       const uint8_t sig[RICO_ED25519_SIG_SIZE],
+                                       const char *task_id,
+                                       uint32_t chunk_seq,
+                                       const char *artifact_sha)
+{
+    if (!pub || !sig) return -1;
+    uint8_t digest[RICO_SHA256_DIGEST_SIZE];
+    crypto_compute_evidence_attestation_digest(task_id, chunk_seq, artifact_sha, digest);
+    int rc = crypto_verify_ed25519(pub, digest, sig);
+    crypto_secure_wipe(digest, sizeof(digest));
+    return rc;
 }
 
 /* ============================================================================

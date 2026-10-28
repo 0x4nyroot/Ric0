@@ -185,7 +185,8 @@ cl.exe /nologo /W4 /WX /fsanitize=address /Zi /MDd ^
 
 ### Windows ASan Ortam Değişkenleri
 ```cmd
-set ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
+:: MSVC AddressSanitizer üzerinde LSan (detect_leaks) desteklenmediğinden halt_on_error kullanılır
+set ASAN_OPTIONS=halt_on_error=1
 bin\rico-runner-win-asan.exe --test
 ```
 

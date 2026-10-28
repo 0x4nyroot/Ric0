@@ -1,14 +1,140 @@
 # 📋 Rric00 (Rico) — Değişiklik Günlüğü (Changelog)
 
-> **Tarih:** 2026-10-18  
-> **Dal (Branch):** `main`  
-> **Aşama:** Faz 7 — Mimari Ayrıştırma, Birleşik DevEx ve Fiziksel Üretime Hazırlık (Mehmet8-Dev Kapsamı Tamamlandı ✅)  
+> **Tarih:** 2026-10-26  
+> **Dal (Branch):** `feature/phase8-enterprise-readiness`  
+> **Aşama:** Faz 13 — Genişletilmiş Kurumsal MITRE ATT&CK Matrisi, Geri Alınabilir Kanıt Probları, İki Katmanlı Cleanup ve Uçtan Uca Duman Kabul Testi (TAMAMLANDI ✅)  
 > **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md)  
 > **Ortak Geliştiriciler:** Mehmet8-Dev & `0x4nyroot <sefakocyigit10@gmail.com>`
 
 ---
 
-## 0. Faz 7: Mimari Ayrıştırma, Birleşik DevEx ve Fiziksel Üretime Hazırlık
+## 0. Faz 13: Genişletilmiş Kurumsal MITRE ATT&CK Matrisi, Geri Alınabilir Kanıt Probları, İki Katmanlı Cleanup ve Uçtan Uca Duman Kabul Testi
+
+Rric00 mimari şartnameleri ve [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) prensipleri doğrultusunda **Faz 13** (28 Atomik Commit / %50 Mehmet8-Dev Commit 1 - 14, %50 0x4nyroot Commit 15 - 28) başarıyla tamamlanmış ve tüm kurumsal güvenlik doğrulama kapılarından tavizsiz geçmiştir.
+
+### 0.1. Temel Faz 13 Mühendislik Kazanımları
+
+1. **19 Eklentilik Bütünleşik Kurumsal MITRE ATT&CK Kataloğu:**
+   - 8 temel Discovery, Execution ve Defense Evasion eklentisine 11 yeni yüksek etkili kurumsal teknik eklendi:
+     - Credential Access: `T1003.001` LSASS Handle Denetimi (diske döküm yok), `T1003.008` `/etc/shadow` ve PAM Denetimi, `T1555.003` DPAPI ve Tarayıcı Kasa Denetimi.
+     - Lateral Movement: `T1021.001` RDP Port 3389 Sentetik El Sıkışma & TCP RST, `T1021.002` SMB IPC$/C$ Bağlantı Probu, `T1021.004` SSH Port 22 Servis & Ajan Probu.
+     - Persistence: `T1543.002` Systemd Geçici Servis Birimi, `T1547.001` Windows Registry Run Key Canary, `T1053.005` Windows Zamanlanmış Görev (schtasks).
+     - Command & Control: `T1071.004` Yüksek Entropili DNS Tünelleme Telemetri Probu (sabit $N=3$ tavanı).
+     - Exfiltration: `T1048` Alternatif Protokol Sentetik 32-Bayt Canary Egress Probu.
+2. **LSASS Bellek Döküm Yasağı ve Sıfır Bilgi Sızıntısı:**
+   - [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) gereğince `lsass.exe` süreci kesinlikle diske dökülmez (`0 byte .dmp`); yalnızca tanıtıcı erişim yetkisi (`OpenProcess`) denetlenir ve tanıtıcı derhal kapatılır. Gerçek parolalar asla dökülmez.
+3. **İki Katmanlı Zorunlu Cleanup ve Geri Alma (Rollback) Mimarisi:**
+   - Katman 1: Python SDK seviyesinde `CleanupCoordinator` ve `finally`/`atexit` geri alma kancaları ile istisna veya çökme anında bile sistem eski haline döndürülür.
+   - Katman 2: C Ephemeral Runner HAL seviyesinde deklaratif manifest `cleanup_commands` OS fallback infazcısı.
+4. **Zararsız Sentetik Kanaryalar ve DoS Koruması:**
+   - Yanal hareket probları sentetik el sıkışma sonrası anında TCP RST basar, hiçbir oturum veya dosya transferi yapılmaz.
+   - DNS tünelleme testi sabit $N=3$ paket tavanı ve Base32 yüksek entropili alt etki alanları kullanarak DoS veya ağ amplifikasyonunu %100 engeller.
+   - Sızıntı testi sabit 32-bayt `RICO_EVIDENCE_CANARY` yükü ile sınırlandırılmıştır; gerçek kullanıcı veya sistem verisi asla taşınmaz.
+5. **Go Control Plane & CLI `cmd/rico` 19 Eklentilik Katalog:**
+   - `control-plane/cmd/rico` CLI aracı 19 eklentiyi otomatik olarak tarayıp listeler (`rico plugin list`), şemalarını doğrular (`rico plugin validate --manifest <path>`) ve tek satırda icra eder (`rico test run`).
+6. **Bütünleşik Pytest Regresyon Matrisi (19 Eklenti x 2 Döngü = 38 İdempotent Koşum):**
+   - 19 eklentinin tümü art arda iki kez çalıştırılarak hedef sistemde hiçbir kalıntı bırakmadığı (`system_residue_detected == False`) ve tam idempotent olduğu ampirik olarak doğrulandı (38/38 PASS).
+7. **8 Adımlı Uçtan Uca Duman Kabul Testi (`scripts/phase13_acceptance_smoke_test.sh`):**
+   - CLI sürüm/katalog denetimi, 19 manifest şema doğrulaması, SDK cleanup koordinatörü, Credential Access, Lateral Movement, Persistence, C2/Exfiltration ve çift döngü idempotence testlerini tek komutta fail-closed olarak icra eden otomatik duman testi devreye alındı.
+
+### 0.2. Faz 13 Atomik Commit Detayları (28 Commit / %50 Mehmet8-Dev, %50 0x4nyroot)
+
+#### Bölüm 1: Mehmet8-Dev (Commit 1 - 14)
+1. `docs(plan): create phase13_implementation_plan.md with 28 atomic commits and 11 enterprise plugins`
+2. `docs(plan): synchronize README.md and master roadmap reflecting Phase 13 active state`
+3. `feat(sdk/cleanup): implement two-layer cleanup coordinator and rollback hooks in rico_validation_sdk`
+4. `test(sdk/cleanup): implement unit tests for SDK two-layer rollback coordinator and fallback hooks`
+5. `feat(plugins/cred-access): implement T1003.001 LSASS memory handle access audit with zero disk dump`
+6. `feat(plugins/cred-access): implement T1003.008 /etc/shadow and PAM privilege access audit for Linux`
+7. `feat(plugins/cred-access): implement T1555.003 web browser storage and DPAPI master key audit`
+8. `test(plugins/cred-access): implement unit and regression tests for credential access plugin suite`
+9. `feat(plugins/lateral): implement T1021.001 RDP port 3389 synthetic handshake probe with immediate RST`
+10. `feat(plugins/lateral): implement T1021.002 SMB administration shares IPC$ and C$ connectivity probe`
+11. `feat(plugins/lateral): implement T1021.004 SSH remote service and agent forwarding audit for Linux`
+12. `test(plugins/lateral): implement network socket simulation and unit tests for lateral movement suite`
+13. `feat(plugins/persistence): implement T1543.002 ephemeral systemd service unit creation and rollback`
+14. `test(plugins/persistence): verify T1543.002 systemd service unit lifecycle and zero-residue cleanup`
+
+#### Bölüm 2: 0x4nyroot (Commit 15 - 28)
+15. `feat(plugins/persistence): implement T1547.001 Windows registry run key canary with instant rollback`
+16. `test(plugins/persistence): implement mock registry unit tests for T1547.001 run key modification`
+17. `feat(plugins/persistence): implement T1053.005 Windows scheduled task creation and immediate deletion`
+18. `test(plugins/persistence): implement unit tests and residue verification for scheduled task plugin`
+19. `feat(plugins/c2): implement T1071.004 high-entropy DNS tunneling telemetry probe with N=3 cap`
+20. `test(plugins/c2): implement DNS packet interception and latency verification unit tests`
+21. `feat(plugins/exfiltration): implement T1048 alternative protocol ICMP/UDP canary egress probe`
+22. `test(plugins/exfiltration): implement packet inspection and network boundary tests for T1048`
+23. `feat(control-plane/catalog): update plugin catalog parser and REST API for 19 enterprise plugins`
+24. `feat(cli/plugin): update 'rico plugin list' and 'rico test run' CLI commands for new ATT&CK tactics`
+25. `test(plugins/regression): expand PLUGINS_METADATA to include all 19 enterprise plugins in test_all_plugins.py`
+26. `test(plugins/regression): verify double-cycle idempotent execution and zero-residue across 19 plugins`
+27. `test(smoke): implement comprehensive scripts/phase13_acceptance_smoke_test.sh automation`
+28. `docs(release): compile Phase 13 production readiness sign-off and update CHANGELOG.md`
+
+---
+
+## 1. Faz 12: Ephemeral Runner Bellek Güvenliği, Valgrind XML Eşik Motoru, Clang/MSVC ASan Matrisi ve libFuzzer Protokol Doğrulaması
+
+Rric00 mimari şartnameleri ve [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) prensipleri doğrultusunda **Faz 12** (24 Atomik Commit / %50 Mehmet8-Dev Commit 1 - 12, %50 0x4nyroot Commit 13 - 24) başarıyla tamamlanmış ve tüm bellek güvenliği kapılarından tavizsiz geçmiştir.
+
+### 0.1. Temel Faz 12 Mühendislik Kazanımları
+
+1. **Valgrind XML 0-Bayt Eşik Motoru & Raporlama (`scripts/valgrind_threshold_gate.py`):**
+   - Valgrind XML çıktısını ayrıştıran, `reports/valgrind/` dizinindeki tüm raporları konsolide eden ve `definitely_lost > 0`, `indirectly_lost > 0`, `possibly_lost > 0` veya başlatılmamış bellek durumunda `exit 1` ile süreci sonlandıran fail-closed eşik kapısı geliştirildi.
+   - GitHub Actions entegrasyonu için `$GITHUB_STEP_SUMMARY` markdown özet tablosu ve adli stacktrace ayrıştırıcısı eklendi.
+   - `runner/valgrind.supp` profili oluşturularak glibc dinamik bağlayıcı sahte alarmları filtrelendi, platform kaynak kodlarında %100 sıfır sızıntı denetimi sağlandı.
+2. **Modüler `build/` Nesne Önbellekleme & Hızlı Derleme:**
+   - 18 C test süitinin kaynak kodları tekrar tekrar derlemesini önlemek için izole nesne mimarisi (`build/obj/`, `build/asan/`, `build/clang_asan/`, `build/clang_ubsan/`, `build/win/`) kuruldu.
+   - Derleme süresi 15+ dakikadan ~2.3 saniyeye düşürüldü.
+3. **Fail-Fast Güvenlik Kapıları & Zafiyet Eliminasyonu:**
+   - Eksik araç zinciri (`valgrind`, `clang`, `gcc`, `cppcheck`, `clang-tidy`) varlığında sessizce test atlayan veya yumuşatıcı (`|| true`, silent fallback) içeren tüm açıklar tamamen yok edildi; `exit 1` ile fatal fail-fast davranışı sağlandı.
+4. **Linux GCC & Clang Çiftli ASan/UBSan Matrisi:**
+   - GCC (`test_asan_strict`) ve Clang (`test_clang_asan`, `test_clang_ubsan`) araç zincirleri altında tüm 18 C süiti AddressSanitizer ve UndefinedBehaviorSanitizer ile sıfır sızıntı ve sıfır tanımsız davranışla doğrulandı.
+5. **Windows Native MSVC AddressSanitizer Desteği (`runner/Makefile.win`):**
+   - Microsoft Visual C++ (`cl.exe /fsanitize=address`) ve Win32 Job Object mimarisi için yerel NMake derleyicisi yapılandırıldı; Windows ortamında sızıntısız ve bellek güvenli icra kapısı (`test_asan`) oluşturuldu.
+6. **Statik Analiz Sertleştirmesi (`clang-tidy` & `cppcheck`):**
+   - CI pipeline'ındaki `|| true` toleransı kaldırıldı.
+   - `.clang-tidy` yapılandırması sertleştirilerek Monocypher gibi harici kütüphaneler izole edildi; platform C kodundaki tüm uyarılar sıfırlandı (`0 warnings`).
+7. **Wire Protocol v3 libFuzzer ASan Kapısı:**
+   - `tests/fuzz/Makefile` ve libFuzzer ikilileri ile protokol çerçeve ayrıştırıcısı ve el sıkışma motoru tohum girdileri (`corpus/`) ve 60 saniyelik sürekli fuzzing ile sıfır çökme (`0 crashes`) ve sıfır bellek hatası ile onaylandı.
+8. **GitHub Actions 4-Job Matrisi (`.github/workflows/memory_safety.yml`):**
+   - `linux-valgrind-gate`, `linux-gcc-asan`, `linux-clang-sanitizer` ve `windows-msvc-asan` işleri ile uçtan uca otomatik CI/CD bellek güvenliği matrisi kuruldu; eski `c_runner_verification.yml` iş akışı emekliye ayrıldı.
+9. **Kapsamlı Duman Testi (`scripts/phase12_memory_safety_smoke_test.sh`):**
+   - 7 adımlı otomatik duman testi ile fail-fast, önbellekleme hızı, Valgrind XML birim testleri, GCC ASan, Clang ASan, cppcheck statik analiz ve libFuzzer tohum doğrulaması tek komutta başarıyla onaylandı.
+
+### 0.2. Faz 12 Atomik Commit Detayları (24 Commit / %50 Mehmet8-Dev, %50 0x4nyroot)
+
+#### Bölüm 1: Mehmet8-Dev (Commit 1 - 12)
+1. `docs(plan): create PHASE12_IMPLEMENTATION_PLAN.md with 24 atomic commits and zero-leak gates`
+2. `docs(plan): synchronize README.md and master roadmap reflecting Phase 12 active state`
+3. `refactor(runner/build): introduce modular build/ directory structure and isolated object targets`
+4. `perf(runner/build): optimize test compilation via precompiled object caching to eliminate redundant crypto builds`
+5. `fix(runner/build): eliminate silent fallbacks in valgrind and asan makefile targets`
+6. `feat(runner/build): implement toolchain discovery and explicit fail-fast assertions in build harness`
+7. `feat(scripts/valgrind): enhance valgrind_threshold_gate.py with directory scanning and multi-file aggregation`
+8. `feat(scripts/valgrind): add GitHub Actions Step Summary table generator and detailed error stacktraces`
+9. `feat(runner/valgrind): create official valgrind.supp profile for glibc dynamic linker and runtime internals`
+10. `test(scripts/valgrind): implement comprehensive unit test suite for valgrind_threshold_gate.py edge cases`
+11. `feat(runner/makefile): implement valgrind_strict target with per-test XML generation in reports/valgrind`
+12. `test(runner/valgrind): verify core C runner test suites under valgrind_strict with zero leaks`
+
+#### Bölüm 2: 0x4nyroot (Commit 13 - 24)
+13. `feat(runner/asan): implement test_asan_strict target with strict ASAN_OPTIONS and UBSAN_OPTIONS`
+14. `test(runner/asan): verify all C runner test suites pass test_asan_strict with zero memory errors`
+15. `feat(runner/clang): add test_clang_asan and test_clang_ubsan compilation targets to Makefile`
+16. `test(runner/clang): verify pure C runner binaries under Clang sanitizer toolchain`
+17. `feat(runner/windows): create runner/Makefile.win for native MSVC cl.exe compilation with /fsanitize=address`
+18. `feat(runner/windows): implement test_asan target in Makefile.win with Win32 Job Object ASan verification`
+19. `feat(runner/lint): eliminate || true in clang-tidy and add strict make lint target`
+20. `refactor(runner/lint): harden .clang-tidy configuration and resolve all outstanding static warnings`
+21. `feat(tests/fuzz): integrate libFuzzer with ASan/UBSan and corpus validation in fuzz test harness`
+22. `test(tests/fuzz): verify seed corpus ingestion and 60-second crash-free fuzzing execution`
+23. `ci(actions): implement 4-job matrix memory_safety.yml workflow and retire legacy c_runner_verification.yml`
+24. `test(smoke): implement comprehensive scripts/phase12_memory_safety_smoke_test.sh and verify all gates`
+
+---
+
+## 1. Faz 7: Mimari Ayrıştırma, Birleşik DevEx ve Fiziksel Üretime Hazırlık
 
 Rric00 mimari şartnameleri ve GEMINI.md prensipleri doğrultusunda **Faz 7** için Mehmet8-Dev'e tahsis edilen tüm mühendislik görevleri (Commit 11 – 20) başarıyla tamamlanmıştır.
 

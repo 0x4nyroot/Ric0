@@ -224,6 +224,22 @@ func (m *mockAPIEvidenceRepo) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+func (m *mockAPIEvidenceRepo) ListRecent(ctx context.Context, limit int) ([]store.EvidenceArtifact, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit <= 0 {
+		limit = 50
+	}
+	var res []store.EvidenceArtifact
+	for _, a := range m.artifacts {
+		res = append(res, *a)
+		if len(res) >= limit {
+			break
+		}
+	}
+	return res, nil
+}
+
 func setupTestAPI(t *testing.T) (*ValidationAPI, *mockAPIRunRepo, *mockAPIEvidenceRepo, *http.ServeMux) {
 	t.Helper()
 	scopeRepo := &mockAPIScopeRepo{scopes: make(map[string]*store.Scope)}

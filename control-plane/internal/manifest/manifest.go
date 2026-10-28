@@ -78,9 +78,10 @@ type ParameterSchema struct {
 
 // Cleanup dictates the in-situ zero-residual cleanup actions required post-test.
 type Cleanup struct {
-	Mandatory   bool   `yaml:"mandatory" json:"mandatory"`
-	ActionType  string `yaml:"action_type" json:"action_type"`
-	Description string `yaml:"description" json:"description"`
+	Mandatory       bool     `yaml:"mandatory" json:"mandatory"`
+	ActionType      string   `yaml:"action_type" json:"action_type"`
+	Description     string   `yaml:"description" json:"description"`
+	CleanupCommands []string `yaml:"cleanup_commands,omitempty" json:"cleanup_commands,omitempty"`
 }
 
 // EvidenceContract specifies the expected schema of telemetry/evidence produced by the plugin.

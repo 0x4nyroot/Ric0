@@ -2,6 +2,8 @@ package evidence
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -57,9 +59,21 @@ func (s *LedgerService) EnsureGenesis(ctx context.Context) (*store.AuditLedgerEn
 }
 
 // RecordEvent records an atomic verification event into the cryptographic WORM ledger.
-// It enforces microsecond timestamp truncation, derives the deterministic SHA-256 hash,
-// writes the block via advisory-locked repository, and conducts an inline integrity check.
 func (s *LedgerService) RecordEvent(ctx context.Context, runID string, eventType string, artifactSHA string, payloadData *string) (*store.AuditLedgerEntry, error) {
+	return s.RecordAttestedEvent(ctx, runID, eventType, artifactSHA, payloadData, "", "")
+}
+
+// RecordWORMEvent records an atomic verification event referencing an S3 WORM object URI,
+// decoupling BLOB payloads from PostgreSQL 5099 and cryptographically binding attestation metadata.
+func (s *LedgerService) RecordWORMEvent(ctx context.Context, runID string, eventType string, artifactSHA string, bucketName, objectKey string, attestPubKey, attestSig string) (*store.AuditLedgerEntry, error) {
+	payloadRef := FormatWORMReference(bucketName, objectKey)
+	return s.RecordAttestedEvent(ctx, runID, eventType, artifactSHA, &payloadRef, attestPubKey, attestSig)
+}
+
+// RecordAttestedEvent records an atomic verification event into the cryptographic WORM ledger,
+// cryptographically sealing the ephemeral Ed25519 attestation public key and signature into the block hash.
+// Large payload strings (>1024 bytes) are sanitized into cryptographic digests to eliminate WAL/TOAST bloat on PostgreSQL 5099.
+func (s *LedgerService) RecordAttestedEvent(ctx context.Context, runID string, eventType string, artifactSHA string, payloadData *string, attestPubKey, attestSig string) (*store.AuditLedgerEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -77,28 +91,43 @@ func (s *LedgerService) RecordEvent(ctx context.Context, runID string, eventType
 		return nil, fmt.Errorf("genesis verification failed: %w", err)
 	}
 
-	// 2. Derive next hash
+	// 2. Derive next hash (cryptographically sealing attestation metadata if present)
 	now := time.Now().Truncate(time.Microsecond)
 	runIDForHash := runID
 	if runIDForHash == "" {
 		runIDForHash = "system"
 	}
 
-	nextHash := ComputeNextLedgerHash(latest.CurrentBlockHash, runIDForHash, eventType, artifactSHA, now)
+	nextHash := ComputeNextAttestedLedgerHash(latest.CurrentBlockHash, runIDForHash, eventType, artifactSHA, attestPubKey, attestSig, now)
 
 	var runIDPtr *string
 	if runID != "" {
 		runIDPtr = &runID
 	}
 
+	var sanitizedPayload *string
+	if payloadData != nil {
+		p := *payloadData
+		if len(p) > 1024 {
+			// Decouple huge payloads from PostgreSQL 5099 audit_ledger: store reference digest
+			pHash := sha256.Sum256([]byte(p))
+			digestRef := fmt.Sprintf("blob_ref:sha256=%s:len=%d", hex.EncodeToString(pHash[:]), len(p))
+			sanitizedPayload = &digestRef
+		} else {
+			sanitizedPayload = &p
+		}
+	}
+
 	entry := &store.AuditLedgerEntry{
-		RunID:            runIDPtr,
-		EventType:        eventType,
-		PrevBlockHash:    latest.CurrentBlockHash,
-		CurrentBlockHash: nextHash,
-		ArtifactSHA:      artifactSHA,
-		PayloadData:      payloadData,
-		BlockTimestamp:   now,
+		RunID:                runIDPtr,
+		EventType:            eventType,
+		PrevBlockHash:        latest.CurrentBlockHash,
+		CurrentBlockHash:     nextHash,
+		ArtifactSHA:          artifactSHA,
+		PayloadData:          sanitizedPayload,
+		AttestationPublicKey: attestPubKey,
+		AttestationSignature: attestSig,
+		BlockTimestamp:       now,
 	}
 
 	// 3. Append to storage
@@ -194,7 +223,7 @@ func (s *LedgerService) VerifyFullChain(ctx context.Context, batchSize int) erro
 				}
 			}
 
-			expectedHash := ComputeNextLedgerHash(b.PrevBlockHash, b.RunID, b.EventType, b.ArtifactSHA, b.BlockTimestamp)
+			expectedHash := ComputeNextAttestedLedgerHash(b.PrevBlockHash, b.RunID, b.EventType, b.ArtifactSHA, b.AttestationPublicKey, b.AttestationSignature, b.BlockTimestamp)
 			if b.CurrentHash != expectedHash {
 				return fmt.Errorf("LEDGER_DATA_MUTATED: block #%d hash mismatch (expected %s, got %s)", b.SequenceID, expectedHash, b.CurrentHash)
 			}
@@ -221,13 +250,15 @@ func entriesToBlocks(entries []store.AuditLedgerEntry) []LedgerBlock {
 		}
 
 		blocks[i] = LedgerBlock{
-			SequenceID:     e.SequenceID,
-			RunID:          runID,
-			EventType:      e.EventType,
-			ArtifactSHA:    strings.TrimSpace(e.ArtifactSHA),
-			PrevBlockHash:  e.PrevBlockHash,
-			CurrentHash:    e.CurrentBlockHash,
-			BlockTimestamp: e.BlockTimestamp,
+			SequenceID:           e.SequenceID,
+			RunID:                runID,
+			EventType:            e.EventType,
+			ArtifactSHA:          strings.TrimSpace(e.ArtifactSHA),
+			PrevBlockHash:        e.PrevBlockHash,
+			CurrentHash:          e.CurrentBlockHash,
+			AttestationPublicKey: e.AttestationPublicKey,
+			AttestationSignature: e.AttestationSignature,
+			BlockTimestamp:       e.BlockTimestamp,
 		}
 	}
 	return blocks
@@ -255,7 +286,7 @@ func verifyChainSlice(blocks []LedgerBlock, isGenesisIncluded bool) error {
 			}
 		}
 
-		expectedHash := ComputeNextLedgerHash(b.PrevBlockHash, b.RunID, b.EventType, b.ArtifactSHA, b.BlockTimestamp)
+		expectedHash := ComputeNextAttestedLedgerHash(b.PrevBlockHash, b.RunID, b.EventType, b.ArtifactSHA, b.AttestationPublicKey, b.AttestationSignature, b.BlockTimestamp)
 		if b.CurrentHash != expectedHash {
 			return fmt.Errorf("LEDGER_DATA_MUTATED: block #%d hash mismatch (expected %s, got %s)",
 				b.SequenceID, expectedHash, b.CurrentHash)

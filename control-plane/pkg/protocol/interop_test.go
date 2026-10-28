@@ -126,7 +126,7 @@ func TestInterop_Loopback_GoServer_GoClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to read task frame: %v", err)
 	}
-	decryptedTask, err := protocol.DecryptPayload(clientSession.SessionKey(), clientTaskFrame.Header.Nonce[:], clientTaskFrame.Payload, clientTaskFrame.Tag, nil)
+	decryptedTask, err := protocol.DecryptFrame(clientTaskFrame, clientSession.SessionKey())
 	if err != nil {
 		t.Fatalf("failed to decrypt task payload: %v", err)
 	}
@@ -267,12 +267,11 @@ func TestInterop_ConcurrentStress_GoClients(t *testing.T) {
 
 			// Şifreli echo/heartbeat alışverişi
 			nonce := protocol.ConstructRFC8439Nonce(uint32(streamID), true, 1)
-			ciphertext, tag, err := protocol.EncryptPayload(clientSession.SessionKey(), nonce[:], []byte("PING"), nil)
-			if err != nil {
+			pingFrame := protocol.NewEncryptedFrame(protocol.FrameHeartbeat, streamID, 1, nonce, nil, nil, 0)
+			if err := protocol.EncryptFrame(pingFrame, []byte("PING"), clientSession.SessionKey()); err != nil {
 				t.Errorf("client %d encrypt error: %v", clientID, err)
 				return
 			}
-			pingFrame := protocol.NewEncryptedFrame(protocol.FrameHeartbeat, streamID, 1, nonce, ciphertext, tag, 0)
 			if err := codec.WriteFrame(pingFrame); err != nil {
 				t.Errorf("client %d write ping error: %v", clientID, err)
 				return
@@ -326,8 +325,10 @@ func TestInterop_AntiReplay_TCP(t *testing.T) {
 
 	// 1. Geçerli şifreli çerçeve gönderimi (Seq=10)
 	nonce := protocol.ConstructRFC8439Nonce(5, true, 10)
-	ct, tag, _ := protocol.EncryptPayload(clientSession.SessionKey(), nonce[:], []byte("TEST_PAYLOAD"), nil)
-	frame := protocol.NewEncryptedFrame(protocol.FrameHeartbeat, 5, 10, nonce, ct, tag, 0)
+	frame := protocol.NewEncryptedFrame(protocol.FrameHeartbeat, 5, 10, nonce, nil, nil, 0)
+	if err := protocol.EncryptFrame(frame, []byte("TEST_PAYLOAD"), clientSession.SessionKey()); err != nil {
+		t.Fatalf("encrypt frame error: %v", err)
+	}
 
 	if err := codec.WriteFrame(frame); err != nil {
 		t.Fatalf("write frame error: %v", err)
@@ -562,6 +563,24 @@ func TestInterop_LiveTCP_CrossLanguage_CRunner(t *testing.T) {
 		t.Fatalf("expected is_last_chunk to be true")
 	}
 	t.Logf("✓ Received cryptographically verified evidence chunk from C runner (SHA256: %s)", chunk.SHA256Checksum)
+
+	// 5.b Ephemeral Ed25519 Kanıt Tasdik İmzasını (Attestation) Doğrula
+	if len(chunk.AttestationPublicKey) != protocol.Ed25519PubKeySize {
+		t.Fatalf("expected 32-byte attestation public key, got %d bytes", len(chunk.AttestationPublicKey))
+	}
+	if len(chunk.AttestationSignature) != protocol.Ed25519SignatureSize {
+		t.Fatalf("expected 64-byte attestation signature, got %d bytes", len(chunk.AttestationSignature))
+	}
+	if !protocol.VerifyEvidenceAttestation(chunk.AttestationPublicKey, chunk.AttestationSignature, chunk.TaskID, chunk.ChunkIndex, chunk.SHA256Checksum) {
+		t.Fatalf("ephemeral Ed25519 evidence attestation signature failed verification!")
+	}
+	if protocol.VerifyEvidenceAttestation(chunk.AttestationPublicKey, chunk.AttestationSignature, "task-tampered", chunk.ChunkIndex, chunk.SHA256Checksum) {
+		t.Fatalf("attestation must fail when task_id is tampered")
+	}
+	if protocol.VerifyEvidenceAttestation(chunk.AttestationPublicKey, chunk.AttestationSignature, chunk.TaskID, chunk.ChunkIndex+1, chunk.SHA256Checksum) {
+		t.Fatalf("attestation must fail when chunk_index is tampered")
+	}
+	t.Logf("✓ Verified ephemeral Ed25519 attestation signature from C runner!")
 
 	// 6. Kanıt Onayı Gönder ve Oturumu Kapat
 	ack := &protocol.EvidenceAckPayload{

@@ -20,6 +20,10 @@ var (
 	ErrEmptyField                 = errors.New("SCOPE_VIOLATION: required token field is empty")
 	ErrInvalidTargetIP            = errors.New("SCOPE_VIOLATION: invalid target IP address")
 	ErrMalformedToken             = errors.New("SCOPE_VIOLATION: malformed scope token JSON")
+	ErrTimeDrift                  = errors.New("SCOPE_VIOLATION: token issued_at deviates from current time beyond clock drift tolerance (±60s)")
+	ErrHostMismatch               = errors.New("SCOPE_VIOLATION: target IP does not match local host network interfaces")
+	ErrScopeRevoked               = errors.New("SCOPE_VIOLATION: scope token has been revoked")
+	ErrPortForbidden              = errors.New("SCOPE_VIOLATION: target port is forbidden by scope policy")
 )
 
 // ScopeTokenPayload represents the canonical authorization claim verified by both Control Plane and C Runner.
@@ -28,6 +32,7 @@ type ScopeTokenPayload struct {
 	ScopeID      string `json:"scope_id"`
 	TargetIP     string `json:"target_ip"`
 	PluginID     string `json:"plugin_id"`
+	IssuedAt     int64  `json:"issued_at"`   // Unix timestamp in seconds
 	ValidUntil   int64  `json:"valid_until"` // Unix timestamp in seconds
 	Nonce        string `json:"nonce"`
 	BundleSHA256 string `json:"bundle_sha256,omitempty"`
@@ -116,13 +121,16 @@ func (s *TokenSigner) IssueToken(taskID, scopeID, targetIP, pluginID string, val
 	}
 	nonce := hex.EncodeToString(nonceBytes)
 
-	validUntil := time.Now().Add(validity).Unix()
+	now := time.Now().Unix()
+	issuedAt := now
+	validUntil := now + int64(validity.Seconds())
 
 	payload := ScopeTokenPayload{
 		TaskID:     taskID,
 		ScopeID:    scopeID,
 		TargetIP:   targetIP,
 		PluginID:   pluginID,
+		IssuedAt:   issuedAt,
 		ValidUntil: validUntil,
 		Nonce:      nonce,
 	}
@@ -175,13 +183,16 @@ func (s *TokenSigner) IssueTokenWithBundle(taskID, scopeID, targetIP, pluginID, 
 	}
 	nonce := hex.EncodeToString(nonceBytes)
 
-	validUntil := time.Now().Add(validity).Unix()
+	now := time.Now().Unix()
+	issuedAt := now
+	validUntil := now + int64(validity.Seconds())
 
 	payload := ScopeTokenPayload{
 		TaskID:       taskID,
 		ScopeID:      scopeID,
 		TargetIP:     targetIP,
 		PluginID:     pluginID,
+		IssuedAt:     issuedAt,
 		ValidUntil:   validUntil,
 		Nonce:        nonce,
 		BundleSHA256: bundleSHA256,
@@ -239,7 +250,12 @@ func (s *TokenSigner) VerifyTokenWithTime(rawJSON []byte, signature []byte, now 
 		return nil, fmt.Errorf("%w: invalid target IP in verified payload", ErrInvalidTargetIP)
 	}
 
-	// 4. Expiration check (fail-closed)
+	// 4. Clock drift check (±60 seconds window, fail-closed)
+	if payload.IssuedAt > 0 && now.Unix() < payload.IssuedAt-60 {
+		return nil, fmt.Errorf("%w: token issued_at (%d) is in the future beyond tolerance (now %d)", ErrTimeDrift, payload.IssuedAt, now.Unix())
+	}
+
+	// 5. Expiration check (fail-closed)
 	if payload.ValidUntil < now.Unix() {
 		return nil, fmt.Errorf("%w: token expired at %d, current time %d", ErrTokenExpired, payload.ValidUntil, now.Unix())
 	}

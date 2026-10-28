@@ -88,26 +88,43 @@ type ValidationRun struct {
 }
 
 // EvidenceArtifact represents forensic artifacts captured during a validation run.
+// Decoupled from relational BLOB storage in Migration 006: raw data resides in S3 WORM vault.
 type EvidenceArtifact struct {
-	ID            string          `json:"id"`
-	RunID         string          `json:"run_id"`
-	ArtifactType  string          `json:"artifact_type"`
-	RawOutput     string          `json:"raw_output"`
-	SHA256Digest  string          `json:"sha256_digest"`
-	Metadata      json.RawMessage `json:"metadata,omitempty"`
-	CapturedAt    time.Time       `json:"captured_at"`
+	ID                   string          `json:"id"`
+	RunID                string          `json:"run_id"`
+	ArtifactType         string          `json:"artifact_type"`
+	StorageBackend       string          `json:"storage_backend"`
+	BucketName           string          `json:"bucket_name"`
+	ObjectKey            string          `json:"object_key"`
+	ContentType          string          `json:"content_type"`
+	SizeBytes            int64           `json:"size_bytes"`
+	S3ETag               string          `json:"s3_etag"`
+	S3VersionID          *string         `json:"s3_version_id,omitempty"`
+	WORMRetentionUntil   time.Time       `json:"worm_retention_until"`
+	WORMLockMode         string          `json:"worm_lock_mode"`
+	LegalHoldActive      bool            `json:"legal_hold_active"`
+	SHA256Digest         string          `json:"sha256_digest"`
+	Metadata             json.RawMessage `json:"metadata,omitempty"`
+	AttestationPublicKey []byte          `json:"attestation_public_key,omitempty"`
+	AttestationSignature []byte          `json:"attestation_signature,omitempty"`
+	CapturedAt           time.Time       `json:"captured_at"`
+
+	// Deprecated: RawOutput is removed from PostgreSQL 5099 in migration 006. Use WORM ObjectKey and S3 streaming.
+	RawOutput string `json:"raw_output,omitempty"`
 }
 
 // AuditLedgerEntry represents an immutable WORM ledger block recorded in PostgreSQL.
 type AuditLedgerEntry struct {
-	SequenceID       uint64    `json:"sequence_id"`
-	RunID            *string   `json:"run_id,omitempty"`
-	EventType        string    `json:"event_type"`
-	PrevBlockHash    string    `json:"prev_block_hash"`
-	CurrentBlockHash string    `json:"current_block_hash"`
-	ArtifactSHA      string    `json:"artifact_sha"`
-	PayloadData      *string   `json:"payload_data,omitempty"`
-	BlockTimestamp   time.Time `json:"block_timestamp"`
+	SequenceID           uint64    `json:"sequence_id"`
+	RunID                *string   `json:"run_id,omitempty"`
+	EventType            string    `json:"event_type"`
+	PrevBlockHash        string    `json:"prev_block_hash"`
+	CurrentBlockHash     string    `json:"current_block_hash"`
+	ArtifactSHA          string    `json:"artifact_sha"`
+	PayloadData          *string   `json:"payload_data,omitempty"`
+	AttestationPublicKey string    `json:"attestation_public_key,omitempty"`
+	AttestationSignature string    `json:"attestation_signature,omitempty"`
+	BlockTimestamp       time.Time `json:"block_timestamp"`
 }
 
 func isHex64(s string) bool {
@@ -240,7 +257,8 @@ func (v *ValidationRun) Validate() error {
 	}
 }
 
-// Validate performs basic integrity validation on evidence artifact entity.
+// Validate performs basic integrity validation on evidence artifact entity,
+// including WORM immutability and compliance mode invariants.
 func (e *EvidenceArtifact) Validate() error {
 	if !isHex64(e.SHA256Digest) {
 		return fmt.Errorf("sha256_digest must be strictly 64 hexadecimal characters, got '%s'", e.SHA256Digest)
@@ -254,7 +272,56 @@ func (e *EvidenceArtifact) Validate() error {
 	if len(e.Metadata) > 0 && !json.Valid(e.Metadata) {
 		return fmt.Errorf("metadata must be valid JSON")
 	}
+	if e.StorageBackend != "" && e.StorageBackend != "s3_worm" && e.StorageBackend != "memory_dev" {
+		return fmt.Errorf("unsupported storage_backend '%s' (expected 's3_worm' or 'memory_dev')", e.StorageBackend)
+	}
+	if e.StorageBackend == "s3_worm" {
+		if e.BucketName == "" {
+			return fmt.Errorf("bucket_name cannot be empty for s3_worm storage")
+		}
+		if e.ObjectKey == "" {
+			return fmt.Errorf("object_key cannot be empty for s3_worm storage")
+		}
+		if e.WORMLockMode != "" && e.WORMLockMode != "COMPLIANCE" {
+			return fmt.Errorf("worm_lock_mode must strictly be COMPLIANCE, got '%s'", e.WORMLockMode)
+		}
+	}
+	if e.SizeBytes < 0 {
+		return fmt.Errorf("size_bytes cannot be negative")
+	}
 	return nil
+}
+
+// SetWORMDefaults sets safe defaults for WORM fields on an EvidenceArtifact.
+func (e *EvidenceArtifact) SetWORMDefaults(bucket, key, etag string, size int64, retentionDays int) {
+	if e.StorageBackend == "" {
+		e.StorageBackend = "s3_worm"
+	}
+	if e.BucketName == "" {
+		e.BucketName = bucket
+	}
+	if e.ObjectKey == "" {
+		e.ObjectKey = key
+	}
+	if e.ContentType == "" {
+		e.ContentType = "application/octet-stream"
+	}
+	if e.SizeBytes == 0 {
+		e.SizeBytes = size
+	}
+	if e.S3ETag == "" {
+		e.S3ETag = etag
+	}
+	if e.WORMLockMode == "" {
+		e.WORMLockMode = "COMPLIANCE"
+	}
+	if e.WORMRetentionUntil.IsZero() {
+		days := retentionDays
+		if days <= 0 {
+			days = 365
+		}
+		e.WORMRetentionUntil = time.Now().UTC().AddDate(0, 0, days)
+	}
 }
 
 // Plugin represents a registered validation plugin metadata and catalog entry.
@@ -306,6 +373,38 @@ func (p *Plugin) Validate() error {
 	}
 	if !isHex64(p.SHA256Checksum) {
 		return fmt.Errorf("sha256_checksum must be strictly 64 hexadecimal characters, got '%s'", p.SHA256Checksum)
+	}
+	return nil
+}
+
+// ScopeRevocation models a task scope revocation record.
+type ScopeRevocation struct {
+	ID        string    `json:"id"`
+	TaskID    string    `json:"task_id"`
+	ScopeID   string    `json:"scope_id"`
+	Reason    string    `json:"reason"`
+	RevokedBy string    `json:"revoked_by"`
+	RevokedAt time.Time `json:"revoked_at"`
+	Signature []byte    `json:"signature,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Validate performs integrity checks on a ScopeRevocation entity.
+func (r *ScopeRevocation) Validate() error {
+	if r.TaskID == "" {
+		return fmt.Errorf("task_id cannot be empty")
+	}
+	if len(r.TaskID) > 128 {
+		return fmt.Errorf("task_id cannot exceed 128 characters")
+	}
+	if r.ScopeID == "" {
+		return fmt.Errorf("scope_id cannot be empty")
+	}
+	if len(r.ScopeID) > 128 {
+		return fmt.Errorf("scope_id cannot exceed 128 characters")
+	}
+	if r.Reason == "" {
+		return fmt.Errorf("reason cannot be empty")
 	}
 	return nil
 }

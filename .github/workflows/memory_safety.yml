@@ -1,0 +1,93 @@
+name: C Ephemeral Runner Memory Safety & Sanitizers
+
+# Compliance & Engineering Rules: GEMINI.md
+# - Fail-Closed, Zero-Residue memory and leak verification
+# - Strict Valgrind 0-byte leak threshold gate
+# - Strict GCC & Clang AddressSanitizer / UndefinedBehaviorSanitizer
+# - Windows Native MSVC AddressSanitizer (/fsanitize=address)
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
+
+jobs:
+  linux-valgrind-gate:
+    name: Linux Valgrind 0-Byte Leak Gate
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Valgrind and Build Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc clang make valgrind python3
+
+      - name: Run Strict Valgrind Zero-Leak Test Matrix
+        run: |
+          make -C runner valgrind_strict
+
+      - name: Upload Valgrind XML Reports
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: valgrind-reports
+          path: runner/reports/valgrind/*.xml
+          retention-days: 14
+
+  linux-gcc-asan:
+    name: Linux GCC AddressSanitizer & UBSan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install GCC and Build Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc make
+
+      - name: Run Strict GCC ASan/UBSan Test Matrix
+        run: |
+          make -C runner test_asan_strict
+
+  linux-clang-sanitizer:
+    name: Linux Clang AddressSanitizer & UBSan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Clang and LLVM Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang make llvm
+
+      - name: Run Clang AddressSanitizer Test Matrix
+        run: |
+          make -C runner test_clang_asan
+
+      - name: Run Clang UndefinedBehaviorSanitizer Test Matrix
+        run: |
+          make -C runner test_clang_ubsan
+
+  windows-msvc-asan:
+    name: Windows MSVC AddressSanitizer
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC Developer Command Prompt
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Run Windows MSVC ASan Test Suite
+        working-directory: runner
+        run: |
+          nmake -f Makefile.win test_asan

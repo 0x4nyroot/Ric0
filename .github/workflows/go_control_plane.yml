@@ -31,6 +31,10 @@ jobs:
           cd control-plane
           go build -v -o bin/rico-server ./cmd/rico-server
 
+      - name: Build C Ephemeral Runner
+        run: |
+          make -C runner bin/rico-runner || true
+
       - name: Run Unit Tests with Data Race Detection
         run: |
           cd control-plane

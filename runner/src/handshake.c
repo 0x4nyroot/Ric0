@@ -1,7 +1,6 @@
 #include "handshake.h"
 #include <string.h>
 
-static const char RICO_WIRE_KEY_INFO[] = "rico-v3-wire-key";
 static const char RICO_SESSION_ESTAB_TOKEN[] = "RICO_SESSION_OK_V3\0";
 
 int handshake_client_init(handshake_client_ctx_t *ctx,
@@ -87,7 +86,7 @@ int handshake_client_process_resp_frame(handshake_client_ctx_t *ctx,
     uint8_t hash_input[RICO_HANDSHAKE_HASH_INPUT_SIZE];
     memcpy(hash_input, ctx->c_pub, RICO_X25519_KEY_SIZE);
     memcpy(hash_input + RICO_X25519_KEY_SIZE, server_pub, RICO_X25519_KEY_SIZE);
-    memcpy(hash_input + RICO_X25519_KEY_SIZE * 2, ctx->client_nonce, RICO_AEAD_NONCE_SIZE);
+    memcpy(hash_input + ((size_t)RICO_X25519_KEY_SIZE * 2), ctx->client_nonce, RICO_AEAD_NONCE_SIZE);
 
     uint8_t handshake_hash[RICO_SHA256_DIGEST_SIZE];
     crypto_sha256(handshake_hash, hash_input, sizeof(hash_input));
@@ -107,10 +106,19 @@ int handshake_client_process_resp_frame(handshake_client_ctx_t *ctx,
         return HANDSHAKE_ERR_ECDH_FAILED;
     }
 
-    // SessionKey = HKDF_SHA256(shared, "rico-v3-wire-key")
+    // SessionKey = HKDF_SHA256(shared, salt=client_nonce, "rico-v3-wire-key")
     if (crypto_derive_hkdf_session_key(ctx->session_key, shared,
+                                       ctx->client_nonce, RICO_AEAD_NONCE_SIZE,
                                        (const uint8_t*)RICO_WIRE_KEY_INFO,
                                        strlen(RICO_WIRE_KEY_INFO)) != 0) {
+        crypto_secure_wipe(shared, sizeof(shared));
+        handshake_client_wipe(ctx);
+        ctx->state = HANDSHAKE_STATE_FAILED;
+        return HANDSHAKE_ERR_HKDF_FAILED;
+    }
+
+    if (crypto_derive_directional_session_keys(ctx->key_c2s, ctx->key_s2c, shared,
+                                              ctx->client_nonce, RICO_AEAD_NONCE_SIZE) != 0) {
         crypto_secure_wipe(shared, sizeof(shared));
         handshake_client_wipe(ctx);
         ctx->state = HANDSHAKE_STATE_FAILED;
@@ -155,9 +163,15 @@ int handshake_client_create_estab_frame(handshake_client_ctx_t *ctx,
     uint8_t plaintext[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE] = {0};
     memcpy(plaintext, RICO_SESSION_ESTAB_TOKEN, sizeof(RICO_SESSION_ESTAB_TOKEN));
 
+    uint8_t aad[RICO_AAD_SIZE];
+    if (frame_header_serialize_aad(hdr_out, aad, sizeof(aad)) != 0) {
+        crypto_secure_wipe(plaintext, sizeof(plaintext));
+        return -1;
+    }
+
     if (crypto_aead_encrypt(enc_payload_out, tag_out,
                             plaintext, sizeof(plaintext),
-                            ctx->session_key, nonce, NULL, 0) != 0) {
+                            ctx->session_key, nonce, aad, sizeof(aad)) != 0) {
         crypto_secure_wipe(plaintext, sizeof(plaintext));
         return -1;
     }
@@ -170,6 +184,8 @@ void handshake_client_wipe(handshake_client_ctx_t *ctx) {
     if (!ctx) return;
     crypto_secure_wipe(ctx->c_priv, sizeof(ctx->c_priv));
     crypto_secure_wipe(ctx->session_key, sizeof(ctx->session_key));
+    crypto_secure_wipe(ctx->key_c2s, sizeof(ctx->key_c2s));
+    crypto_secure_wipe(ctx->key_s2c, sizeof(ctx->key_s2c));
     ctx->established = false;
 }
 
@@ -201,7 +217,7 @@ int handshake_server_simulate_response(const uint8_t init_payload[RICO_HANDSHAKE
     uint8_t hash_input[RICO_HANDSHAKE_HASH_INPUT_SIZE];
     memcpy(hash_input, c_pub, RICO_X25519_KEY_SIZE);
     memcpy(hash_input + RICO_X25519_KEY_SIZE, s_pub, RICO_X25519_KEY_SIZE);
-    memcpy(hash_input + RICO_X25519_KEY_SIZE * 2, client_nonce, RICO_AEAD_NONCE_SIZE);
+    memcpy(hash_input + ((size_t)RICO_X25519_KEY_SIZE * 2), client_nonce, RICO_AEAD_NONCE_SIZE);
 
     uint8_t handshake_hash[RICO_SHA256_DIGEST_SIZE];
     crypto_sha256(handshake_hash, hash_input, sizeof(hash_input));
@@ -214,8 +230,9 @@ int handshake_server_simulate_response(const uint8_t init_payload[RICO_HANDSHAKE
     memcpy(resp_payload_out, s_pub, RICO_X25519_KEY_SIZE);
     memcpy(resp_payload_out + RICO_X25519_KEY_SIZE, sig, RICO_ED25519_SIG_SIZE);
 
-    // Derive server session key
+    // Derive server session key with client_nonce salt
     crypto_derive_hkdf_session_key(server_session_key_out, shared,
+                                   client_nonce, RICO_AEAD_NONCE_SIZE,
                                    (const uint8_t*)RICO_WIRE_KEY_INFO,
                                    strlen(RICO_WIRE_KEY_INFO));
 

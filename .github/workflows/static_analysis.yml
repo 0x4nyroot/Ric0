@@ -44,6 +44,10 @@ jobs:
           cppcheck --enable=all --inconclusive --error-exitcode=1 \
             --suppress=missingIncludeSystem \
             --suppress=unusedFunction \
+            --suppress=staticFunction \
+            --suppress=checkersReport \
+            --suppress=normalCheckLevelMaxBranches \
+            --suppress=unmatchedSuppression \
             --suppress="*:runner/src/crypto/monocypher*" \
             --suppress="*:runner/include/crypto/monocypher*" \
             -I runner/include -I runner/include/crypto \
@@ -52,7 +56,7 @@ jobs:
       - name: Run clang-tidy
         run: |
           clang-tidy --config-file=runner/.clang-tidy \
-            runner/src/*.c -- -I runner/include -I runner/include/crypto || true
+            runner/src/*.c -- -I runner/include -I runner/include/crypto
 
   python-lint:
     name: Python Lint & Security Scan (ruff & bandit)

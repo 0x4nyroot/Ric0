@@ -41,6 +41,12 @@ const (
 
 	// WireProtocolHKDFInfo: RFC 5869 anahtar türetiminde kullanılan standart bağlam etiketi (Info).
 	WireProtocolHKDFInfo = "rico-v3-wire-key"
+
+	// HKDFInfoClientToServer: İstemciden sunucuya (C2S / Runner -> Control Plane) bağımsız yön anahtarı info etiketi.
+	HKDFInfoClientToServer = "rric00-v3-c2s-cipher"
+
+	// HKDFInfoServerToClient: Sunucudan istemciye (S2C / Control Plane -> Runner) bağımsız yön anahtarı info etiketi.
+	HKDFInfoServerToClient = "rric00-v3-s2c-cipher"
 )
 
 /* ============================================================================
@@ -56,6 +62,7 @@ var (
 	ErrAuthenticationFailed  = errors.New("crypto: AEAD message authentication failed (corrupt ciphertext or tag)")
 	ErrNilPrivateKey         = errors.New("crypto: private key must not be nil")
 	ErrLowOrderPointRejected = errors.New("crypto: low-order point rejected during ECDH exchange")
+	ErrUnencryptedFrame      = errors.New("crypto: frame does not have FlagEncrypted set")
 )
 
 /* ============================================================================
@@ -123,6 +130,20 @@ func DeriveSessionKey(sharedSecret, salt []byte, info string) ([]byte, error) {
 	}
 
 	return key, nil
+}
+
+// DeriveDirectionalSessionKeys, ortak sır ve tuzdan bağımsız C2S (Client-to-Server) ve
+// S2C (Server-to-Client) simetrik şifreleme anahtarlarını HKDF-SHA256 ile türetir.
+func DeriveDirectionalSessionKeys(sharedSecret, salt []byte) (c2s, s2c []byte, err error) {
+	c2s, err = DeriveSessionKey(sharedSecret, salt, HKDFInfoClientToServer)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to derive C2S session key: %w", err)
+	}
+	s2c, err = DeriveSessionKey(sharedSecret, salt, HKDFInfoServerToClient)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to derive S2C session key: %w", err)
+	}
+	return c2s, s2c, nil
 }
 
 /* ============================================================================

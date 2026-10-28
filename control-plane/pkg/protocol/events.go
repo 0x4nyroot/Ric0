@@ -1,8 +1,10 @@
 package protocol
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -44,14 +46,17 @@ type TaskAckPayload struct {
 	ErrorMessage string `json:"error_message,omitempty"`
 }
 
-// EvidenceChunkPayload, Runner tarafından toplanan kanıt parçasını ve SHA-256 sağlama özetini taşır.
+// EvidenceChunkPayload, Runner tarafından toplanan kanıt parçasını, SHA-256 sağlama özetini
+// ve ephemeral Ed25519 tasdik imzasını taşır.
 type EvidenceChunkPayload struct {
-	TaskID         string `json:"task_id"`
-	ChunkIndex     uint32 `json:"chunk_index"`
-	TotalChunks    uint32 `json:"total_chunks"`
-	IsLastChunk    bool   `json:"is_last_chunk"`
-	SHA256Checksum string `json:"sha256_checksum"` // 64-karakter hex
-	Data           []byte `json:"data"`
+	TaskID               string `json:"task_id"`
+	ChunkIndex           uint32 `json:"chunk_index"`
+	TotalChunks          uint32 `json:"total_chunks"`
+	IsLastChunk          bool   `json:"is_last_chunk"`
+	SHA256Checksum       string `json:"sha256_checksum"` // 64-karakter hex
+	Data                 []byte `json:"data"`
+	AttestationPublicKey []byte `json:"attestation_public_key,omitempty"` // 32-bayt ephemeral Ed25519 açık anahtarı
+	AttestationSignature []byte `json:"attestation_signature,omitempty"`  // 64-bayt Ed25519 tasdik imzası
 }
 
 // EvidenceAckPayload, kanıt parçasının SHA-256 ile doğrulandığını bildirir.
@@ -88,6 +93,24 @@ type EmergencyAbortPayload struct {
 	Timestamp int64  `json:"timestamp"`
 }
 
+// ScopeRevokePayload represents an in-band scope/task revocation command.
+type ScopeRevokePayload struct {
+	TaskID    string `json:"task_id"`
+	ScopeID   string `json:"scope_id"`
+	Reason    string `json:"reason"`
+	RevokedAt int64  `json:"revoked_at"` // UnixMicro
+	Signature []byte `json:"signature,omitempty"`
+}
+
+// ScopeRevokeAckPayload represents runner confirmation of task termination and clean state.
+type ScopeRevokeAckPayload struct {
+	TaskID       string `json:"task_id"`
+	Status       string `json:"status"` // e.g. "REVOKED", "TERMINATED"
+	ResidualZero bool   `json:"residual_zero"`
+	Timestamp    int64  `json:"timestamp"`
+	ErrorMessage string `json:"error_message,omitempty"`
+}
+
 /* ============================================================================
  * KANIT DOĞRULAMA YARDIMCILARI (EVIDENCE FIDELITY HELPERS)
  * ============================================================================ */
@@ -103,6 +126,37 @@ func ComputeEvidenceChecksum(data []byte) string {
 func VerifyEvidenceChecksum(data []byte, expectedHex string) bool {
 	actualHex := ComputeEvidenceChecksum(data)
 	return subtle.ConstantTimeCompare([]byte(actualHex), []byte(expectedHex)) == 1
+}
+
+// ComputeEvidenceAttestationDigest, kanıt tasdik imzalaması için SHA256(TaskID || ChunkSeq || ArtifactSHA256) özetini üretir.
+func ComputeEvidenceAttestationDigest(taskID string, chunkSeq uint32, artifactSHA string) [32]byte {
+	h := sha256.New()
+	h.Write([]byte(taskID))
+	var seqBytes [4]byte
+	binary.BigEndian.PutUint32(seqBytes[:], chunkSeq)
+	h.Write(seqBytes[:])
+	h.Write([]byte(artifactSHA))
+	var out [32]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+// SignEvidenceAttestation, verilen geçici Ed25519 gizli anahtarı ile kanıt tasdik özetini imzalar.
+func SignEvidenceAttestation(privKey ed25519.PrivateKey, taskID string, chunkSeq uint32, artifactSHA string) ([]byte, error) {
+	if len(privKey) != Ed25519PrivKeySize {
+		return nil, ErrInvalidKeyLength
+	}
+	digest := ComputeEvidenceAttestationDigest(taskID, chunkSeq, artifactSHA)
+	return ed25519.Sign(privKey, digest[:]), nil
+}
+
+// VerifyEvidenceAttestation, kanıt parçasının ephemeral Ed25519 tasdik imzasını doğrular.
+func VerifyEvidenceAttestation(pubKey, sig []byte, taskID string, chunkSeq uint32, artifactSHA string) bool {
+	if len(pubKey) != Ed25519PubKeySize || len(sig) != Ed25519SignatureSize {
+		return false
+	}
+	digest := ComputeEvidenceAttestationDigest(taskID, chunkSeq, artifactSHA)
+	return ed25519.Verify(pubKey, digest[:], sig)
 }
 
 /* ============================================================================
@@ -122,6 +176,45 @@ func DecodeJSON[T any](data []byte) (*T, error) {
 }
 
 /* ============================================================================
+ * PROTOKOL ÇERÇEVE ŞİFRELEME VE ÇÖZÜMLEME (FRAME ENCRYPT/DECRYPT WITH 20B AAD)
+ * ============================================================================ */
+
+// EncryptFrame encrypts plaintext payload using sessionKey and binds 20-byte binary header as AAD.
+func EncryptFrame(f *Frame, plaintext, sessionKey []byte) error {
+	if f == nil || f.Header == nil {
+		return ErrNilFrame
+	}
+	f.Header.Flags |= FlagEncrypted
+	if len(plaintext) > int(MaxPayloadLength) {
+		return ErrPayloadTooLarge
+	}
+	f.Header.PayloadLength = uint32(len(plaintext)) // #nosec G115
+	aad := SerializeFrameHeaderAAD(f.Header)
+	ciphertext, tag, err := EncryptPayload(sessionKey, f.Header.Nonce[:], plaintext, aad)
+	if err != nil {
+		return err
+	}
+	f.Payload = ciphertext
+	f.Tag = tag
+	return nil
+}
+
+// DecryptFrame verifies the Poly1305 MAC over (20-byte AAD || ciphertext) and decrypts the payload.
+func DecryptFrame(f *Frame, sessionKey []byte) ([]byte, error) {
+	if f == nil || f.Header == nil {
+		return nil, ErrNilFrame
+	}
+	if err := f.Validate(); err != nil {
+		return nil, err
+	}
+	if f.Header.Flags&FlagEncrypted == 0 {
+		return nil, ErrUnencryptedFrame
+	}
+	aad := SerializeFrameHeaderAAD(f.Header)
+	return DecryptPayload(sessionKey, f.Header.Nonce[:], f.Payload, f.Tag, aad)
+}
+
+/* ============================================================================
  * PROTOKOL ÇERÇEVE ÜRETİCİLERİ (FRAME BUILDERS)
  * ============================================================================ */
 
@@ -137,12 +230,12 @@ func BuildTaskAssignFrame(streamID uint16, seq uint32, task *TaskAssignPayload, 
 	}
 
 	nonce := ConstructRFC8439Nonce(uint32(streamID), false, uint64(seq))
-	ciphertext, tag, err := EncryptPayload(sessionKey, nonce[:], payloadBytes, nil)
-	if err != nil {
+	frame := NewEncryptedFrame(FrameTaskAssign, streamID, seq, nonce, nil, nil, 0)
+	if err := EncryptFrame(frame, payloadBytes, sessionKey); err != nil {
 		return nil, fmt.Errorf("task encryption failed: %w", err)
 	}
 
-	return NewEncryptedFrame(FrameTaskAssign, streamID, seq, nonce, ciphertext, tag, 0), nil
+	return frame, nil
 }
 
 // BuildEvidenceChunkFrame, kanıt parçasını SHA-256 özetiyle mühürleyip şifreleyerek çerçeveler.
@@ -168,12 +261,12 @@ func BuildEvidenceChunkFrame(streamID uint16, seq uint32, chunk *EvidenceChunkPa
 	}
 
 	nonce := ConstructRFC8439Nonce(uint32(streamID), true, uint64(seq))
-	ciphertext, tag, err := EncryptPayload(sessionKey, nonce[:], payloadBytes, nil)
-	if err != nil {
+	frame := NewEncryptedFrame(FrameEvidenceStream, streamID, seq, nonce, nil, nil, flags)
+	if err := EncryptFrame(frame, payloadBytes, sessionKey); err != nil {
 		return nil, fmt.Errorf("evidence encryption failed: %w", err)
 	}
 
-	return NewEncryptedFrame(FrameEvidenceStream, streamID, seq, nonce, ciphertext, tag, flags), nil
+	return frame, nil
 }
 
 // BuildEvidenceAckFrame, kanıt parçasının doğrulandığını teyit eden FRAME_EVIDENCE_ACK üretir.
@@ -184,12 +277,12 @@ func BuildEvidenceAckFrame(streamID uint16, seq uint32, ack *EvidenceAckPayload,
 	}
 
 	nonce := ConstructRFC8439Nonce(uint32(streamID), false, uint64(seq))
-	ciphertext, tag, err := EncryptPayload(sessionKey, nonce[:], payloadBytes, nil)
-	if err != nil {
+	frame := NewEncryptedFrame(FrameEvidenceAck, streamID, seq, nonce, nil, nil, 0)
+	if err := EncryptFrame(frame, payloadBytes, sessionKey); err != nil {
 		return nil, fmt.Errorf("evidence ack encryption failed: %w", err)
 	}
 
-	return NewEncryptedFrame(FrameEvidenceAck, streamID, seq, nonce, ciphertext, tag, 0), nil
+	return frame, nil
 }
 
 // BuildEmergencyAbortFrame, acil durum killswitch çerçevesi (`FRAME_ABORT_EMERGENCY`) üretir.
@@ -206,10 +299,50 @@ func BuildEmergencyAbortFrame(streamID uint16, seq uint32, reason string, sessio
 	}
 
 	nonce := ConstructRFC8439Nonce(uint32(streamID), false, uint64(seq))
-	ciphertext, tag, err := EncryptPayload(sessionKey, nonce[:], payloadBytes, nil)
-	if err != nil {
+	frame := NewEncryptedFrame(FrameAbortEmergency, streamID, seq, nonce, nil, nil, FlagEmergencyAbort)
+	if err := EncryptFrame(frame, payloadBytes, sessionKey); err != nil {
 		return nil, fmt.Errorf("abort encryption failed: %w", err)
 	}
 
-	return NewEncryptedFrame(FrameAbortEmergency, streamID, seq, nonce, ciphertext, tag, FlagEmergencyAbort), nil
+	return frame, nil
+}
+
+// BuildScopeRevokeFrame constructs an encrypted FRAME_SCOPE_REVOKE frame (0x1F).
+func BuildScopeRevokeFrame(streamID uint16, seq uint32, revoke *ScopeRevokePayload, sessionKey []byte) (*Frame, error) {
+	if revoke == nil || revoke.TaskID == "" {
+		return nil, errors.New("scope revoke payload cannot be nil and task_id is required")
+	}
+
+	payloadBytes, err := EncodeJSON(revoke)
+	if err != nil {
+		return nil, err
+	}
+
+	nonce := ConstructRFC8439Nonce(uint32(streamID), false, uint64(seq))
+	frame := NewEncryptedFrame(FrameScopeRevoke, streamID, seq, nonce, nil, nil, FlagEmergencyAbort)
+	if err := EncryptFrame(frame, payloadBytes, sessionKey); err != nil {
+		return nil, fmt.Errorf("scope revoke encryption failed: %w", err)
+	}
+
+	return frame, nil
+}
+
+// BuildScopeRevokeAckFrame constructs an encrypted FRAME_SCOPE_REVOKE_ACK frame (0x1E).
+func BuildScopeRevokeAckFrame(streamID uint16, seq uint32, ack *ScopeRevokeAckPayload, sessionKey []byte) (*Frame, error) {
+	if ack == nil || ack.TaskID == "" {
+		return nil, errors.New("scope revoke ack payload cannot be nil and task_id is required")
+	}
+
+	payloadBytes, err := EncodeJSON(ack)
+	if err != nil {
+		return nil, err
+	}
+
+	nonce := ConstructRFC8439Nonce(uint32(streamID), true, uint64(seq))
+	frame := NewEncryptedFrame(FrameScopeRevokeAck, streamID, seq, nonce, nil, nil, 0)
+	if err := EncryptFrame(frame, payloadBytes, sessionKey); err != nil {
+		return nil, fmt.Errorf("scope revoke ack encryption failed: %w", err)
+	}
+
+	return frame, nil
 }

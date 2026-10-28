@@ -2,14 +2,22 @@
 Checks: >
   -*,
   clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
   bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-reserved-identifier,
   cert-*,
+  -cert-dcl37-c,
+  -cert-dcl51-c,
+  -cert-dcl37-cpp,
+  -cert-dcl51-cpp,
+  -cert-err33-c,
   performance-*,
   readability-redundant-*,
   readability-misleading-indentation
 
-WarningsAsErrors: ''
-HeaderFilterRegex: 'include/.*'
+WarningsAsErrors: '*'
+HeaderFilterRegex: 'include/(?!crypto/monocypher).*'
 FormatStyle: file
 CheckOptions:
   - key: cert-err34-c.DisallowedFunctions

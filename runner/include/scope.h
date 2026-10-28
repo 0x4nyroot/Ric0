@@ -10,13 +10,18 @@
 #define RICO_SCOPE_MAX_ID_LEN 128
 #define RICO_SCOPE_MAX_IP_LEN 64
 #define RICO_SCOPE_NONCE_LEN  64
+#define RICO_SCOPE_CRL_MAX_ENTRIES 256
 
 // Scope evaluation result codes
-#define RICO_SCOPE_OK               0
+#define RICO_SCOPE_OK                0
 #define RICO_SCOPE_ERR_INVALID_ARGS -1
 #define RICO_SCOPE_ERR_SIG_FAIL     -2
 #define RICO_SCOPE_ERR_EXPIRED      -3
 #define RICO_SCOPE_ERR_MALFORMED    -4
+#define RICO_SCOPE_ERR_TIME_DRIFT   -5
+#define RICO_SCOPE_ERR_HOST_MISMATCH -6
+#define RICO_SCOPE_ERR_PORT_FORBIDDEN -7
+#define RICO_SCOPE_ERR_REVOKED      -8
 
 // Structured scope token payload representation in C
 typedef struct {
@@ -24,6 +29,7 @@ typedef struct {
     char scope_id[RICO_SCOPE_MAX_ID_LEN];
     char target_ip[RICO_SCOPE_MAX_IP_LEN];
     char plugin_id[RICO_SCOPE_MAX_ID_LEN];
+    int64_t issued_at;
     int64_t valid_until;
     char nonce[RICO_SCOPE_NONCE_LEN];
     char bundle_sha256[65];
@@ -64,5 +70,39 @@ int runner_scope_verify_and_parse_at_time(
 const char *runner_find_json_key(const char *json, size_t len, const char *key);
 int runner_extract_json_string(const char *val_start, const char *json_end, char *out_buf, size_t max_len);
 int runner_extract_json_int64(const char *val_start, const char *json_end, int64_t *out_val);
+
+/**
+ * Verifies that target_ip matches at least one active local network interface (NIC)
+ * on the host system (fail-closed).
+ *
+ * @param target_ip IPv4 or IPv6 string to verify.
+ * @return RICO_SCOPE_OK (0) if target_ip is assigned to an active local interface,
+ *         RICO_SCOPE_ERR_HOST_MISMATCH (-6) if not matched, or RICO_SCOPE_ERR_INVALID_ARGS (-1).
+ */
+int runner_verify_local_interface_ip(const char *target_ip);
+
+// In-Memory Scope Revocation List (CRL) tracking revoked task IDs
+typedef struct {
+    char task_ids[RICO_SCOPE_CRL_MAX_ENTRIES][RICO_SCOPE_MAX_ID_LEN];
+    size_t count;
+} runner_scope_crl_t;
+
+void runner_scope_crl_init(runner_scope_crl_t *crl);
+int runner_scope_crl_add_revoked(runner_scope_crl_t *crl, const char *task_id);
+bool runner_scope_crl_is_revoked(const runner_scope_crl_t *crl, const char *task_id);
+void runner_scope_crl_clear(runner_scope_crl_t *crl);
+
+/**
+ * Verifies scope token and ensures task_id has not been revoked in the local CRL.
+ */
+int runner_scope_verify_and_parse_with_crl(
+    const uint8_t *raw_json,
+    size_t json_len,
+    const uint8_t sig[RICO_ED25519_SIG_SIZE],
+    const uint8_t master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+    time_t current_time,
+    const runner_scope_crl_t *crl,
+    runner_scope_payload_t *out_payload
+);
 
 #endif // RUNNER_SCOPE_H

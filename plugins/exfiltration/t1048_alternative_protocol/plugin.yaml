@@ -1,0 +1,64 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1048-alternative-protocol"
+  name: "Exfiltration Over Alternative Protocol: Synthetic Canary Egress Probe"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Audits perimeter firewall, EDR network telemetry, and DLP egress detection by transmitting a synthetic 32-byte non-sensitive canary payload (RICO_EVIDENCE_CANARY) over alternative UDP/ICMP channels."
+  category: "Exfiltration"
+
+mitre_attack:
+  tactic: "TA0010 - Exfiltration"
+  technique_id: "T1048"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+    - "darwin"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "full"
+  impact_level: "low"
+  requires_network: true
+
+parameters:
+  target_host:
+    type: "string"
+    default: "127.0.0.1"
+    description: "Target destination IP within authorized validation scope."
+  target_port:
+    type: "integer"
+    default: 5353
+    description: "Target alternative destination port (e.g. UDP/5353, UDP/8080)."
+  protocol:
+    type: "string"
+    default: "UDP"
+    description: "Transport protocol to use (UDP or ICMP)."
+  packet_count:
+    type: "integer"
+    default: 1
+    description: "Number of canary probe packets to emit (capped at 3 maximum)."
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Closes all egress sockets and wipes transmit buffers. Zero network state retained."
+  cleanup_commands: []
+
+evidence_contract:
+  expected_keys:
+    - "target_host"
+    - "target_port"
+    - "protocol"
+    - "payload_size"
+    - "payload_sha256"
+    - "packets_transmitted"
+    - "egress_status"
+  sha256_hashing: true

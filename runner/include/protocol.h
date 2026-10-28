@@ -11,6 +11,7 @@
 #define RICO_HEADER_SIZE         32
 #define RICO_AEAD_NONCE_SIZE     12
 #define RICO_AEAD_TAG_SIZE       16
+#define RICO_AAD_SIZE            20
 #define RICO_MAX_PAYLOAD_SIZE    (16 * 1024 * 1024) // 16 MB azami sınır
 #define RICO_TOTAL_FRAME_OVERHEAD (RICO_HEADER_SIZE + RICO_AEAD_TAG_SIZE) // 48 bayt
 
@@ -26,6 +27,9 @@ typedef enum {
 
     FRAME_TASK_ASSIGN          = 0x10,
     FRAME_TASK_ACK             = 0x11,
+
+    FRAME_SCOPE_REVOKE_ACK     = 0x1E,
+    FRAME_SCOPE_REVOKE         = 0x1F,
 
     FRAME_EVIDENCE_STREAM      = 0x20,
     FRAME_EVIDENCE_ACK         = 0x21,
@@ -109,6 +113,7 @@ void construct_rfc8439_nonce(uint8_t nonce_out[12], uint32_t stream_id, bool is_
 int frame_header_validate(const frame_header_t *hdr);
 int frame_header_encode(const frame_header_t *hdr, uint8_t *buf_out, size_t buf_len);
 int frame_header_decode(const uint8_t *raw_buf, size_t raw_len, frame_header_t *hdr_out);
+int frame_header_serialize_aad(const frame_header_t *hdr, uint8_t *aad_out, size_t aad_len);
 
 /*
  * Tam Çerçeve Serileştirme

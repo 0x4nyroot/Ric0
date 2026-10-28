@@ -36,6 +36,8 @@ func scanAuditLedgerRow(s rowScanner) (*store.AuditLedgerEntry, error) {
 		&entry.CurrentBlockHash,
 		&entry.ArtifactSHA,
 		&payloadData,
+		&entry.AttestationPublicKey,
+		&entry.AttestationSignature,
 		&entry.BlockTimestamp,
 	)
 	if err != nil {
@@ -86,9 +88,10 @@ func (r *pgAuditLedgerRepo) AppendBlock(ctx context.Context, entry *store.AuditL
 
 	query := `
 		INSERT INTO audit_ledger (
-			run_id, event_type, prev_block_hash, current_block_hash, artifact_sha, payload_data, block_timestamp
+			run_id, event_type, prev_block_hash, current_block_hash, artifact_sha, payload_data,
+			attestation_public_key, attestation_signature, block_timestamp
 		)
-		SELECT $1, $2, $3, $4, $5, $6, $7
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
 		FROM (SELECT pg_advisory_xact_lock(hashtext('audit_ledger_chain'))) AS lock_barrier
 		RETURNING sequence_id, block_timestamp;
 	`
@@ -105,6 +108,8 @@ func (r *pgAuditLedgerRepo) AppendBlock(ctx context.Context, entry *store.AuditL
 		entry.CurrentBlockHash,
 		entry.ArtifactSHA,
 		entry.PayloadData,
+		entry.AttestationPublicKey,
+		entry.AttestationSignature,
 		entry.BlockTimestamp,
 	).Scan(&seqID, &blockTimestamp)
 
@@ -131,7 +136,8 @@ func (r *pgAuditLedgerRepo) ReadChain(ctx context.Context, fromSeq uint64, limit
 	}
 
 	query := `
-		SELECT sequence_id, run_id, event_type, prev_block_hash, current_block_hash, artifact_sha, payload_data, block_timestamp
+		SELECT sequence_id, run_id, event_type, prev_block_hash, current_block_hash, artifact_sha, payload_data,
+		       attestation_public_key, attestation_signature, block_timestamp
 		FROM audit_ledger
 		WHERE sequence_id >= $1
 		ORDER BY sequence_id ASC
@@ -163,7 +169,8 @@ func (r *pgAuditLedgerRepo) ReadChain(ctx context.Context, fromSeq uint64, limit
 // GetLatestBlock retrieves the most recently appended block in the ledger chain.
 func (r *pgAuditLedgerRepo) GetLatestBlock(ctx context.Context) (*store.AuditLedgerEntry, error) {
 	query := `
-		SELECT sequence_id, run_id, event_type, prev_block_hash, current_block_hash, artifact_sha, payload_data, block_timestamp
+		SELECT sequence_id, run_id, event_type, prev_block_hash, current_block_hash, artifact_sha, payload_data,
+		       attestation_public_key, attestation_signature, block_timestamp
 		FROM audit_ledger
 		ORDER BY sequence_id DESC
 		LIMIT 1;

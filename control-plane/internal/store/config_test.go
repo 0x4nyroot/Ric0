@@ -128,3 +128,100 @@ func TestValidateConfig_RequiredFields(t *testing.T) {
 		t.Errorf("expected error for empty user")
 	}
 }
+
+func TestLoadWORMConfigFromEnv_Defaults(t *testing.T) {
+	os.Unsetenv("RICO_S3_ENDPOINT")
+	os.Unsetenv("RICO_S3_BUCKET")
+	os.Unsetenv("RICO_S3_ACCESS_KEY")
+	os.Unsetenv("RICO_S3_SECRET_KEY")
+	os.Unsetenv("RICO_S3_USE_SSL")
+	os.Unsetenv("RICO_S3_RETENTION_DAYS")
+
+	cfg, err := LoadWORMConfigFromEnv()
+	if err != nil {
+		t.Fatalf("expected successful WORM config load with defaults, got: %v", err)
+	}
+
+	if cfg.Endpoint != DefaultS3Endpoint {
+		t.Errorf("expected endpoint %s, got %s", DefaultS3Endpoint, cfg.Endpoint)
+	}
+	if cfg.Bucket != DefaultS3Bucket {
+		t.Errorf("expected bucket %s, got %s", DefaultS3Bucket, cfg.Bucket)
+	}
+	if cfg.AccessKey != DefaultS3AccessKey {
+		t.Errorf("expected access key %s, got %s", DefaultS3AccessKey, cfg.AccessKey)
+	}
+	if cfg.SecretKey != DefaultS3SecretKey {
+		t.Errorf("expected secret key %s, got %s", DefaultS3SecretKey, cfg.SecretKey)
+	}
+	if cfg.UseSSL != DefaultS3UseSSL {
+		t.Errorf("expected use_ssl %v, got %v", DefaultS3UseSSL, cfg.UseSSL)
+	}
+	if cfg.RetentionDays != DefaultS3RetentionDays {
+		t.Errorf("expected retention days %d, got %d", DefaultS3RetentionDays, cfg.RetentionDays)
+	}
+
+	clientCfg := cfg.ToWORMClientConfig()
+	if clientCfg.BucketName != DefaultS3Bucket {
+		t.Errorf("expected client bucket %s, got %s", DefaultS3Bucket, clientCfg.BucketName)
+	}
+	if string(clientCfg.RetentionMode) != "COMPLIANCE" {
+		t.Errorf("expected retention mode COMPLIANCE, got %s", clientCfg.RetentionMode)
+	}
+}
+
+func TestLoadWORMConfigFromEnv_Custom(t *testing.T) {
+	t.Setenv("RICO_S3_ENDPOINT", "s3.corp.internal:9000")
+	t.Setenv("RICO_S3_BUCKET", "vault-evidence-secure")
+	t.Setenv("RICO_S3_ACCESS_KEY", "operator_key")
+	t.Setenv("RICO_S3_SECRET_KEY", "operator_secret")
+	t.Setenv("RICO_S3_USE_SSL", "true")
+	t.Setenv("RICO_S3_RETENTION_DAYS", "180")
+
+	cfg, err := LoadWORMConfigFromEnv()
+	if err != nil {
+		t.Fatalf("expected successful custom WORM config load, got: %v", err)
+	}
+
+	if cfg.Endpoint != "s3.corp.internal:9000" {
+		t.Errorf("expected endpoint s3.corp.internal:9000, got %s", cfg.Endpoint)
+	}
+	if cfg.Bucket != "vault-evidence-secure" {
+		t.Errorf("expected bucket vault-evidence-secure, got %s", cfg.Bucket)
+	}
+	if cfg.UseSSL != true {
+		t.Errorf("expected use_ssl true, got %v", cfg.UseSSL)
+	}
+	if cfg.RetentionDays != 180 {
+		t.Errorf("expected retention 180, got %d", cfg.RetentionDays)
+	}
+}
+
+func TestValidateWORMConfig_Errors(t *testing.T) {
+	// Empty endpoint
+	if err := ValidateWORMConfig(S3WORMConfig{Endpoint: "", Bucket: "vault", RetentionDays: 30}); err == nil {
+		t.Error("expected error on empty endpoint, got nil")
+	}
+
+	// Empty bucket
+	if err := ValidateWORMConfig(S3WORMConfig{Endpoint: "127.0.0.1:9000", Bucket: "", RetentionDays: 30}); err == nil {
+		t.Error("expected error on empty bucket, got nil")
+	}
+
+	// Non-positive retention days
+	if err := ValidateWORMConfig(S3WORMConfig{Endpoint: "127.0.0.1:9000", Bucket: "vault", RetentionDays: 0}); err == nil {
+		t.Error("expected error on zero retention days, got nil")
+	}
+
+	// Invalid env parse
+	t.Setenv("RICO_S3_USE_SSL", "not-a-bool")
+	if _, err := LoadWORMConfigFromEnv(); err == nil {
+		t.Error("expected error on invalid RICO_S3_USE_SSL, got nil")
+	}
+
+	t.Setenv("RICO_S3_USE_SSL", "false")
+	t.Setenv("RICO_S3_RETENTION_DAYS", "not-an-int")
+	if _, err := LoadWORMConfigFromEnv(); err == nil {
+		t.Error("expected error on invalid RICO_S3_RETENTION_DAYS, got nil")
+	}
+}

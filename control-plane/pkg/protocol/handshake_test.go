@@ -172,3 +172,125 @@ func TestHandshake_InvalidPayloadLengths(t *testing.T) {
 		t.Errorf("Expected ErrInvalidInitPayload, got %v", err)
 	}
 }
+
+// TestHandshake_HKDFSalt_ClientNonceBinding, HKDF-SHA256 oturum anahtarının client_nonce tuzuna
+// kriptografik olarak bağlandığını (RFC 5869) ve tuzsuz türetimden farklı bir anahtar ürettiğini doğrular.
+func TestHandshake_HKDFSalt_ClientNonceBinding(t *testing.T) {
+	masterPub, masterPriv, err := protocol.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatalf("GenerateEd25519KeyPair failed: %v", err)
+	}
+
+	serverSession, err := protocol.NewServerHandshakeSession(masterPriv)
+	if err != nil {
+		t.Fatalf("NewServerHandshakeSession failed: %v", err)
+	}
+	clientSession, err := protocol.NewClientHandshakeSession(masterPub)
+	if err != nil {
+		t.Fatalf("NewClientHandshakeSession failed: %v", err)
+	}
+
+	initFrame, err := clientSession.BuildInitFrame(1)
+	if err != nil {
+		t.Fatalf("BuildInitFrame failed: %v", err)
+	}
+	respFrame, err := serverSession.HandleInit(initFrame)
+	if err != nil {
+		t.Fatalf("HandleInit failed: %v", err)
+	}
+	if err := clientSession.HandleResp(respFrame); err != nil {
+		t.Fatalf("HandleResp failed: %v", err)
+	}
+	estabFrame, err := clientSession.BuildEstablishedFrame(1)
+	if err != nil {
+		t.Fatalf("BuildEstablishedFrame failed: %v", err)
+	}
+	if err := serverSession.HandleEstablished(estabFrame); err != nil {
+		t.Fatalf("HandleEstablished failed: %v", err)
+	}
+
+	derivedKeyWithSalt := serverSession.SessionKey()
+
+	// client_nonce (initFrame.Payload[32:48]) tuz olarak kullanılmadığında üretilen anahtar
+	// bu anahtardan kesinlikle farklı olmalıdır (RFC 5869 salt izolasyonu).
+	clientNonce := initFrame.Payload[protocol.X25519KeySize : protocol.X25519KeySize+protocol.ClientNonceSize]
+	keyWithoutSalt, err := protocol.DeriveSessionKey(serverSession.SharedSecret(), nil, protocol.WireProtocolHKDFInfo)
+	if err != nil {
+		t.Fatalf("DeriveSessionKey without salt failed: %v", err)
+	}
+
+	if bytes.Equal(derivedKeyWithSalt, keyWithoutSalt) {
+		t.Fatalf("Session key must NOT equal key derived with nil salt; client_nonce binding failed")
+	}
+
+	// Aynı ortak sır ve aynı client_nonce ile türetilen bağımsız anahtar birebir eşleşmelidir
+	expectedKey, err := protocol.DeriveSessionKey(serverSession.SharedSecret(), clientNonce, protocol.WireProtocolHKDFInfo)
+	if err != nil {
+		t.Fatalf("DeriveSessionKey expected failed: %v", err)
+	}
+	if !bytes.Equal(derivedKeyWithSalt, expectedKey) {
+		t.Fatalf("Session key mismatch against independent HKDF derivation with client_nonce salt")
+	}
+}
+
+// TestHandshake_DirectionalSessionKeys, istemciden sunucuya (C2S) ve sunucudan istemciye (S2C)
+// yönlü anahtarların bağımsız olarak türetildiğini, karşılıklı eşleştiğini ve reflection
+// ataklarına karşı birbirlerinden kesinlikle farklı olduğunu doğrular.
+func TestHandshake_DirectionalSessionKeys(t *testing.T) {
+	masterPub, masterPriv, err := protocol.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatalf("GenerateEd25519KeyPair failed: %v", err)
+	}
+
+	serverSession, err := protocol.NewServerHandshakeSession(masterPriv)
+	if err != nil {
+		t.Fatalf("NewServerHandshakeSession failed: %v", err)
+	}
+	clientSession, err := protocol.NewClientHandshakeSession(masterPub)
+	if err != nil {
+		t.Fatalf("NewClientHandshakeSession failed: %v", err)
+	}
+
+	initFrame, err := clientSession.BuildInitFrame(1)
+	if err != nil {
+		t.Fatalf("BuildInitFrame failed: %v", err)
+	}
+	respFrame, err := serverSession.HandleInit(initFrame)
+	if err != nil {
+		t.Fatalf("HandleInit failed: %v", err)
+	}
+	if err := clientSession.HandleResp(respFrame); err != nil {
+		t.Fatalf("HandleResp failed: %v", err)
+	}
+
+	serverC2S := serverSession.KeyC2S()
+	serverS2C := serverSession.KeyS2C()
+	clientC2S := clientSession.KeyC2S()
+	clientS2C := clientSession.KeyS2C()
+
+	// 1. Anahtar boyutları 32 bayt olmalıdır
+	if len(serverC2S) != protocol.SessionKeySize || len(serverS2C) != protocol.SessionKeySize {
+		t.Fatalf("Server directional key sizes invalid: C2S=%d, S2C=%d", len(serverC2S), len(serverS2C))
+	}
+	if len(clientC2S) != protocol.SessionKeySize || len(clientS2C) != protocol.SessionKeySize {
+		t.Fatalf("Client directional key sizes invalid: C2S=%d, S2C=%d", len(clientC2S), len(clientS2C))
+	}
+
+	// 2. Karşılıklı uçlar birebir aynı C2S ve S2C anahtarlarına ulaşmalıdır
+	if !bytes.Equal(serverC2S, clientC2S) {
+		t.Fatalf("C2S key mismatch between server and client")
+	}
+	if !bytes.Equal(serverS2C, clientS2C) {
+		t.Fatalf("S2C key mismatch between server and client")
+	}
+
+	// 3. Yönlü anahtarlar birbirinden kesinlikle farklı olmalıdır (Anti-Reflection)
+	if bytes.Equal(serverC2S, serverS2C) {
+		t.Fatalf("C2S and S2C keys must be strictly independent (reflection risk!)")
+	}
+
+	// 4. Yönlü anahtarlar ana oturum anahtarından da farklı olmalıdır
+	if bytes.Equal(serverC2S, serverSession.SessionKey()) || bytes.Equal(serverS2C, serverSession.SessionKey()) {
+		t.Fatalf("Directional keys must differ from generic SessionKey")
+	}
+}

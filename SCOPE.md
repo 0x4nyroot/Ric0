@@ -1,13 +1,14 @@
 # 🎯 Rric00 (Rico) — Proje Kapsam Dokümanı (Evidence-Driven Security Validation Platform)
 
-> 🛑 **MİMARİ DÖNÜŞÜM VE KURUMSAL ÜRETİME GEÇİŞ BİLDİRİMİ (PHASE 8 BRIDGE)**  
+> 🛑 **MİMARİ DÖNÜŞÜM VE KURUMSAL ÜRETİME GEÇİŞ BİLDİRİMİ (FAZ 8 - FAZ 13 ROADMAP)**  
 > **Platform:** Evidence-Driven Security Validation Platform (Kanıta Dayalı Güvenlik Doğrulama Platformu)  
 > **Mimari Sürüm:** v3.1-Enterprise-Readiness  
 > **Tarih:** 2026-10-19  
-> **Durum:** 🟢 Aktif Mimari ve Kurumsal Yol Haritası (Faz 8 Aktif)  
+> **Durum:** 🟢 Aktif Mimari ve Kurumsal Yol Haritası (Faz 8 Aktif, Faz 9-13 Planlanan)  
 > **Tarihsel Durum:** Rric00, v1/v2 monolitik C Reverse Shell / C2 PoC yapısından, kurumsal seviyede **"Evidence-Driven Security Validation Platform"** mimarisine dönüştürülmüştür. Eski C2 kod tabanı [`legacy/v2/`](file:///home/mehmet/Rric00/legacy/v2/) altında izole edilmiştir.  
 > **Tamamlanan Fazlar:** Faz 1 (Temel İskelet), Faz 2 (Postgres 5099 & WORM Defter), Faz 3 (Wire Protocol v3), Faz 4 (FSM Orkestrasyonu), Faz 5 (YAML+Python Eklenti Motoru), Faz 6 (Doğrulama & ASan), Faz 7 (Mimari Ayrım & Birleşik CLI `cmd/rico`).  
-> **Aktif Faz:** **Faz 8 — Kurumsal Üretime Geçiş, E2EE AAD Bütünlüğü, WORM Nesne Depolama, Çapraz Platform HAL, Bellek Güvenliği Kapıları ve Genişletilmiş ATT&CK Matrisi**.  
+> **Aktif Faz:** **Faz 8 — Wire Protocol v3 E2EE, AAD Çerçeve Bütünlüğü & Ephemeral Ed25519 Kanıt Tasdik İmzası**.  
+> **Gelecek Fazlar:** Faz 9 (WORM S3 Depolama & DB Decoupling), Faz 10 (Fail-Closed Scope & NIC Bind), Faz 11 (Cross-Platform HAL), Faz 12 (Bellek Güvenliği & ASan CI), Faz 13 (Genişletilmiş ATT&CK Matrisi).  
 > **Aktif Ana Kapsam Dokümanı:** [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md)  
 > **Uygulama Planı:** [`plan/PHASE8_IMPLEMENTATION_PLAN.md`](file:///home/mehmet/Rric00/plan/PHASE8_IMPLEMENTATION_PLAN.md)  
 > **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) (PostgreSQL Port 5099, Sıfır Kalıntı, Fail-Closed Kapsam, Mühendislik Dürüstlüğü)
@@ -99,55 +100,37 @@ flowchart TB
 
 ```mermaid
 gantt
-    title Rric00 Kurumsal Üretim Seviyesi Yol Haritası
+    title Rric00 Kurumsal Üretim Seviyesi Yol Haritası (Faz 1 - Faz 13)
     dateFormat  YYYY-MM-DD
-    section Faz 1: Temel Mimari
-    Modüler Dizin ve Go İskeleti        :done, 2026-10-09, 2026-10-16
-    C Ephemeral Runner Çekirdeği        :done, 2026-10-10, 2026-10-11
-    section Faz 2: Veri Katmanı
-    PostgreSQL 5099 DDL & Migrations    :done, 2026-10-12, 2026-10-20
-    Kriptografik Kanıt Defteri          :done, 2026-10-21, 2026-10-28
-    section Faz 3: Ağ & Protokol
-    Wire Protocol v3 & AEAD             :done, 2026-10-29, 2026-11-08
-    Replay & Framing Testleri           :done, 2026-11-05, 2026-11-12
-    section Faz 4: Orkestrasyon
-    Go FSM & Scope Gatekeeper           :done, 2026-11-13, 2026-11-24
-    Job Queue & Rate Limiter            :done, 2026-11-20, 2026-12-01
-    section Faz 5: Eklenti Sistemi
-    YAML Manifest Şeması                :done, 2026-12-02, 2026-12-12
-    Python Sandbox & SDK                :done, 2026-12-10, 2026-12-22
-    Temel MITRE ATT&CK Eklentileri      :done, 2026-12-18, 2026-12-30
-    section Faz 6: Doğrulama
-    Valgrind / ASan Bellek Denetimleri  :done, 2027-01-02, 2027-01-14
-    Uçtan Uca Entegrasyon & Stres Testi :done, 2027-01-10, 2027-01-22
-    section Faz 7: DevEx & Entegrasyon
-    v2 İzolasyonu & cmd/rico CLI        :done, 2027-01-23, 2027-02-05
-    PostgreSQL 5099 Fix & Zero-DB Dev   :done, 2027-01-28, 2027-02-10
-    section Faz 8: Kurumsal Üretim
-    E2EE 20B AAD & Ephemeral Attestation:active, 2027-02-11, 2027-02-22
-    WORM Object Storage & DB Decoupling :active, 2027-02-15, 2027-02-28
-    Fail-Closed Gatekeeper & NIC Match  :active, 2027-02-20, 2027-03-05
-    Cross-Platform Runner HAL (Linux/Win):active, 2027-02-25, 2027-03-12
-    Strict Valgrind Gate & ASan CI      :active, 2027-03-01, 2027-03-15
-    Genişletilmiş MITRE ATT&CK Matrisi  :active, 2027-03-08, 2027-03-22
+    section Tamamlanan Temel Fazlar
+    Faz 1: Temel Mimari & Runner       :done, 2026-10-09, 2026-10-16
+    Faz 2: PostgreSQL 5099 & Defter    :done, 2026-10-12, 2026-10-28
+    Faz 3: Wire Protocol v3            :done, 2026-10-29, 2026-11-12
+    Faz 4: FSM & Scope Gatekeeper      :done, 2026-11-13, 2026-12-01
+    Faz 5: YAML+Python Eklenti SDK     :done, 2026-12-02, 2026-12-30
+    Faz 6: ASan & CI/CD Doğrulama      :done, 2027-01-02, 2027-01-22
+    Faz 7: DevEx, CLI & v2 İzolasyonu  :done, 2027-01-23, 2027-02-10
+    section Kurumsal Üretime Geçiş Fazları (Aktif & Planlanan)
+    Faz 8: Wire v3 E2EE & 20B AAD Bütünlüğü       :active, 2027-02-11, 2027-02-24
+    Faz 9: WORM Nesne Depolama & DB Decoupling    :2027-02-25, 2027-03-10
+    Faz 10: İki Aşamalı Fail-Closed & NIC Bind    :2027-03-11, 2027-03-24
+    Faz 11: Çapraz Platform Runner HAL (Win/Linux):2027-03-25, 2027-04-10
+    Faz 12: Katı Valgrind XML & ASan CI Kapısı    :2027-04-11, 2027-04-24
+    Faz 13: Genişletilmiş Kurumsal ATT&CK Matrisi :2027-04-25, 2027-05-15
 ```
 
 ---
 
-## 4. Faz 8: Kurumsal Üretime Geçiş Kapsamı ve Şartnameler
+## 4. Kurumsal Üretime Geçiş Fazları (Faz 8 - Faz 13) ve Şartnameler
 
-Faz 8; platformu izole laboratuvar prototipinden uluslararası regülasyonlara (SEC Rule 17a-4, RFC 8439, MITRE ATT&CK Enterprise) tam uyumlu, kurumsal seviyede güvenilir bir doğrulama platformuna taşır:
-
-| Modül | Şartname Dokümanı | Kapsam ve Mühendislik Güvencesi |
+| Faz | Odak Alanı & Şartname Dokümanı | Kapsam ve Mühendislik Güvencesi |
 | :--- | :--- | :--- |
-| **1. E2EE & AAD Bütünlüğü** | [`plan/END_TO_END_ENCRYPTION_AND_INTEGRITY.md`](file:///home/mehmet/Rric00/plan/END_TO_END_ENCRYPTION_AND_INTEGRITY.md) | Wire Protocol v3 20 baytlık ikili başlığın AAD olarak Poly1305 MAC doğrulamasına dahil edilmesi (başlık manipülasyonu ve çerçeve sahteciliğinin engellenmesi) + Runner geçici Ed25519 kanıt inkâr edilemezlik imzası. |
-| **2. WORM Nesne Depolama** | [`plan/ENTERPRISE_WORM_OBJECT_STORAGE.md`](file:///home/mehmet/Rric00/plan/ENTERPRISE_WORM_OBJECT_STORAGE.md) | PostgreSQL 5099 üzerindeki `raw_output TEXT` BLOB yükünün kaldırılarak S3/MinIO Object Lock `COMPLIANCE` modunda saklanması; WAL amplifikasyonu ve TOAST şişmesinin sonlandırılması. |
-| **3. Fail-Closed Kapsam & NIC Doğrulama** | [`plan/FAIL_CLOSED_SCOPE_SPECIFICATION.md`](file:///home/mehmet/Rric00/plan/FAIL_CLOSED_SCOPE_SPECIFICATION.md) | Runner tarafında token `target_ip` adresinin yerel makinenin NIC IP'leri ile (`getifaddrs` / `GetAdaptersAddresses`) zorunlu eşleştirilmesi; DNS Rebinding engellemesi ve Port 5099 güvencesi. |
-| **4. Çapraz Platform Runner HAL** | [`plan/CROSS_PLATFORM_RUNNER_HAL.md`](file:///home/mehmet/Rric00/plan/CROSS_PLATFORM_RUNNER_HAL.md) | Saf C11 HAL katmanı: Linux (musl-static) ve Windows (Win32 Job Objects `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` ile sıfır yetim süreç, Winsock2, `SecureZeroMemory`). |
-| **5. Katı Bellek Güvenliği & CI/CD** | [`plan/MEMORY_SAFETY_AND_ASAN_PIPELINE.md`](file:///home/mehmet/Rric00/plan/MEMORY_SAFETY_AND_ASAN_PIPELINE.md) | `runner/Makefile` sessiz fallback zafiyetinin kaldırılarak katı fail-fast derlemeye geçilmesi; `valgrind_strict` XML eşik kapısı (`valgrind_threshold_gate.py`) ile 0 bayt sızıntı dayatması. |
-| **6. Genişletilmiş MITRE ATT&CK** | [`plan/EXTENDED_MITRE_ATTACK_MATRIX.md`](file:///home/mehmet/Rric00/plan/EXTENDED_MITRE_ATTACK_MATRIX.md) | 11 yeni yüksek etkili kurumsal teknik (T1003.001 LSASS tanıtıcı erişimi [diske döküm yok], T1003.008, T1555.003, T1021 RDP/SMB/SSH, T1543.002, T1547.001, T1071.004, T1048); %100 geri alınabilir temizlik. |
-
-Uygulama Planı: [`plan/PHASE8_IMPLEMENTATION_PLAN.md`](file:///home/mehmet/Rric00/plan/PHASE8_IMPLEMENTATION_PLAN.md).
+| **Faz 8 (Aktif)** | **E2EE & AAD Bütünlüğü**<br/>[`plan/END_TO_END_ENCRYPTION_AND_INTEGRITY.md`](file:///home/mehmet/Rric00/plan/END_TO_END_ENCRYPTION_AND_INTEGRITY.md) | Wire Protocol v3 20 baytlık ikili başlığın AAD olarak Poly1305 MAC doğrulamasına dahil edilmesi (başlık manipülasyonu ve çerçeve sahteciliğinin engellenmesi) + Runner geçici Ed25519 kanıt inkâr edilemezlik imzası. Uygulama Planı: [`plan/PHASE8_IMPLEMENTATION_PLAN.md`](file:///home/mehmet/Rric00/plan/PHASE8_IMPLEMENTATION_PLAN.md). |
+| **Faz 9 (Planlanan)** | **WORM Nesne Depolama**<br/>[`plan/ENTERPRISE_WORM_OBJECT_STORAGE.md`](file:///home/mehmet/Rric00/plan/ENTERPRISE_WORM_OBJECT_STORAGE.md) | PostgreSQL 5099 üzerindeki `raw_output TEXT` BLOB yükünün kaldırılarak S3/MinIO Object Lock `COMPLIANCE` modunda saklanması; WAL amplifikasyonu ve TOAST şişmesinin sonlandırılması. |
+| **Faz 10 (Planlanan)** | **Fail-Closed Kapsam & NIC Doğrulama**<br/>[`plan/FAIL_CLOSED_SCOPE_SPECIFICATION.md`](file:///home/mehmet/Rric00/plan/FAIL_CLOSED_SCOPE_SPECIFICATION.md) | Runner tarafında token `target_ip` adresinin yerel makinenin NIC IP'leri ile (`getifaddrs` / `GetAdaptersAddresses`) zorunlu eşleştirilmesi; DNS Rebinding engellemesi ve Port 5099 güvencesi. |
+| **Faz 11 (Planlanan)** | **Çapraz Platform Runner HAL**<br/>[`plan/CROSS_PLATFORM_RUNNER_HAL.md`](file:///home/mehmet/Rric00/plan/CROSS_PLATFORM_RUNNER_HAL.md) | Saf C11 HAL katmanı: Linux (musl-static) ve Windows (Win32 Job Objects `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` ile sıfır yetim süreç, Winsock2, `SecureZeroMemory`). |
+| **Faz 12 (Planlanan)** | **Katı Bellek Güvenliği & CI/CD**<br/>[`plan/MEMORY_SAFETY_AND_ASAN_PIPELINE.md`](file:///home/mehmet/Rric00/plan/MEMORY_SAFETY_AND_ASAN_PIPELINE.md) | `runner/Makefile` sessiz fallback zafiyetinin kaldırılarak katı fail-fast derlemeye geçilmesi; `valgrind_strict` XML eşik kapısı (`valgrind_threshold_gate.py`) ile 0 bayt sızıntı dayatması. |
+| **Faz 13 (Planlanan)** | **Genişletilmiş MITRE ATT&CK**<br/>[`plan/EXTENDED_MITRE_ATTACK_MATRIX.md`](file:///home/mehmet/Rric00/plan/EXTENDED_MITRE_ATTACK_MATRIX.md) | 11 yeni yüksek etkili kurumsal teknik (T1003.001 LSASS tanıtıcı erişimi [diske döküm yok], T1003.008, T1555.003, T1021 RDP/SMB/SSH, T1543.002, T1547.001, T1071.004, T1048); %100 geri alınabilir temizlik. |
 
 ---
 
@@ -157,16 +140,16 @@ Uygulama Planı: [`plan/PHASE8_IMPLEMENTATION_PLAN.md`](file:///home/mehmet/Rric
 
 | Metrik | Hedef Değer | Doğrulama Yöntemi | İlgili Faz / Şartname |
 | :--- | :--- | :--- | :--- |
-| **Kapsam İhlali (Scope Violation)** | **%0.00 (Sıfır Tolerans)** | Kapsam dışı IP/CIDR isteklerinin anında `SCOPE_VIOLATION` ile reddedilmesi | Faz 4 & Faz 8 (`FAIL_CLOSED_SCOPE_SPECIFICATION.md`) |
-| **Host NIC IP Uyuşmazlığı Reddi** | **%100 Başarı** | Token IP'si yerel NIC ile uyuşmadığında ajanın derhal `RICO_SCOPE_ERR_HOST_MISMATCH` ile kapanması | Faz 8 (`FAIL_CLOSED_SCOPE_SPECIFICATION.md`) |
+| **Kapsam İhlali (Scope Violation)** | **%0.00 (Sıfır Tolerans)** | Kapsam dışı IP/CIDR isteklerinin anında `SCOPE_VIOLATION` ile reddedilmesi | Faz 4 & Faz 10 (`FAIL_CLOSED_SCOPE_SPECIFICATION.md`) |
+| **Host NIC IP Uyuşmazlığı Reddi** | **%100 Başarı** | Token IP'si yerel NIC ile uyuşmadığında ajanın derhal `RICO_SCOPE_ERR_HOST_MISMATCH` ile kapanması | Faz 10 (`FAIL_CLOSED_SCOPE_SPECIFICATION.md`) |
 | **AAD Çerçeve Bütünlüğü** | **%100 MAC Doğrulaması** | Başlıkta 1 bit manipüle edildiğinde paketin Poly1305 MAC hatasıyla düşmesi | Faz 8 (`END_TO_END_ENCRYPTION_AND_INTEGRITY.md`) |
 | **Kanıt İnkâr Edilemezliği** | **%100 İmza Doğrulaması** | Runner geçici Ed25519 imzasının Control Plane tarafında eksiksiz doğrulanması | Faz 8 (`END_TO_END_ENCRYPTION_AND_INTEGRITY.md`) |
-| **Bellek Sızıntısı (Memory Leak)** | **0 bayt (Kesin Sıfır)** | `valgrind_strict` XML analizinde definitely/indirectly lost = 0 bayt ve ASan sıfır hata | Faz 6 & Faz 8 (`MEMORY_SAFETY_AND_ASAN_PIPELINE.md`) |
-| **Kalıntı Bırakmama (Zero Residue)** | **%100 Başarı** | Test sonrası hedef dosya sistemi, süreç tablosu ve registry tam diff denetimi | [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) Madde 5.3 |
-| **Windows Yetim Süreç Sayısı** | **0 Yetim Süreç** | Runner beklenmedik şekilde kapandığında Win32 Job Object ile tüm alt süreçlerin imhası | Faz 8 (`CROSS_PLATFORM_RUNNER_HAL.md`) |
-| **WORM Kanıt Değiştirilemezliği** | **%100 Değiştirilemez** | S3 Object Lock COMPLIANCE modundaki kanıtı silme/değiştirme denemesinde 403 Forbidden | Faz 8 (`ENTERPRISE_WORM_OBJECT_STORAGE.md`) |
-| **PostgreSQL 5099 BLOB Yükü** | **0 bayt raw_output BLOB** | Ham kanıtların S3'e yönlendirilmesi; DB'de yalnızca metadata, SHA-256 ve S3 URI kalması | Faz 8 (`ENTERPRISE_WORM_OBJECT_STORAGE.md`) |
-| **Veritabanı Port Uyumu** | **Kesinlikle 5099** | Kod, konfigürasyon, Docker ve runtime bağlantılarında 5099 dışı port bulunmaması | [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) Madde 4.1 |
+| **Bellek Sızıntısı (Memory Leak)** | **0 bayt (Kesin Sıfır)** | `valgrind_strict` XML analizinde definitely/indirectly lost = 0 bayt ve ASan sıfır hata | Faz 6 & Faz 12 (`MEMORY_SAFETY_AND_ASAN_PIPELINE.md`) |
+| **Kalıntı Bırakmama (Zero Residue)** | **%100 Başarı** | Test sonrası hedef dosya sistemi, süreç tablosu ve registry tam diff denetimi | [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) & Faz 11 / Faz 13 |
+| **Windows Yetim Süreç Sayısı** | **0 Yetim Süreç** | Runner beklenmedik şekilde kapandığında Win32 Job Object ile tüm alt süreçlerin imhası | Faz 11 (`CROSS_PLATFORM_RUNNER_HAL.md`) |
+| **WORM Kanıt Değiştirilemezliği** | **%100 Değiştirilemez** | S3 Object Lock COMPLIANCE modundaki kanıtı silme/değiştirme denemesinde 403 Forbidden | Faz 9 (`ENTERPRISE_WORM_OBJECT_STORAGE.md`) |
+| **PostgreSQL 5099 BLOB Yükü** | **0 bayt raw_output BLOB** | Ham kanıtların S3'e yönlendirilmesi; DB'de yalnızca metadata, SHA-256 ve S3 URI kalması | Faz 9 (`ENTERPRISE_WORM_OBJECT_STORAGE.md`) |
+| **Veritabanı Port Uyumu** | **Kesinlikle 5099** | Kod, konfigürasyon, Docker ve runtime bağlantılarında 5099 dışı port bulunmaması | [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) & Faz 10 |
 | **Görev Başına Ek Yük (Overhead)**| **< 15 ms (Runner Başlatma)**| In-memory runner'ın yüklenme ve işe başlama süresinin mikrosaniye profili | Faz 1 & Faz 7 CLI |
 
 ---

@@ -29,6 +29,26 @@ static bool parse_hex_32(const char *hex_str, uint8_t out[32]) {
     return true;
 }
 
+static size_t base64_encode(const uint8_t *in, size_t in_len, char *out, size_t out_max) {
+    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t out_len = 4 * ((in_len + 2) / 3);
+    if (out_max < out_len + 1) return 0;
+    size_t i = 0, j = 0;
+    while (i < in_len) {
+        size_t rem = in_len - i;
+        uint32_t oct_a = in[i++];
+        uint32_t oct_b = (rem > 1) ? in[i++] : 0;
+        uint32_t oct_c = (rem > 2) ? in[i++] : 0;
+        uint32_t triple = (oct_a << 16) | (oct_b << 8) | oct_c;
+        out[j++] = tbl[(triple >> 18) & 0x3F];
+        out[j++] = tbl[(triple >> 12) & 0x3F];
+        out[j++] = (rem > 1) ? tbl[(triple >> 6) & 0x3F] : '=';
+        out[j++] = (rem > 2) ? tbl[triple & 0x3F] : '=';
+    }
+    out[j] = '\0';
+    return j;
+}
+
 int main(int argc, char *argv[]) {
     if (argc < 3) {
         printf("[INFO] Interop client test harness ready.\n");
@@ -131,15 +151,47 @@ int main(int argc, char *argv[]) {
     }
 
     uint8_t task_plain[2048] = {0};
-    if (crypto_aead_decrypt(task_plain, task_enc, task_hdr.payload_length, task_tag, ctx.session_key, task_hdr.nonce, NULL, 0) != 0) {
+    uint8_t task_aad[RICO_AAD_SIZE];
+    if (frame_header_serialize_aad(&task_hdr, task_aad, sizeof(task_aad)) != 0 ||
+        crypto_aead_decrypt(task_plain, task_enc, task_hdr.payload_length, task_tag, ctx.session_key, task_hdr.nonce, task_aad, sizeof(task_aad)) != 0) {
         fprintf(stderr, "[ERROR] Decrypt task assign payload failed\n");
         runner_socket_close(fd);
         handshake_client_wipe(&ctx);
         return 12;
     }
 
-    // 6. Şifreli FRAME_EVIDENCE_STREAM Gönderimi
-    const char *evidence_json = "{\"task_id\":\"task-interop-001\",\"chunk_index\":0,\"total_chunks\":1,\"is_last_chunk\":true,\"sha256_checksum\":\"43e72a96c0ae65846124c90c09a566c9e5d68bc7c92317d426eaf7153efeeb01\",\"data\":\"dGVzdF9ldmlkZW5jZV9kYXRh\"}";
+    // 6. Şifreli FRAME_EVIDENCE_STREAM Gönderimi ile Ephemeral Ed25519 Tasdiki
+    uint8_t attest_pub[RICO_ED25519_PUBKEY_SIZE];
+    uint8_t attest_priv[RICO_ED25519_PRIVKEY_SIZE];
+    if (crypto_generate_ephemeral_ed25519_keypair(attest_pub, attest_priv) != 0) {
+        fprintf(stderr, "[ERROR] Ephemeral attestation keygen failed\n");
+        runner_socket_close(fd);
+        handshake_client_wipe(&ctx);
+        return 17;
+    }
+
+    const char *task_id_str = "task-interop-001";
+    uint32_t chunk_idx = 0;
+    const char *checksum_str = "43e72a96c0ae65846124c90c09a566c9e5d68bc7c92317d426eaf7153efeeb01";
+    uint8_t attest_sig[RICO_ED25519_SIG_SIZE];
+    if (crypto_sign_evidence_attestation(attest_sig, attest_priv, task_id_str, chunk_idx, checksum_str) != 0) {
+        fprintf(stderr, "[ERROR] Ephemeral attestation sign failed\n");
+        crypto_secure_wipe(attest_priv, sizeof(attest_priv));
+        runner_socket_close(fd);
+        handshake_client_wipe(&ctx);
+        return 18;
+    }
+    crypto_secure_wipe(attest_priv, sizeof(attest_priv)); // Wipe private key immediately (Zero Residue)
+
+    char pub_b64[64] = {0};
+    char sig_b64[128] = {0};
+    base64_encode(attest_pub, sizeof(attest_pub), pub_b64, sizeof(pub_b64));
+    base64_encode(attest_sig, sizeof(attest_sig), sig_b64, sizeof(sig_b64));
+
+    char evidence_json[2048];
+    snprintf(evidence_json, sizeof(evidence_json),
+             "{\"task_id\":\"%s\",\"chunk_index\":%u,\"total_chunks\":1,\"is_last_chunk\":true,\"sha256_checksum\":\"%s\",\"data\":\"dGVzdF9ldmlkZW5jZV9kYXRh\",\"attestation_public_key\":\"%s\",\"attestation_signature\":\"%s\"}",
+             task_id_str, chunk_idx, checksum_str, pub_b64, sig_b64);
     size_t ev_len = strlen(evidence_json);
 
     uint8_t ev_nonce[RICO_AEAD_NONCE_SIZE];
@@ -158,7 +210,9 @@ int main(int argc, char *argv[]) {
 
     uint8_t ev_enc[1024];
     uint8_t ev_tag[RICO_AEAD_TAG_SIZE];
-    if (crypto_aead_encrypt(ev_enc, ev_tag, (const uint8_t*)evidence_json, ev_len, ctx.session_key, ev_nonce, NULL, 0) != 0) {
+    uint8_t ev_aad[RICO_AAD_SIZE];
+    if (frame_header_serialize_aad(&ev_hdr, ev_aad, sizeof(ev_aad)) != 0 ||
+        crypto_aead_encrypt(ev_enc, ev_tag, (const uint8_t*)evidence_json, ev_len, ctx.session_key, ev_nonce, ev_aad, sizeof(ev_aad)) != 0) {
         fprintf(stderr, "[ERROR] Encrypt evidence frame failed\n");
         runner_socket_close(fd);
         handshake_client_wipe(&ctx);

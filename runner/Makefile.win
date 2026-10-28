@@ -1,0 +1,51 @@
+# =============================================================================
+# Rric00 (Rico) - Windows Native MSVC NMake Makefile (Makefile.win)
+# Designed for Microsoft Visual C++ (cl.exe) with AddressSanitizer (/fsanitize=address)
+# GEMINI.md Compliance: Fail-Closed, Zero-Leak, Native Win32 Job Objects
+# =============================================================================
+
+CC = cl.exe
+LINK = link.exe
+
+CFLAGS = /nologo /W4 /WX /std:c11 /O2 /Iinclude /Iinclude/crypto /D_CRT_SECURE_NO_WARNINGS /DWIN32_LEAN_AND_MEAN
+ASAN_CFLAGS = /nologo /W4 /WX /std:c11 /Zi /fsanitize=address /MD /Iinclude /Iinclude/crypto /D_CRT_SECURE_NO_WARNINGS /DWIN32_LEAN_AND_MEAN
+
+LIBS = ws2_32.lib iphlpapi.lib advapi32.lib user32.lib
+
+CRYPTO_SRC = src\crypto\monocypher.c src\crypto\monocypher-ed25519.c src\crypto.c
+HAL_WIN_SRC = src\hal\windows\hal_windows_process.c src\hal\windows\hal_windows_net.c src\hal\windows\hal_windows_memory.c src\hal\windows\hal_windows_time.c src\hal\windows\hal_windows_interface.c
+
+COMMON_WIN_SRC = src\arena.c src\cleanup.c src\scope.c src\protocol.c src\handshake.c src\network.c src\session.c src\executor.c src\executor_python.c $(CRYPTO_SRC) $(HAL_WIN_SRC)
+
+RUNNER_BIN = bin\rico_runner_msvc.exe
+TEST_HAL_BIN = bin\test_hal_windows_msvc.exe
+
+all: dirs $(RUNNER_BIN) $(TEST_HAL_BIN)
+
+test_asan: dirs $(TEST_HAL_BIN)
+	@echo =================================================================
+	@echo   Rric00 - Windows Native MSVC AddressSanitizer Test Gate
+	@echo =================================================================
+	set ASAN_OPTIONS=halt_on_error=1
+	$(TEST_HAL_BIN)
+	@echo [PASS] Windows MSVC ASan test completed with 0 errors.
+
+dirs:
+	@if not exist bin mkdir bin
+	@if not exist build\msvc mkdir build\msvc
+	@if not exist build\msvc_asan mkdir build\msvc_asan
+
+$(RUNNER_BIN): src\main.c $(COMMON_WIN_SRC)
+	@if not exist bin mkdir bin
+	$(CC) $(CFLAGS) $** /Fe:$@ $(LIBS)
+
+$(TEST_HAL_BIN): tests\test_hal_windows_mock.c $(HAL_WIN_SRC)
+	@if not exist bin mkdir bin
+	$(CC) $(ASAN_CFLAGS) $** /Fe:$@ $(LIBS)
+
+clean:
+	@if exist bin rmdir /s /q bin
+	@if exist build\msvc rmdir /s /q build\msvc
+	@if exist build\msvc_asan rmdir /s /q build\msvc_asan
+	@if exist *.obj del /q *.obj
+	@if exist *.pdb del /q *.pdb

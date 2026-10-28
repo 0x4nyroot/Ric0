@@ -139,12 +139,14 @@ func TestPhysicalPostgres_EndToEndLifecycle_Port5099(t *testing.T) {
 	stdoutOutput := "Linux 6.14.0 AMD Ryzen Live PostgreSQL 5099 Verification"
 	sha256Digest := "5ea86243a024105cddc1408af7bcc824eb43e5726ab57427184b3101de94e14f"
 
-	art, err := repos.Evidence.Create(ctx, &store.EvidenceArtifact{
+	artModel := &store.EvidenceArtifact{
 		RunID:        run.ID,
 		ArtifactType: "stdout",
-		RawOutput:    stdoutOutput,
 		SHA256Digest: sha256Digest,
-	})
+	}
+	artModel.SetWORMDefaults("rric00-evidence-vault", fmt.Sprintf("runs/%s/stdout_%d.bin", run.ID, time.Now().UnixNano()), "e2e-etag-5099", int64(len(stdoutOutput)), 365)
+
+	art, err := repos.Evidence.Create(ctx, artModel)
 	if err != nil {
 		t.Fatalf("failed to create real evidence artifact: %v", err)
 	}

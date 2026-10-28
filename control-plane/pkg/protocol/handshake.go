@@ -14,7 +14,8 @@ import (
 
 const (
 	// HandshakeInitPayloadSize: client_pub (32B) + client_nonce (12B) = 44 bayt.
-	HandshakeInitPayloadSize = X25519KeySize + AEADNonceSize
+	ClientNonceSize          = AEADNonceSize
+	HandshakeInitPayloadSize = X25519KeySize + ClientNonceSize
 
 	// HandshakeRespPayloadSize: server_pub (32B) + ed25519_signature (64B) = 96 bayt.
 	HandshakeRespPayloadSize = X25519KeySize + Ed25519SignatureSize
@@ -80,6 +81,8 @@ type ServerHandshakeSession struct {
 
 	sharedSecret []byte
 	sessionKey   []byte
+	keyC2S       []byte
+	keyS2C       []byte
 }
 
 // NewServerHandshakeSession, verilen Ed25519 master gizli anahtarı ile yeni bir sunucu oturumu başlatır.
@@ -107,6 +110,21 @@ func (s *ServerHandshakeSession) State() HandshakeState {
 // SessionKey, el sıkışma başarıyla tamamlandığında türetilen 32-baytlık oturum anahtarını döner.
 func (s *ServerHandshakeSession) SessionKey() []byte {
 	return s.sessionKey
+}
+
+// KeyC2S, istemciden sunucuya (Runner -> Control Plane) yönlü 32-baytlık simetrik şifreleme anahtarını döner.
+func (s *ServerHandshakeSession) KeyC2S() []byte {
+	return s.keyC2S
+}
+
+// KeyS2C, sunucudan istemciye (Control Plane -> Runner) yönlü 32-baytlık simetrik şifreleme anahtarını döner.
+func (s *ServerHandshakeSession) KeyS2C() []byte {
+	return s.keyS2C
+}
+
+// SharedSecret, türetilen ECDH ortak sırrını döner (doğrulama ve test amaçlı).
+func (s *ServerHandshakeSession) SharedSecret() []byte {
+	return s.sharedSecret
 }
 
 // HandleInit, Runner'dan gelen FRAME_HANDSHAKE_INIT çerçevesini işler:
@@ -169,13 +187,21 @@ func (s *ServerHandshakeSession) HandleInit(initFrame *Frame) (*Frame, error) {
 		return nil, fmt.Errorf("failed to sign handshake hash: %w", err)
 	}
 
-	// 5. Simetrik Oturum Anahtarı Türetimi (HKDF)
-	sessionKey, err := DeriveSessionKey(s.sharedSecret, nil, WireProtocolHKDFInfo)
+	// 5. Simetrik Oturum Anahtarları Türetimi (HKDF-SHA256, RFC 5869: salt=client_nonce)
+	sessionKey, err := DeriveSessionKey(s.sharedSecret, s.clientNonce[:], WireProtocolHKDFInfo)
 	if err != nil {
 		s.state = StateFailed
 		return nil, fmt.Errorf("failed to derive session key: %w", err)
 	}
 	s.sessionKey = sessionKey
+
+	keyC2S, keyS2C, err := DeriveDirectionalSessionKeys(s.sharedSecret, s.clientNonce[:])
+	if err != nil {
+		s.state = StateFailed
+		return nil, fmt.Errorf("failed to derive directional keys: %w", err)
+	}
+	s.keyC2S = keyC2S
+	s.keyS2C = keyS2C
 
 	// 6. FRAME_HANDSHAKE_RESP Çerçevesi Hazırlama (server_pub || sig)
 	respPayload := make([]byte, HandshakeRespPayloadSize)
@@ -207,8 +233,8 @@ func (s *ServerHandshakeSession) HandleEstablished(estabFrame *Frame) error {
 		return errors.New("FRAME_SESSION_ESTABLISHED must be encrypted")
 	}
 
-	// Oturum anahtarı ile şifreli yükü çöz
-	decrypted, err := DecryptPayload(s.sessionKey, estabFrame.Header.Nonce[:], estabFrame.Payload, estabFrame.Tag, nil)
+	// Oturum anahtarı ile şifreli yükü çöz (20-baytlık AAD bütünlük doğrulaması)
+	decrypted, err := DecryptFrame(estabFrame, s.sessionKey)
 	if err != nil {
 		s.state = StateFailed
 		return fmt.Errorf("failed to decrypt established frame: %w", err)
@@ -240,6 +266,8 @@ type ClientHandshakeSession struct {
 	serverPubKey  []byte
 	sharedSecret  []byte
 	sessionKey    []byte
+	keyC2S        []byte
+	keyS2C        []byte
 }
 
 // NewClientHandshakeSession, beklenen Control Plane Master açık anahtarı ile istemci oturumu başlatır.
@@ -277,6 +305,21 @@ func (c *ClientHandshakeSession) State() HandshakeState {
 // SessionKey, türetilen simetrik oturum anahtarını döner.
 func (c *ClientHandshakeSession) SessionKey() []byte {
 	return c.sessionKey
+}
+
+// KeyC2S, istemciden sunucuya (Runner -> Control Plane) yönlü 32-baytlık simetrik şifreleme anahtarını döner.
+func (c *ClientHandshakeSession) KeyC2S() []byte {
+	return c.keyC2S
+}
+
+// KeyS2C, sunucudan istemciye (Control Plane -> Runner) yönlü 32-baytlık simetrik şifreleme anahtarını döner.
+func (c *ClientHandshakeSession) KeyS2C() []byte {
+	return c.keyS2C
+}
+
+// SharedSecret, türetilen ECDH ortak sırrını döner (doğrulama ve test amaçlı).
+func (c *ClientHandshakeSession) SharedSecret() []byte {
+	return c.sharedSecret
 }
 
 // BuildInitFrame, el sıkışmayı başlatan FRAME_HANDSHAKE_INIT çerçevesini üretir.
@@ -334,12 +377,20 @@ func (c *ClientHandshakeSession) HandleResp(respFrame *Frame) error {
 	}
 	c.sharedSecret = shared
 
-	sessionKey, err := DeriveSessionKey(c.sharedSecret, nil, WireProtocolHKDFInfo)
+	sessionKey, err := DeriveSessionKey(c.sharedSecret, c.clientNonce[:], WireProtocolHKDFInfo)
 	if err != nil {
 		c.state = StateFailed
 		return err
 	}
 	c.sessionKey = sessionKey
+
+	keyC2S, keyS2C, err := DeriveDirectionalSessionKeys(c.sharedSecret, c.clientNonce[:])
+	if err != nil {
+		c.state = StateFailed
+		return err
+	}
+	c.keyC2S = keyC2S
+	c.keyS2C = keyS2C
 
 	c.state = StateAwaitingEstablished
 	return nil
@@ -352,13 +403,12 @@ func (c *ClientHandshakeSession) BuildEstablishedFrame(streamID uint16) (*Frame,
 	}
 
 	nonce := ConstructRFC8439Nonce(uint32(streamID), true, 0)
-	ciphertext, tag, err := EncryptPayload(c.sessionKey, nonce[:], []byte(EstablishedToken), nil)
-	if err != nil {
+	frame := NewEncryptedFrame(FrameSessionEstablished, streamID, 0, nonce, nil, nil, 0)
+	if err := EncryptFrame(frame, []byte(EstablishedToken), c.sessionKey); err != nil {
 		c.state = StateFailed
 		return nil, fmt.Errorf("failed to encrypt established token: %w", err)
 	}
 
-	frame := NewEncryptedFrame(FrameSessionEstablished, streamID, 0, nonce, ciphertext, tag, 0)
 	c.state = StateEstablished
 	return frame, nil
 }

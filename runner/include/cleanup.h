@@ -7,9 +7,11 @@
 
 void secure_wipe(void *v, size_t n);
 void runner_set_child_pid(pid_t pid);
+void runner_terminate_tracked_child(void);
 void runner_register_arena(memory_arena_t *arena);
 void runner_emergency_cleanup(int sig);
 void runner_abort_emergency(void);
+void runner_abort_with_code(int code);
 void runner_setup_watchdog(unsigned int timeout_seconds);
 int runner_cleanup_verify_residual(void);
 int runner_cleanup_verify_python_artifacts(void);

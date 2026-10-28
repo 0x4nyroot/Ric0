@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -544,6 +545,37 @@ func (m *memoryEvidenceArtifactRepo) Create(ctx context.Context, artifact *Evide
 	if a.CapturedAt.IsZero() {
 		a.CapturedAt = time.Now().UTC()
 	}
+
+	// Dev Mode WORM Emulation: auto-populate compliant WORM metadata if not explicitly provided
+	if a.StorageBackend == "" {
+		a.StorageBackend = "memory_dev"
+	}
+	if a.BucketName == "" {
+		a.BucketName = "dev-memory-vault"
+	}
+	if a.ObjectKey == "" {
+		a.ObjectKey = fmt.Sprintf("runs/%s/%s_%d.bin", a.RunID, a.ArtifactType, a.CapturedAt.UnixMicro())
+	}
+	if a.ContentType == "" {
+		a.ContentType = "application/octet-stream"
+	}
+	if a.WORMLockMode == "" {
+		a.WORMLockMode = "COMPLIANCE"
+	}
+	if a.WORMRetentionUntil.IsZero() {
+		a.WORMRetentionUntil = a.CapturedAt.AddDate(0, 0, 365)
+	}
+	if a.S3ETag == "" && len(a.SHA256Digest) >= 16 {
+		a.S3ETag = fmt.Sprintf("dev-etag-%s", a.SHA256Digest[:16])
+	}
+
+	// Enforce uniqueness of (bucket_name, object_key) emulating PostgreSQL uq_evidence_object_key constraint
+	for _, existing := range m.data {
+		if existing.BucketName == a.BucketName && existing.ObjectKey == a.ObjectKey {
+			return nil, fmt.Errorf("%w: duplicate object key '%s' in bucket '%s'", ErrDuplicateKey, a.ObjectKey, a.BucketName)
+		}
+	}
+
 	if err := a.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrValidation, err)
 	}
@@ -587,6 +619,29 @@ func (m *memoryEvidenceArtifactRepo) GetBySHA256(ctx context.Context, digest str
 		if a.SHA256Digest == digest {
 			result = append(result, *a)
 		}
+	}
+	return result, nil
+}
+
+func (m *memoryEvidenceArtifactRepo) ListRecent(ctx context.Context, limit int) ([]EvidenceArtifact, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	if limit <= 0 {
+		limit = 50
+	}
+
+	result := make([]EvidenceArtifact, 0, len(m.data))
+	for _, a := range m.data {
+		result = append(result, *a)
+	}
+
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].CapturedAt.After(result[j].CapturedAt)
+	})
+
+	if len(result) > limit {
+		result = result[:limit]
 	}
 	return result, nil
 }
@@ -752,20 +807,115 @@ func (m *memoryPluginRepo) DeactivatePlugin(ctx context.Context, id string) erro
 }
 
 // ============================================================================
+// 9. Memory Scope Revocation Repository
+// ============================================================================
+
+type memoryScopeRevocationRepo struct {
+	mu   sync.RWMutex
+	data map[string]*ScopeRevocation
+}
+
+func newMemoryScopeRevocationRepo() *memoryScopeRevocationRepo {
+	return &memoryScopeRevocationRepo{data: make(map[string]*ScopeRevocation)}
+}
+
+func (m *memoryScopeRevocationRepo) CreateRevocation(ctx context.Context, rev *ScopeRevocation) error {
+	if rev == nil {
+		return fmt.Errorf("%w: revocation entity cannot be nil", ErrValidation)
+	}
+	if err := rev.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if _, exists := m.data[rev.TaskID]; exists {
+		return fmt.Errorf("%w: task_id %s is already revoked", ErrDuplicateKey, rev.TaskID)
+	}
+
+	if rev.ID == "" {
+		rev.ID = generateMemoryUUID()
+	}
+	if rev.RevokedBy == "" {
+		rev.RevokedBy = "operator"
+	}
+	if rev.RevokedAt.IsZero() {
+		rev.RevokedAt = time.Now().UTC()
+	}
+	if rev.CreatedAt.IsZero() {
+		rev.CreatedAt = time.Now().UTC()
+	}
+
+	copied := *rev
+	m.data[rev.TaskID] = &copied
+	return nil
+}
+
+func (m *memoryScopeRevocationRepo) IsTaskRevoked(ctx context.Context, taskID string) (bool, error) {
+	if taskID == "" {
+		return false, nil
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	_, exists := m.data[taskID]
+	return exists, nil
+}
+
+func (m *memoryScopeRevocationRepo) GetRevocationByTaskID(ctx context.Context, taskID string) (*ScopeRevocation, error) {
+	if taskID == "" {
+		return nil, ErrNotFound
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	rev, ok := m.data[taskID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	copied := *rev
+	return &copied, nil
+}
+
+func (m *memoryScopeRevocationRepo) ListRecentRevocations(ctx context.Context, limit int) ([]ScopeRevocation, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var result []ScopeRevocation
+	for _, rev := range m.data {
+		result = append(result, *rev)
+	}
+
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].RevokedAt.After(result[j].RevokedAt)
+	})
+
+	if len(result) > limit {
+		result = result[:limit]
+	}
+	return result, nil
+}
+
+// ============================================================================
 // Repositories Aggregation Factory
 // ============================================================================
 
-// NewMemoryRepositories instantiates in-memory thread-safe repositories for all 8 domains.
+// NewMemoryRepositories instantiates in-memory thread-safe repositories for all 9 domains.
 // This enables rapid local execution, testing, and zero-db development workflows.
 func NewMemoryRepositories() *Repositories {
 	return &Repositories{
-		Workspaces:     newMemoryWorkspaceRepo(),
-		Scopes:         newMemoryScopeRepo(),
-		Targets:        newMemoryTargetRepo(),
-		Campaigns:      newMemoryCampaignRepo(),
-		ValidationRuns: newMemoryValidationRunRepo(),
-		Evidence:       newMemoryEvidenceArtifactRepo(),
-		AuditLedger:    newMemoryAuditLedgerRepo(),
-		Plugins:        newMemoryPluginRepo(),
+		Workspaces:       newMemoryWorkspaceRepo(),
+		Scopes:           newMemoryScopeRepo(),
+		Targets:          newMemoryTargetRepo(),
+		Campaigns:        newMemoryCampaignRepo(),
+		ValidationRuns:   newMemoryValidationRunRepo(),
+		Evidence:         newMemoryEvidenceArtifactRepo(),
+		AuditLedger:      newMemoryAuditLedgerRepo(),
+		Plugins:          newMemoryPluginRepo(),
+		ScopeRevocations: newMemoryScopeRevocationRepo(),
 	}
 }

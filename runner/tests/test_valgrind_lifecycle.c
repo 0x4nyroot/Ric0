@@ -7,6 +7,7 @@
 #include "executor_python.h"
 #include "protocol.h"
 #include "scope.h"
+#include "hal/rico_hal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,8 +68,8 @@ static void test_crypto_lifecycle_zero_leak(void) {
 
         const char *info = "rico-v3-valgrind-session";
         uint8_t key_c[32], key_s[32];
-        assert(crypto_derive_hkdf_session_key(key_c, client_shared, (const uint8_t *)info, strlen(info)) == 0);
-        assert(crypto_derive_hkdf_session_key(key_s, server_shared, (const uint8_t *)info, strlen(info)) == 0);
+        assert(crypto_derive_hkdf_session_key(key_c, client_shared, NULL, 0, (const uint8_t *)info, strlen(info)) == 0);
+        assert(crypto_derive_hkdf_session_key(key_s, server_shared, NULL, 0, (const uint8_t *)info, strlen(info)) == 0);
         assert(memcmp(key_c, key_s, 32) == 0);
 
         const char *plaintext = "evidence-data-for-valgrind-verification-stream";
@@ -185,15 +186,35 @@ static void test_python_memfd_execution_zero_leak(void) {
     printf("  ✓ Python memfd execution and zero-residue verified.\n");
 }
 
+static void test_hal_monotonic_and_memory_zero_leak(void) {
+    printf("[VALGRIND] Subsystem 5: Cross-Platform HAL Memory & Time Lifecycle...\n");
+
+    for (int cycle = 0; cycle < 10; cycle++) {
+        uint64_t t1 = rico_hal_get_monotonic_ms();
+        rico_hal_sleep_ms(5);
+        uint64_t t2 = rico_hal_get_monotonic_ms();
+        assert(t2 >= t1);
+
+        uint8_t buffer[512];
+        memset(buffer, 0x77, sizeof(buffer));
+        rico_hal_secure_zero(buffer, sizeof(buffer));
+        for (size_t i = 0; i < sizeof(buffer); i++) {
+            assert(buffer[i] == 0);
+        }
+    }
+    printf("  ✓ HAL monotonic time & secure zero zero-leak verified.\n");
+}
+
 int main(void) {
     printf("=================================================================\n");
-    printf("  Rric00 Phase 6 Valgrind Comprehensive Full Lifecycle Verification\n");
+    printf("  Rric00 Phase 12 Valgrind Comprehensive Lifecycle Verification\n");
     printf("=================================================================\n");
 
     test_arena_lifecycle_zero_leak();
     test_crypto_lifecycle_zero_leak();
     test_protocol_framing_zero_leak();
     test_python_memfd_execution_zero_leak();
+    test_hal_monotonic_and_memory_zero_leak();
 
     // Final global residual audit
     int final_cleanup = runner_cleanup_verify_residual();

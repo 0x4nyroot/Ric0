@@ -60,8 +60,10 @@ static void test_normal_handshake_flow(void) {
 
     // Server decrypts and verifies the established frame
     uint8_t dec_payload[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t estab_aad[RICO_AAD_SIZE];
+    assert(frame_header_serialize_aad(&estab_hdr, estab_aad, sizeof(estab_aad)) == 0);
     assert(crypto_aead_decrypt(dec_payload, enc_payload, sizeof(enc_payload),
-                               tag, server_session_key, estab_hdr.nonce, NULL, 0) == 0);
+                               tag, server_session_key, estab_hdr.nonce, estab_aad, sizeof(estab_aad)) == 0);
     assert(strcmp((const char*)dec_payload, "RICO_SESSION_OK_V3") == 0);
 
     // Clean up

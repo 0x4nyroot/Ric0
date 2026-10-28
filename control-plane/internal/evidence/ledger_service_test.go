@@ -277,3 +277,67 @@ func TestLedgerService_ConcurrentRecordAndVerify(t *testing.T) {
 	}
 }
 
+func TestLedgerService_RecordWORMEvent_DecoupledPayload(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemoryAuditLedgerRepo()
+	svc := NewLedgerService(repo)
+
+	runID := "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	sha := "5ea86243a024105cddc1408af7bcc824eb43e5726ab57427184b3101de94e14f"
+	bucket := "rric00-evidence-vault"
+	objectKey := "runs/a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11/stdout_1001.bin"
+	attestPub := "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"
+	attestSig := "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
+
+	entry, err := svc.RecordWORMEvent(ctx, runID, "EVIDENCE_CAPTURED", sha, bucket, objectKey, attestPub, attestSig)
+	if err != nil {
+		t.Fatalf("expected successful RecordWORMEvent, got %v", err)
+	}
+
+	if entry.PayloadData == nil || *entry.PayloadData != "s3://rric00-evidence-vault/runs/a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11/stdout_1001.bin" {
+		t.Fatalf("unexpected PayloadData in WORM ledger entry: %v", entry.PayloadData)
+	}
+
+	if entry.ArtifactSHA != sha {
+		t.Fatalf("expected ArtifactSHA %s, got %s", sha, entry.ArtifactSHA)
+	}
+
+	if err := svc.VerifyFullChain(ctx, 10); err != nil {
+		t.Fatalf("VerifyFullChain failed for WORM event: %v", err)
+	}
+}
+
+func TestLedgerService_HugePayloadDecouplingSanitization(t *testing.T) {
+	ctx := context.Background()
+	repo := newMemoryAuditLedgerRepo()
+	svc := NewLedgerService(repo)
+
+	runID := "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+	sha := "5ea86243a024105cddc1408af7bcc824eb43e5726ab57427184b3101de94e14f"
+
+	// 5 MB dummy payload simulating accidental raw BLOB leak into PostgreSQL ledger
+	hugePayload := make([]byte, 5*1024*1024)
+	for i := range hugePayload {
+		hugePayload[i] = 'A'
+	}
+	hugeStr := string(hugePayload)
+
+	entry, err := svc.RecordAttestedEvent(ctx, runID, "EVIDENCE_CAPTURED", sha, &hugeStr, "", "")
+	if err != nil {
+		t.Fatalf("RecordAttestedEvent failed: %v", err)
+	}
+
+	if entry.PayloadData == nil {
+		t.Fatal("expected sanitized payload data pointer")
+	}
+
+	// Must be sanitized to compact digest reference, preventing WAL/TOAST bloat
+	if len(*entry.PayloadData) > 256 {
+		t.Fatalf("payload data was not decoupled! length=%d", len(*entry.PayloadData))
+	}
+
+	if err := svc.VerifyFullChain(ctx, 10); err != nil {
+		t.Fatalf("VerifyFullChain failed after huge payload sanitization: %v", err)
+	}
+}
+

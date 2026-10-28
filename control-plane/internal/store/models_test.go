@@ -1,7 +1,9 @@
 package store
 
 import (
+	"encoding/json"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -252,5 +254,88 @@ func TestEvidenceArtifact_Validate(t *testing.T) {
 	badMeta.Metadata = []byte("{invalid-json")
 	if err := badMeta.Validate(); err == nil {
 		t.Errorf("expected error for invalid JSON metadata")
+	}
+}
+
+func TestEvidenceArtifact_WORMValidation(t *testing.T) {
+	sha := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+	// 1. Valid S3 WORM artifact
+	art := EvidenceArtifact{
+		RunID:              "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+		ArtifactType:       "stdout",
+		SHA256Digest:       sha,
+		StorageBackend:     "s3_worm",
+		BucketName:         "rric00-evidence-vault",
+		ObjectKey:          "runs/run-1/stdout_20261020.bin",
+		SizeBytes:          1024,
+		S3ETag:             "mock-etag-1234",
+		WORMLockMode:       "COMPLIANCE",
+		WORMRetentionUntil: time.Now().Add(365 * 24 * time.Hour),
+	}
+	if err := art.Validate(); err != nil {
+		t.Fatalf("expected valid WORM artifact, got: %v", err)
+	}
+
+	// 2. Unsupported storage backend
+	badBackend := art
+	badBackend.StorageBackend = "ftp_server"
+	if err := badBackend.Validate(); err == nil || !strings.Contains(err.Error(), "unsupported storage_backend") {
+		t.Fatalf("expected error for unsupported storage_backend, got: %v", err)
+	}
+
+	// 3. S3 WORM missing bucket
+	noBucket := art
+	noBucket.BucketName = ""
+	if err := noBucket.Validate(); err == nil || !strings.Contains(err.Error(), "bucket_name cannot be empty") {
+		t.Fatalf("expected error for empty bucket_name, got: %v", err)
+	}
+
+	// 4. S3 WORM missing object key
+	noKey := art
+	noKey.ObjectKey = ""
+	if err := noKey.Validate(); err == nil || !strings.Contains(err.Error(), "object_key cannot be empty") {
+		t.Fatalf("expected error for empty object_key, got: %v", err)
+	}
+
+	// 5. Non-compliance lock mode rejected
+	badMode := art
+	badMode.WORMLockMode = "GOVERNANCE"
+	if err := badMode.Validate(); err == nil || !strings.Contains(err.Error(), "strictly be COMPLIANCE") {
+		t.Fatalf("expected error for GOVERNANCE lock mode, got: %v", err)
+	}
+
+	// 6. Negative size rejected
+	negSize := art
+	negSize.SizeBytes = -1
+	if err := negSize.Validate(); err == nil || !strings.Contains(err.Error(), "size_bytes cannot be negative") {
+		t.Fatalf("expected error for negative size_bytes, got: %v", err)
+	}
+
+	// 7. SetWORMDefaults helper
+	uninit := EvidenceArtifact{
+		RunID:        "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+		ArtifactType: "pcap",
+		SHA256Digest: sha,
+	}
+	uninit.SetWORMDefaults("custom-vault", "runs/1/pcap.bin", "etag-abc", 2048, 90)
+	if uninit.StorageBackend != "s3_worm" || uninit.WORMLockMode != "COMPLIANCE" {
+		t.Fatalf("SetWORMDefaults failed to set defaults: %+v", uninit)
+	}
+	if uninit.SizeBytes != 2048 || uninit.S3ETag != "etag-abc" {
+		t.Fatalf("SetWORMDefaults failed to set size or etag")
+	}
+
+	// 8. JSON Roundtrip
+	jsonBytes, err := json.Marshal(art)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	var decoded EvidenceArtifact
+	if err := json.Unmarshal(jsonBytes, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+	if decoded.ObjectKey != art.ObjectKey || decoded.WORMLockMode != "COMPLIANCE" || decoded.SizeBytes != 1024 {
+		t.Fatalf("JSON roundtrip lost WORM fields: %+v", decoded)
 	}
 }

@@ -1,4 +1,5 @@
 #include "crypto.h"
+#include "protocol.h"
 #include <stdio.h>
 #include <string.h>
 #include <assert.h>
@@ -86,17 +87,39 @@ static void test_x25519_and_session_key(void) {
     // Mutual shared secrets must be strictly equal
     assert(memcmp(alice_shared, bob_shared, 32) == 0);
 
-    // Derive wire protocol session key using info string "rico-v3-wire-key"
+    // Derive wire protocol session key using info string "rico-v3-wire-key" and salt
     const char *wire_info = "rico-v3-wire-key";
+    uint8_t client_nonce[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
     uint8_t alice_session_key[32];
     uint8_t bob_session_key[32];
 
     assert(crypto_derive_hkdf_session_key(alice_session_key, alice_shared,
+                                          client_nonce, sizeof(client_nonce),
                                           (const uint8_t*)wire_info, strlen(wire_info)) == 0);
     assert(crypto_derive_hkdf_session_key(bob_session_key, bob_shared,
+                                          client_nonce, sizeof(client_nonce),
                                           (const uint8_t*)wire_info, strlen(wire_info)) == 0);
 
     assert(memcmp(alice_session_key, bob_session_key, 32) == 0);
+
+    // Verify key derived with salt differs from key derived without salt
+    uint8_t no_salt_key[32];
+    assert(crypto_derive_hkdf_session_key(no_salt_key, alice_shared,
+                                          NULL, 0,
+                                          (const uint8_t*)wire_info, strlen(wire_info)) == 0);
+    assert(memcmp(alice_session_key, no_salt_key, 32) != 0);
+
+    // Directional session keys (C2S and S2C)
+    uint8_t alice_c2s[32], alice_s2c[32];
+    uint8_t bob_c2s[32], bob_s2c[32];
+    assert(crypto_derive_directional_session_keys(alice_c2s, alice_s2c, alice_shared,
+                                                 client_nonce, sizeof(client_nonce)) == 0);
+    assert(crypto_derive_directional_session_keys(bob_c2s, bob_s2c, bob_shared,
+                                                 client_nonce, sizeof(client_nonce)) == 0);
+    assert(memcmp(alice_c2s, bob_c2s, 32) == 0);
+    assert(memcmp(alice_s2c, bob_s2c, 32) == 0);
+    // C2S must differ from S2C (reflection protection)
+    assert(memcmp(alice_c2s, alice_s2c, 32) != 0);
 
     // Fail-closed test: all-zero peer public key must be rejected
     uint8_t zero_peer_pub[32] = {0};
@@ -232,6 +255,10 @@ static void test_rfc8439_aead(void) {
     uint8_t bad_aad[12];
     memcpy(bad_aad, aad, 12);
     bad_aad[0] ^= 0x01;
+    assert(crypto_aead_decrypt(decrypted, ciphertext, pt_len,
+                               tag, key, nonce,
+                               bad_aad, sizeof(bad_aad)) != 0);
+
     // 4. Zero-length payload AEAD encryption and authentication
     uint8_t zero_tag[RICO_AEAD_TAG_SIZE] = {0};
     assert(crypto_aead_encrypt(NULL, zero_tag, NULL, 0, key, nonce, aad, sizeof(aad)) == 0);
@@ -242,6 +269,130 @@ static void test_rfc8439_aead(void) {
     printf("    ✓ RFC 8439 AEAD encryption, decryption, and fail-closed checks verified.\n");
 }
 
+static void test_frame_header_aad_validation(void) {
+    printf("  [TEST] Wire Protocol v3 20-byte Frame Header AAD Poly1305 MAC binding...\n");
+
+    uint8_t key[RICO_AEAD_KEY_SIZE] = {
+        0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
+        0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x8f,
+        0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97,
+        0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f
+    };
+    uint8_t nonce[RICO_AEAD_NONCE_SIZE] = {
+        0x07, 0x00, 0x00, 0x00,
+        0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47
+    };
+
+    const char *payload_text = "{\"command\":\"test_scope_command\",\"task_id\":\"task-test-aad\"}";
+    size_t pt_len = strlen(payload_text);
+
+    frame_header_t hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TASK_ASSIGN,
+        .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
+        .stream_id = 0x1234,
+        .padding = 0,
+        .sequence_number = 1001,
+        .payload_length = (uint32_t)pt_len
+    };
+    memcpy(hdr.nonce, nonce, RICO_AEAD_NONCE_SIZE);
+
+    uint8_t aad[RICO_AAD_SIZE];
+    assert(frame_header_serialize_aad(&hdr, aad, sizeof(aad)) == 0);
+
+    uint8_t ciphertext[256];
+    uint8_t tag[RICO_AEAD_TAG_SIZE];
+
+    // Encrypt with 20-byte AAD
+    assert(crypto_aead_encrypt(ciphertext, tag, (const uint8_t*)payload_text, pt_len, key, nonce, aad, sizeof(aad)) == 0);
+
+    // Decrypt with identical AAD: must succeed
+    uint8_t decrypted[256];
+    assert(crypto_aead_decrypt(decrypted, ciphertext, pt_len, tag, key, nonce, aad, sizeof(aad)) == 0);
+    assert(memcmp(decrypted, payload_text, pt_len) == 0);
+
+    // Header tampering checks:
+    // 1. Bit-flipping across all 20 bytes of AAD must fail-closed
+    for (size_t b = 0; b < RICO_AAD_SIZE; b++) {
+        for (int bit = 0; bit < 8; bit++) {
+            uint8_t tampered_aad[RICO_AAD_SIZE];
+            memcpy(tampered_aad, aad, RICO_AAD_SIZE);
+            tampered_aad[b] ^= (uint8_t)(1 << bit);
+            assert(crypto_aead_decrypt(decrypted, ciphertext, pt_len, tag, key, nonce, tampered_aad, sizeof(tampered_aad)) != 0);
+        }
+    }
+
+    // 2. Tampering specific header logical fields
+    frame_header_t tampered_hdr = hdr;
+    tampered_hdr.sequence_number = 1002; // different sequence number
+    uint8_t bad_aad_seq[RICO_AAD_SIZE];
+    assert(frame_header_serialize_aad(&tampered_hdr, bad_aad_seq, sizeof(bad_aad_seq)) == 0);
+    assert(crypto_aead_decrypt(decrypted, ciphertext, pt_len, tag, key, nonce, bad_aad_seq, sizeof(bad_aad_seq)) != 0);
+
+    tampered_hdr = hdr;
+    tampered_hdr.stream_id = 0x5678; // different stream ID
+    uint8_t bad_aad_stream[RICO_AAD_SIZE];
+    assert(frame_header_serialize_aad(&tampered_hdr, bad_aad_stream, sizeof(bad_aad_stream)) == 0);
+    assert(crypto_aead_decrypt(decrypted, ciphertext, pt_len, tag, key, nonce, bad_aad_stream, sizeof(bad_aad_stream)) != 0);
+
+    tampered_hdr = hdr;
+    tampered_hdr.frame_type = FRAME_ABORT_EMERGENCY; // different frame type
+    uint8_t bad_aad_type[RICO_AAD_SIZE];
+    assert(frame_header_serialize_aad(&tampered_hdr, bad_aad_type, sizeof(bad_aad_type)) == 0);
+    assert(crypto_aead_decrypt(decrypted, ciphertext, pt_len, tag, key, nonce, bad_aad_type, sizeof(bad_aad_type)) != 0);
+
+    printf("    ✓ 20-byte Frame Header AAD bit-level Poly1305 authentication verified.\n");
+}
+
+static void test_ephemeral_evidence_attestation(void) {
+    printf("  [TEST] Ephemeral Ed25519 evidence attestation & tamper rejection...\n");
+
+    uint8_t pub[RICO_ED25519_PUBKEY_SIZE];
+    uint8_t priv[RICO_ED25519_PRIVKEY_SIZE];
+    assert(crypto_generate_ephemeral_ed25519_keypair(pub, priv) == 0);
+
+    const char *task_id = "task-attest-test-42";
+    uint32_t chunk_seq = 0;
+    const char *artifact_sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    // 1. Sign attestation
+    uint8_t sig[RICO_ED25519_SIG_SIZE];
+    assert(crypto_sign_evidence_attestation(sig, priv, task_id, chunk_seq, artifact_sha) == 0);
+
+    // 2. Verify valid attestation
+    assert(crypto_verify_evidence_attestation(pub, sig, task_id, chunk_seq, artifact_sha) == 0);
+
+    // 3. Tamper tests (Fail-Closed)
+    // Altered TaskID
+    assert(crypto_verify_evidence_attestation(pub, sig, "task-attest-test-99", chunk_seq, artifact_sha) != 0);
+
+    // Altered ChunkSeq
+    assert(crypto_verify_evidence_attestation(pub, sig, task_id, chunk_seq + 1, artifact_sha) != 0);
+
+    // Altered ArtifactSHA
+    const char *corrupted_sha = "0000000000000000000000000000000000000000000000000000000000000000";
+    assert(crypto_verify_evidence_attestation(pub, sig, task_id, chunk_seq, corrupted_sha) != 0);
+
+    // Corrupted signature bit
+    uint8_t corrupted_sig[RICO_ED25519_SIG_SIZE];
+    memcpy(corrupted_sig, sig, sizeof(sig));
+    corrupted_sig[15] ^= 0x40;
+    assert(crypto_verify_evidence_attestation(pub, corrupted_sig, task_id, chunk_seq, artifact_sha) != 0);
+
+    // Corrupted public key bit
+    uint8_t corrupted_pub[RICO_ED25519_PUBKEY_SIZE];
+    memcpy(corrupted_pub, pub, sizeof(pub));
+    corrupted_pub[7] ^= 0x08;
+    assert(crypto_verify_evidence_attestation(corrupted_pub, sig, task_id, chunk_seq, artifact_sha) != 0);
+
+    // Ephemeral wipe
+    crypto_secure_wipe(priv, sizeof(priv));
+    crypto_secure_wipe(pub, sizeof(pub));
+    printf("    ✓ Ephemeral Ed25519 attestation generation, signing and verification passed.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running standalone C crypto tests...\n");
     test_sha256();
@@ -249,6 +400,8 @@ int main(void) {
     test_x25519_and_session_key();
     test_ed25519_signature();
     test_rfc8439_aead();
+    test_frame_header_aad_validation();
+    test_ephemeral_evidence_attestation();
     printf("  ✓ All crypto tests passed successfully.\n");
     return 0;
 }

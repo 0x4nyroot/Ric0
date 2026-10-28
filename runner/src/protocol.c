@@ -42,6 +42,7 @@ void replay_window_init(replay_window_t *w) {
 bool replay_check_and_update(replay_window_t *w, uint32_t seq) {
     if (!w) return false;
 
+    // First frame initialization (RFC 6479)
     if (!w->initialized) {
         w->last_seq = seq;
         w->window_bitmap = 1ULL;
@@ -49,30 +50,33 @@ bool replay_check_and_update(replay_window_t *w, uint32_t seq) {
         return true;
     }
 
-    int32_t diff = (int32_t)(seq - w->last_seq);
-
-    if (diff > 0) { // Yeni ve daha ileri sıra numarası
+    // Modulo 2^32 sliding window check (RFC 1982 / RFC 4303 / RFC 6479)
+    // If diff is non-zero and less than 0x80000000U, the sequence number advanced forward.
+    uint32_t diff = seq - w->last_seq;
+    if (diff != 0 && diff < 0x80000000U) {
         if (diff < REPLAY_WINDOW_SIZE) {
             w->window_bitmap = (w->window_bitmap << diff) | 1ULL;
         } else {
-            w->window_bitmap = 1ULL; // Büyük sıçrama, pencere sıfırlanır
+            w->window_bitmap = 1ULL; // Large jump (> 64), reset window bitmap
         }
         w->last_seq = seq;
         return true;
     }
 
-    // Paket eski veya pencere gerisinde
-    uint32_t abs_diff = (uint32_t)(-diff);
-    if (abs_diff >= REPLAY_WINDOW_SIZE) {
-        return false; // Çok eski paket (Drop)
+    // Packet is duplicate or lagging behind last_seq
+    uint32_t behind_diff = w->last_seq - seq;
+    if (behind_diff >= REPLAY_WINDOW_SIZE) {
+        return false; // Lagging >= 64 frames (left of sliding window) -> Fail-Closed Drop
     }
 
-    if (w->window_bitmap & (1ULL << abs_diff)) {
-        return false; // Zaten işlenmiş paket (Replay Attack - Drop)
+    // Check if frame was previously received in sliding window bitmap
+    if ((w->window_bitmap & (1ULL << behind_diff)) != 0) {
+        return false; // Replayed frame detected -> Fail-Closed Drop
     }
 
-    w->window_bitmap |= (1ULL << abs_diff);
-    return true; // Pencere içinde gecikmeli gelen meşru paket
+    // Legitimate out-of-order frame arriving within sliding window
+    w->window_bitmap |= (1ULL << behind_diff);
+    return true;
 }
 
 /* ============================================================================
@@ -125,6 +129,26 @@ int frame_header_encode(const frame_header_t *hdr, uint8_t *buf_out, size_t buf_
     write_be32(buf_out + 12, hdr->sequence_number);
     write_be32(buf_out + 16, hdr->payload_length);
     memcpy(buf_out + 20, hdr->nonce, RICO_AEAD_NONCE_SIZE);
+
+    return RICO_PROTO_OK;
+}
+
+int frame_header_serialize_aad(const frame_header_t *hdr, uint8_t *aad_out, size_t aad_len) {
+    if (!hdr || !aad_out) return RICO_PROTO_ERR_NULL_PTR;
+    if (aad_len < RICO_AAD_SIZE) return RICO_PROTO_ERR_BUFFER_SMALL;
+
+    int rc = frame_header_validate(hdr);
+    if (rc != RICO_PROTO_OK) return rc;
+
+    write_be32(aad_out + 0, hdr->magic);
+    aad_out[4] = hdr->version;
+    aad_out[5] = hdr->frame_type;
+    aad_out[6] = hdr->flags;
+    aad_out[7] = hdr->reserved;
+    write_be16(aad_out + 8, hdr->stream_id);
+    write_be16(aad_out + 10, hdr->padding);
+    write_be32(aad_out + 12, hdr->sequence_number);
+    write_be32(aad_out + 16, hdr->payload_length);
 
     return RICO_PROTO_OK;
 }

@@ -1,14 +1,21 @@
+#define _DEFAULT_SOURCE
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
-#include <unistd.h>
 
+#if defined(__linux__) || !defined(_WIN32)
+#include <unistd.h>
+#endif
+
+#include "hal/rico_hal.h"
 #include "arena.h"
 #include "cleanup.h"
 #include "executor.h"
 #include "protocol.h"
+#include "scope.h"
 #include "session.h"
 
 /* Rric00 Ephemeral Runner Sürüm Bilgisi */
@@ -24,14 +31,20 @@ static const uint8_t DEFAULT_CP_MASTER_PUBKEY[RICO_ED25519_PUBKEY_SIZE] = {
     0xde, 0xf0, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc
 };
 
+static int hex_char_to_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 static int parse_hex_key(const char *hex, uint8_t out[32]) {
     if (!hex || strlen(hex) != 64) return -1;
-    for (int i = 0; i < 32; i++) {
-        unsigned int byte_val = 0;
-        if (sscanf(hex + (i * 2), "%02x", &byte_val) != 1) {
-            return -1;
-        }
-        out[i] = (uint8_t)byte_val;
+    for (size_t i = 0; i < 32; i++) {
+        int hi = hex_char_to_val(hex[i * 2]);
+        int lo = hex_char_to_val(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return -1;
+        out[i] = (uint8_t)((hi << 4) | lo);
     }
     return 0;
 }
@@ -70,11 +83,18 @@ int main(int argc, char *argv[]) {
         return 0;
     }
     if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-v") == 0) {
-        printf("rico-runner %s (Musl-static, C11, Zero-Residue, Wire-v3)\n", RICO_RUNNER_VERSION);
+        printf("rico-runner %s (Cross-Platform HAL, Musl-static, Win32, Zero-Residue, Wire-v3)\n", RICO_RUNNER_VERSION);
         return 0;
     }
 
-    /* 2. Bounded Bellek Arenasının Tahsisi (4 MB Sabit RAM Alanı) */
+    /* 2. HAL Ağ ve Acil Durum Başlatma (Winsock2 / POSIX & Signal/Console handlers) */
+    if (rico_hal_net_init() != 0) {
+        fprintf(stderr, "[ERROR] Failed to initialize HAL network subsystem\n");
+        return 1;
+    }
+    rico_hal_setup_emergency_handlers(runner_abort_emergency);
+
+    /* 3. Bounded Bellek Arenasının Tahsisi (4 MB Sabit RAM Alanı) */
     static uint8_t arena_buffer[RUNNER_DEFAULT_ARENA_SIZE];
     memory_arena_t arena;
     arena_init_static(&arena, arena_buffer, sizeof(arena_buffer));
@@ -82,7 +102,7 @@ int main(int argc, char *argv[]) {
     /* Beklenmedik bir sinyal durumunda arenayı sıfırlamak için kaydet */
     runner_register_arena(&arena);
 
-    /* 3. CLI Parametrelerinin Ayrıştırılması */
+    /* 4. CLI Parametrelerinin Ayrıştırılması */
     unsigned int timeout_seconds = EXECUTOR_DEFAULT_TIMEOUT;
     const char *task_id = "task-ephemeral-local";
     const char *server_host = NULL;
@@ -97,17 +117,18 @@ int main(int argc, char *argv[]) {
         if (strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
             server_host = argv[++i];
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
-            server_port = (uint16_t)atoi(argv[++i]);
+            server_port = (uint16_t)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--stream-id") == 0 && i + 1 < argc) {
-            stream_id = (uint32_t)atoi(argv[++i]);
+            stream_id = (uint32_t)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--cp-key") == 0 && i + 1 < argc) {
             if (parse_hex_key(argv[++i], cp_master_pubkey) != 0) {
                 fprintf(stderr, "[ERROR] Invalid 64-hex char Ed25519 key provided\n");
                 arena_destroy_and_wipe(&arena);
+                rico_hal_net_cleanup();
                 return 1;
             }
         } else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
-            timeout_seconds = (unsigned int)atoi(argv[++i]);
+            timeout_seconds = (unsigned int)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--task-id") == 0 && i + 1 < argc) {
             task_id = argv[++i];
         } else if (strcmp(argv[i], "--self-test") == 0) {
@@ -116,10 +137,12 @@ int main(int argc, char *argv[]) {
             if (!p) {
                 fprintf(stderr, "[ERROR] Self-test failed: arena allocation\n");
                 arena_destroy_and_wipe(&arena);
+                rico_hal_net_cleanup();
                 return 1;
             }
             printf("[INFO] Self-test passed. Wiping arena and exiting cleanly.\n");
             arena_destroy_and_wipe(&arena);
+            rico_hal_net_cleanup();
             return 0;
         } else if (strcmp(argv[i], "--exec") == 0 && i + 1 < argc) {
             exec_index = i + 1;
@@ -127,24 +150,29 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    /* 4. POSIX Acil Sinyal Yakalayıcıların Kurulması (alarm kurulmaz) */
+    /* 5. Acil Sinyal/Watchdog Yakalayıcıların Kurulması */
     runner_setup_watchdog(0);
 
-    /* 5. Ağ Kipi: Control Plane ile Şifreli Wire Protocol v3 Oturumu */
+    /* 6. Ağ Kipi: Control Plane ile Şifreli Wire Protocol v3 Oturumu */
     if (server_host != NULL) {
         printf("[INFO] Starting Ephemeral Runner in network mode...\n");
         printf("[INFO] Control Plane: %s:%u (Stream ID: %u)\n", server_host, server_port, stream_id);
 
         int rc = runner_session_run_client(server_host, server_port, stream_id,
                                           cp_master_pubkey, timeout_seconds, &arena);
+#if defined(__linux__) || !defined(_WIN32)
         alarm(0);
+#endif
         arena_destroy_and_wipe(&arena);
+        rico_hal_net_cleanup();
+        if (rc == RICO_SCOPE_ERR_REVOKED) {
+            printf("[INFO] Ephemeral runner session terminated due to in-band scope revocation (zero residue confirmed).\n");
+        }
         return rc;
     }
 
-    /* 6. Yerel Kovan Kipi: Komut veya Eklentinin Doğrudan Yürütülmesi */
+    /* 7. Yerel Kovan Kipi: Komut veya Eklentinin Doğrudan Yürütülmesi */
     if (exec_index != -1) {
-        /* Yerel yürütme için watchdog alarmını kur */
         runner_setup_watchdog(timeout_seconds + 5);
         char *exec_argv[EXECUTOR_MAX_ARGS];
         int exec_argc = 0;
@@ -167,8 +195,11 @@ int main(int argc, char *argv[]) {
         bool ok = executor_run(&params, &arena, &result);
         if (!ok) {
             fprintf(stderr, "[ERROR] Execution failed: %s (timed_out=%d)\n", result.error_message, result.timed_out);
+#if defined(__linux__) || !defined(_WIN32)
             alarm(0);
+#endif
             arena_destroy_and_wipe(&arena);
+            rico_hal_net_cleanup();
             return 1;
         }
 
@@ -182,13 +213,19 @@ int main(int argc, char *argv[]) {
         }
 
         int exit_code = result.exit_code;
+#if defined(__linux__) || !defined(_WIN32)
         alarm(0);
+#endif
         arena_destroy_and_wipe(&arena);
+        rico_hal_net_cleanup();
         return exit_code;
     }
 
     /* Çalıştırılacak komut veya sunucu belirtilmediyse temiz çıkış yap */
+#if defined(__linux__) || !defined(_WIN32)
     alarm(0);
+#endif
     arena_destroy_and_wipe(&arena);
+    rico_hal_net_cleanup();
     return 0;
 }

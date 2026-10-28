@@ -93,6 +93,7 @@ type EvidenceArtifactRepository interface {
 	GetByID(ctx context.Context, id string) (*EvidenceArtifact, error)
 	GetByRunID(ctx context.Context, runID string) ([]EvidenceArtifact, error)
 	GetBySHA256(ctx context.Context, digest string) ([]EvidenceArtifact, error)
+	ListRecent(ctx context.Context, limit int) ([]EvidenceArtifact, error)
 	CountByRunID(ctx context.Context, runID string) (int64, error)
 	Delete(ctx context.Context, id string) error
 }
@@ -113,15 +114,24 @@ type PluginRepository interface {
 	DeactivatePlugin(ctx context.Context, id string) error
 }
 
+// ScopeRevocationRepository defines operations for tracking revoked task scope tokens.
+type ScopeRevocationRepository interface {
+	CreateRevocation(ctx context.Context, rev *ScopeRevocation) error
+	IsTaskRevoked(ctx context.Context, taskID string) (bool, error)
+	GetRevocationByTaskID(ctx context.Context, taskID string) (*ScopeRevocation, error)
+	ListRecentRevocations(ctx context.Context, limit int) ([]ScopeRevocation, error)
+}
+
 // Repositories aggregates all table repository contracts into a unified access container.
 type Repositories struct {
-	Workspaces     WorkspaceRepository
-	Scopes         ScopeRepository
-	Targets        TargetRepository
-	Campaigns      CampaignRepository
-	ValidationRuns ValidationRunRepository
-	Evidence       EvidenceArtifactRepository
-	AuditLedger    AuditLedgerRepository
-	Plugins        PluginRepository
+	Workspaces       WorkspaceRepository
+	Scopes           ScopeRepository
+	Targets          TargetRepository
+	Campaigns        CampaignRepository
+	ValidationRuns   ValidationRunRepository
+	Evidence         EvidenceArtifactRepository
+	AuditLedger      AuditLedgerRepository
+	Plugins          PluginRepository
+	ScopeRevocations ScopeRevocationRepository
 }
 

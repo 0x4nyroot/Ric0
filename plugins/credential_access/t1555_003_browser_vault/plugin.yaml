@@ -1,0 +1,52 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1555-003-browser-vault"
+  name: "Credentials from Password Stores: Web Browser Vault and DPAPI Master Key Audit"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Audits accessibility of browser credential databases and in-memory DPAPI CryptUnprotectData execution without harvesting real passwords."
+  category: "Credential Access"
+
+mitre_attack:
+  tactic: "TA0006 - Credential Access"
+  technique_id: "T1555.003"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "windows"
+    - "linux"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+  binaries_required: []
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "full"
+  impact_level: "low"
+  requires_network: false
+
+parameters:
+  audit_browser_paths:
+    type: "boolean"
+    default: true
+    description: "Whether to audit existence of browser login databases (Chrome, Edge, Firefox)."
+  test_synthetic_dpapi:
+    type: "boolean"
+    default: true
+    description: "Whether to test synthetic in-memory DPAPI CryptProtectData/CryptUnprotectData roundtrip."
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Clears in-memory cryptographic test buffers. Zero passwords dumped or stored on disk."
+
+evidence_contract:
+  expected_keys:
+    - "browser_vault_audit"
+    - "dpapi_status"
+    - "synthetic_canary_verified"
+    - "stores_detected_count"
+  sha256_hashing: true

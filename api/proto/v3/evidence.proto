@@ -11,6 +11,8 @@ message EvidenceChunk {
     bytes chunk_data = 3;
     string sha256_checksum = 4;
     bool is_last_chunk = 5;
+    bytes attestation_public_key = 6;
+    bytes attestation_signature = 7;
 }
 
 // EvidenceReceipt acknowledges cryptographic verification and ledger storage.

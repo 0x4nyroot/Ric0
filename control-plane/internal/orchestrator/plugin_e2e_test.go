@@ -97,7 +97,7 @@ func TestE2E_PluginExecution_LiveTCP_WithWORMChaining(t *testing.T) {
 		}
 
 		// Decrypt payload
-		decrypted, err := protocol.DecryptPayload(sessionKey, frame.Header.Nonce[:], frame.Payload, frame.Tag, nil)
+		decrypted, err := protocol.DecryptFrame(frame, sessionKey)
 		if err != nil {
 			return
 		}
@@ -114,11 +114,10 @@ func TestE2E_PluginExecution_LiveTCP_WithWORMChaining(t *testing.T) {
 		}
 		ackBytes, _ := protocol.EncodeJSON(taskAck)
 		nonceAck := protocol.ConstructRFC8439Nonce(uint32(frame.Header.StreamID), true, 1)
-		cipherAck, tagAck, err := protocol.EncryptPayload(sessionKey, nonceAck[:], ackBytes, nil)
-		if err != nil {
+		frameAck := protocol.NewEncryptedFrame(protocol.FrameTaskAck, frame.Header.StreamID, 1, nonceAck, nil, nil, 0)
+		if err := protocol.EncryptFrame(frameAck, ackBytes, sessionKey); err != nil {
 			return
 		}
-		frameAck := protocol.NewEncryptedFrame(protocol.FrameTaskAck, frame.Header.StreamID, 1, nonceAck, cipherAck, tagAck, 0)
 		_ = clientCodec.WriteFrame(frameAck)
 
 		// Send realistic Python ValidationResult evidence

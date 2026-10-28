@@ -13,6 +13,7 @@ if SDK_PATH not in sys.path:
 from rico_validation_sdk.base import PluginStatus
 
 PLUGINS_METADATA = [
+    # 1. Discovery (Keşif — 4 Eklenti)
     {
         "mitre_id": "T1082",
         "name": "system_info",
@@ -41,6 +42,7 @@ PLUGINS_METADATA = [
         "class_name": "FileDirectoryDiscovery",
         "params": {"scan_suid_binaries": True},
     },
+    # 2. Execution (Yürütme — 2 Eklenti)
     {
         "mitre_id": "T1059.004",
         "name": "unix_shell",
@@ -55,6 +57,7 @@ PLUGINS_METADATA = [
         "class_name": "CronScheduledTaskValidation",
         "params": {"schedule": "* * * * *", "command": "echo 'Rico Cron Test'"},
     },
+    # 3. Defense Evasion (Savunma Atlama — 2 Eklenti)
     {
         "mitre_id": "T1070.004",
         "name": "file_deletion",
@@ -68,6 +71,88 @@ PLUGINS_METADATA = [
         "path": "plugins/defense_evasion/t1562_001_impair_defenses/plugin.py",
         "class_name": "ImpairDefensesSimulation",
         "params": {"probe_audit_rules": True, "simulate_edr_unload": False},
+    },
+    # 4. Credential Access (Kimlik Erişimi — 3 Eklenti)
+    {
+        "mitre_id": "T1003.001",
+        "name": "lsass_access",
+        "path": "plugins/credential_access/t1003_001_lsass_access/plugin.py",
+        "class_name": "LSASSMemoryHandleAudit",
+        "params": {"simulate_on_linux": True},
+    },
+    {
+        "mitre_id": "T1003.008",
+        "name": "shadow_access",
+        "path": "plugins/credential_access/t1003_008_shadow_access/plugin.py",
+        "class_name": "ShadowAccessAudit",
+        "params": {},
+    },
+    {
+        "mitre_id": "T1555.003",
+        "name": "browser_vault",
+        "path": "plugins/credential_access/t1555_003_browser_vault/plugin.py",
+        "class_name": "BrowserVaultAudit",
+        "params": {},
+    },
+    # 5. Lateral Movement (Yanal Hareket — 3 Eklenti)
+    {
+        "mitre_id": "T1021.001",
+        "name": "rdp_probe",
+        "path": "plugins/lateral_movement/t1021_001_rdp_probe/plugin.py",
+        "class_name": "RDPPortProbe",
+        "params": {"target_host": "127.0.0.1", "target_port": 3389, "timeout_seconds": 1},
+    },
+    {
+        "mitre_id": "T1021.002",
+        "name": "smb_share",
+        "path": "plugins/lateral_movement/t1021_002_smb_share/plugin.py",
+        "class_name": "SMBShareProbe",
+        "params": {"target_host": "127.0.0.1", "target_port": 445, "timeout_seconds": 1},
+    },
+    {
+        "mitre_id": "T1021.004",
+        "name": "ssh_probe",
+        "path": "plugins/lateral_movement/t1021_004_ssh_probe/plugin.py",
+        "class_name": "SSHProbe",
+        "params": {"target_host": "127.0.0.1", "target_port": 22, "timeout_seconds": 1},
+    },
+    # 6. Persistence (Kalıcılık — 3 Eklenti)
+    {
+        "mitre_id": "T1543.002",
+        "name": "systemd_service",
+        "path": "plugins/persistence/t1543_002_systemd_service/plugin.py",
+        "class_name": "SystemdServicePersistence",
+        "params": {"unit_dir": "/tmp/rric00_systemd_regression", "exec_daemon_reload": False},
+    },
+    {
+        "mitre_id": "T1547.001",
+        "name": "registry_run",
+        "path": "plugins/persistence/t1547_001_registry_run/plugin.py",
+        "class_name": "RegistryRunPersistence",
+        "params": {"simulate_on_linux": True},
+    },
+    {
+        "mitre_id": "T1053.005",
+        "name": "scheduled_task",
+        "path": "plugins/persistence/t1053_005_scheduled_task/plugin.py",
+        "class_name": "ScheduledTaskPersistence",
+        "params": {"simulate_on_linux": True},
+    },
+    # 7. Command & Control (C2 — 1 Eklenti)
+    {
+        "mitre_id": "T1071.004",
+        "name": "dns_tunneling",
+        "path": "plugins/c2/t1071_004_dns_tunneling/plugin.py",
+        "class_name": "DNSTunnelingProbe",
+        "params": {"max_queries": 2, "dns_server": "127.0.0.1"},
+    },
+    # 8. Exfiltration (Sızıntı — 1 Eklenti)
+    {
+        "mitre_id": "T1048",
+        "name": "alternative_protocol",
+        "path": "plugins/exfiltration/t1048_alternative_protocol/plugin.py",
+        "class_name": "AlternativeProtocolExfiltrationProbe",
+        "params": {"packet_count": 1, "target_host": "127.0.0.1"},
     },
 ]
 
@@ -90,7 +175,7 @@ def load_plugin_class(rel_path: str, class_name: str):
 @pytest.mark.parametrize("meta", PLUGINS_METADATA, ids=[m["mitre_id"] for m in PLUGINS_METADATA])
 def test_plugin_full_lifecycle_and_zero_residue(meta):
     """
-    Parametrized test executing each MITRE ATT&CK validation plugin through
+    Parametrized test executing each of the 19 MITRE ATT&CK validation plugins through
     its full lifecycle, enforcing:
     1. Pre-check passing or gracefully failing
     2. Uniform JSON ValidationResult schema
@@ -139,7 +224,7 @@ def test_plugin_full_lifecycle_and_zero_residue(meta):
 @pytest.mark.parametrize("meta", PLUGINS_METADATA, ids=[m["mitre_id"] for m in PLUGINS_METADATA])
 def test_plugin_idempotent_back_to_back_execution(meta):
     """
-    Verify that back-to-back sequential execution of the same plugin leaves
+    Verify that back-to-back sequential execution of all 19 plugins leaves
     no lingering artifacts that compromise the second run.
     """
     cls = load_plugin_class(meta["path"], meta["class_name"])
