@@ -86,7 +86,7 @@ int handshake_client_process_resp_frame(handshake_client_ctx_t *ctx,
     uint8_t hash_input[RICO_HANDSHAKE_HASH_INPUT_SIZE];
     memcpy(hash_input, ctx->c_pub, RICO_X25519_KEY_SIZE);
     memcpy(hash_input + RICO_X25519_KEY_SIZE, server_pub, RICO_X25519_KEY_SIZE);
-    memcpy(hash_input + RICO_X25519_KEY_SIZE * 2, ctx->client_nonce, RICO_AEAD_NONCE_SIZE);
+    memcpy(hash_input + ((size_t)RICO_X25519_KEY_SIZE * 2), ctx->client_nonce, RICO_AEAD_NONCE_SIZE);
 
     uint8_t handshake_hash[RICO_SHA256_DIGEST_SIZE];
     crypto_sha256(handshake_hash, hash_input, sizeof(hash_input));
@@ -217,7 +217,7 @@ int handshake_server_simulate_response(const uint8_t init_payload[RICO_HANDSHAKE
     uint8_t hash_input[RICO_HANDSHAKE_HASH_INPUT_SIZE];
     memcpy(hash_input, c_pub, RICO_X25519_KEY_SIZE);
     memcpy(hash_input + RICO_X25519_KEY_SIZE, s_pub, RICO_X25519_KEY_SIZE);
-    memcpy(hash_input + RICO_X25519_KEY_SIZE * 2, client_nonce, RICO_AEAD_NONCE_SIZE);
+    memcpy(hash_input + ((size_t)RICO_X25519_KEY_SIZE * 2), client_nonce, RICO_AEAD_NONCE_SIZE);
 
     uint8_t handshake_hash[RICO_SHA256_DIGEST_SIZE];
     crypto_sha256(handshake_hash, hash_input, sizeof(hash_input));

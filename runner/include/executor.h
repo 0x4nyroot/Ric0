@@ -18,7 +18,7 @@
 #define EXECUTOR_DEFAULT_TIMEOUT 30
 
 /* Akış başına (stdout/stderr) bellek arenasında ayrılabilecek azami tampon boyutu (1 MB) */
-#define EXECUTOR_MAX_OUTPUT_BYTES (1024 * 1024)
+#define EXECUTOR_MAX_OUTPUT_BYTES ((size_t)1024 * 1024)
 
 /* ============================================================================
  * VERİ YAPILARI (DATA STRUCTURES)

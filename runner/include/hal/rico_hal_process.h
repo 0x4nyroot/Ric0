@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define RICO_HAL_MAX_OUTPUT_BYTES (1024 * 1024) /* 1 MB azami RAM tamponu */
+#define RICO_HAL_MAX_OUTPUT_BYTES ((size_t)1024 * 1024) /* 1 MB azami RAM tamponu */
 
 typedef struct {
     int exit_code;            /* Alt sürecin çıkış kodu */

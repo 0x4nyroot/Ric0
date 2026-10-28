@@ -25,7 +25,7 @@
 #endif
 
 #if !defined(_WIN32)
-extern char **environ;
+/* unistd.h provides environ in POSIX */
 #endif
 
 /**
@@ -428,8 +428,8 @@ bool executor_run_payload(const uint8_t *payload, size_t payload_len,
 
     if (!is_elf && !is_script) {
         static const char SHEBANG[] = "#!/bin/sh\n";
-        size_t shebang_len = strlen(SHEBANG);
-        size_t total_sz = shebang_len + payload_len + 1;
+        size_t shebang_len = sizeof(SHEBANG) - 1;
+        size_t total_sz = shebang_len + payload_len + 2;
         uint8_t *wrapped = (uint8_t *)arena_alloc(arena, total_sz);
         if (!wrapped) {
             result->execution_failed = true;
@@ -437,9 +437,10 @@ bool executor_run_payload(const uint8_t *payload, size_t payload_len,
                      "Arena capacity exceeded while wrapping payload");
             return false;
         }
-        memcpy(wrapped, SHEBANG, shebang_len);
+        memcpy(wrapped, SHEBANG, sizeof(SHEBANG) - 1);
         memcpy(wrapped + shebang_len, payload, payload_len);
         wrapped[shebang_len + payload_len] = '\n';
+        wrapped[shebang_len + payload_len + 1] = '\0';
         run_data = wrapped;
         run_len = shebang_len + payload_len + 1;
     }
@@ -447,7 +448,7 @@ bool executor_run_payload(const uint8_t *payload, size_t payload_len,
     char *argv[] = {"rico_task_exec", NULL};
     size_t rem = (arena->capacity > arena->offset) ? (arena->capacity - arena->offset) : 0;
     size_t max_out = (rem >= 2048) ? ((rem - 512) / 2) : 512;
-    if (max_out > 256 * 1024) max_out = 256 * 1024;
+    if (max_out > (size_t)256 * 1024) max_out = (size_t)256 * 1024;
 
     executor_memfd_params_t m_params = {
         .name = "rico_task_exec",

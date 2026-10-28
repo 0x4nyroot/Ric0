@@ -31,14 +31,20 @@ static const uint8_t DEFAULT_CP_MASTER_PUBKEY[RICO_ED25519_PUBKEY_SIZE] = {
     0xde, 0xf0, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc
 };
 
+static int hex_char_to_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 static int parse_hex_key(const char *hex, uint8_t out[32]) {
     if (!hex || strlen(hex) != 64) return -1;
-    for (int i = 0; i < 32; i++) {
-        unsigned int byte_val = 0;
-        if (sscanf(hex + (i * 2), "%02x", &byte_val) != 1) {
-            return -1;
-        }
-        out[i] = (uint8_t)byte_val;
+    for (size_t i = 0; i < 32; i++) {
+        int hi = hex_char_to_val(hex[i * 2]);
+        int lo = hex_char_to_val(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return -1;
+        out[i] = (uint8_t)((hi << 4) | lo);
     }
     return 0;
 }
@@ -111,9 +117,9 @@ int main(int argc, char *argv[]) {
         if (strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
             server_host = argv[++i];
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
-            server_port = (uint16_t)atoi(argv[++i]);
+            server_port = (uint16_t)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--stream-id") == 0 && i + 1 < argc) {
-            stream_id = (uint32_t)atoi(argv[++i]);
+            stream_id = (uint32_t)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--cp-key") == 0 && i + 1 < argc) {
             if (parse_hex_key(argv[++i], cp_master_pubkey) != 0) {
                 fprintf(stderr, "[ERROR] Invalid 64-hex char Ed25519 key provided\n");
@@ -122,7 +128,7 @@ int main(int argc, char *argv[]) {
                 return 1;
             }
         } else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
-            timeout_seconds = (unsigned int)atoi(argv[++i]);
+            timeout_seconds = (unsigned int)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--task-id") == 0 && i + 1 < argc) {
             task_id = argv[++i];
         } else if (strcmp(argv[i], "--self-test") == 0) {

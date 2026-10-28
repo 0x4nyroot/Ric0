@@ -28,7 +28,7 @@
 #endif
 
 #if !defined(_WIN32)
-extern char **environ;
+/* unistd.h provides environ in POSIX */
 #endif
 
 static const char *const STANDARD_PYTHON_PATHS[] = {

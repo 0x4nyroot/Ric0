@@ -29,8 +29,8 @@ static size_t base64_encode(const uint8_t *in, size_t in_len, char *out, size_t 
         uint32_t triple = (oct_a << 16) | (oct_b << 8) | oct_c;
         out[j++] = tbl[(triple >> 18) & 0x3F];
         out[j++] = tbl[(triple >> 12) & 0x3F];
-        out[j++] = (rem > 1) ? tbl[(triple >> 6) & 0x3F] : '=';
-        out[j++] = (rem > 2) ? tbl[triple & 0x3F] : '=';
+        out[j++] = (char)((rem > 1) ? tbl[(triple >> 6) & 0x3F] : '=');
+        out[j++] = (char)((rem > 2) ? tbl[triple & 0x3F] : '=');
     }
     out[j] = '\0';
     return j;
@@ -61,7 +61,7 @@ static size_t json_escape_string(const char *in, size_t in_len, char *out, size_
 }
 
 static int base64_decode(const char *in, size_t in_len, uint8_t *out, size_t out_max) {
-    static const int8_t tbl[256] = {
+    static const short tbl[256] = {
         -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
         -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
         -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,
@@ -216,9 +216,8 @@ static int verify_incoming_task_scope(
         char sig_buf[256];
         if (runner_extract_json_string(p_sig, task_json + task_json_len, sig_buf, sizeof(sig_buf)) == 0) {
             size_t slen = strlen(sig_buf);
-            if (slen == 128 && hex_decode(sig_buf, 128, sig, sizeof(sig)) == 64) {
-                has_sig = true;
-            } else if (slen >= 86 && base64_decode(sig_buf, slen, sig, sizeof(sig)) == 64) {
+            if ((slen == 128 && hex_decode(sig_buf, 128, sig, sizeof(sig)) == 64) ||
+                (slen >= 86 && base64_decode(sig_buf, slen, sig, sizeof(sig)) == 64)) {
                 has_sig = true;
             }
         }
@@ -261,8 +260,10 @@ static int verify_incoming_task_scope(
                     char sig_buf[256];
                     if (runner_extract_json_string(b_sig, (const char *)decoded_blob + dec_len, sig_buf, sizeof(sig_buf)) == 0) {
                         size_t slen = strlen(sig_buf);
-                        if (slen == 128 && hex_decode(sig_buf, 128, sig, sizeof(sig)) == 64) has_sig = true;
-                        else if (slen >= 86 && base64_decode(sig_buf, slen, sig, sizeof(sig)) == 64) has_sig = true;
+                        if ((slen == 128 && hex_decode(sig_buf, 128, sig, sizeof(sig)) == 64) ||
+                            (slen >= 86 && base64_decode(sig_buf, slen, sig, sizeof(sig)) == 64)) {
+                            has_sig = true;
+                        }
                     }
                 }
                 const char *b_raw = runner_find_json_key((const char *)decoded_blob, dec_len, "raw_json");
@@ -779,7 +780,7 @@ int runner_session_run_client(const char *server_host,
             uint8_t ev_sha[RICO_SHA256_DIGEST_SIZE];
             crypto_sha256(ev_sha, (const uint8_t*)out_str, send_len);
             char sha_hex[65];
-            for (int i = 0; i < 32; i++) {
+            for (size_t i = 0; i < 32; i++) {
                 snprintf(sha_hex + (i * 2), 3, "%02x", ev_sha[i]);
             }
 

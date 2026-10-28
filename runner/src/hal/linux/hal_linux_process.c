@@ -23,7 +23,7 @@
 #include <sys/prctl.h>
 #endif
 
-extern char **environ;
+/* unistd.h provides environ in POSIX */
 
 static volatile pid_t g_hal_active_child_pid = 0;
 static void (*g_hal_emergency_cleanup_cb)(void) = NULL;

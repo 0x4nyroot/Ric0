@@ -94,7 +94,7 @@ static const uint32_t K256[64] = {
 
 static void sha256_transform(sha256_internal_ctx_t *ctx, const uint8_t data[64]) {
     uint32_t a, b, c, d, e, f, g, h, m[64];
-    for (int i = 0; i < 16; i++) {
+    for (size_t i = 0; i < 16; i++) {
         m[i] = ((uint32_t)data[i * 4] << 24) |
                ((uint32_t)data[i * 4 + 1] << 16) |
                ((uint32_t)data[i * 4 + 2] << 8) |
@@ -170,7 +170,7 @@ static void sha256_final(sha256_internal_ctx_t *ctx, uint8_t hash[32]) {
     }
     sha256_transform(ctx, ctx->buffer);
 
-    for (int i = 0; i < 8; i++) {
+    for (size_t i = 0; i < 8; i++) {
         hash[i * 4]     = (uint8_t)((ctx->state[i] >> 24) & 0xff);
         hash[i * 4 + 1] = (uint8_t)((ctx->state[i] >> 16) & 0xff);
         hash[i * 4 + 2] = (uint8_t)((ctx->state[i] >> 8) & 0xff);
@@ -233,7 +233,7 @@ int crypto_hkdf_sha256(uint8_t *out, size_t out_len,
                        const uint8_t *salt, size_t salt_len,
                        const uint8_t *info, size_t info_len)
 {
-    if (!out || out_len == 0 || out_len > 255 * 32) return -1;
+    if (!out || out_len == 0 || out_len > (size_t)255 * 32) return -1;
     if (!ikm && ikm_len > 0) return -1;
 
     uint8_t prk[32];
