@@ -185,7 +185,10 @@ func EncryptFrame(f *Frame, plaintext, sessionKey []byte) error {
 		return ErrNilFrame
 	}
 	f.Header.Flags |= FlagEncrypted
-	f.Header.PayloadLength = uint32(len(plaintext))
+	if len(plaintext) > int(MaxPayloadLength) {
+		return ErrPayloadTooLarge
+	}
+	f.Header.PayloadLength = uint32(len(plaintext)) // #nosec G115
 	aad := SerializeFrameHeaderAAD(f.Header)
 	ciphertext, tag, err := EncryptPayload(sessionKey, f.Header.Nonce[:], plaintext, aad)
 	if err != nil {
