@@ -2,8 +2,6 @@ import importlib.util
 import json
 import os
 import sys
-from unittest.mock import MagicMock, patch
-import pytest
 
 from rico_validation_sdk import PluginStatus
 
@@ -22,7 +20,8 @@ def load_plugin(rel_path: str, class_name: str):
 
 
 def test_t1003_001_lsass_suite_lifecycle():
-    cls = load_plugin("plugins/credential_access/t1003_001_lsass_access/plugin.py", "LSASSMemoryHandleAudit")
+    path = "plugins/credential_access/t1003_001_lsass_access/plugin.py"
+    cls = load_plugin(path, "LSASSMemoryHandleAudit")
     plugin = cls(parameters={"simulate_on_linux": True})
     out = plugin.run_safe("test-lsass-suite")
     res = json.loads(out)
@@ -32,7 +31,8 @@ def test_t1003_001_lsass_suite_lifecycle():
 
 
 def test_t1003_008_shadow_suite_lifecycle():
-    cls = load_plugin("plugins/credential_access/t1003_008_shadow_access/plugin.py", "ShadowAccessAudit")
+    path = "plugins/credential_access/t1003_008_shadow_access/plugin.py"
+    cls = load_plugin(path, "ShadowAccessAudit")
     plugin = cls(parameters={"target_shadow_path": "/etc/shadow"})
     out = plugin.run_safe("test-shadow-suite")
     res = json.loads(out)
@@ -42,7 +42,8 @@ def test_t1003_008_shadow_suite_lifecycle():
 
 
 def test_t1555_003_browser_vault_suite_lifecycle():
-    cls = load_plugin("plugins/credential_access/t1555_003_browser_vault/plugin.py", "BrowserVaultAudit")
+    path = "plugins/credential_access/t1555_003_browser_vault/plugin.py"
+    cls = load_plugin(path, "BrowserVaultAudit")
     plugin = cls(parameters={"test_synthetic_dpapi": True})
     out = plugin.run_safe("test-vault-suite")
     res = json.loads(out)
