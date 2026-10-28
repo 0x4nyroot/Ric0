@@ -5,7 +5,6 @@ import socket
 import struct
 import sys
 import threading
-import pytest
 
 from rico_validation_sdk import PluginStatus
 
@@ -42,7 +41,7 @@ def test_t1071_004_suite_lifecycle_and_dns_cap():
                     qid = struct.unpack(">H", data[:2])[0]
                     resp = struct.pack(">HHHHHH", qid, 0x8180, 1, 0, 0, 0) + data[12:]
                     srv_sock.sendto(resp, addr)
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except Exception:
                 break
