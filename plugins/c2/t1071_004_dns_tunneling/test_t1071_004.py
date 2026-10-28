@@ -4,9 +4,7 @@ import os
 import socket
 import struct
 import threading
-import time
-from unittest.mock import MagicMock, patch
-import pytest
+from unittest.mock import patch
 
 from rico_validation_sdk import PluginStatus
 
@@ -59,7 +57,7 @@ def test_t1071_004_mock_dns_server_success():
                     flags = 0x8180
                     resp = struct.pack(">HHHHHH", qid, flags, 1, 0, 0, 0) + data[12:]
                     srv_sock.sendto(resp, addr)
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except Exception:
                 break
@@ -122,13 +120,20 @@ def test_t1071_004_connection_refused_blocked_by_defense():
 
 
 def test_t1071_004_idempotent_double_execution():
+    dns_resp = (b"\x12\x34\x81\x80\x00\x01\x00\x00\x00\x00\x00\x00", ("127.0.0.1", 53))
     plugin1 = DNSTunnelingProbe(parameters={"max_queries": 2})
-    with patch("socket.socket.sendto", return_value=30), patch("socket.socket.recvfrom", return_value=(b"\x12\x34\x81\x80\x00\x01\x00\x00\x00\x00\x00\x00", ("127.0.0.1", 53))):
+    with (
+        patch("socket.socket.sendto", return_value=30),
+        patch("socket.socket.recvfrom", return_value=dns_resp),
+    ):
         res1 = json.loads(plugin1.run_safe("test-c2-idem-run1"))
         assert res1["status"] == PluginStatus.SUCCESS
 
     plugin2 = DNSTunnelingProbe(parameters={"max_queries": 2})
-    with patch("socket.socket.sendto", return_value=30), patch("socket.socket.recvfrom", return_value=(b"\x12\x34\x81\x80\x00\x01\x00\x00\x00\x00\x00\x00", ("127.0.0.1", 53))):
+    with (
+        patch("socket.socket.sendto", return_value=30),
+        patch("socket.socket.recvfrom", return_value=dns_resp),
+    ):
         res2 = json.loads(plugin2.run_safe("test-c2-idem-run2"))
         assert res2["status"] == PluginStatus.SUCCESS
         assert plugin2.verify_zero_residue() is True
