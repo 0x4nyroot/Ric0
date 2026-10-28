@@ -138,7 +138,7 @@ class LSASSMemoryHandleAudit(SecurityValidationPlugin):
                         self.edr_blocked = True
                         return PluginStatus.BLOCKED_BY_DEFENSE
                     return PluginStatus.FAILED
-            except Exception as ex:
+            except Exception:
                 self.os_error_code = -1
                 return PluginStatus.ERROR
 
