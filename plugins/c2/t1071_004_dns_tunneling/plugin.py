@@ -119,7 +119,7 @@ class DNSTunnelingProbe(SecurityValidationPlugin):
                     elif rcode == 3:  # NXDOMAIN
                         status_str = "NXDOMAIN"
 
-            except socket.timeout:
+            except TimeoutError:
                 status_str = "TIMEOUT"
                 rtt_ms = 1000.0
                 blocked_count += 1
