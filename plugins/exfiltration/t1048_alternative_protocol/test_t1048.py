@@ -4,7 +4,6 @@ import os
 import socket
 import threading
 from unittest.mock import patch
-import pytest
 
 from rico_validation_sdk import PluginStatus
 
@@ -46,7 +45,7 @@ def test_t1048_mock_udp_listener_success():
             try:
                 data, _ = srv_sock.recvfrom(512)
                 received_data.append(data)
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except Exception:
                 break
@@ -106,7 +105,8 @@ def test_t1048_blocked_by_defense():
         }
     )
 
-    with patch("socket.socket.sendto", side_effect=PermissionError("Blocked by firewall egress filter")):
+    blocked_err = PermissionError("Blocked by firewall egress filter")
+    with patch("socket.socket.sendto", side_effect=blocked_err):
         out = plugin.run_safe("test-t1048-blocked")
         res = json.loads(out)
 

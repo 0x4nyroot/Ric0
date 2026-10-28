@@ -1,7 +1,6 @@
 import hashlib
 import json
 import socket
-import time
 from typing import Any
 
 from rico_validation_sdk import EvidenceArtifact, PluginStatus, SecurityValidationPlugin
@@ -62,7 +61,7 @@ class AlternativeProtocolExfiltrationProbe(SecurityValidationPlugin):
                     self.packets_transmitted += 1
                     success_count += 1
                     self.egress_status = "DELIVERED"
-            except (PermissionError, socket.error) as ex:
+            except (OSError, PermissionError) as ex:
                 self.os_error_code = getattr(ex, "errno", -1)
                 self.egress_status = "BLOCKED_BY_DEFENSE"
                 blocked_count += 1
