@@ -7,6 +7,7 @@ import (
 )
 
 func TestScopeCommand_Help(t *testing.T) {
+	resetFlags(rootCmd)
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
 	rootCmd.SetErr(buf)
@@ -27,6 +28,7 @@ func TestScopeCommand_Help(t *testing.T) {
 }
 
 func TestScopeRevokeCommand_MissingTaskID(t *testing.T) {
+	resetFlags(rootCmd)
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
 	rootCmd.SetErr(buf)
@@ -43,6 +45,7 @@ func TestScopeRevokeCommand_MissingTaskID(t *testing.T) {
 }
 
 func TestScopeRevokeCommand_Help(t *testing.T) {
+	resetFlags(rootCmd)
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
 	rootCmd.SetErr(buf)
@@ -63,6 +66,7 @@ func TestScopeRevokeCommand_Help(t *testing.T) {
 }
 
 func TestScopeListRevocationsCommand_Help(t *testing.T) {
+	resetFlags(rootCmd)
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
 	rootCmd.SetErr(buf)

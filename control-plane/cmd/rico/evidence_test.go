@@ -7,6 +7,7 @@ import (
 )
 
 func TestEvidenceCommand_HelpAndUnknown(t *testing.T) {
+	resetFlags(rootCmd)
 	// 1. Help output
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
@@ -19,6 +20,7 @@ func TestEvidenceCommand_HelpAndUnknown(t *testing.T) {
 	}
 
 	// 2. Unknown subcommand
+	resetFlags(rootCmd)
 	rootCmd.SetArgs([]string{"evidence", "nonexistent"})
 	err = rootCmd.Execute()
 	if err == nil {
@@ -29,6 +31,7 @@ func TestEvidenceCommand_HelpAndUnknown(t *testing.T) {
 	}
 
 	// 3. Get without args
+	resetFlags(rootCmd)
 	rootCmd.SetArgs([]string{"evidence", "get"})
 	err = rootCmd.Execute()
 	if err == nil {
@@ -39,6 +42,7 @@ func TestEvidenceCommand_HelpAndUnknown(t *testing.T) {
 	}
 
 	// 4. Verify without args
+	resetFlags(rootCmd)
 	rootCmd.SetArgs([]string{"evidence", "verify"})
 	err = rootCmd.Execute()
 	if err == nil {
