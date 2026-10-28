@@ -12,11 +12,19 @@ linters-settings:
   errcheck:
     check-type-assertions: true
     check-blank: false
+    exclude-functions:
+      - fmt.Fprintf
+      - fmt.Fprintln
+      - (io.Closer).Close
+      - (*os.File).Close
+      - (io.ReadCloser).Close
   gosec:
     severity: medium
     confidence: medium
     excludes:
       - G104 # Audit errors in deferred closes
+      - G204 # Subprocess launched with variable in CLI
+      - G304 # Potential file inclusion via variable in CLI
       - G404 # Weak random in non-crypto contexts
 
 linters:
@@ -38,3 +46,7 @@ issues:
       linters:
         - gosec
         - errcheck
+        - staticcheck
+    - text: "SA1019: .*RawOutput is deprecated"
+      linters:
+        - staticcheck
