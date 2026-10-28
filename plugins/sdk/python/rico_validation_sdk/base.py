@@ -3,7 +3,7 @@ import json
 import signal
 import time
 from typing import Any
-from .cleanup import CleanupCoordinator, register_rollback
+from .cleanup import CleanupCoordinator
 from .evidence import EvidenceArtifact, ValidationResult
 from .telemetry import SystemTelemetryCollector
 
