@@ -4,8 +4,6 @@ import os
 import socket
 import sys
 import threading
-import time
-import pytest
 
 from rico_validation_sdk import PluginStatus
 
@@ -41,7 +39,7 @@ def test_t1048_suite_lifecycle_and_packet_integrity():
             try:
                 data, _ = srv_sock.recvfrom(512)
                 received.append(data)
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except Exception:
                 break
