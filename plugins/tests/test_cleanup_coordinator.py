@@ -1,6 +1,5 @@
 import json
 from unittest.mock import MagicMock
-import pytest
 
 from rico_validation_sdk import (
     CleanupCoordinator,
@@ -8,7 +7,6 @@ from rico_validation_sdk import (
     PluginStatus,
     RollbackHook,
     SecurityValidationPlugin,
-    register_rollback,
 )
 
 
