@@ -47,6 +47,7 @@ jobs:
             --suppress=staticFunction \
             --suppress=checkersReport \
             --suppress=normalCheckLevelMaxBranches \
+            --suppress=unmatchedSuppression \
             --suppress="*:runner/src/crypto/monocypher*" \
             --suppress="*:runner/include/crypto/monocypher*" \
             -I runner/include -I runner/include/crypto \
