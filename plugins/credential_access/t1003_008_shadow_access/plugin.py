@@ -37,7 +37,7 @@ class ShadowAccessAudit(SecurityValidationPlugin):
             # Atomic read-only check
             self._fd = os.open(self.target_shadow_path, os.O_RDONLY)
             # Verify permission by reading minimal header/size without dumping hashes
-            st = os.fstat(self._fd)
+            os.fstat(self._fd)
             self.access_permitted = True
             self.eacces_enforced = False
             self.os_error_code = 0

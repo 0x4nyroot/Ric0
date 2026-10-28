@@ -1,9 +1,6 @@
 import importlib.util
 import json
 import os
-import sys
-from unittest.mock import patch
-import pytest
 
 from rico_validation_sdk import PluginStatus
 
