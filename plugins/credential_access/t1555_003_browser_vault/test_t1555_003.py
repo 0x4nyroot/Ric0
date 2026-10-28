@@ -1,9 +1,7 @@
 import importlib.util
 import json
 import os
-import sys
-from unittest.mock import MagicMock, patch
-import pytest
+from unittest.mock import patch
 
 from rico_validation_sdk import PluginStatus
 
@@ -16,7 +14,8 @@ CANARY_TEST_BLOB = mod.CANARY_TEST_BLOB
 
 
 def test_t1555_003_synthetic_vault_roundtrip():
-    plugin = BrowserVaultAudit(parameters={"audit_browser_paths": False, "test_synthetic_dpapi": True})
+    params = {"audit_browser_paths": False, "test_synthetic_dpapi": True}
+    plugin = BrowserVaultAudit(parameters=params)
     assert plugin.pre_check() is True
     out = plugin.run_safe("test-vault-roundtrip")
     res = json.loads(out)
@@ -33,7 +32,8 @@ def test_t1555_003_browser_store_discovery(tmp_path):
     fake_chrome = tmp_path / "Login Data"
     fake_chrome.write_bytes(b"SQLite format 3\x00")
 
-    plugin = BrowserVaultAudit(parameters={"audit_browser_paths": True, "test_synthetic_dpapi": False})
+    params = {"audit_browser_paths": True, "test_synthetic_dpapi": False}
+    plugin = BrowserVaultAudit(parameters=params)
     with patch.object(plugin, "_discover_browser_stores", return_value=[str(fake_chrome)]):
         out = plugin.run_safe("test-vault-store")
         res = json.loads(out)

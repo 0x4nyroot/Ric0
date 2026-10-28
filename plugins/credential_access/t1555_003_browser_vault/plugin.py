@@ -131,7 +131,8 @@ class BrowserVaultAudit(SecurityValidationPlugin):
             if not success:
                 self.os_error_code = ctypes.get_last_error()
             else:
-                recovered = ctypes.string_at(dec_blob.pbData, dec_blob.cbData) if (dec_blob.pbData and dec_blob.cbData > 0) else b""
+                has_data = bool(dec_blob.pbData and dec_blob.cbData > 0)
+                recovered = ctypes.string_at(dec_blob.pbData, dec_blob.cbData) if has_data else b""
                 if recovered == CANARY_TEST_BLOB:
                     self.dpapi_verified = True
 
