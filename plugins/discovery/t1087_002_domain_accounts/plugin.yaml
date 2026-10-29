@@ -1,0 +1,50 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1087-002-domain-accounts"
+  name: "Active Directory Domain Account Enumeration Discovery"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Audits directory account enumeration defenses by sampling a bounded list (N <= 20) of domain user accounts via LDAP."
+  category: "Discovery"
+
+mitre_attack:
+  tactic: "TA0007 - Discovery"
+  technique_id: "T1087.002"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+    - "darwin"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
+parameters:
+  max_accounts:
+    type: "integer"
+    default: 20
+    description: "Maximum number of sampled domain accounts to return (bounds DC load)"
+  simulate_in_memory:
+    type: "boolean"
+    default: true
+    description: "Whether to run synthetic domain account discovery outside Active Directory"
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Read-only enumeration. Clears account lists and query buffers from memory."
+
+evidence_contract:
+  expected_keys:
+    - "domain_accounts_sample"
+    - "account_count_metric"
+  sha256_hashing: true
