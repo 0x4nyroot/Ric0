@@ -1,0 +1,51 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1548-003-sudo-rights"
+  name: "Sudo Rights and NOPASSWD Configuration Audit"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Audits non-interactive sudo privileges, NOPASSWD executable permissions, and env_keep preservation directives."
+  category: "Privilege Escalation"
+
+mitre_attack:
+  tactic: "TA0004 - Privilege Escalation"
+  technique_id: "T1548.003"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+  binaries_required:
+    - "sudo"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
+parameters:
+  check_nopasswd_only:
+    type: "boolean"
+    default: true
+    description: "Whether to filter and focus evidence on NOPASSWD entries"
+  inspect_env_keep:
+    type: "boolean"
+    default: true
+    description: "Whether to collect env_keep environment preservation variables"
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Read-only audit. Clears internal memory buffers and parsed binary lists."
+
+evidence_contract:
+  expected_keys:
+    - "sudo_l_output"
+    - "nopasswd_binaries"
+    - "env_keep_variables"
+  sha256_hashing: true
