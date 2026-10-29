@@ -1,0 +1,50 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1078-004-cloud-access-keys"
+  name: "Cloud IAM Access Keys Age & Rotation Audit"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Audits IAM user access key age and rotation policies (identifying active keys older than 90 days) without displaying or harvesting private access keys."
+  category: "Credential Access"
+
+mitre_attack:
+  tactic: "TA0006 - Credential Access"
+  technique_id: "T1078.004"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+    - "darwin"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
+parameters:
+  max_key_age_days:
+    type: "integer"
+    default: 90
+    description: "Maximum allowable age in days for active IAM credentials before flagging"
+  simulate_in_memory:
+    type: "boolean"
+    default: true
+    description: "Whether to run synthetic IAM credential rotation audit"
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Read-only audit. Clears key metadata and rotation evaluation records from memory."
+
+evidence_contract:
+  expected_keys:
+    - "iam_key_rotation_evidence"
+    - "key_rotation_risk_metric"
+  sha256_hashing: true
