@@ -128,3 +128,70 @@ func TestPluginBundler_TamperDetection(t *testing.T) {
 		t.Fatalf("expected ErrBundleTampered, got: %v", err)
 	}
 }
+
+func TestPluginBundler_BundlePluginStandalone_Success(t *testing.T) {
+	bundler := NewPluginBundler()
+
+	tempDir, err := os.MkdirTemp("", "bundle_standalone_test_*")
+	if err != nil {
+		t.Fatalf("failed creating temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	pyPath := filepath.Join(tempDir, "plugin.py")
+	pyCode := `from rico_validation_sdk import SecurityValidationPlugin
+
+class DummyPlugin(SecurityValidationPlugin):
+    def execute(self):
+        return "SUCCESS"
+`
+	if err := os.WriteFile(pyPath, []byte(pyCode), 0644); err != nil {
+		t.Fatalf("failed writing python file: %v", err)
+	}
+
+	p := &RegisteredPlugin{
+		Manifest: createMockManifest("plugin-t1082-standalone", "T1082", "TA0007"),
+		PyPath:   pyPath,
+	}
+
+	params := map[string]any{"test_param": "val"}
+	bundle, rawJSON, err := bundler.BundlePluginStandalone(p, params, "")
+	if err != nil {
+		t.Fatalf("BundlePluginStandalone failed: %v", err)
+	}
+
+	if !bundle.Standalone {
+		t.Fatal("expected bundle.Standalone to be true")
+	}
+	if bundle.Entrypoint != "harness.py" {
+		t.Fatalf("expected entrypoint harness.py, got %s", bundle.Entrypoint)
+	}
+
+	// Verify required standalone files
+	requiredFiles := []string{
+		"plugin.py",
+		"harness.py",
+		"parameters.json",
+		"rico_validation_sdk/__init__.py",
+		"rico_validation_sdk/base.py",
+		"rico_validation_sdk/cleanup.py",
+		"rico_validation_sdk/telemetry.py",
+	}
+
+	for _, rf := range requiredFiles {
+		if _, ok := bundle.Files[rf]; !ok {
+			t.Errorf("missing standalone bundle file: %s", rf)
+		}
+	}
+
+	// Unpack and verify integrity
+	unpacked, err := bundler.UnpackBundle(rawJSON)
+	if err != nil {
+		t.Fatalf("UnpackBundle standalone failed: %v", err)
+	}
+	if unpacked.PluginID != bundle.PluginID || unpacked.BundleSHA256 != bundle.BundleSHA256 {
+		t.Fatalf("unpacked standalone mismatch: expected %s / %s, got %s / %s",
+			bundle.PluginID, bundle.BundleSHA256, unpacked.PluginID, unpacked.BundleSHA256)
+	}
+}
+
