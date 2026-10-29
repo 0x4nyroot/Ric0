@@ -1,0 +1,48 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1548-001-capabilities"
+  name: "Linux Capabilities CapEff Privilege Audit"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Audits process effective capabilities from /proc/self/status and identifies elevated binary capabilities."
+  category: "Privilege Escalation"
+
+mitre_attack:
+  tactic: "TA0004 - Privilege Escalation"
+  technique_id: "T1548.001"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
+parameters:
+  inspect_current_capeff:
+    type: "boolean"
+    default: true
+    description: "Whether to parse process effective capabilities bitmap from /proc/self/status"
+  scan_system_binaries:
+    type: "boolean"
+    default: true
+    description: "Whether to execute bounded getcap check on system binary directories"
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Read-only enumeration. Wipes in-memory capability maps."
+
+evidence_contract:
+  expected_keys:
+    - "current_process_capeff"
+    - "capabilities_found"
+  sha256_hashing: true
