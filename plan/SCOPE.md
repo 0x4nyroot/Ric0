@@ -113,6 +113,12 @@ gantt
     Faz 13: Genişletilmiş Kurumsal ATT&CK Matrisi :2027-04-25, 2027-05-15
 ```
 
+### Faz 14–15.1 Planlanan Genişleme
+
+- **Faz 14:** Mevcut 19 eklentiye 50 kontrollü doğrulama probu ekleyerek katalog hedefini 69 eklentiye ve çift-döngü kabul kapısını 138 koşuma çıkarır. Şartname: [`PHASE14_IMPLEMENTATION_PLAN.md`](PHASE14_IMPLEMENTATION_PLAN.md).
+- **Faz 15:** Faz 14 kabulünden sonra 69 eklentilik kataloğa bağlı AI skill, manifest doğrulama ve güvenli eklenti geliştirme ekosistemini kurar. Şartname: [`PHASE15_IMPLEMENTATION_PLAN.md`](PHASE15_IMPLEMENTATION_PLAN.md).
+- **Faz 15.1:** Hedef ortamın yetkili pasif snapshot'ını analiz eden, onaylı katalogdan öneri sıralayan ve yalnız açık insan onayından sonra mevcut pipeline'a geçebilen policy-enforced karar ajanını kurar. Şartname: [`PHASE15_1_RL_AGENT_ARCHITECTURE.md`](PHASE15_1_RL_AGENT_ARCHITECTURE.md). Serbest komut ya da payload yürütmesi kapsam dışıdır.
+
 ### Faz 1: Modüler İskelet ve Ephemeral Runner Temeli (Tamamlandı)
 - Go Control Plane modüler paket iskeletinin (`cmd/`, `internal/`) kurulması.
 - C Ephemeral Runner arena bellek yöneticisi, `explicit_bzero` ve `memfd_create` RAM yürütme kovanı.

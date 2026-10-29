@@ -1,11 +1,11 @@
-# 🎯 Rric00 (Rico) — Faz 15: AI Model Yetenek (Skill) Mimarisi, Claude Red Ofansif İstihbarat Entegrasyon Köprüsü ve Otonom Güvenlik Doğrulama Ekosistemi
+# 🎯 Rric00 (Rico) — Faz 15: 69 Eklentilik AI Model Yetenek (Skill) Mimarisi, Claude Red İstihbarat Köprüsü ve Otonom Güvenlik Doğrulama Ekosistemi
 
 ## Bütünleşik Mühendislik Uygulama ve Eşit Görev Paylaşım Planı (28 Atomik Commit / 14 Blok / %50 - %50)
 
 > **Tarih:** 2026-10-29  
 > **Temel Dal (Base Branch):** `main`  
 > **Özellik Dalı (Feature Branch):** `feature/phase15-ai-skills-ecosystem`  
-> **Aşama:** Faz 15 — AI Modelleri (Antigravity, Claude, Gemini, Cursor) için Yapılandırılmış Yetenek (Skill) Mimarisi, `rric00-security-operator` Operasyonel Orkestrasyon Yeteneği, `rric00-plugin-developer` Eklenti Geliştirme ve Güvenlik Bekçisi Yeteneği, `rric00-claude-red-bridge` Ofansif Kırmızı Takım İstihbaratını Güvenli Doğrulama Problarına Dönüştürme Köprüsü (4 Dönüşüm Aksiyomu), Eklenti İskelet Otomasyon Aracı (`scaffold_plugin.py`), Katı Şema Denetleyicisi (`validate_plugin_manifest.py`), Çoklu Platform Kurulum Betiği (`scripts/install_ai_skills.sh`), AI Ajan Simülasyon Testleri ve Uçtan Uca Duman Kabul Testi (`scripts/phase15_ai_skills_smoke_test.sh`).  
+> **Aşama:** Faz 15 — Faz 14'ün tamamlanmış **69 eklenti / 138 çift-döngü koşumu** üzerine kurulan AI Model Skill Mimarisi. Antigravity, Claude, Gemini ve Cursor için yapılandırılmış yetenekler; `rric00-security-operator`, `rric00-plugin-developer`, `rric00-claude-red-bridge`; eklenti iskeleti ve katı manifest denetimi; çoklu ortam kurulumu; yalnızca katalog-temelli ve insan denetimli simülasyonlar. Öğrenen öneri ve onaylı yürütme yetkisi Faz 15.1'in kapsamıdır.
 > **Geliştirici Ekip:**  
 > - **Geliştirici 1 (Mehmet8-Dev):** 1. ile 14. commit arası (Blok 1 - 7: Mimari Planlama & Master AI Skill Spesifikasyonu, `rric00-security-operator` Yeteneğinin Tasarımı & CLI Entegrasyonu, Güvenlik Operatörü Purple-Team Analiz Betikleri, `rric00-plugin-developer` Yeteneği & Yaşam Döngüsü Yönergeleri, Eklenti İskeleti Otomasyon Aracı `scaffold_plugin.py`, Manifest Şema Doğrulama Aracı `validate_plugin_manifest.py`, Python SDK & YAML v3.0 Referans Şablonları).  
 > - **Geliştirici 2 (0x4nyroot):** 15. ile 28. commit arası (Blok 8 - 14: `rric00-claude-red-bridge` 4 Dönüşüm Aksiyomu Spesifikasyonu, 78 Ofansif Tekniğin Güvenli Doğrulama Eşleme Matrisi `offensive_to_validation_matrix.md`, Claude Red Yetenek Kütüphanesi Entegrasyon Testleri, AI Skill Kurulum ve Sembolik Bağlantı Betiği `scripts/install_ai_skills.sh`, Gemini CLI & Antigravity 2.0 Skill Uyumluluk Katmanı, AI Ajan Uçtan Uca Eklenti Üretim ve Yürütme Simülasyon Testi, Uçtan Uca Duman Kabul Testi `scripts/phase15_ai_skills_smoke_test.sh` ve Faz 15 Sürüm Onayı).  
@@ -14,9 +14,9 @@
 
 ---
 
-## 1. Faz 15 Kapsamının Gerekçesi ve Çözülen 6 Sistemik İhtiyaç
+## 1. Faz 15 Kapsamının Gerekçesi, Bağımlılığı ve Çözülen 6 Sistemik İhtiyaç
 
-Rric00, Faz 14 ile birlikte 31 adet atomik MITRE ATT&CK güvenlik doğrulama eklentisine, C Ephemeral Runner'a ve WORM denetim defterine sahip gelişmiş bir platform haline gelmiştir.
+Faz 15'in başlatma önkoşulu Faz 14'ün kabul edilmesidir: katalogda **69 atomik MITRE ATT&CK doğrulama eklentisi** bulunmalı; `plugins/tests/test_all_plugins.py` iki döngüde **138/138** başarılı olmalı; Faz 14A ve Faz 14B smoke testleri geçmelidir. Bu koşullar sağlanmadan Faz 15 için "tamamlandı" veya katalog kapsamı hakkında bir iddia yapılamaz.
 
 Ancak günümüz kurumsal güvenlik operasyonlarında ve otonom mühendislik süreçlerinde AI modelleri (Antigravity, Claude 3.5 Sonnet, Claude Opus, Gemini 1.5/2.0/3.0, GPT-4o); platformu doğrudan yönetmek, yeni eklentiler geliştirmek veya güvenlik denetimlerini yorumlamak üzere devreye girmektedir. Yapılan araştırmalarda, AI modellerinin bu projeyle çalışırken **5 kritik mantıksal hata ve kural ihlali** yapmaya eğilimli olduğu tespit edilmiştir:
 1. Manifest şemasına Go YAML parser'ının desteklemediği uydurma alanlar (örn: `telemetry_expectations`) eklemek ve fail-closed ayrıştırıcıyı çökertmek.
@@ -54,7 +54,7 @@ flowchart TD
     subgraph CorePlatform ["Rric00 Çekirdek Güvenlik Platformu"]
         RicoCLI["control-plane/cmd/rico"]
         ScopeGate["Fail-Closed Scope Motoru (Port 5099)"]
-        PluginCatalog["31 Eklentilik MITRE ATT&CK Kataloğu"]
+        PluginCatalog["69 Eklentilik MITRE ATT&CK Kataloğu<br/>(Faz 14 kabul kapısından geçmiş)"]
         CRunner["C Ephemeral Runner (memfd)"]
         AuditLedger["PostgreSQL 5099 + WORM S3 Vault"]
     end
@@ -116,10 +116,11 @@ skills/
   1. `rico` CLI komutlarının sözdizimini tam bilir:
      - `cd control-plane && go run ./cmd/rico plugin list` (Katalog listeleme)
      - `cd control-plane && go run ./cmd/rico test run -p <id> --json` (JSON kanıt çıktılı test yürütme)
-     - `cd control-plane && go run ./cmd/rico scope create --cidrs 10.0.0.0/24 --ports 22,80,443,3389` (Kapsam tanımlama)
+     - `cd control-plane && go run ./cmd/rico scope list-revocations` (mevcut kapsam iptal kayıtlarını inceleme)
      - `cd control-plane && go run ./cmd/rico db ping` (Veritabanı kontrolü — Kesinlikle Port 5099!)
-  2. **Dürüstlük İlkesi:** Probe meşru operasyonu yavaşlatırsa (`duration_ms` > 1000ms veya CPU > %80), bunu zafer gibi sunmaz; `degradation_report` olarak nesnel adli rapor üretir.
-  3. **Fail-Closed Savunması:** İmzalanmamış veya kapsam dışı bir hedef verildiğinde işlemi durdurur (`SCOPE_VIOLATION`).
+  2. **Katalog Sınırı:** Skill yalnız doğrulanmış 69 manifestte bulunan eklentileri ve manifestte tanımlı parametreleri kullanır; komut, betik, base64 payload veya yeni ağ hedefi üretmez.
+  3. **Dürüstlük İlkesi:** Probe meşru operasyonu yavaşlatırsa (`duration_ms` > 1000ms veya CPU > %80), bunu zafer gibi sunmaz; `degradation_report` olarak nesnel adli rapor üretir.
+  4. **Fail-Closed Savunması:** İmzalanmamış veya kapsam dışı bir hedef verildiğinde işlemi durdurur (`SCOPE_VIOLATION`). Her yürütme mevcut Control Plane yetkilendirme akışından geçer. Faz 15 skill'i kendi başına görev başlatma yetkisi vermez.
 
 ### 3.2. `rric00-plugin-developer/SKILL.md` Şartnamesi
 - **Amaç:** AI modelinin sıfırdan Rric00 eklentisi yazarken platform kurallarını ve SDK sözleşmesini kusursuz uygulamasını sağlamak.
@@ -128,7 +129,7 @@ skills/
   2. **Python SDK Sözleşmesi:** `SecurityValidationPlugin` sınıfını miras alır ve 5 zorunlu metodu (`pre_check`, `execute`, `gather_evidence`, `cleanup`, `verify_zero_residue`) eksiksiz tanımlar.
   3. **Temizlik Kancaları (Rollback):** Temizlik işlemlerini `self.cleanup_coordinator.register_hook(func, *args, name="...")` API'si ile LIFO kancasına bağlar. Hayali metotlar (`register_file` vb.) kullanmaz.
   4. **Adli Kanıt Bütünlüğü:** Her kanıt çıktısı için `EvidenceArtifact` üretir ve `sha256` özetini eksiksiz hesaplar.
-  5. **Çift Döngülü Doğrulama:** Yazılan eklentinin `pytest -q plugins/tests/test_all_plugins.py` üzerinde art arda iki kez (`Cycle 1` ve `Cycle 2`) sıfır kalıntıyla çalışabildiğini test eder.
+  5. **Çift Döngülü Doğrulama:** Yeni veya değişen eklenti mevcut katalogla birlikte `pytest -q plugins/tests/test_all_plugins.py` üzerinde art arda iki döngüde çalışır; Faz 14 kataloğu için kabul eşiği 69 eklenti / 138 koşumdur. Katalog büyürse eşik `2 × doğrulanmış manifest sayısı` olarak güncellenir.
 
 ### 3.3. `rric00-claude-red-bridge/SKILL.md` Şartnamesi (4 Dönüşüm Aksiyomu)
 - **Amaç:** `claude-red` kütüphanesindeki 78 adet ofansif yeteneğin saldırgan doğasını, kurumsal ortama uygun zararsız güvenlik problarına dönüştürmek.
@@ -186,7 +187,7 @@ skills/
 ├── Blok 13 (Geliştirici 2): AI Ajan Uçtan Uca Eklenti Üretim ve Yürütme Simülasyon Testi
 │   ├── Commit 25: test(skills/simulation): execute end-to-end AI agent plugin authoring simulation
 │   └── Commit 26: test(skills/simulation): assert AI-generated plugin passes 2-cycle idempotency test
-└── Blok 14 (Geliştirici 2): Uçtan Uca Duman Kabul Testi ve Faz 15 Sürüm Onayı
+└── Blok 14 (Geliştirici 2): 69 Eklentilik Uçtan Uca Duman Kabul Testi ve Faz 15 Sürüm Onayı
     ├── Commit 27: feat(ci): implement scripts/phase15_ai_skills_smoke_test.sh acceptance runner
     └── Commit 28: docs(release): generate Phase 15 readiness report and seal architectural roadmap
 ```
@@ -203,7 +204,10 @@ skills/
    `rric00-security-operator` yönergeleri kesinlikle 5099 portunu hedeflemeli, 5432 portu içeren herhangi bir işlem derhal reddedilmelidir.
 4. **Çoklu Platform Kurulum Doğrulaması:**  
    `scripts/install_ai_skills.sh` çalıştırıldığında `skills/` dizinindeki yeteneklerin hem Antigravity / Gemini CLI (`~/.gemini/config/skills/`) hem de Claude / Cursor ortamlarına doğru sembolik bağlarla bağlandığı doğrulanmalıdır.
-5. **AI Ajan Simülasyon Testi:**  
-   AI modelinin `template_plugin.py` ve `template_plugin.yaml` kullanarak sıfırdan ürettiği sentetik bir eklenti, `pytest -q plugins/tests/test_all_plugins.py` üzerinde çift döngülü testi (Cycle 1 + Cycle 2) sıfır kalıntıyla (`system_residue_detected == False`) geçmelidir.
+5. **69 Eklentilik AI Ajan Simülasyon Testi:**
+   AI modelinin ürettiği veya değiştirdiği sentetik eklenti, strict manifest denetiminden geçmeli; tam katalogla birlikte iki döngüde 138/138 başarı ve sıfır kalıntı (`system_residue_detected == False`) sağlamalıdır. Simülasyon, imzasız bundle, serbest komut, serbest payload veya kapsam dışı ağ eylemi üretemez.
 6. **Uçtan Uca Duman Kabul Testi:**  
-   `scripts/phase15_ai_skills_smoke_test.sh` betiği tüm bileşenleri (şablonlar, araçlar, şemalar ve kurulum betikleri) uçtan uca doğrulayarak çıkış kodu `0` ile tamamlanacaktır.
+   `scripts/phase15_ai_skills_smoke_test.sh` betiği 69 eklentilik katalog, şablonlar, araçlar, şemalar ve kurulum betiklerini uçtan uca doğrulayarak çıkış kodu `0` ile tamamlanacaktır.
+
+7. **Faz 15.1 Sınırı:**
+   Faz 15 yalnız AI skill'lerini, şablonları ve doğrulama araçlarını kurar. Hedef ortam analizi, öneri sıralama, insan onayı ve karar-modeli yaşam döngüsü [`PHASE15_1_RL_AGENT_ARCHITECTURE.md`](PHASE15_1_RL_AGENT_ARCHITECTURE.md) kapsamında ayrı kabul kapılarıyla ele alınır.

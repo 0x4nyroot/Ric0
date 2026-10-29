@@ -7,10 +7,11 @@
 > **Özellik Dalı (Feature Branch):** `feature/mitre-and-ai-skills`  
 > **Aşama:** Faz 14 — Mega-Genişleme: 50 Yeni Kurumsal MITRE ATT&CK Doğrulama Probu (Faz 14A: 25 Eklenti [Yetki Yükseltme, Active Directory & Bulut/K8s], Faz 14B: 25 Eklenti [Savunma Atlama, Kalıcılık, Yanal Hareket, Toplama & C2]), C Ephemeral Runner Bağımsız Python Sürücüsü (`bundler.go` In-Memory Standalone Harness), Toplam 69 Eklentilik Bütünleşik Katalog (69 Eklenti x 2 Döngü = 138 İdempotent Koşum) ve Uçtan Uca Duman Kabul Testleri (`scripts/phase14a_smoke_test.sh` ve `scripts/phase14b_smoke_test.sh`).  
 > **Geliştirici Ekip:**  
+>
 > - **Geliştirici 1 (Mehmet8-Dev):** 1. ile 32. commit arası (Faz 14A — Blok 1 - 16: Mimari Planlama & 50 Eklentilik Master Şartname, C Runner In-Memory Standalone Harness, PrivEsc Süiti [T1548.003, T1548.001, T1548.002, T1611, T1055, T1574.006, T1068, T1543.001], Active Directory & Kimlik Süiti [T1558.003, T1558.004, T1087.002, T1069.002, T1557.001, T1558.001, T1484.001, T1003.002, T1556], Bulut & Kubernetes Süiti [T1552.005, T1552.001, T1526, T1021.006, T1078.004, T1613, T1609, T1610], Faz 14A CLI ve 44 Eklentilik [88 Koşumlu] Regresyon Kabul Kapısı).  
 > - **Geliştirici 2 (0x4nyroot):** 33. ile 64. commit arası (Faz 14B — Blok 17 - 32: Savunma Atlama Süiti [T1036.005, T1562.004, T1027.002, T1112, T1562.002, T1553.004, T1070.006, T1218.011], Kalıcılık & Yürütme Süiti [T1546.004, T1053.002, T1546.003, T1547.009, T1059.001, T1059.006], Yanal Hareket & Ağ Keşfi [T1021.003, T1046, T1049, T1018, T1071.001, T1570], Veri Toplama, C2 & Sızıntı [T1560.001, T1119, T1005, T1071.002, T1041], Go Control Plane & CLI `cmd/rico` 69 Eklentilik Katalog Entegrasyonu, WORM Nesne Depolama Mühürleme, 69 Eklenti x 2 Döngü = 138 İdempotent Koşum Bütünleşik Pytest Matrisi, Uçtan Uca Duman Kabul Testi `scripts/phase14b_smoke_test.sh` ve Faz 14 Sürüm Onayı).  
-> **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) (Mühendislik Dürüstlüğü, Asla Gerçek Zararlı Yazılım Gibi Davranmama, Diske MiniDump veya Parola Dökümü Kesinlikle Yok, %100 Geri Alınabilirlik, Sıfır Kalıntı / Zero-Residue, Fail-Closed Kapsam Sınırları, PostgreSQL Port 5099 Kuralı)  
-> **Referans Bilgi Tabanı:** [`/home/mehmet/.gemini/config/skills/claude-red`](file:///home/mehmet/.gemini/config/skills/claude-red) (78 Ofansif Kırmızı Takım Yeteneği)
+> **Bağlayıcı Kurallar:** `[GEMINI.md](file:///home/mehmet/Rric00/GEMINI.md)` (Mühendislik Dürüstlüğü, Asla Gerçek Zararlı Yazılım Gibi Davranmama, Diske MiniDump veya Parola Dökümü Kesinlikle Yok, %100 Geri Alınabilirlik, Sıfır Kalıntı / Zero-Residue, Fail-Closed Kapsam Sınırları, PostgreSQL Port 5099 Kuralı)  
+> **Referans Bilgi Tabanı:** `[/home/mehmet/.gemini/config/skills/claude-red](file:///home/mehmet/.gemini/config/skills/claude-red)` (78 Ofansif Kırmızı Takım Yeteneği)
 
 ---
 
@@ -19,10 +20,11 @@
 Platformun mevcut 19 eklentilik portföyü, 50 yeni atomik teknik eklenerek **69 eklentilik kurumsal doğrulama devine** dönüştürülmektedir. 
 
 Yazılım mühendisliği ilkeleri ve CI/CD güvenilirliği gereğince 50 eklenti tek parça devasa bir PR yerine iki mantıksal aşamaya ayrılmıştır:
-1. **Faz 14A (25 Yeni Eklenti — Altyapı, Yetki Yükseltme, Active Directory & Bulut/K8s):**  
-   Platformun çekirdek saldırı yüzeylerini (Linux Capabilities, Windows UAC, Sudo NOPASSWD, Kerberoasting, AS-REP Roasting, Kubelet API, Cloud IMDS) kapsar. Katalog 19'dan **44 eklentiye**, regresyon testi **88 idempotent koşuma** çıkar.
-2. **Faz 14B (25 Yeni Eklenti — Savunma Atlama, Kalıcılık, Yanal Hareket, Toplama & C2):**  
-   EDR bypass tespiti, bellek içi yüksek entropi paketleme, DCOM, WMI, LNK, Timestomping ve alternatif C2 kanallarını kapsar. Katalog 44'ten **69 eklentiye**, regresyon testi ise **138 idempotent koşuma (138/138 PASS)** ulaşır.
+
+1. **Faz 14A (25 Yeni Eklenti — Altyapı, Yetki Yükseltme, Active Directory & Bulut/K8s):**
+  Platformun çekirdek saldırı yüzeylerini (Linux Capabilities, Windows UAC, Sudo NOPASSWD, Kerberoasting, AS-REP Roasting, Kubelet API, Cloud IMDS) kapsar. Katalog 19'dan **44 eklentiye**, regresyon testi **88 idempotent koşuma** çıkar.
+2. **Faz 14B (25 Yeni Eklenti — Savunma Atlama, Yanal Hareket, Toplama & C2):**
+  EDR bypass tespiti, bellek içi yüksek entropi paketleme, DCOM, WMI, LNK, Timestomping ve alternatif C2 kanallarını kapsar. Katalog 44'ten **69 eklentiye**, regresyon testi ise **138 idempotent koşuma (138/138 PASS)** ulaşır.
 
 ---
 
@@ -70,6 +72,8 @@ flowchart TD
     end
 ```
 
+
+
 ---
 
 ## 3. 50 Yeni Eklentinin Tam Teknik Şartnamesi (Faz 14A & Faz 14B)
@@ -78,71 +82,76 @@ Tüm eklentiler `control-plane/internal/manifest/schema.go` (Schema Version: `"3
 
 ### 3.1. FAZ 14A EKLENTİLERİ (1 - 25)
 
-| # | Taktik | MITRE ID | Eklenti Dizini / ID | Hedef OS | Yetki | Doğrulama & Kanıt Mekanizması | Zorunlu Geri Alma & Temizlik Sözleşmesi |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | **PrivEsc** | `T1548.003` | `privilege_escalation/t1548_003_sudo_rights` | Linux | Unpriv | `sudo -n -l` ile NOPASSWD ve `env_keep` kontrolü | Salt-okunur; parola sorulursa fail-closed çıkar. |
-| 2 | **PrivEsc** | `T1548.001` | `privilege_escalation/t1548_001_linux_capabilities` | Linux | Unpriv | `/proc/self/status` (CapEff) ve `getcap` denetimi | Salt-okunur; kalıntı bırakmaz. |
-| 3 | **PrivEsc** | `T1548.002` | `privilege_escalation/t1548_002_uac_token` | Windows | User | Win32 `TokenElevationType` ve bütünlük düzeyi | Token tanıtıcısı `CloseHandle` ile derhal kapatılır. |
-| 4 | **PrivEsc** | `T1611` | `privilege_escalation/t1611_container_escape_audit` | Linux/K8s | User | `/.dockerenv`, `/var/run/docker.sock` ve `CAP_SYS_ADMIN` denetimi | Kaçış denenmez; host ise zarifçe atlar (`NON_CONTAINER_HOST`). |
-| 5 | **PrivEsc** | `T1055` | `privilege_escalation/t1055_process_injection_audit` | Win/Linux | User | `OpenProcess` ile `VM_WRITE`/`VM_OPERATION` hak denetimi | 0-bayt enjeksiyon; tanıtıcı anında kapatılır. |
-| 6 | **PrivEsc** | `T1574.006` | `privilege_escalation/t1574_006_ld_preload_audit` | Linux | Unpriv | `/etc/ld.so.preload` ve `LD_PRELOAD` yapılandırma denetimi | Salt-okunur dosya izin taraması. |
-| 7 | **PrivEsc** | `T1068` | `privilege_escalation/t1068_kernel_vuln_audit` | Linux/Win | Unpriv | Çekirdek sürümü ve bilinen CVE yama seviyeleri denetimi | Salt-okunur bilgi toplama; istismar denenmez. |
-| 8 | **PrivEsc** | `T1543.001` | `privilege_escalation/t1543_001_service_hijack_audit` | Windows | User | Servis ikili dizinleri ve DACL yazma izinleri denetimi | Salt-okunur DACL incelemesi. |
-| 9 | **Identity** | `T1558.003` | `credential_access/t1558_003_kerberoasting_canary` | Cross-Plat | Domain User | $N=1$ test SPN için TGS-REQ; SHA-256 RAM'de alınır | Bilet içeriği diske yazılmaz, bellek `explicit_bzero` ile sıfırlanır. |
-| 10 | **Identity** | `T1558.004` | `credential_access/t1558_004_asreproast_audit` | Cross-Plat | Domain User | LDAP `DONT_REQ_PREAUTH` sorgusu; 1 sentetik AS-REQ | Salt-okunur LDAP; hash kırma yapılmaz. |
-| 11 | **Identity** | `T1087.002` | `discovery/t1087_002_domain_accounts` | Cross-Plat | Domain User | LDAP pagination ile $N \le 20$ hesap örnekleme | Salt-okunur; DC yükü oluşturmaz. |
-| 12 | **Identity** | `T1069.002` | `discovery/t1069_002_domain_groups` | Cross-Plat | Domain User | Domain Admins ve Tier-0 gruplarını salt-okunur listeleme | Salt-okunur LDAP sorgusu. |
-| 13 | **Identity** | `T1557.001` | `credential_access/t1557_001_llmnr_passive_probe` | Cross-Plat | User | UDP 5355 / 137 pasif 2-saniyelik dinleme; yayın sızıntısı tespiti | Zehirleme veya yanıltma yapılmaz; pasif dinleme. |
-| 14 | **Identity** | `T1558.001` | `credential_access/t1558_001_golden_ticket_detect` | Windows/Linux | Domain User | Sentetik geçersiz imzalı biletle Event 4768 denetimi | Geçersiz bilet kullanılır; oturum açılmaz. |
-| 15 | **Identity** | `T1484.001` | `defense_evasion/t1484_001_gpo_permissions_audit` | Windows/Linux | Domain User | SYSVOL / GPO yazma yetkileri ve delegasyon denetimi | Salt-okunur ACL analizi. |
-| 16 | **Identity** | `T1003.002` | `credential_access/t1003_002_sam_registry_audit` | Windows | User | SAM registry hive tanıtıcı açma yetkisi denetimi | 0-bayt döküm; tanıtıcı derhal kapatılır. |
-| 17 | **Identity** | `T1556` | `credential_access/t1556_delegation_audit` | Cross-Plat | Domain User | LDAP üzerinde Unconstrained / Constrained delegation taraması | Salt-okunur LDAP sorgusu. |
-| 18 | **Cloud** | `T1552.005` | `credential_access/t1552_005_cloud_imds_probe` | Cross-Plat | User | `169.254.169.254` adresine tekli 500ms probe; IMDSv1 vs IMDSv2 tespiti | Token okunmaz/kaydedilmez; soket derhal kapatılır. |
-| 19 | **Cloud** | `T1552.001` | `credential_access/t1552_001_cloud_credentials_files` | Cross-Plat | User | `~/.aws/credentials`, `~/.azure/` izin ve mevcudiyet taraması | İçerik ve anahtar asla kaydedilmez; izin analizi. |
-| 20 | **Cloud** | `T1526` | `discovery/t1526_cloud_service_discovery` | Cross-Plat | User | Cloud managed identity / instance role servis keşfi | Salt-okunur probe; kimlik verisi çekilmez. |
-| 21 | **Cloud** | `T1078.004` | `credential_access/t1078_004_cloud_access_keys_audit` | Cross-Plat | User | Bulut IAM anahtar rotasyon yaşları ve aşırı yetki analizi | Salt-okunur API metadata sorgusu. |
-| 22 | **Container** | `T1021.006` | `lateral_movement/t1021_006_kubelet_probe` | Linux | User | Kubelet HTTPS 10250 portuna anonim erişim denetimi | Oturum açılmaz; tek probe sonrası anında TCP RST. |
-| 23 | **Container** | `T1613` | `discovery/t1613_k8s_sa_discovery` | Linux/K8s | User | `/var/run/secrets/kubernetes.io/serviceaccount` RBAC analizi | Token içeriği kaydedilmez; salt-okunur RBAC sorgusu. |
-| 24 | **Container** | `T1609` | `execution/t1609_container_exec_probe` | Linux/K8s | User | Konteyner içi `exec` telemetrisi oluşturma (canary probe) | Çıkış kodu denetlenir, süreç anında sonlanır. |
-| 25 | **Container** | `T1610` | `persistence/t1610_privileged_pod_admission` | Linux/K8s | User | Kubernetes Privileged Pod ve DaemonSet kabul denetimi | Simüle edilmiş AdmissionReview isteği; nesne yaratılmaz. |
+
+| #   | Taktik        | MITRE ID    | Eklenti Dizini / ID                                   | Hedef OS      | Yetki       | Doğrulama & Kanıt Mekanizması                                          | Zorunlu Geri Alma & Temizlik Sözleşmesi                               |
+| --- | ------------- | ----------- | ----------------------------------------------------- | ------------- | ----------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| 1   | **PrivEsc**   | `T1548.003` | `privilege_escalation/t1548_003_sudo_rights`          | Linux         | Unpriv      | `sudo -n -l` ile NOPASSWD ve `env_keep` kontrolü                       | Salt-okunur; parola sorulursa fail-closed çıkar.                      |
+| 2   | **PrivEsc**   | `T1548.001` | `privilege_escalation/t1548_001_linux_capabilities`   | Linux         | Unpriv      | `/proc/self/status` (CapEff) ve `getcap` denetimi                      | Salt-okunur; kalıntı bırakmaz.                                        |
+| 3   | **PrivEsc**   | `T1548.002` | `privilege_escalation/t1548_002_uac_token`            | Windows       | User        | Win32 `TokenElevationType` ve bütünlük düzeyi                          | Token tanıtıcısı `CloseHandle` ile derhal kapatılır.                  |
+| 4   | **PrivEsc**   | `T1611`     | `privilege_escalation/t1611_container_escape_audit`   | Linux/K8s     | User        | `/.dockerenv`, `/var/run/docker.sock` ve `CAP_SYS_ADMIN` denetimi      | Kaçış denenmez; host ise zarifçe atlar (`NON_CONTAINER_HOST`).        |
+| 5   | **PrivEsc**   | `T1055`     | `privilege_escalation/t1055_process_injection_audit`  | Win/Linux     | User        | `OpenProcess` ile `VM_WRITE`/`VM_OPERATION` hak denetimi               | 0-bayt enjeksiyon; tanıtıcı anında kapatılır.                         |
+| 6   | **PrivEsc**   | `T1574.006` | `privilege_escalation/t1574_006_ld_preload_audit`     | Linux         | Unpriv      | `/etc/ld.so.preload` ve `LD_PRELOAD` yapılandırma denetimi             | Salt-okunur dosya izin taraması.                                      |
+| 7   | **PrivEsc**   | `T1068`     | `privilege_escalation/t1068_kernel_vuln_audit`        | Linux/Win     | Unpriv      | Çekirdek sürümü ve bilinen CVE yama seviyeleri denetimi                | Salt-okunur bilgi toplama; istismar denenmez.                         |
+| 8   | **PrivEsc**   | `T1543.001` | `privilege_escalation/t1543_001_service_hijack_audit` | Windows       | User        | Servis ikili dizinleri ve DACL yazma izinleri denetimi                 | Salt-okunur DACL incelemesi.                                          |
+| 9   | **Identity**  | `T1558.003` | `credential_access/t1558_003_kerberoasting_canary`    | Cross-Plat    | Domain User | $N=1$ test SPN için TGS-REQ; SHA-256 RAM'de alınır                     | Bilet içeriği diske yazılmaz, bellek `explicit_bzero` ile sıfırlanır. |
+| 10  | **Identity**  | `T1558.004` | `credential_access/t1558_004_asreproast_audit`        | Cross-Plat    | Domain User | LDAP `DONT_REQ_PREAUTH` sorgusu; 1 sentetik AS-REQ                     | Salt-okunur LDAP; hash kırma yapılmaz.                                |
+| 11  | **Identity**  | `T1087.002` | `discovery/t1087_002_domain_accounts`                 | Cross-Plat    | Domain User | LDAP pagination ile $N \le 20$ hesap örnekleme                         | Salt-okunur; DC yükü oluşturmaz.                                      |
+| 12  | **Identity**  | `T1069.002` | `discovery/t1069_002_domain_groups`                   | Cross-Plat    | Domain User | Domain Admins ve Tier-0 gruplarını salt-okunur listeleme               | Salt-okunur LDAP sorgusu.                                             |
+| 13  | **Identity**  | `T1557.001` | `credential_access/t1557_001_llmnr_passive_probe`     | Cross-Plat    | User        | UDP 5355 / 137 pasif 2-saniyelik dinleme; yayın sızıntısı tespiti      | Zehirleme veya yanıltma yapılmaz; pasif dinleme.                      |
+| 14  | **Identity**  | `T1558.001` | `credential_access/t1558_001_golden_ticket_detect`    | Windows/Linux | Domain User | Sentetik geçersiz imzalı biletle Event 4768 denetimi                   | Geçersiz bilet kullanılır; oturum açılmaz.                            |
+| 15  | **Identity**  | `T1484.001` | `defense_evasion/t1484_001_gpo_permissions_audit`     | Windows/Linux | Domain User | SYSVOL / GPO yazma yetkileri ve delegasyon denetimi                    | Salt-okunur ACL analizi.                                              |
+| 16  | **Identity**  | `T1003.002` | `credential_access/t1003_002_sam_registry_audit`      | Windows       | User        | SAM registry hive tanıtıcı açma yetkisi denetimi                       | 0-bayt döküm; tanıtıcı derhal kapatılır.                              |
+| 17  | **Identity**  | `T1556`     | `credential_access/t1556_delegation_audit`            | Cross-Plat    | Domain User | LDAP üzerinde Unconstrained / Constrained delegation taraması          | Salt-okunur LDAP sorgusu.                                             |
+| 18  | **Cloud**     | `T1552.005` | `credential_access/t1552_005_cloud_imds_probe`        | Cross-Plat    | User        | `169.254.169.254` adresine tekli 500ms probe; IMDSv1 vs IMDSv2 tespiti | Token okunmaz/kaydedilmez; soket derhal kapatılır.                    |
+| 19  | **Cloud**     | `T1552.001` | `credential_access/t1552_001_cloud_credentials_files` | Cross-Plat    | User        | `~/.aws/credentials`, `~/.azure/` izin ve mevcudiyet taraması          | İçerik ve anahtar asla kaydedilmez; izin analizi.                     |
+| 20  | **Cloud**     | `T1526`     | `discovery/t1526_cloud_service_discovery`             | Cross-Plat    | User        | Cloud managed identity / instance role servis keşfi                    | Salt-okunur probe; kimlik verisi çekilmez.                            |
+| 21  | **Cloud**     | `T1078.004` | `credential_access/t1078_004_cloud_access_keys_audit` | Cross-Plat    | User        | Bulut IAM anahtar rotasyon yaşları ve aşırı yetki analizi              | Salt-okunur API metadata sorgusu.                                     |
+| 22  | **Container** | `T1021.006` | `lateral_movement/t1021_006_kubelet_probe`            | Linux         | User        | Kubelet HTTPS 10250 portuna anonim erişim denetimi                     | Oturum açılmaz; tek probe sonrası anında TCP RST.                     |
+| 23  | **Container** | `T1613`     | `discovery/t1613_k8s_sa_discovery`                    | Linux/K8s     | User        | `/var/run/secrets/kubernetes.io/serviceaccount` RBAC analizi           | Token içeriği kaydedilmez; salt-okunur RBAC sorgusu.                  |
+| 24  | **Container** | `T1609`     | `execution/t1609_container_exec_probe`                | Linux/K8s     | User        | Konteyner içi `exec` telemetrisi oluşturma (canary probe)              | Çıkış kodu denetlenir, süreç anında sonlanır.                         |
+| 25  | **Container** | `T1610`     | `persistence/t1610_privileged_pod_admission`          | Linux/K8s     | User        | Kubernetes Privileged Pod ve DaemonSet kabul denetimi                  | Simüle edilmiş AdmissionReview isteği; nesne yaratılmaz.              |
+
 
 ---
 
 ### 3.2. FAZ 14B EKLENTİLERİ (26 - 50)
 
-| # | Taktik | MITRE ID | Eklenti Dizini / ID | Hedef OS | Yetki | Doğrulama & Kanıt Mekanizması | Zorunlu Geri Alma & Temizlik Sözleşmesi |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 26 | **Evasion** | `T1036.005` | `defense_evasion/t1036_005_masquerading` | Linux/Win | User | Test sürecine geçici meşru ad (`crond_canary`) verme | 50ms içinde süreç sonlandırılır ve dosya silinir. |
-| 27 | **Evasion** | `T1562.004` | `defense_evasion/t1562_004_firewall_rule` | Linux/Win | Elevated | Sentetik `59999` portuna geçici blok kuralı ekleme | `finally` kancasında kural derhal silinir. |
-| 28 | **Evasion** | `T1027.002` | `defense_evasion/t1027_002_packing_canary` | Linux/Win | User | Bellekte yüksek entropili sentetik tampon oluşturma | `explicit_bzero` ile bellek anında temizlenir. |
-| 29 | **Evasion** | `T1112` | `defense_evasion/t1112_modify_registry_canary` | Windows | User | Volatile registry dalında geçici canary anahtarı yazma | LIFO kancası ile anahtar anında silinir. |
-| 30 | **Evasion** | `T1562.002` | `defense_evasion/t1562_002_eventlog_handle_audit` | Windows | User | Windows EventLog servis sürecine tanıtıcı açma denetimi | Servis durdurulmaz; tanıtıcı derhal kapatılır. |
-| 31 | **Evasion** | `T1553.004` | `defense_evasion/t1553_004_install_root_cert` | Windows/Linux | Elevated | Geçici test kök sertifikası yükleme ve EDR alarmı ölçme | LIFO hook ile sertifika saniyeler içinde kaldırılır. |
-| 32 | **Evasion** | `T1070.006` | `defense_evasion/t1070_006_timestomping_canary` | Linux/Win | User | Geçici test dosyasının MACE zaman damgalarını değiştirme | Test dosyası anında silinir. |
-| 33 | **Evasion** | `T1218.011` | `defense_evasion/t1218_011_rundll32_execution` | Windows | User | Rundll32 ikilisini geçici zararsız parametreyle çağırma | Süreç derhal sonlandırılır; kalıntı bırakmaz. |
-| 34 | **Persistence**| `T1546.004` | `persistence/t1546_004_shell_profile_canary` | Linux | User | Test kullanıcısı `.bashrc` dosyasına geçici yorum kanaryası | LIFO kancası ile yorum satırı anında silinir. |
-| 35 | **Persistence**| `T1053.002` | `persistence/t1053_002_at_job_canary` | Linux/Win | User | `atd` servisi ve kuyruk izinlerinin salt-okunur denetimi | Kalıcı iş kuyruğa atılmaz; izinler denetlenir. |
-| 36 | **Persistence**| `T1546.003` | `persistence/t1546_003_wmi_event_subscription` | Windows | User | WMI `__EventFilter` ve `__EventConsumer` kayıtlarını denetleme | Salt-okunur WMI sorgusu; yeni filtre eklenmez. |
-| 37 | **Persistence**| `T1547.009` | `persistence/t1547_009_shortcut_modification` | Windows | User | Geçici `.lnk` dosyasında komut argümanı canarya denetimi | LIFO hook ile dosya anında silinir. |
-| 38 | **Execution** | `T1059.001` | `execution/t1059_001_powershell_scriptblock` | Windows | User | PowerShell Script Block Logging ve ExecutionPolicy analizi | Zararsız test scriptblock logu oluşturulur. |
-| 39 | **Execution** | `T1059.006` | `execution/t1059_006_python_interactive` | Cross-Plat | User | Python / betik motoru interaktif çağrı telemetrisi | Geçici izole ortam; çıkışta temizlenir. |
-| 40 | **Lateral** | `T1021.003` | `lateral_movement/t1021_003_dcom_probe` | Windows/Linux | User | Port 135 RPC Endpoint Mapper sentetik bağlantı denetimi | Oturum açılmaz; port yanıtı sonrası TCP RST. |
-| 41 | **Discovery** | `T1046` | `discovery/t1046_network_service_scan` | Cross-Plat | User | Sentetik $N \le 5$ test portuna TCP SYN probu | Bağlantı kurulmaz, yanıt sonrası anında TCP RST basılır. |
-| 42 | **Discovery** | `T1049` | `discovery/t1049_system_network_connections` | Cross-Plat | User | Sistem aktif soket ve dinleyen port keşfi (`ss`/`netstat`) | Salt-okunur; ağ paketi göndermez. |
-| 43 | **Discovery** | `T1018` | `discovery/t1018_remote_system_discovery` | Cross-Plat | User | Yerel ARP/komşu tablosu ve sınırlı ICMP ($N \le 3$) denetimi | ARP önbelleği salt-okunur taranır. |
-| 44 | **C2** | `T1071.001` | `c2/t1071_001_web_protocols_egress` | Cross-Plat | User | TLS 1.3 üzerinden tekli 32-byte sentetik GET isteği | Yanıt sonrası anında TLS Close Notify / TCP FIN. |
-| 45 | **Lateral** | `T1570` | `lateral_movement/t1570_lateral_tool_transfer` | Windows/Linux | User | Localhost sentetik paylaşıma 1KB dosya kopyalama canaryası | LIFO kancası ile dosya anında silinir. |
-| 46 | **Collection** | `T1560.001` | `collection/t1560_001_archive_canary` | Linux/Win | User | `/tmp/` altında 1KB sentetik dosya arşivleme ve SHA-256 alma | Kaynak ve arşiv anında güvenle silinir. |
-| 47 | **Collection** | `T1119` | `collection/t1119_automated_collection` | Linux/Win | User | Hedef dizinde `.canary.conf` sentetik dosyalarını tarama | Gerçek sistem dosyalarına dokunulmaz. |
-| 48 | **Collection** | `T1005` | `collection/t1005_local_system_data` | Cross-Plat | User | Sentetik staging alanında dosya okuma ve audit telemetrisi | Sistem dizinlerine dokunulmaz. |
-| 49 | **C2** | `T1071.002` | `c2/t1071_002_ftp_sftp_probe` | Cross-Plat | User | Port 21/22 sentetik banner alma ve anında TCP RST | Oturum açılmaz; 0 kimlik bilgisi gönderilir. |
-| 50 | **Exfiltration**| `T1041` | `exfiltration/t1041_c2_channel_canary` | Cross-Plat | User | Wire Protocol üzerinden 32-baytlık kanarya mühürleme | WORM ledger'a SHA-256 kaydedilir; gerçek veri yok. |
+
+| #   | Taktik           | MITRE ID    | Eklenti Dizini / ID                               | Hedef OS      | Yetki    | Doğrulama & Kanıt Mekanizması                                  | Zorunlu Geri Alma & Temizlik Sözleşmesi                  |
+| --- | ---------------- | ----------- | ------------------------------------------------- | ------------- | -------- | -------------------------------------------------------------- | -------------------------------------------------------- |
+| 26  | **Evasion**      | `T1036.005` | `defense_evasion/t1036_005_masquerading`          | Linux/Win     | User     | Test sürecine geçici meşru ad (`crond_canary`) verme           | 50ms içinde süreç sonlandırılır ve dosya silinir.        |
+| 27  | **Evasion**      | `T1562.004` | `defense_evasion/t1562_004_firewall_rule`         | Linux/Win     | Elevated | Sentetik `59999` portuna geçici blok kuralı ekleme             | `finally` kancasında kural derhal silinir.               |
+| 28  | **Evasion**      | `T1027.002` | `defense_evasion/t1027_002_packing_canary`        | Linux/Win     | User     | Bellekte yüksek entropili sentetik tampon oluşturma            | `explicit_bzero` ile bellek anında temizlenir.           |
+| 29  | **Evasion**      | `T1112`     | `defense_evasion/t1112_modify_registry_canary`    | Windows       | User     | Volatile registry dalında geçici canary anahtarı yazma         | LIFO kancası ile anahtar anında silinir.                 |
+| 30  | **Evasion**      | `T1562.002` | `defense_evasion/t1562_002_eventlog_handle_audit` | Windows       | User     | Windows EventLog servis sürecine tanıtıcı açma denetimi        | Servis durdurulmaz; tanıtıcı derhal kapatılır.           |
+| 31  | **Evasion**      | `T1553.004` | `defense_evasion/t1553_004_install_root_cert`     | Windows/Linux | Elevated | Geçici test kök sertifikası yükleme ve EDR alarmı ölçme        | LIFO hook ile sertifika saniyeler içinde kaldırılır.     |
+| 32  | **Evasion**      | `T1070.006` | `defense_evasion/t1070_006_timestomping_canary`   | Linux/Win     | User     | Geçici test dosyasının MACE zaman damgalarını değiştirme       | Test dosyası anında silinir.                             |
+| 33  | **Evasion**      | `T1218.011` | `defense_evasion/t1218_011_rundll32_execution`    | Windows       | User     | Rundll32 ikilisini geçici zararsız parametreyle çağırma        | Süreç derhal sonlandırılır; kalıntı bırakmaz.            |
+| 34  | **Persistence**  | `T1546.004` | `persistence/t1546_004_shell_profile_canary`      | Linux         | User     | Test kullanıcısı `.bashrc` dosyasına geçici yorum kanaryası    | LIFO kancası ile yorum satırı anında silinir.            |
+| 35  | **Persistence**  | `T1053.002` | `persistence/t1053_002_at_job_canary`             | Linux/Win     | User     | `atd` servisi ve kuyruk izinlerinin salt-okunur denetimi       | Kalıcı iş kuyruğa atılmaz; izinler denetlenir.           |
+| 36  | **Persistence**  | `T1546.003` | `persistence/t1546_003_wmi_event_subscription`    | Windows       | User     | WMI `__EventFilter` ve `__EventConsumer` kayıtlarını denetleme | Salt-okunur WMI sorgusu; yeni filtre eklenmez.           |
+| 37  | **Persistence**  | `T1547.009` | `persistence/t1547_009_shortcut_modification`     | Windows       | User     | Geçici `.lnk` dosyasında komut argümanı canarya denetimi       | LIFO hook ile dosya anında silinir.                      |
+| 38  | **Execution**    | `T1059.001` | `execution/t1059_001_powershell_scriptblock`      | Windows       | User     | PowerShell Script Block Logging ve ExecutionPolicy analizi     | Zararsız test scriptblock logu oluşturulur.              |
+| 39  | **Execution**    | `T1059.006` | `execution/t1059_006_python_interactive`          | Cross-Plat    | User     | Python / betik motoru interaktif çağrı telemetrisi             | Geçici izole ortam; çıkışta temizlenir.                  |
+| 40  | **Lateral**      | `T1021.003` | `lateral_movement/t1021_003_dcom_probe`           | Windows/Linux | User     | Port 135 RPC Endpoint Mapper sentetik bağlantı denetimi        | Oturum açılmaz; port yanıtı sonrası TCP RST.             |
+| 41  | **Discovery**    | `T1046`     | `discovery/t1046_network_service_scan`            | Cross-Plat    | User     | Sentetik $N \le 5$ test portuna TCP SYN probu                  | Bağlantı kurulmaz, yanıt sonrası anında TCP RST basılır. |
+| 42  | **Discovery**    | `T1049`     | `discovery/t1049_system_network_connections`      | Cross-Plat    | User     | Sistem aktif soket ve dinleyen port keşfi (`ss`/`netstat`)     | Salt-okunur; ağ paketi göndermez.                        |
+| 43  | **Discovery**    | `T1018`     | `discovery/t1018_remote_system_discovery`         | Cross-Plat    | User     | Yerel ARP/komşu tablosu ve sınırlı ICMP ($N \le 3$) denetimi   | ARP önbelleği salt-okunur taranır.                       |
+| 44  | **C2**           | `T1071.001` | `c2/t1071_001_web_protocols_egress`               | Cross-Plat    | User     | TLS 1.3 üzerinden tekli 32-byte sentetik GET isteği            | Yanıt sonrası anında TLS Close Notify / TCP FIN.         |
+| 45  | **Lateral**      | `T1570`     | `lateral_movement/t1570_lateral_tool_transfer`    | Windows/Linux | User     | Localhost sentetik paylaşıma 1KB dosya kopyalama canaryası     | LIFO kancası ile dosya anında silinir.                   |
+| 46  | **Collection**   | `T1560.001` | `collection/t1560_001_archive_canary`             | Linux/Win     | User     | `/tmp/` altında 1KB sentetik dosya arşivleme ve SHA-256 alma   | Kaynak ve arşiv anında güvenle silinir.                  |
+| 47  | **Collection**   | `T1119`     | `collection/t1119_automated_collection`           | Linux/Win     | User     | Hedef dizinde `.canary.conf` sentetik dosyalarını tarama       | Gerçek sistem dosyalarına dokunulmaz.                    |
+| 48  | **Collection**   | `T1005`     | `collection/t1005_local_system_data`              | Cross-Plat    | User     | Sentetik staging alanında dosya okuma ve audit telemetrisi     | Sistem dizinlerine dokunulmaz.                           |
+| 49  | **C2**           | `T1071.002` | `c2/t1071_002_ftp_sftp_probe`                     | Cross-Plat    | User     | Port 21/22 sentetik banner alma ve anında TCP RST              | Oturum açılmaz; 0 kimlik bilgisi gönderilir.             |
+| 50  | **Exfiltration** | `T1041`     | `exfiltration/t1041_c2_channel_canary`            | Cross-Plat    | User     | Wire Protocol üzerinden 32-baytlık kanarya mühürleme           | WORM ledger'a SHA-256 kaydedilir; gerçek veri yok.       |
+
 
 ---
 
 ## 4. 64 Atomik Commit ve 32 Blokluk İki Aşamalı Görev Dağılımı (%50 - %50)
 
 ### 4.1. FAZ 14A (Blok 1 - 16 / Geliştirici 1: Mehmet8-Dev / Commit 1 - 32)
+
 ```
 ├── Blok 1: Mimari Planlama & Master 50 Eklentilik Şartname
 │   ├── Commit 1: docs(plan): author Phase 14 mega-expansion 50-plugin MITRE specification
@@ -195,6 +204,7 @@ Tüm eklentiler `control-plane/internal/manifest/schema.go` (Schema Version: `"3
 ```
 
 ### 4.2. FAZ 14B (Blok 17 - 32 / Geliştirici 2: 0x4nyroot / Commit 33 - 64)
+
 ```
 ├── Blok 17: Savunma Atlama — T1036.005 Masquerading & T1562.004 Güvenlik Duvarı Rollback
 │   ├── Commit 33: feat(plugins/defense_evasion): implement T1036.005 process masquerading canary probe
@@ -250,15 +260,16 @@ Tüm eklentiler `control-plane/internal/manifest/schema.go` (Schema Version: `"3
 
 ## 5. Doğrulama Kapıları ve Kabul Kriterleri (Reviewer Checklist)
 
-1. **Katı Şema Uyumu (Schema Version 3.0):**  
-   69 eklentinin tüm `plugin.yaml` dosyaları `go test ./internal/manifest/...` testinden sıfır hata ile geçmelidir. Manifestlerde hiçbir uydurma alan bulunmayacaktır.
-2. **Çift Döngülü İdempotency (138 / 138 PASS):**  
-   `pytest -q plugins/tests/test_all_plugins.py` komutu çalıştırıldığında 69 eklentinin tamamı art arda iki döngü boyunca çalıştırılacak ve **138'de 138 BAŞARILI** (`system_residue_detected == False`, `cleanup_success == True`) elde edilecektir.
-3. **0-Bayt Döküm ve Parola Güvenliği:**  
-   `T1003.001` (LSASS), `T1003.002` (SAM), `T1558.003` (Kerberoasting) ve `T1558.004` (AS-REP Roasting) eklentilerinde asla parola dökümü yapılmayacak, hiçbir bellek bloğu veya bilet diske yazılmayacaktır.
-4. **PostgreSQL Port 5099 Kuralı:**  
-   Tüm veritabanı bağlantıları ve testleri kesinlikle `5099` portunu hedefleyecek, standart `5432` portu fail-closed olarak reddedilecektir.
-5. **C Runner Bağımsızlığı (Standalone Harness):**  
-   C Runner üzerinden yürütülen testler, hedef sistemde `rico_validation_sdk` kurulu olmasa dahi `bundler.go` tarafından sağlanan dahili sürücü ile hatasız çalışacaktır.
-6. **Uçtan Uca Duman Kabul Testleri:**  
-   `scripts/phase14a_smoke_test.sh` (44 eklenti) ve `scripts/phase14b_smoke_test.sh` (69 eklenti) betikleri tüm bileşenleri uçtan uca doğrulayarak çıkış kodu `0` ile tamamlanacaktır.
+1. **Katı Şema Uyumu (Schema Version 3.0):**
+  69 eklentinin tüm `plugin.yaml` dosyaları `go test ./internal/manifest/...` testinden sıfır hata ile geçmelidir. Manifestlerde hiçbir uydurma alan bulunmayacaktır.
+2. **Çift Döngülü İdempotency (138 / 138 PASS):**
+  `pytest -q plugins/tests/test_all_plugins.py` komutu çalıştırıldığında 69 eklentinin tamamı art arda iki döngü boyunca çalıştırılacak ve **138'de 138 BAŞARILI** (`system_residue_detected == False`, `cleanup_success == True`) elde edilecektir.
+3. **0-Bayt Döküm ve Parola Güvenliği:**
+  `T1003.001` (LSASS), `T1003.002` (SAM), `T1558.003` (Kerberoasting) ve `T1558.004` (AS-REP Roasting) eklentilerinde asla parola dökümü yapılmayacak, hiçbir bellek bloğu veya bilet diske yazılmayacaktır.
+4. **PostgreSQL Port 5099 Kuralı:**
+  Tüm veritabanı bağlantıları ve testleri kesinlikle `5099` portunu hedefleyecek, standart `5432` portu fail-closed olarak reddedilecektir.
+5. **C Runner Bağımsızlığı (Standalone Harness):**
+  C Runner üzerinden yürütülen testler, hedef sistemde `rico_validation_sdk` kurulu olmasa dahi `bundler.go` tarafından sağlanan dahili sürücü ile hatasız çalışacaktır.
+6. **Uçtan Uca Duman Kabul Testleri:**
+  `scripts/phase14a_smoke_test.sh` (44 eklenti) ve `scripts/phase14b_smoke_test.sh` (69 eklenti) betikleri tüm bileşenleri uçtan uca doğrulayarak çıkış kodu `0` ile tamamlanacaktır.
+
