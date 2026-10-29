@@ -1,0 +1,50 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1610-privileged-pod"
+  name: "Kubernetes Privileged Pod Admission Review Simulation"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Constructs synthetic AdmissionReview requests for privileged pods and hostPath mounts to evaluate Pod Security Standard (PSS) admission policies."
+  category: "Persistence"
+
+mitre_attack:
+  tactic: "TA0003 - Persistence"
+  technique_id: "T1610"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+    - "darwin"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
+parameters:
+  simulate_admission_review:
+    type: "boolean"
+    default: true
+    description: "Whether to evaluate synthetic AdmissionReview v1 payload"
+  test_host_pid_flag:
+    type: "boolean"
+    default: true
+    description: "Whether to include hostPID securityContext flag in simulated request"
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Simulation audit. Never registers or creates live Kubernetes pods; wipes memory buffers."
+
+evidence_contract:
+  expected_keys:
+    - "admission_simulation_request"
+    - "policy_rejection_evaluation"
+  sha256_hashing: true
