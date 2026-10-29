@@ -62,19 +62,74 @@ flowchart LR
 
 ## 3. Güvenli Veri ve Aksiyon Sözleşmesi
 
-### 3.1 Ortam özeti
+### 3.1 Yapısal ve Kategorik Ortam Özeti (Enhanced Structural Environment Snapshot)
 
-`EnvironmentSnapshot` yalnız yetkili kaynaklardan gelir ve en az şu alanları içerir:
+Mevcut eklenti kataloğu (69 eklenti), ortamın yalnızca işletim sistemi ailesini bilmekle doğru önerilemeyecek kadar özelleşmiş yetenekler (Kerberos delegation, Kubelet API, IMDSv2, EDR unhooking, systemd vs openrc, UAC seviyesi) barındırır. Basit bir `os_family: "linux"` bilgisi; modelin Kubernetes pod'u ile bare-metal sunucuyu, veya AWS EC2 ile on-prem veri merkezini ayırt etmesine yetmez ve önerilerin `PRECHECK_FAILED` ile sonuçlanmasına yol açar.
 
-- `target_id`, `scope_id`, `snapshot_id`, `collected_at`, `expires_at`
-- doğrulanmış `os_family`, `os_version`, `architecture`, `asset_role`, `environment_tags`
-- savunma/telemetri kapsamının **boolean veya sayısal özeti**
-- bakım penceresi, izinli risk sınıfı, son koşumların yalnız aggregate sonucu
-- kaynak-veri hash'i ve redaction sürümü
+Bu nedenle `EnvironmentSnapshot`, **`GEMINI.md` gizlilik ilkelerini (IP/CIDR, kullanıcı adı, token, parola ve ham artefakt sızdırmama) kesinlikle koruyarak**, modele **6 Boyutlu Yapısal ve Kategorik Parmak İzi** sunar:
 
-Snapshot'a IP/CIDR, kimlik bilgisi, stdout/stderr ham içeriği, token, parola veya model için gerekli olmayan adli artefakt gövdesi dahil edilmez. Snapshot süresi dolunca ajan öneri üretemez.
+```json
+{
+  "target_id": "tgt-srv-01",
+  "scope_id": "scope-corp-prod-2026",
+  "snapshot_id": "snap-98a7f-20261029",
+  "collected_at": "2026-10-29T16:50:00Z",
+  "expires_at": "2026-10-29T17:50:00Z",
+  "identity_context": {
+    "is_domain_joined": true,
+    "is_domain_controller": false,
+    "domain_auth_protocol": "kerberos_and_ntlm",
+    "has_active_directory_reachable": true
+  },
+  "runtime_context": {
+    "os_family": "linux",
+    "distro_id": "ubuntu",
+    "kernel_or_build_series": "6.8.x",
+    "init_system": "systemd",
+    "execution_privilege": "unprivileged_user",
+    "sudo_or_elevation_available": true
+  },
+  "virtualization_context": {
+    "hypervisor_type": "kvm",
+    "is_container": true,
+    "container_runtime": "containerd",
+    "is_k8s_pod": true,
+    "k8s_serviceaccount_mounted": true
+  },
+  "cloud_context": {
+    "provider": "aws",
+    "imds_enforcement": "v2_optional",
+    "has_instance_profile_attached": true
+  },
+  "defense_context": {
+    "edr_vendor": "crowdstrike",
+    "audit_subsystem": "auditd",
+    "selinux_apparmor_state": "enforcing",
+    "uac_or_integrity_level": "not_applicable"
+  },
+  "network_surface_context": {
+    "listening_services": ["ssh", "kubelet", "http_metrics"],
+    "has_egress_internet": true,
+    "dns_filtering_detected": false
+  },
+  "governance_metadata": {
+    "maintenance_window_active": true,
+    "allowed_risk_classes": ["read_only"],
+    "source_data_hash": "sha256-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "redaction_schema_version": "2.0.0"
+  }
+}
+```
 
-Snapshot, Control Plane'deki varlık envanterinden ya da operatörün ayrıca onayladığı salt-okunur baseline doğrulamasından üretilebilir. Model snapshot toplamak için hedefe komut gönderemez, aktif tarama yapamaz veya ağ oturumu açamaz.
+#### 6 Boyutun Eklenti Seçimindeki Hayati İşlevleri:
+1. **`identity_context` (Kimlik & AD):** Makine bir Active Directory etki alanına üye değilse (`is_domain_joined: false`), model Kerberoasting (`T1558.003`), AS-REP Roasting (`T1558.004`) veya Domain Accounts (`T1087.002`) eklentilerini **asla önermez**; boşa düşen koşumları engeller.
+2. **`runtime_context` (Çalışma Zamanı & Yetki):** Dağıtım Alpine ise `init_system: "openrc"` olacağından `T1543.002` (Systemd Service) elenir. `execution_privilege: "unprivileged_user"` ise root gerektiren eklentiler yerine `T1548.003` (Sudo NOPASSWD) ve `T1548.001` (Linux Capabilities) önceliklendirilir.
+3. **`virtualization_context` (Sanallaştırma & Konteyner):** Hedef bare-metal ise Konteyner Kaçışı (`T1611`) ve Kubelet (`T1021.006`) doğrudan filtrelenir; sadece `is_k8s_pod: true` olduğunda K8s ServiceAccount (`T1613`) önerilir.
+4. **`cloud_context` (Bulut Sağlayıcısı & IMDS):** Hedef on-premise veri merkezindeyse bulut metadata SSRF (`T1552.005`) önerilmez; AWS/Azure/GCP üzerinde ise IMDS koruma sürümüne göre doğru parametre şablonu seçilir.
+5. **`defense_context` (Savunma & EDR):** Hedefte CrowdStrike veya Defender for Endpoint algılandığında, o EDR'ın telemetri kurallarını test eden Masquerading (`T1036.005`) veya In-Memory Packing (`T1027.002`) probları öneri sıralamasında öne çıkarılır.
+6. **`network_surface_context` (Ağ Yüzeyi):** Hedefte RDP (3389) dinlemiyorsa `T1021.001` (RDP Probe) önerilmez; yalnızca dinlemede olan kategorik servisler (`listening_services`) için sentetik yoklama önerilir.
+
+Snapshot'a **IP/CIDR adresleri, kullanıcı adları, parola/token dizgileri veya ham komut çıktıları kesinlikle dahil edilmez.** Snapshot süresi (`expires_at`) dolduğunda model fail-closed çekimser kalır (`ABSTAIN`).
 
 ### 3.2 İzinli aksiyon uzayı
 
@@ -136,8 +191,8 @@ Model güncellemesi, katalog değişikliği veya policy sürüm değişikliği a
 
 ```
 control-plane/internal/recommender/
-├── snapshot.go              # redacted, immutable environment snapshot
-├── features.go              # deterministic feature extraction
+├── snapshot.go              # 6-dimensional categorical & structural environment snapshot
+├── features.go              # deterministic multi-context feature vector normalization
 ├── catalog.go               # manifest-derived action-space projection
 ├── ranker.go                # model adapter; RECOMMEND or ABSTAIN only
 ├── policy.go                # non-bypassable constraints and budgets
@@ -151,7 +206,7 @@ control-plane/internal/recommender/
 
 Yeni CLI/API yüzeyi yalnız aşağıdaki operasyonlarla sınırlı olmalıdır:
 
-- snapshot oluşturma/inceleme;
+- snapshot oluşturma/inceleme (6 boyutlu yapısal parmak izi);
 - öneri üretme ve gerekçesini görüntüleme;
 - onaylama veya reddetme;
 - onaylı öneriyi dispatch öncesi yeniden doğrulama;
@@ -168,14 +223,14 @@ CLI/API hiçbir `agent exec`, `command`, `script`, `payload`, serbest host/port 
 ├── Blok 1: Mimari, threat model ve karar yetkisi ayrımı
 │   ├── Commit 1: docs(plan): add Phase 15.1 policy-enforced recommendation architecture
 │   └── Commit 2: test(threat-model): define prohibited model action and bypass cases
-├── Blok 2: Ortam snapshot ve redaction sözleşmesi
-│   ├── Commit 3: feat(recommender): add immutable redacted environment snapshots
-│   └── Commit 4: test(recommender): reject secrets, raw evidence and expired snapshots
+├── Blok 2: Ortam snapshot ve 6 boyutlu yapısal sözleşme
+│   ├── Commit 3: feat(recommender): add 6-dimensional categorical environment snapshots
+│   └── Commit 4: test(recommender): reject secrets, raw IPs, credentials and expired snapshots
 ├── Blok 3: Manifestten aksiyon uzayı çıkarımı
 │   ├── Commit 5: feat(recommender): derive approved action catalog from strict manifests
 │   └── Commit 6: test(recommender): reject unknown plugin IDs and non-template parameters
 ├── Blok 4: Deterministik feature ve risk sınıflandırması
-│   ├── Commit 7: feat(recommender): implement deterministic environment feature extraction
+│   ├── Commit 7: feat(recommender): implement 6-context feature vector normalization
 │   └── Commit 8: test(recommender): enforce read-only default and lab-mutation isolation
 ├── Blok 5: Offline ranker arayüzü ve ABSTAIN davranışı
 │   ├── Commit 9: feat(recommender): add contextual-bandit ranker adapter and confidence bounds
