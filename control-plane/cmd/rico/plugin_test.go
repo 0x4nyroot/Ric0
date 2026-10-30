@@ -28,3 +28,35 @@ func TestPluginCommand_HelpListAndValidate(t *testing.T) {
 		t.Fatalf("expected error for unknown plugin subcommand, got nil")
 	}
 }
+
+func TestPluginCommand_UnifiedCatalog69Count(t *testing.T) {
+	root := findProjectRoot()
+	pluginsDir := filepath.Join(root, "plugins")
+
+	stats, err := GetUnifiedCatalogStats(pluginsDir)
+	if err != nil {
+		t.Fatalf("failed getting unified catalog stats: %v", err)
+	}
+
+	if stats.Total != 69 {
+		t.Errorf("expected 69 total plugins in catalog, got %d", stats.Total)
+	}
+
+	if stats.Baseline != 19 {
+		t.Errorf("expected 19 baseline plugins, got %d", stats.Baseline)
+	}
+
+	if stats.Phase14A != 25 {
+		t.Errorf("expected 25 Phase 14A plugins, got %d", stats.Phase14A)
+	}
+
+	if stats.Phase14B != 25 {
+		t.Errorf("expected 25 Phase 14B plugins, got %d", stats.Phase14B)
+	}
+}
+
+func TestPluginCommand_ListSummary(t *testing.T) {
+	if err := runPluginCommand([]string{"list", "--summary"}); err != nil {
+		t.Fatalf("expected nil for plugin list --summary, got %v", err)
+	}
+}
