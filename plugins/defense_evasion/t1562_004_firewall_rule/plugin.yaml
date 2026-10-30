@@ -1,0 +1,50 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1562-004-firewall-rule"
+  name: "Impair Defenses: Ephemeral Firewall Rule Rollback Audit"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Validates host firewall rule modification telemetry by testing ephemeral rule addition and immediate rollback."
+  category: "Defense Evasion"
+
+mitre_attack:
+  tactic: "TA0005 - Defense Evasion"
+  technique_id: "T1562.004"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+    - "darwin"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "full"
+  impact_level: "low"
+  requires_network: false
+
+parameters:
+  synthetic_port:
+    type: "integer"
+    default: 59999
+    description: "Synthetic test port for ephemeral firewall rule test"
+  simulate_in_memory:
+    type: "boolean"
+    default: true
+    description: "Whether to simulate firewall rule modification in memory"
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Rolls back ephemeral firewall test rules immediately, verifying pristine state."
+
+evidence_contract:
+  expected_keys:
+    - "firewall_rule_evidence"
+    - "firewall_audit_metric"
+  sha256_hashing: true
