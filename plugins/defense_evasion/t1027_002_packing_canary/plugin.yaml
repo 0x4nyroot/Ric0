@@ -1,0 +1,50 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1027-002-packing-canary"
+  name: "Obfuscated Files: In-Memory High-Entropy Packing Canary"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Validates memory scanning and packer detection mechanisms using a purely in-memory high-entropy synthetic buffer."
+  category: "Defense Evasion"
+
+mitre_attack:
+  tactic: "TA0005 - Defense Evasion"
+  technique_id: "T1027.002"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+    - "darwin"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "full"
+  impact_level: "low"
+  requires_network: false
+
+parameters:
+  buffer_size_bytes:
+    type: "integer"
+    default: 1024
+    description: "Size of high-entropy memory buffer to generate"
+  min_entropy_threshold:
+    type: "string"
+    default: "7.5"
+    description: "Expected Shannon entropy threshold (0.0 to 8.0)"
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Securely zeroes in-memory byte buffers with explicit bzero semantics; leaves zero residual artifacts."
+
+evidence_contract:
+  expected_keys:
+    - "packing_entropy_evidence"
+    - "entropy_analysis_metric"
+  sha256_hashing: true
