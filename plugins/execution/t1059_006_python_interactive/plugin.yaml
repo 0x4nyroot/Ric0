@@ -1,0 +1,50 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1059-006-python-interactive"
+  name: "Command and Scripting: Python Interactive Execution Probe"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Validates process telemetry and detection visibility for inline, isolated Python script execution (-I -B -c)."
+  category: "Execution"
+
+mitre_attack:
+  tactic: "TA0002 - Execution"
+  technique_id: "T1059.006"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+    - "darwin"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "full"
+  impact_level: "low"
+  requires_network: false
+
+parameters:
+  isolated_flags:
+    type: "string"
+    default: "-I -B -s"
+    description: "Python CLI flags enforcing environment isolation and bytecode suppression"
+  simulate_in_memory:
+    type: "boolean"
+    default: true
+    description: "Whether to execute simulated Python telemetry in memory"
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Reaps transient process and clears output buffers; writes zero .pyc or disk files."
+
+evidence_contract:
+  expected_keys:
+    - "python_execution_evidence"
+    - "python_interpreter_metric"
+  sha256_hashing: true
