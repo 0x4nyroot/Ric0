@@ -1,0 +1,49 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1546-004-shell-profile"
+  name: "Event Triggered Execution: Shell Profile Canary with Instant Rollback"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Validates persistence detection on Unix shell profile modifications using a benign comment canary with instant verified rollback."
+  category: "Persistence"
+
+mitre_attack:
+  tactic: "TA0003 - Persistence"
+  technique_id: "T1546.004"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "darwin"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "full"
+  impact_level: "low"
+  requires_network: false
+
+parameters:
+  canary_comment:
+    type: "string"
+    default: "# RRICO_CANARY_SHELL_PROFILE_PROBE"
+    description: "Benign marker comment line injected during test"
+  simulate_in_memory:
+    type: "boolean"
+    default: true
+    description: "Whether to run shell profile modification on a staging file"
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Removes test comment or unlinks staging profile, restoring exact baseline hash."
+
+evidence_contract:
+  expected_keys:
+    - "shell_profile_evidence"
+    - "profile_modification_metric"
+  sha256_hashing: true
