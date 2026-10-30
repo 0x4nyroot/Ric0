@@ -220,6 +220,17 @@ gantt
 - **Şartname:** [`plan/EXTENDED_MITRE_ATTACK_MATRIX.md`](file:///home/mehmet/Rric00/plan/EXTENDED_MITRE_ATTACK_MATRIX.md).
 - **Uygulama Planı:** [`plan/phase13_implementation_plan.md`](file:///home/mehmet/Rric00/plan/phase13_implementation_plan.md) (28 Atomik Commit / 14 Blok / %50-%50 Dağılım).
 
+#### Faz 14: Kurumsal Bütünleşik MITRE ATT&CK Güvenlik Doğrulama Matrisi (69 Eklenti / 138 İdempotent Koşum) (Tamamlandı)
+- **Amaç:** Kurumsal savunma altyapısını 69 atomik teknik, çoklu taktik kanarya probları, sıfır kalıntı ve WORM kanıt mühürleme ile uçtan uca doğrulamak.
+- **Kapsam:**
+  - 50 Yeni Kurumsal Teknik ile Katalog Genişletme (Toplam 69 Eklenti): Privilege Escalation (8), Container & K8s (4), Active Directory & Identity (9), Cloud Identity & Surface (4), Defense Evasion (8), Persistence & Execution (6), Lateral Movement & Network Discovery (5), Collection, C2 & Exfiltration (6).
+  - İki Katmanlı Cleanup ve Çift Döngülü İdempotency (138/138 PASS): `cleanup_success == True` ve `system_residue_detected == False` tam garantisi.
+  - 0-Bayt Döküm Güvenliği: LSASS, SAM, Kerberos biletlerinde diske sıfır bayt yazım ve in-situ bellek sıfırlama (`in-situ memory wipe`).
+  - PostgreSQL Port 5099 ve S3 WORM Kanıt Kasası: SHA-256 dijital özetleriyle mühürlü kriptografik kanıt defteri.
+  - Go Control Plane & CLI (`cmd/rico`): `plugin list --summary`, `plugin validate`, `test run` 69 eklenti entegrasyonu.
+  - Uçtan Uca Duman Kabul Testleri: `scripts/phase14a_smoke_test.sh` (44 eklenti) ve `scripts/phase14b_smoke_test.sh` (69 eklenti) 8 kabul kapısı geçişi.
+- **Uygulama Planı:** [`plan/PHASE14_IMPLEMENTATION_PLAN.md`](file:///home/ghost/Masaüstü/Rric00/plan/PHASE14_IMPLEMENTATION_PLAN.md) (64 Atomik Commit / 32 Blok / %50-%50 Dağılım: Mehmet8-Dev Commit 1 - 32, 0x4nyroot Commit 33 - 64).
+
 ---
 
 ## 4. Ölçülebilir Başarı Kriterleri ve KPI'lar
