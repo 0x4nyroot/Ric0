@@ -535,12 +535,12 @@ def load_plugin_class(rel_path: str, class_name: str):
 @pytest.mark.parametrize("meta", PLUGINS_METADATA, ids=[m["mitre_id"] for m in PLUGINS_METADATA])
 def test_plugin_full_lifecycle_and_zero_residue(meta):
     """
-    Parametrized test executing each of the 19 MITRE ATT&CK validation plugins through
-    its full lifecycle, enforcing:
+    Parametrized test executing each of the 69 MITRE ATT&CK validation plugins
+    (19 baseline + 25 Phase 14A + 25 Phase 14B) through its full lifecycle, enforcing:
     1. Pre-check passing or gracefully failing
     2. Uniform JSON ValidationResult schema
     3. Mandatory Idempotent cleanup_success == True
-    4. Zero system residue detected
+    4. Zero system residue detected (Zero-Residue Policy)
     5. Evidence artifacts presence with SHA-256 integrity
     """
     cls = load_plugin_class(meta["path"], meta["class_name"])
@@ -584,8 +584,8 @@ def test_plugin_full_lifecycle_and_zero_residue(meta):
 @pytest.mark.parametrize("meta", PLUGINS_METADATA, ids=[m["mitre_id"] for m in PLUGINS_METADATA])
 def test_plugin_idempotent_back_to_back_execution(meta):
     """
-    Verify that back-to-back sequential execution of all 19 plugins leaves
-    no lingering artifacts that compromise the second run.
+    Verify that back-to-back sequential execution of all 69 plugins leaves
+    no lingering artifacts that compromise the second run (138 total executions).
     """
     cls = load_plugin_class(meta["path"], meta["class_name"])
 
