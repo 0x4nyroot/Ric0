@@ -24,6 +24,7 @@ Bu mimari, AI modellerinin güvenlik doğrulama süreçlerinde sıkça yaptığ�
 ```
 skills/
 ├── README.md                              # Bu dosya: Kök mimari ve yetenek rehberi
+├── skills.yaml                            # Antigravity 2.0 & Multi-Engine Discovery Manifestosu
 ├── rric00-security-operator/              # Güvenlik Operatörü (Purple-Team) Yeteneği
 │   ├── SKILL.md                          # Operatör ve Purple-Team yönergesi
 │   ├── scripts/                          # Operatör değerlendirme ve denetim betikleri
@@ -35,7 +36,8 @@ skills/
 │   └── tests/                            # Geliştirici araçları birim testleri
 └── rric00-claude-red-bridge/              # Ofansif İstihbarat Dönüşüm Köprüsü
     ├── SKILL.md                          # 4 Güvenli Dönüşüm Aksiyomu yönergesi
-    └── references/                       # 78 ofansif tekniğin güvenli karşılık matrisi
+    ├── references/                       # 78 ofansif tekniğin güvenli karşılık matrisi
+    └── tests/                            # Referans ve matris doğrulama testleri
 ```
 
 ---
