@@ -112,6 +112,11 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# Default to all if no specific platform was selected
+if [ "$MODE_GEMINI" = false ] && [ "$MODE_CLAUDE" = false ] && [ "$MODE_CURSOR" = false ]; then
+    MODE_ALL=true
+fi
+
 if [ "$MODE_ALL" = true ]; then
     MODE_GEMINI=true
     MODE_CLAUDE=true
@@ -132,3 +137,79 @@ for skill in "${SKILL_NAMES[@]}"; do
     fi
 done
 echo "    ✓ Tüm 3 çekirdek yetenek (operator, developer, bridge) doğrulandı."
+
+# Process installation / uninstallation targets
+process_target() {
+    local target_name="$1"
+    local target_dir="$2"
+
+    echo ""
+    if [ "$UNINSTALL" = true ]; then
+        echo "[*] Kaldırma Hedefi: ${target_name} (${target_dir})"
+    else
+        echo "[*] Kurulum Hedefi: ${target_name} (${target_dir})"
+    fi
+
+    if [ "$DRY_RUN" = false ] && [ "$UNINSTALL" = false ]; then
+        mkdir -p "${target_dir}"
+    fi
+
+    for skill in "${SKILL_NAMES[@]}"; do
+        local src="${SKILLS_DIR}/${skill}"
+        local dst="${target_dir}/${skill}"
+
+        if [ "$UNINSTALL" = true ]; then
+            if [ -L "${dst}" ] || [ -e "${dst}" ]; then
+                if [ "$DRY_RUN" = true ]; then
+                    echo "    [DRY-RUN] rm -f '${dst}'"
+                else
+                    rm -rf "${dst}"
+                    echo "    [-] Kaldırıldı: ${dst}"
+                fi
+            else
+                echo "    [ ] Mevcut değil (atlandı): ${dst}"
+            fi
+        else
+            if [ "$DRY_RUN" = true ]; then
+                echo "    [DRY-RUN] ln -sfn '${src}' '${dst}'"
+            else
+                if [ -e "${dst}" ] && [ ! -L "${dst}" ] && [ "$FORCE" = false ]; then
+                    echo "    [!] Uyarı: Hedefte sembolik olmayan dosya/dizin var (atlandı): ${dst} (Üzerine yazmak için --force kullanın)"
+                    continue
+                fi
+                ln -sfn "${src}" "${dst}"
+                echo "    [+] Bağlandı: ${src} -> ${dst}"
+                # Verify link health
+                if [ ! -e "${dst}" ]; then
+                    echo "    [-] Hata: Kırık sembolik bağ oluştu: ${dst}" >&2
+                    exit 1
+                fi
+            fi
+        fi
+    done
+}
+
+# Execute for chosen modes
+if [ "$MODE_GEMINI" = true ]; then
+    process_target "Google Antigravity & Gemini CLI" "${GEMINI_TARGET}"
+fi
+
+if [ "$MODE_CLAUDE" = true ]; then
+    process_target "Anthropic Claude Desktop & Code" "${CLAUDE_TARGET}"
+fi
+
+if [ "$MODE_CURSOR" = true ]; then
+    process_target "Cursor IDE & Roo Code" "${CURSOR_TARGET}"
+fi
+
+echo ""
+echo "======================================================================"
+if [ "$DRY_RUN" = true ]; then
+    echo "✓ [DRY-RUN] Simülasyon başarıyla tamamlandı. Hiçbir bağ oluşturulmadı."
+elif [ "$UNINSTALL" = true ]; then
+    echo "✓ AI yetenek sembolik bağları başarıyla kaldırıldı."
+else
+    echo "✓ Rric00 AI yetenekleri hedef ortamlara başarıyla kuruldu ve bağlandı!"
+fi
+echo "======================================================================"
+
