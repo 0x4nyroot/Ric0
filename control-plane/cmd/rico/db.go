@@ -40,7 +40,7 @@ func runDBCommand(args []string) error {
 		return handleDBDown()
 	case "migrate":
 		return handleDBMigrate()
-	case "status":
+	case "status", "ping":
 		return handleDBStatus()
 	default:
 		return fmt.Errorf("unknown db subcommand '%s'. Run 'rico db help' for usage", subcmd)
@@ -55,7 +55,8 @@ Subcommands:
   up        Start PostgreSQL 16 container strictly on port 5099
   down      Stop and clean PostgreSQL 16 container
   migrate   Apply SQL migrations from deployments/migrations
-  status    Check PostgreSQL connectivity, port compliance (5099), and ledger block count`)
+  status    Check PostgreSQL connectivity, port compliance (5099), and ledger block count
+  ping      Alias for status; verifies database connectivity and port 5099`)
 }
 
 func getComposeFile() (string, error) {
