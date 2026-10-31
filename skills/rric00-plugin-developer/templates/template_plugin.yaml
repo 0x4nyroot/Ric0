@@ -1,0 +1,70 @@
+# ==============================================================================
+# Rric00 Security Validation Plugin Manifest — Schema Version 3.0 Reference
+# Matching: control-plane/internal/manifest/manifest.go (ParseYAMLStrict)
+#
+# RULES:
+# - schema_version MUST be "3.0"
+# - Disallowed fields (e.g. telemetry_expectations, agent_hooks) will fail validation
+# ==============================================================================
+
+schema_version: "3.0"
+
+metadata:
+  id: "plugin-mitre-template-reference"
+  name: "Reference MITRE ATT&CK Security Validation Plugin Template"
+  version: "1.0.0"
+  author: "Rric00 Core Engineering Team"
+  description: "Golden reference manifest defining standard Schema Version 3.0 metadata, MITRE mapping, requirements, safety boundaries, cleanup contracts, and expected evidence artifacts."
+  category: "template"
+
+mitre_attack:
+  tactic: "TA0007 - Discovery"
+  technique_id: "T1082"
+  subtechnique_id: "T1082.001"
+  matrix: "enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+  binaries_required:
+    - "python3"
+
+safety_contract:
+  timeout_seconds: 30
+  reversibility: "fully_reversible"
+  impact_level: "low"
+  requires_network: false
+
+parameters:
+  timeout_seconds:
+    type: "integer"
+    description: "Maximum execution window before bounded timeout cancellation"
+    default: 30
+    required: false
+    min: 1.0
+    max: 300.0
+  dry_run:
+    type: "boolean"
+    description: "When true, perform preconditions check only without file creation"
+    default: false
+    required: false
+
+cleanup:
+  mandatory: true
+  action_type: "command"
+  description: "Guaranteed OS-level cleanup command executed as Layer 2 fallback by C Ephemeral Runner HAL"
+  cleanup_commands:
+    - "rm -f /tmp/rric00_template_canary_*.tmp"
+
+evidence_contract:
+  expected_keys:
+    - "canary_file"
+    - "created"
+    - "platform"
+    - "timestamp"
+  sha256_hashing: true
