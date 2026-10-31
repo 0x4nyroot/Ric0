@@ -1,14 +1,79 @@
 # 📋 Rric00 (Rico) — Değişiklik Günlüğü (Changelog)
 
-> **Tarih:** 2026-10-30  
+> **Tarih:** 2026-10-31  
 > **Dal (Branch):** `feature/mitre-and-ai-skills`  
-> **Aşama:** Faz 14 — Kurumsal Bütünleşik MITRE ATT&CK Güvenlik Doğrulama Matrisi, Çoklu Taktik Kanarya Probları, Sıfır Kalıntı ve Uçtan Uca Duman Kabul Testi (TAMAMLANDI ✅)  
+> **Aşama:** Faz 15 — 69 Eklentilik AI Model Yetenek (Skill) Mimarisi, Claude Red İstihbarat Köprüsü ve Otonom Güvenlik Doğrulama Ekosistemi (TAMAMLANDI ✅)  
 > **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/ghost/Masaüstü/Rric00/GEMINI.md)  
-> **Ortak Geliştiriciler:** Mehmet8-Dev & `0x4nyroot <sefakocyigit10@gmail.com>`
+> **Ortak Geliştiriciler:** Mehmet8-Dev (Commit 1 - 14) & `0x4nyroot <sefakocyigit10@gmail.com>` (Commit 15 - 28)
 
 ---
 
-## 0. Faz 14: Kurumsal Bütünleşik MITRE ATT&CK Güvenlik Doğrulama Matrisi (69 Eklenti / 138 İdempotent Koşum)
+## 0. Faz 15: 69 Eklentilik AI Model Yetenek Mimarisi ve Claude Red İstihbarat Köprüsü
+
+Rric00 mimari şartnameleri ve [`GEMINI.md`](file:///home/ghost/Masaüstü/Rric00/GEMINI.md) kuralları doğrultusunda **Faz 15** (28 Atomik Commit / %50 Mehmet8-Dev Commit 1 - 14, %50 0x4nyroot Commit 15 - 28) başarıyla tamamlanmış ve tüm kurumsal kabul kriterlerinden tavizsiz geçmiştir.
+
+### 0.1. Temel Faz 15 Mühendislik Kazanımları
+
+1. **Üç Katmanlı AI Model Yetenek (Skill) Ekosistemi (`skills/`):**
+   - **`rric00-security-operator`:** AI modellerini (Antigravity 2.0, Gemini CLI, Claude, Cursor) `rico` CLI komutlarını icra eden, fail-closed kapsam denetimi uygulayan, WORM kanıtlarını inceleyen ve Port 5099 kuralını denetleyen kurumsal bir Purple-Team operatörüne dönüştürür.
+   - **`rric00-plugin-developer`:** AI modellerinin sıfırdan Schema Version 3.0 YAML manifestoları ve 5 aşamalı Python SDK yaşam döngüsü (`pre_check`, `execute`, `gather_evidence`, `cleanup`, `verify_zero_residue`) ile hatasız ve uydurma (hallucinated) API çağrısı yapmadan eklenti geliştirmesini sağlar.
+   - **`rric00-claude-red-bridge`:** `claude-red` altındaki 78 ofansif kırmızı takım tekniğini 4 Güvenli Dönüşüm Aksiyomu ile kurumsal ortama uygun, zararsız güvenlik problarına dönüştürür.
+2. **4 Güvenli Dönüşüm Aksiyomu (The 4 Safety Axioms):**
+   - **Aksiyom 1 (Hak/Kural Denetimi):** İstismar yükü (shellcode/payload) göndermek yerine yapılandırma ve yetki seviyesini salt-okunur denetle.
+   - **Aksiyom 2 (Kriptografik Kanarya):** Parola ve bellek dökümü (`0 byte .dmp`) kesinlikle yasaktır; tek sentetik test SPN sorgusu (N=1), RAM'de SHA-256 ve anında `explicit_bzero` ile bellek sıfırlama.
+   - **Aksiyom 3 (Milisaniyelik Rollback):** Kalıcı arka kapı yerine geçici kanarya ve LIFO kancaları ile anında temizleme.
+   - **Aksiyom 4 (Sınırlı Prob & TCP RST):** DoS ve ağ taşkınlığı yerine sınırlı port tarama (N <= 5), 32-bayt statik kanarya ve TCP RST.
+3. **78 Ofansif Tekniğin Güvenli Doğrulama Eşleme Matrisi (`offensive_to_validation_matrix.md`):**
+   - Active Directory (15), Yetki Yükseltme (12), Container & K8s (8), Bulut Altyapısı (8), Savunma Atlama (11), Kalıcılık (8), Yanal Hareket (6), Keşif (5), Toplama (3), C2 (4) ve Sızıntı (3) olmak üzere 78 ofansif teknik eksiksiz eşlendi.
+4. **Otonom Geliştirici Araçları ve Katı Şema v3.0 Doğrulayıcı:**
+   - `scaffold_plugin.py` ile tek komutta hatasız eklenti iskeleti üretimi.
+   - `validate_plugin_manifest.py` ile manifest ve Python kodunda uydurma alan/metot denetimi.
+5. **Çoklu Platform AI Yetenek Yükleyicisi (`scripts/install_ai_skills.sh`):**
+   - Google Antigravity & Gemini CLI (`~/.gemini/config/skills/`), Anthropic Claude (`~/.claude/skills/`) ve Cursor IDE (`~/.cursor/skills/`) hedeflerine atomik sembolik bağ kurulumu ve güvenli kaldırma (uninstall).
+6. **Antigravity 2.0 & Multi-Engine Yetenek Manifestosu (`skills/skills.yaml`):**
+   - Tüm AI ajanları için birleşik keşif, çalışma zamanı uyumluluğu, yetenek açıklamaları ve Port 5099 politika bağlayıcılığı.
+7. **AI Ajan Eklenti Üretim ve Çift Döngülü İdempotency Simülasyonu (`test_ai_agent_simulation.py`):**
+   - AI modelinin ürettiği sentetik eklenti 2 döngü art arda çalıştırılarak 0-residue politikası ampirik olarak doğrulandı.
+8. **Uçtan Uca Duman Kabul Testi (`scripts/phase15_ai_skills_smoke_test.sh`):**
+   - 9 doğrulama kapısının tamamı sıfır hata ile tamamlandı (Exit 0).
+
+### 0.2. Faz 15 Atomik Commit Detayları (28 Commit / %50 Mehmet8-Dev, %50 0x4nyroot)
+
+#### Bölüm 1: Mehmet8-Dev (Commit 1 - 14)
+1. `docs(plan): author Phase 15 AI model skill architecture and engineering specification`
+2. `feat(skills): establish skills directory structure and root metadata`
+3. `feat(skills/operator): author rric00-security-operator SKILL.md with CLI workflows`
+4. `feat(skills/operator): define fail-closed scope and port 5099 operator enforcement rules`
+5. `feat(skills/operator): implement run_purple_evaluation.sh posture check script`
+6. `test(skills/operator): verify operator CLI execution in dry-run mode`
+7. `feat(skills/developer): author rric00-plugin-developer SKILL.md with SDK lifecycle`
+8. `feat(skills/developer): document LIFO cleanup hooks and zero-residue contract`
+9. `feat(skills/developer): implement scaffold_plugin.py CLI generator tool`
+10. `test(skills/developer): verify scaffold_plugin.py generates valid directory structures`
+11. `feat(skills/developer): implement validate_plugin_manifest.py strict schema validator`
+12. `test(skills/developer): assert validator catches hallucinated fields and schema violations`
+13. `feat(skills/developer): provide template_plugin.py with complete lifecycle hooks`
+14. `feat(skills/developer): provide template_plugin.yaml adhering to schema version 3.0`
+
+#### Bölüm 2: 0x4nyroot (Commit 15 - 28)
+15. `feat(skills/bridge): author rric00-claude-red-bridge SKILL.md with 4 safety axioms`
+16. `feat(skills/bridge): define strict transformation boundaries for offensive tradecraft`
+17. `docs(skills/bridge): author offensive_to_validation_matrix.md mapping 78 claude-red skills`
+18. `docs(skills/bridge): document non-destructive probe equivalents for AD, PrivEsc and Cloud`
+19. `test(skills/bridge): verify reference paths to /home/mehmet/.gemini/config/skills/claude-red`
+20. `test(skills/bridge): test automated mapping extraction for Active Directory and Container skills`
+21. `feat(scripts): implement scripts/install_ai_skills.sh multi-platform installer`
+22. `feat(scripts): support symlinking skills to ~/.gemini/config/skills and Claude environments`
+23. `feat(skills): configure Antigravity agent integration and tool discovery bindings`
+24. `test(skills): verify skill discovery and description parsing across AI engines`
+25. `test(skills/simulation): execute end-to-end AI agent plugin authoring simulation`
+26. `test(skills/simulation): assert AI-generated plugin passes 2-cycle idempotency test`
+27. `feat(ci): implement scripts/phase15_ai_skills_smoke_test.sh acceptance runner`
+28. `docs(release): generate Phase 15 readiness report and seal architectural roadmap`
+
+---
+
+## 1. Faz 14: Kurumsal Bütünleşik MITRE ATT&CK Güvenlik Doğrulama Matrisi (69 Eklenti / 138 İdempotent Koşum)
 
 Rric00 mimari şartnameleri ve [`GEMINI.md`](file:///home/ghost/Masaüstü/Rric00/GEMINI.md) kuralları doğrultusunda **Faz 14** (64 Atomik Commit / %50 Mehmet8-Dev Commit 1 - 32, %50 0x4nyroot Commit 33 - 64) başarıyla tamamlanmış ve kurumsal kabul kriterlerinin tamamından tavizsiz geçmiştir.
 
