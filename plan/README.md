@@ -62,7 +62,7 @@ plan/
 │   ├── PHASE12_IMPLEMENTATION_PLAN.md     # Faz 12 (Tamamlandı): Bellek Güvenliği, Valgrind XML Eşik Kapısı, ASan CI, Fuzzing & Lint (24 Commit / 12 Blok)
 │   ├── phase13_implementation_plan.md     # Faz 13 (Tamamlandı): Genişletilmiş Kurumsal ATT&CK Matrisi, İki Katmanlı Cleanup & Duman Kabul Testi (28 Commit / 14 Blok)
 │   ├── PHASE14_IMPLEMENTATION_PLAN.md     # Faz 14 (Tamamlandı): 50 yeni doğrulama probu, 69 eklentilik katalog ve 138 koşum (64 Commit / 32 Blok)
-│   ├── PHASE15_IMPLEMENTATION_PLAN.md     # Faz 15 (Planlanan): 69 eklentilik katalog için AI skill ve güvenlik bekçisi mimarisi
+│   ├── phase15_implementation_plan.md     # Faz 15 (Aktif): 69 eklentilik katalog için AI skill ve güvenlik bekçisi mimarisi (28 Commit / 14 Blok)
 │   └── PHASE15_1_RL_AGENT_ARCHITECTURE.md # Faz 15.1 (Planlanan): insan onaylı, policy-enforced RL öneri motoru
 │
 └── [TAMAMLANAN FAZ PLANLARI (HISTORICAL PHASE ROADMAPS)]
