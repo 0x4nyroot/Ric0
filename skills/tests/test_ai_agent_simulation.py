@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 import subprocess
@@ -9,7 +10,7 @@ SDK_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../plugin
 if SDK_PATH not in sys.path:
     sys.path.insert(0, SDK_PATH)
 
-from rico_validation_sdk.base import PluginStatus
+from rico_validation_sdk.base import PluginStatus, SecurityValidationPlugin
 
 SCAFFOLD_SCRIPT = os.path.abspath(
     os.path.join(
@@ -103,3 +104,58 @@ def test_ai_agent_scaffold_and_strict_manifest_validation(simulated_ai_plugin):
     # Assert zero forbidden hallucinated calls
     assert "register_file(" not in py_text
     assert "register_command(" not in py_text
+
+
+def load_plugin_from_file(py_path: str):
+    """Dynamically load the scaffolded plugin class inheriting from SecurityValidationPlugin."""
+    module_name = "simulated_plugin_module"
+    spec = importlib.util.spec_from_file_location(module_name, py_path)
+    assert spec is not None and spec.loader is not None, f"Failed creating spec for {py_path}"
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = mod
+    spec.loader.exec_module(mod)
+
+    for attr in dir(mod):
+        val = getattr(mod, attr)
+        if isinstance(val, type) and issubclass(val, SecurityValidationPlugin) and val is not SecurityValidationPlugin:
+            return val
+    raise ValueError(f"No SecurityValidationPlugin subclass found in {py_path}")
+
+
+def test_ai_generated_plugin_passes_2_cycle_idempotency(simulated_ai_plugin):
+    """
+    Execute the AI-generated plugin through 2 back-to-back sequential cycles,
+    enforcing double-cycle idempotency, mandatory cleanup success,
+    zero system residue, and cryptographic evidence fidelity.
+    """
+    py_path = simulated_ai_plugin["py"]
+    plugin_cls = load_plugin_from_file(py_path)
+
+    # 1. Cycle 1 Execution
+    p1 = plugin_cls()
+    assert p1.pre_check() is True, "Pre-check must pass on supported OS"
+
+    res1_raw = p1.run_safe("task-ai-sim-cycle1")
+    assert res1_raw is not None
+    res1 = json.loads(res1_raw)
+
+    assert res1["status"] in (PluginStatus.SUCCESS, "SUCCESS"), f"Cycle 1 failed: {res1.get('message')}"
+    assert res1["cleanup_success"] is True, "Cycle 1 cleanup must succeed"
+    assert res1["system_residue_detected"] is False, "Zero system residue must be verified in Cycle 1"
+    assert len(res1["evidence"]) > 0, "Cycle 1 must capture evidence"
+    for ev in res1["evidence"]:
+        assert len(ev["sha256"]) == 64, f"Invalid SHA-256 digest: {ev.get('sha256')}"
+
+    # 2. Cycle 2 Immediately After (Idempotency and Zero-Residue Check)
+    p2 = plugin_cls()
+    assert p2.pre_check() is True, "Pre-check must pass in Cycle 2"
+
+    res2_raw = p2.run_safe("task-ai-sim-cycle2")
+    assert res2_raw is not None
+    res2 = json.loads(res2_raw)
+
+    assert res2["status"] == res1["status"], "Cycle 2 status must match Cycle 1"
+    assert res2["cleanup_success"] is True, "Cycle 2 cleanup must succeed"
+    assert res2["system_residue_detected"] is False, "Zero system residue must be verified in Cycle 2"
+    assert len(res2["evidence"]) > 0, "Cycle 2 must capture evidence"
+
