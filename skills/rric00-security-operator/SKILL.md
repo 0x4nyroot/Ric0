@@ -88,3 +88,35 @@ cd control-plane && go run ./cmd/rico evidence list --limit 20
 - Eğer `duration_ms > 1000ms` veya CPU kullanımı > %80 olursa,
 - Veya ağ paket düşme oranı yükselirse,
 Operatör bu durumu zafer gibi sunamaz; `degradation_report` alanı altında "ölçülebilir meşru operasyonel kesinti / degradation" olarak adli kesinlikle raporlar.
+
+---
+
+## 5. Fail-Closed Kapsam Motoru ve İmzalı Token Denetimi
+
+Operatör her görev yürütümünde **Fail-Closed (Varsayılan Olarak Kapalı)** ilkesine tavizsiz uyar:
+
+1. **İki Aşamalı Kapsam Doğrulaması:**
+   - **Aşama 1 (Control Plane):** Görev atanmadan önce hedef IP, CIDR, hostname ve zaman penceresi (`NotBefore` / `NotAfter`) kriptografik olarak doğrulanır ve Ed25519 ile imzalanır.
+   - **Aşama 2 (Runner HAL):** Runner, `target_ip` adresinin fiziksel olarak yerel makine NIC arayüzlerinde (`getifaddrs` / `GetAdaptersAddresses`) var olduğunu teyit eder. Eşleşme yoksa icra derhal durdurulur (`SCOPE_MISMATCH_NIC`).
+2. **DNS Rebinding Koruması (IP Sabitleme):**
+   - Kapsam token'ında ana bilgisayar adı yerine doğrudan doğrulanmış IP adresi sabitlenir (IP pinning).
+3. **Fail-Closed Kesme:**
+   - İmzalanmamış, süresi geçmiş veya kapsam dışı bir hedef tespit edildiğinde operatör işlemi derhal durdurur ve `SCOPE_VIOLATION` hatası üretir. Sessiz hata verme veya esnetme kesinlikle yasaktır.
+
+---
+
+## 6. Mutlak PostgreSQL Port 5099 Kuralı
+
+[`GEMINI.md Kural 4.1`](../../GEMINI.md) gereğince:
+- Control Plane, veritabanı havuzu ve tüm CLI araçları **kesinlikle `5099` portunu kullanmalıdır.**
+- Standart PostgreSQL portu olan `5432` kullanımı yasaktır ve Control Plane bağlantı sanitizer'ı tarafından fiziksel olarak engellenir.
+- Operatörün konfigürasyon dosyalarında, `.env` tanımlarında veya bağlantı dizgilerinde `5432` tespit etmesi durumunda işlem derhal reddedilir (`DB_PORT_VIOLATION: port must be 5099`).
+
+---
+
+## 7. Acil Durum İptal Listesi (CRL) ve Müdahale
+
+Görev yürütülürken acil durdurma gerekirse:
+1. `rico scope revoke --token-id <token_id>` komutu ile token iptal edilir.
+2. In-band heartbeat kanalı üzerinden hedef Runner'a iptal sinyali gönderilir.
+3. Runner iki katmanlı LIFO rollback tetikleyerek hedef sistemi sıfır kalıntı ile temizler.
