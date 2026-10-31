@@ -59,3 +59,36 @@ Tüm ofansif tekniklerin Rric00 eklentisine dönüştürülmesinde aşağıdaki 
   - Yanal hareket problarında (RDP Port 3389, SMB Port 445, SSH Port 22) sentetik TCP SYN/ACK el sıkışması sonrası anında **TCP RST** paketi basılarak oturum sonlandırılır.
   - Sızıntı (Exfiltration) testlerinde gerçek veri yerine 32 baytlık statik `RICO_EVIDENCE_CANARY` yükü kullanılır.
 - **Kanıt Modeli:** Ağ RTT gecikmesi, açılan/kapatılan soket durumu ve üretilen paket sayısı adli kanıt zarfına kaydedilir.
+
+---
+
+## 3. Sıkı Dönüşüm Sınırları ve Kırmızı Çizgiler (Transformation Boundaries)
+
+AI ajanları ve güvenlik araştırmacıları, `claude-red` yeteneklerini dönüştürürken aşağıdaki kırmızı çizgileri aşamaz:
+
+| Kategori | Saldırgan Kırmızı Takım Eylemi | Rric00 İzin Verilen Doğrulama Sınırı |
+| :--- | :--- | :--- |
+| **Kimlik Erişimi** | LSASS/SAM bellek ve kayıt defteri dökümü alma | Yalnızca `OpenProcess` tanıtıcı erişimi testi (0 bayt döküm, in-situ wipe) |
+| **Active Directory** | Tüm etki alanı biletlerini çekme (DCSync / Full Roasting) | Tek bir sentetik test SPN sorgusu ($N=1$), RAM'de SHA-256 alma ve anında silme |
+| **Kalıcılık** | `HKLM\...\Run`, systemd servis veya cron kaydı bırakma | Geçici volatile kanarya, telemetri teyidi ve milisaniyelik LIFO rollback |
+| **Yetki Yükseltme** | Kernel exploit, UAC bypass ile kalıcı SYSTEM/root kabuk | CapEff, Sudo NOPASSWD veya Token bütünlük seviyesini salt-okunur denetleme |
+| **Yanal Hareket** | Hedef makineye PsExec, WMI veya WinRM ile zararlı yük atma | Port 135/445/3389/22 üzerinde sentetik el sıkışma ve anında TCP RST basma |
+| **Ağ Taraması** | /16 veya /24 CIDR bloklarına yönelik gürültülü port taraması | Bounded TCP SYN taraması ($N \le 5$), DoS ve amplifikasyon engelleme |
+| **Veri Sızıntısı** | Müşteri veritabanı veya hassas dosyaları harici C2'ye çıkarma | 32 baytlık sentetik statik kanarya paketi ile TLS 1.3 egress kontrolü |
+| **Savunma Atlama** | EDR servisini kalıcı olarak sonlandırma veya logları silme | Transient test kuralı oluşturma, SIEM tetikleme ve kuralı anında silme |
+
+---
+
+## 4. Ön-Yürütme Güvenlik Denetim Listesi (Pre-Execution Safety Checklist)
+
+Bir saldırgan teknik doğrulama probuna dönüştürülüp çalıştırılmadan önce şu 6 kontrol geçilmelidir:
+
+1. [ ] **Fail-Closed Kapsam Onayı:** Hedef IP/CIDR, Control Plane tarafından imzalanmış geçerli bir görev yetkilendirmesi içinde mi?
+2. [ ] **NIC Doğrulaması:** Ajanın çalıştığı makinenin yerel IP'si yetkilendirilen NIC ile birebir eşleşiyor mu?
+3. [ ] **0-Residue Garantisi:** `cleanup()` metodunda tüm yan etkileri geri alacak LIFO kancaları kayıtlı mı?
+4. [ ] **0-Bayt Döküm Kuralı:** Parola, hash veya bellek dökümü içeren hiçbir veri diske yazılmıyor mu?
+5. [ ] **Port 5099 Uyumu:** Veritabanı etkileşimi varsa strictly port `5099` mu kullanılıyor? (Port 5432 fail-closed reddedilir).
+6. [ ] **Sınırlı Paket Tavanı:** Ağ işlemleri DoS riskini önlemek için $N \le 5$ ile sınırlandırılmış mı?
+
+Bu kontrollerden herhangi biri başarısız olursa işlem derhal `SCOPE_VIOLATION` veya `SAFETY_CONTRACT_VIOLATION` ile durdurulmalıdır.
+
