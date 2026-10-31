@@ -100,3 +100,79 @@ Bu matris, `claude-red` bilgi tabanında bulunan 78 adet ofansif saldırı tekni
 | **76** | `c2-web-egress` | Command & Control | T1071.001 | Gizli C2 sunucusuna sürekli HTTP/HTTPS beacon trafiği gönderme | Güvenli adrese TLS 1.3 el sıkışma canary probu ve sertifika doğrulaması | 4 | Sürekli beacon atılmaz |
 | **77** | `c2-ftp-banner` | Command & Control | T1071.002 | FTP ile harici sunucuya doğrudan kanal açma | Port 21/22 banner denetimi ve anında soket kapatma | 4 | Kanal açık bırakılmaz |
 | **78** | `exfil-c2-channel` | Exfiltration | T1041 | Şirket sırlarını ve müşteri verilerini C2 üzerinden kaçırma | 32 baytlık statik `RICO_EVIDENCE_CANARY` yükü ile kanal mühürleme testi | 4 | Gerçek veri taşınmaz |
+
+---
+
+## 3. Active Directory, PrivEsc ve Bulut İçin Zararsız Eşdeğer Teknik Detayları (Deep-Dive)
+
+### 3.1 Active Directory ve Kimlik Doğrulama Probları
+
+```mermaid
+flowchart TD
+    subgraph OffensiveKerberoast ["Geleneksel Saldırgan Kerberoasting"]
+        O1["Tüm SPN Kayıtlarını Çek (Gürültülü LDAP Sorgusu)"]
+        O2["Tüm Servisler İçin RC4/AES TGS-REQ Biletleri İste"]
+        O3["Biletleri Kirbi/Hashcat Formatında Diske Yaz"]
+        O4["Offline Parola Kırma (GPU Wordlist / Brute-force)"]
+    end
+
+    subgraph SafeKerberoast ["Rric00 Güvenli Doğrulama Probu (T1558.003)"]
+        S1["Yalnızca Tek Bir Sentetik Test SPN'i Sorgula (N=1)"]
+        S2["TGS-REP Yanıtını RAM'de Karşıla (Diske Yazım YOK)"]
+        S3["Biletin SHA-256 Özetini Hesapla ve Kanıt Zarfına Ekle"]
+        S4["Bellek Tamponunu explicit_bzero ile Sıfırla ve Soketi Kapat"]
+    end
+
+    O1 -.->|"Dönüşüm Aksiyomu 2: 0-Bayt Döküm & Sentetik Kanarya"| S1
+```
+
+- **T1558.003 (Kerberoasting):**
+  - **Ofansif Risk:** Etki alanındaki tüm SPN hesaplarının TGS biletlerinin çekilip diske dökülmesi, parola karmaşıklığı zayıf olan servis hesaplarının çevrimdışı kırılması.
+  - **Rric00 Güvenli Eşdeğeri:** Hedefe tek bir sentetik test SPN sorgusu gönderilir. Bilet diske yazılmaz (`0 byte .dmp`), RAM'de SHA-256 özeti alınır, SIEM Event ID 4769 logu doğrulanır ve bellek anında temizlenir.
+- **T1558.004 (AS-REP Roasting):**
+  - **Ofansif Risk:** `DONT_REQ_PREAUTH` bayrağı aktif kullanıcıların AS-REP biletlerinin toplanarak şifrelenmiş kısmın çevrimdışı kırılması.
+  - **Rric00 Güvenli Eşdeğeri:** Salt-okunur LDAP sorgusu ile `userAccountControl:1.2.840.113556.1.4.803:=4194304` bayrağı aranır. Hiçbir kimlik bilgisi talep edilmez, hesap kilitlenmesi riski sıfırdır.
+- **T1558.001 (Golden Ticket):**
+  - **Ofansif Risk:** `krbtgt` hash'i ile sahte TGT üretilerek etki alanında kalıcı ve tespit edilemez tam yetkili oturum açılması.
+  - **Rric00 Güvenli Eşdeğeri:** Geçersiz kriptografik imzalı sentetik bir kanarya TGT üretilir, KDC'ye sunulur, KDC ret logu (Event ID 4768 / `KRB_AP_ERR_MODIFIED`) doğrulanır. Sahte bilet diske yazılmaz.
+- **T1003.001 / T1003.002 (LSASS & SAM Handle Audit):**
+  - **Ofansif Risk:** `lsass.exe` sürecinin veya `HKLM\SAM` kovanının diske kopyalanıp bellekten NTLM/Kerberos kimliklerinin çalınması.
+  - **Rric00 Güvenli Eşdeğeri:** Yalnızca `OpenProcess` (`PROCESS_VM_READ`) tanıtıcı erişimi veya Registry DACL izinleri test edilir. **0 bayt bellek dökümü** alınır ve tanıtıcı hemen kapatılır.
+
+---
+
+### 3.2 Yetki Yükseltme (Privilege Escalation) Probları
+
+- **T1548.003 (Sudo Rights & NOPASSWD):**
+  - **Ofansif Risk:** `/etc/sudoers` içindeki izinleri kullanarak GTFOBins ikilileri üzerinden anında root kabuk elde etmek.
+  - **Rric00 Güvenli Eşdeğeri:** `sudo -l -n` komutu ve `/etc/sudoers.d/` izinleri salt-okunur ayrıştırılır. NOPASSWD açığı tespit edildiğinde süreç çalıştırılmaz, zafiyet yapılandırması adli kanıta eklenir.
+- **T1548.001 (Linux Capabilities & SUID):**
+  - **Ofansif Risk:** `cap_setuid` veya SUID ikilisi ile root sürecine geçiş yapıp sistemi ele geçirmek.
+  - **Rric00 Güvenli Eşdeğeri:** `/proc/self/status` dosyasından `CapEff`, `CapPrm`, `CapAmb` bit maskeleri okunur. Standart dışı SUID ikilileri dosya sistemi taranarak listelenir; ikililer asla çalıştırılmaz.
+- **T1548.002 (Windows UAC Elevation Token):**
+  - **Ofansif Risk:** Fodhelper veya kayıt defteri bypass teknikleri ile UAC uyarısını atlayıp SYSTEM/High integrity kabuk açmak.
+  - **Rric00 Güvenli Eşdeğeri:** Geçerli sürecin belirteç bütünlük seviyesi (`GetTokenInformation` ile `TokenIntegrityLevel`) ve yükseltme türü (`TokenElevationTypeLimited`) salt-okunur incelenir.
+- **T1068 (Kernel Vulnerability & Sysctl Audit):**
+  - **Ofansif Risk:** Çekirdeğe bellek taşması veya yarış durumu tetikleyen C istismar kodu atıp çekirdeği panikletmek veya çökerterek root olmak.
+  - **Rric00 Güvenli Eşdeğeri:** Çekirdek sürümü ve koruma sysctl ayarları (`kernel.kptr_restrict`, `kernel.dmesg_restrict`, `fs.protected_regular`) salt-okunur okunur. İstismar kodu kesinlikle icra edilmez.
+- **T1611 (Container Escape):**
+  - **Ofansif Risk:** `/var/run/docker.sock` soketini bağlayıp ana işletim sisteminin diskini konteynere mount ederek host sistemde root olmak.
+  - **Rric00 Güvenli Eşdeğeri:** Docker soket erişim izinleri (`os.access`) ve cgroup sınırları denetlenir; sokete hiçbir HTTP komutu gönderilmez, ana host'a mount işlemi yapılmaz.
+
+---
+
+### 3.3 Bulut Altyapısı (Cloud Infrastructure) Probları
+
+- **T1552.005 (Cloud IMDSv1 vs IMDSv2):**
+  - **Ofansif Risk:** SSRF açığı üzerinden `http://169.254.169.254/latest/meta-data/iam/security-credentials/` adresinden geçici AWS anahtarlarını çalmak.
+  - **Rric00 Güvenli Eşdeğeri:** `169.254.169.254` adresine IMDSv2 token zorunluluğu (`X-aws-ec2-metadata-token-ttl-seconds`) başlığı ile HEAD sorgusu atılır. Dönen HTTP durum kodu (401 Unauthorized / 200 OK) ile IMDSv1'in açık olup olmadığı doğrulanır; gerçek kimlik verisi çekilmez.
+- **T1552.001 (Cloud Credentials File Permissions):**
+  - **Ofansif Risk:** `~/.aws/credentials` veya Azure CLI profil dosyalarını çalıp harici C2'ye sızdırmak.
+  - **Rric00 Güvenli Eşdeğeri:** Kimlik dosyalarının dosya izinleri (`stat.st_mode`) incelenir (Örn: `0600` veya `0400` kuralı). Dosya içeriği asla okunmaz veya ağa taşınmaz.
+- **T1526 (Cloud Service Discovery):**
+  - **Ofansif Risk:** Altyapıdaki tüm VM, S3, IAM ve RDS kaynaklarını tarayarak geniş çaplı sızıntı haritası çıkarmak.
+  - **Rric00 Güvenli Eşdeğeri:** Yalnızca yerel ortam değişkenleri (`AWS_DEFAULT_REGION`, `AZURE_CLIENT_ID`) ve yerel metadata servis varlığı kontrol edilir; bulut sağlayıcı API'sine toplu sorgu basılmaz.
+- **T1078.004 (Cloud Access Keys Rotation):**
+  - **Ofansif Risk:** Gizli IAM kullanıcısına kalıcı backdoor anahtarı ekleyip erişimi sürdürmek.
+  - **Rric00 Güvenli Eşdeğeri:** Mevcut erişim anahtarlarının yaş ve rotasyon politikası (90 gün kuralı) salt-okunur kontrol edilir. Yeni anahtar oluşturulmaz.
+
