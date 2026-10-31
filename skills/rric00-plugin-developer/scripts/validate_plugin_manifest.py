@@ -264,21 +264,32 @@ def main():
     target_path = os.path.abspath(args.path)
 
     if os.path.isfile(target_path):
-        ok, errs = validate_manifest_file(target_path)
-        companion_py = os.path.join(os.path.dirname(target_path), "plugin.py")
-        if os.path.isfile(companion_py):
-            py_ok, py_errs = validate_python_file(companion_py)
-            ok = ok and py_ok
-            errs.extend(py_errs)
-
-        if ok:
-            print(f"[+] VALID: {target_path} strictly conforms to Schema Version 3.0.")
-            sys.exit(0)
+        if target_path.endswith(".py"):
+            ok, errs = validate_python_file(target_path)
+            if ok:
+                print(f"[+] VALID: {target_path} strictly conforms to Python SDK lifecycle contracts.")
+                sys.exit(0)
+            else:
+                print(f"[-] FAILED: {target_path} violates SDK code rules:")
+                for e in errs:
+                    print(f"    - {e}")
+                sys.exit(1)
         else:
-            print(f"[-] FAILED: {target_path} violates schema rules:")
-            for e in errs:
-                print(f"    - {e}")
-            sys.exit(1)
+            ok, errs = validate_manifest_file(target_path)
+            companion_py = os.path.join(os.path.dirname(target_path), "plugin.py")
+            if os.path.isfile(companion_py):
+                py_ok, py_errs = validate_python_file(companion_py)
+                ok = ok and py_ok
+                errs.extend(py_errs)
+
+            if ok:
+                print(f"[+] VALID: {target_path} strictly conforms to Schema Version 3.0.")
+                sys.exit(0)
+            else:
+                print(f"[-] FAILED: {target_path} violates schema rules:")
+                for e in errs:
+                    print(f"    - {e}")
+                sys.exit(1)
 
     elif os.path.isdir(target_path):
         total, passed, errs = scan_directory(target_path)
