@@ -63,7 +63,7 @@ plan/
 │   ├── phase13_implementation_plan.md     # Faz 13 (Tamamlandı): Genişletilmiş Kurumsal ATT&CK Matrisi, İki Katmanlı Cleanup & Duman Kabul Testi (28 Commit / 14 Blok)
 │   ├── PHASE14_IMPLEMENTATION_PLAN.md     # Faz 14 (Tamamlandı): 50 yeni doğrulama probu, 69 eklentilik katalog ve 138 koşum (64 Commit / 32 Blok)
 │   ├── phase15_implementation_plan.md     # Faz 15 (Tamamlandı): 69 eklentilik katalog için AI skill ve güvenlik bekçisi mimarisi (28 Commit / 14 Blok)
-│   └── PHASE15_1_RL_AGENT_ARCHITECTURE.md # Faz 15.1 (Planlanan): insan onaylı, policy-enforced RL öneri motoru
+│   └── phase15_1_rl_agent_architecture.md # Faz 15.1 (Planlanan): Çok Adımlı POMDP Doğrulama, MaskablePPO & Benchmark Harness (24 Commit / 12 Blok)
 │
 └── [TAMAMLANAN FAZ PLANLARI (HISTORICAL PHASE ROADMAPS)]
     ├── PHASE3_IMPLEMENTATION_PLAN.md      # Faz 3: Wire Protocol v3 Eşit Görev Dağılımı ve Mühendislik Planı

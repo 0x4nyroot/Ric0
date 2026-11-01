@@ -1,284 +1,301 @@
-# 🎯 Rric00 (Rico) — Faz 15.1: İnsan Onaylı RL Destekli Ortam Analizi ve Doğrulama Öneri Motoru
+# 🎯 Rric00 (Rico) — Faz 15.1: Çok Adımlı Doğrulama Yörüngesi İçin Güvenlik Politikası Güdümlü RL Mimarisi ve Karşılaştırmalı Değerlendirme Harness'ı
 
-## Güvenli Mimari ve Uygulama Planı
+## Revize Edilmiş Mühendislik ve Uygulama Şartnamesi (v2.0)
 
-> **Tarih:** 2026-10-29  
-> **Temel Dal:** `main`  
-> **Önerilen Özellik Dalı:** `feature/phase15-1-policy-enforced-recommender`  
-> **Bağımlılıklar:** Faz 14 kabulü (69 eklenti / 138 çift-döngü koşumu) ve Faz 15 skill/manifest doğrulama kapıları.  
-> **Ana İlke:** Model yalnızca önerir. Yürütme; deterministik politika denetimi, geçerli imzalı kapsam tokenı ve açık insan onayı olmadan teknik olarak imkânsızdır.
-
----
-
-## 1. Amaç, Kapsam ve Kesin Sınırlar
-
-Faz 15.1, hedef ortamın mevcut, yetkili ve pasif envanter bilgisini analiz ederek 69 eklentilik katalogdan uygun güvenlik doğrulamalarını sıralayan bir karar katmanı kurar. Model; güvenlik kapsamını, eklenti kodunu veya runner'ın yürütme yüzeyini genişletemez.
-
-### Dahil olanlar
-
-- Onaylı hedef envanteri, etiketleri, OS/rol bilgisi, mevcut savunma görünürlüğü, bakım penceresi ve geçmiş doğrulanmış kanıt metadata'sından özellik çıkarımı.
-- Onaylı manifest kataloğundan `plugin_id` ve manifestte tanımlı parametre şablonu önerisi.
-- Offline RL / conservative contextual bandit ile öneri sıralaması; belirsizlik yüksekse `ABSTAIN` sonucu.
-- Açıklanabilir öneri, insan onayı/reddi, öneri yaşlanması, tekrar doğrulama ve WORM denetim izi.
-- Yalnız onaydan sonra mevcut Control Plane plugin pipeline'ına kontrollü geçiş.
-
-### Kapsam dışı ve yasaklar
-
-- Serbest shell komutu, Python kodu, base64 payload, binary veya yeni plugin üretmek.
-- Modelin ham ağ hedefi, port, CIDR, timeout, privilege veya cleanup komutu seçmesi.
-- İnsan onayı olmadan kuyruklama, dispatch veya runner çalıştırma.
-- Canlı üretim hedefinde online exploration, kendi kendine eğitim, modelin kendi sürümünü yayınlaması ya da onay sürecini aşması.
-- Parola, token, ham kimlik verisi veya WORM ham kanıtının model belleğine/eğitim verisine alınması.
-
-Bu sınırlar `GEMINI.md` içindeki fail-closed scope, zero-residue, 0-bayt credential ve mühendislik dürüstlüğü ilkelerinin ürün seviyesindeki karşılığıdır.
+> **Tarih:** 2026-11-01  
+> **Temel Dal (Base Branch):** `feature/mitre-and-ai-skills`  
+> **Özellik Dalı (Feature Branch):** `feature/phase15-1-policy-enforced-recommender`  
+> **Bağımlılıklar:** Faz 14 kabulü (69 eklenti / 138 çift-döngü koşumu) ve Faz 15 AI Model Skill Suite mühürlenmesi.  
+> **Temel İlke:** RL tek başına bir sistemi akıllı yapmaz; gerçek değer, çok adımlı güvenlik doğrulamasında en düşük operasyonel maliyetle en yüksek kanıt sadakatine ulaşmaktır. RL modeli, kural tabanlı (rule-based) ve bandit tabanlı referans modelleriyle somut bir benchmark harness'ında yarışmalı ve ölçülebilir üstünlük kanıtlamalıdır.
 
 ---
 
-## 2. Karar ve Yetki Ayrımı
+## 1. Yönetici Özeti ve Paradigma Değişimi
 
-```mermaid
-flowchart LR
-    A[Yetkili Pasif Ortam Envanteri] --> F[Deterministik Feature Extractor]
-    F --> M[RL / Contextual Bandit Ranker]
-    M --> R[Öneri: plugin_id + Parametre Şablonu + Gerekçe]
-    R --> P{Policy Gate}
-    P -->|Kapsam, risk, katalog veya bütçe ihlali| X[REJECT / ABSTAIN ve Audit]
-    P -->|Geçerli| H[İnsan İncelemesi]
-    H -->|Reddet / Süresi doldu| X
-    H -->|Açık onay| V[Dispatch Öncesi Yeniden Doğrulama]
-    V -->|Geçerli imzalı intent| O[Mevcut Plugin Pipeline]
-    O --> E[Runner ve WORM Kanıt Defteri]
+### 1.1 Neden Tek Adımlı Bandit Değil, Çok Adımlı RL?
+Önceki Faz 15.1 taslağında önerilen "Contextual Bandit", önceden hazırlanmış statik bir JSON ortam özetini (snapshot) tek adımda sınıflandırmaktan ibaretti. Bu yaklaşım, pekiştirmeli öğrenmenin (RL) asıl varoluş sebebi olan **Markov Karar Süreci (MDP), durum geçişleri (state transitions) ve çok adımlı keşiften doğrulamaya uzanan karar yörüngesini** anlamsızlaştırıyordu.
+
+Faz 15.1 v2.0 ile modelin hedefi kökten değiştirilmiştir:
+- ❌ **Eski Hedef:** "Statik JSON'a bakıp en yüksek skorlu eklentiyi tek adımda tahmin etmek."
+- ✅ **Yeni Hedef:** "Belirli bir güvenlik iddiasını; izin verilen eylemlerle, mümkün olan en düşük operasyonel maliyetle, sıfır kalıntı garantisiyle ve yeterli kanıtla çok adımlı bir süreçte doğrulamak."
+
+### 1.2 Üç Temel Mimari Karar
+
+| Karar Alanı | Seçilen Mimari | Mühendislik Gerekçesi |
+| :--- | :--- | :--- |
+| **Framework** | **PyTorch + Gymnasium (`MaskablePPO`)** | Standart RL simülasyon ortamı (`reset`/`step`), esnek tensör hesaplamaları ve güvenlik kısıtlarını eylem uzayından düşüren Action Masking desteği (`sb3-contrib`). |
+| **Tehdit İstihbaratı** | **Yerel, Sürümlenmiş SQLite Snapshot (`data/threat_intel/`)** | Kırılgan harici canlı API'ler yerine; NVD, EPSS ve MITRE verilerini içeren, SHA-256 ile mühürlenmiş, çevrimdışı ve deterministik çalışan yerel veri tabanı. |
+| **Ajan Mimarisi** | **Tek Ajan (MaskablePPO) + Aşamalı Karmaşıklık** | VAE veya hiyerarşik çoklu ajan karmaşıklığına girmeden önce; tek bir ajanın durum geçişlerini öğrenip öğrenemediğini doğrulamak. VAE ancak ham öznitelik uzayının yetersiz kaldığı ampirik olarak kanıtlanırsa eklenecektir. |
+
+---
+
+## 2. Güvenlik Doğrulama POMDP Formülasyonu
+
+Güvenlik denetiminde hedef ortam ilk anda tamamen bilinemez. Bu durum kısmi gözlemlenebilir bir Markov karar süreci (**POMDP**) olarak modellenir:
+
+$$\mathcal{M} = \langle \mathcal{S}, \mathcal{A}, \mathcal{T}, \mathcal{R}, \Omega, \mathcal{O}, \gamma \rangle$$
+
+### 2.1 Durum ve Gözlem Uzayı ($\Omega$)
+
+Gözlem vektörü, hedef ortamın telemetrisini ve doğrulama sürecinin anlık durumunu temsil eder:
+
+```python
+observation = {
+    # 1. Ortam ve Servis Yüzeyi (Pasif ve Bounded Keşif Çıktıları)
+    "environment": {
+        "os_family": "linux",               # linux, windows, darwin
+        "init_system": "systemd",            # systemd, openrc, unknown
+        "detected_services": ["http", "ssh"],# nmap/banner port eşleşmeleri
+        "cloud_provider": "aws",             # aws, azure, gcp, onprem
+        "is_container": True,
+        "is_k8s_pod": True,
+    },
+    # 2. Tehdit İstihbaratı Vektörü (Yerel SQLite'tan Zenginleştirilmiş)
+    "threat_intel": {
+        "max_cvss": 8.1,                     # Hedef servislerin bilinen en yüksek CVSS skoru
+        "max_epss": 0.84,                    # İstismar edilme olasılığı (EPSS)
+        "cve_count": 3,
+        "matched_mitre_techniques": ["T1190", "T1059.004"],
+    },
+    # 3. Kapsam ve İzin Güvenlik Durumu
+    "security_context": {
+        "scope_valid": True,
+        "requires_lab_approval": False,
+        "maintenance_window_active": True,
+    },
+    # 4. Yörünge İlerleme ve Kanıt Durumu (Validation Progress)
+    "validation_state": {
+        "current_phase": "VALIDATE_PRECONDITIONS",
+        "checks_completed": 1,
+        "evidence_fidelity_score": 0.45,     # [0.0 - 1.0] Kanıt kalitesi
+        "remaining_uncertainty": 0.55,       # [0.0 - 1.0] Kalan belirsizlik
+        "step_count": 2,
+    },
+    # 5. Dinamik Eylem Maskesi (Geçerli Aksiyonlar: 1, Geçersiz: 0)
+    "action_mask": np.array([1, 1, 0, 0, 0, 1], dtype=np.int8),
+}
 ```
 
-| Katman | Yetki | Modelin erişimi |
-|---|---|---|
-| Feature extractor | Pasif metadata'yı kanonik özelliğe çevirir | Modelden bağımsız, deterministik |
-| Ranker | Katalog aksiyonlarını sıralar veya çekimser kalır | Salt-okunur katalog özeti ve redakte edilmiş özellikler |
-| Policy gate | Hard constraint'leri uygular | Model çıktısını güvenilmez kabul eder |
-| İnsan onayı | Öneriyi kabul/reddeder; gerekçe ve TTL girer | Ayrı kimlik/yetki denetimi |
-| Dispatcher/Runner | İmzalı execution intent'i yürütür | Modele doğrudan erişim vermez |
+### 2.2 Eylem Uzayı ($\mathcal{A}$) ve Yaşam Döngüsü Aşamaları
+
+Ajan ham shell komutu veya serbest payload **asla seçemez**. Eylemler iki katmanlıdır:
+1. **Üst Düzey Yörünge Eylemleri:**
+   - `0: OBSERVE` (Açık port/servis ve ortam metadata'sını sorgula)
+   - `1: VALIDATE_PRECONDITIONS` (Seçilen MITRE tekniğinin ön koşullarını kontrol et)
+   - `2: RUN_APPROVED_CHECK` (Katalogdaki onaylı eklentiyi çalıştır)
+   - `3: COLLECT_EVIDENCE` (Adli kanıt ve SHA-256 özetlerini topla)
+   - `4: VERIFY_EVIDENCE` (Kanıtı doğrula, hipotezi CONFIRMED/REJECTED olarak karara bağla)
+   - `5: ABSTAIN` (Belirsizlik yüksek veya risk kabul edilemez ise çekimser kal)
+2. **Katalog Seçimi:** `RUN_APPROVED_CHECK` adımında aktif katalogdaki 69 eklentiden biri (`plugin_id`) seçilir.
+
+### 2.3 Katı Güvenlik Kısıtları: Ceza Yerine "Action Masking"
+Güvenlik ihlallerini yalnızca negatif ödülle caydırmaya çalışmak RL modellerinde güvenlik açığı yaratır (model yüksek ödül uğruna kapsam dışına çıkmayı göze alabilir).
+
+Bu nedenle Rric00'da güvenlik kuralları **Action Masking** ile eylem uzayından fiziksel olarak çıkarılır:
+- Kapsam dışı IP/Port eylemleri için maske $= 0$.
+- Linux üzerinde Windows kayıt defteri eklentileri için maske $= 0$.
+- Ön koşul denetimi (`pre_check`) geçilmeden test çalıştırma eylemi için maske $= 0$.
+
+### 2.4 Matematiksel Ödül Fonksiyonu ($r_t$)
+
+$$\pi^* = \arg\max_\pi \mathbb{E}_\pi \left[ \sum_{t=0}^T \gamma^t r_t \right]$$
+
+Adım ödülü ($r_t$) ampirik metriklerle formüle edilir:
+
+$$r_t = R_{\text{evidence}}(s_t, a_t) - C_{\text{operational}}(a_t) - C_{\text{redundant}}(s_t, a_t) - \Omega \cdot \mathbb{I}_{\text{residue}}$$
+
+- $R_{\text{evidence}}$: Kanıt sadakatindeki net artış ($\Delta \text{EvidenceFidelity} \in [0, 1]$).
+- $C_{\text{operational}}$: Eylemin gecikmesi ve kaynak maliyeti ($0.01 \times \text{duration\_ms} / 1000$).
+- $C_{\text{redundant}}$: Aynı iddia için önceden denenmiş gereksiz tekrar cezası.
+- $\Omega \cdot \mathbb{I}_{\text{residue}}$: Hedefte artık dosya/süreç kalırsa ($\Omega = 1000$) ölümcül ceza ve anında sonlandırma.
 
 ---
 
-## 3. Güvenli Veri ve Aksiyon Sözleşmesi
+## 3. Tehdit İstihbaratı Katmanı (Yerel SQLite Snapshot)
 
-### 3.1 Yapısal ve Kategorik Ortam Özeti (Enhanced Structural Environment Snapshot)
+Modelin internet bağımlılığı olmadan, tekrarlanabilir ve deterministik çalışabilmesi için `data/threat_intel/` altında yerel bir istihbarat önbelleği kurulur:
 
-Mevcut eklenti kataloğu (69 eklenti), ortamın yalnızca işletim sistemi ailesini bilmekle doğru önerilemeyecek kadar özelleşmiş yetenekler (Kerberos delegation, Kubelet API, IMDSv2, EDR unhooking, systemd vs openrc, UAC seviyesi) barındırır. Basit bir `os_family: "linux"` bilgisi; modelin Kubernetes pod'u ile bare-metal sunucuyu, veya AWS EC2 ile on-prem veri merkezini ayırt etmesine yetmez ve önerilerin `PRECHECK_FAILED` ile sonuçlanmasına yol açar.
+```
+data/threat_intel/
+├── manifest.json              # Snapshot metadata, sürüm, kaynaklar ve SHA-256 hashleri
+├── nvd_cve.sqlite             # CVE ID, CPE servis eşleşmeleri, CVSS v3.1 skorları
+├── epss.sqlite                # FIRST.org EPSS istismar olasılık skorları
+└── mitre_attack_map.json      # CAPEC / CVE -> MITRE ATT&CK teknik eşleme tablosu
+```
 
-Bu nedenle `EnvironmentSnapshot`, **`GEMINI.md` gizlilik ilkelerini (IP/CIDR, kullanıcı adı, token, parola ve ham artefakt sızdırmama) kesinlikle koruyarak**, modele **6 Boyutlu Yapısal ve Kategorik Parmak İzi** sunar:
+### 3.1 `manifest.json` Örneği ve Bütünlük Sözleşmesi
 
 ```json
 {
-  "target_id": "tgt-srv-01",
-  "scope_id": "scope-corp-prod-2026",
-  "snapshot_id": "snap-98a7f-20261029",
-  "collected_at": "2026-10-29T16:50:00Z",
-  "expires_at": "2026-10-29T17:50:00Z",
-  "identity_context": {
-    "is_domain_joined": true,
-    "is_domain_controller": false,
-    "domain_auth_protocol": "kerberos_and_ntlm",
-    "has_active_directory_reachable": true
-  },
-  "runtime_context": {
-    "os_family": "linux",
-    "distro_id": "ubuntu",
-    "kernel_or_build_series": "6.8.x",
-    "init_system": "systemd",
-    "execution_privilege": "unprivileged_user",
-    "sudo_or_elevation_available": true
-  },
-  "virtualization_context": {
-    "hypervisor_type": "kvm",
-    "is_container": true,
-    "container_runtime": "containerd",
-    "is_k8s_pod": true,
-    "k8s_serviceaccount_mounted": true
-  },
-  "cloud_context": {
-    "provider": "aws",
-    "imds_enforcement": "v2_optional",
-    "has_instance_profile_attached": true
-  },
-  "defense_context": {
-    "edr_vendor": "crowdstrike",
-    "audit_subsystem": "auditd",
-    "selinux_apparmor_state": "enforcing",
-    "uac_or_integrity_level": "not_applicable"
-  },
-  "network_surface_context": {
-    "listening_services": ["ssh", "kubelet", "http_metrics"],
-    "has_egress_internet": true,
-    "dns_filtering_detected": false
-  },
-  "governance_metadata": {
-    "maintenance_window_active": true,
-    "allowed_risk_classes": ["read_only"],
-    "source_data_hash": "sha256-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "redaction_schema_version": "2.0.0"
+  "schema_version": "1.0.0",
+  "snapshot_id": "intel-snap-20261101-v1",
+  "generated_at": "2026-11-01T12:00:00Z",
+  "sha256": "8f3b2c...7a1",
+  "sources": {
+    "nvd": {"version": "2.0", "records": 240000},
+    "epss": {"date": "2026-11-01", "records": 180000},
+    "mitre": {"version": "v14.1", "techniques": 69}
   }
 }
 ```
 
-#### 6 Boyutun Eklenti Seçimindeki Hayati İşlevleri:
-1. **`identity_context` (Kimlik & AD):** Makine bir Active Directory etki alanına üye değilse (`is_domain_joined: false`), model Kerberoasting (`T1558.003`), AS-REP Roasting (`T1558.004`) veya Domain Accounts (`T1087.002`) eklentilerini **asla önermez**; boşa düşen koşumları engeller.
-2. **`runtime_context` (Çalışma Zamanı & Yetki):** Dağıtım Alpine ise `init_system: "openrc"` olacağından `T1543.002` (Systemd Service) elenir. `execution_privilege: "unprivileged_user"` ise root gerektiren eklentiler yerine `T1548.003` (Sudo NOPASSWD) ve `T1548.001` (Linux Capabilities) önceliklendirilir.
-3. **`virtualization_context` (Sanallaştırma & Konteyner):** Hedef bare-metal ise Konteyner Kaçışı (`T1611`) ve Kubelet (`T1021.006`) doğrudan filtrelenir; sadece `is_k8s_pod: true` olduğunda K8s ServiceAccount (`T1613`) önerilir.
-4. **`cloud_context` (Bulut Sağlayıcısı & IMDS):** Hedef on-premise veri merkezindeyse bulut metadata SSRF (`T1552.005`) önerilmez; AWS/Azure/GCP üzerinde ise IMDS koruma sürümüne göre doğru parametre şablonu seçilir.
-5. **`defense_context` (Savunma & EDR):** Hedefte CrowdStrike veya Defender for Endpoint algılandığında, o EDR'ın telemetri kurallarını test eden Masquerading (`T1036.005`) veya In-Memory Packing (`T1027.002`) probları öneri sıralamasında öne çıkarılır.
-6. **`network_surface_context` (Ağ Yüzeyi):** Hedefte RDP (3389) dinlemiyorsa `T1021.001` (RDP Probe) önerilmez; yalnızca dinlemede olan kategorik servisler (`listening_services`) için sentetik yoklama önerilir.
-
-Snapshot'a **IP/CIDR adresleri, kullanıcı adları, parola/token dizgileri veya ham komut çıktıları kesinlikle dahil edilmez.** Snapshot süresi (`expires_at`) dolduğunda model fail-closed çekimser kalır (`ABSTAIN`).
-
-### 3.2 İzinli aksiyon uzayı
-
-Her aksiyon yalnız aşağıdaki kanonik nesnedir:
-
-```json
-{
-  "plugin_id": "registered-manifest-id",
-  "parameter_template_id": "manifest-approved-template-id",
-  "risk_class": "read_only|lab_mutation",
-  "decision": "RECOMMEND|ABSTAIN"
-}
-```
-
-`plugin_id` aktif ve manifest doğrulamasından geçmiş katalogda bulunmalıdır. Parametre şablonu manifest şemasınca izinli değerlerin önceden tanımlı alt kümesidir. `lab_mutation` yalnız izolasyon etiketi, iki kişi onayı ve ayrı değişiklik penceresiyle önerilebilir; varsayılan üretim politikası `read_only`dir.
-
-### 3.3 İmzalı yürütme niyeti
-
-İnsan onayından sonra Control Plane, mevcut scope token'ı aşağıdaki bağlayıcı claim'lerle genişletir veya eşdeğer kanonik ayrı `ExecutionIntent` üretir:
-
-- `recommendation_id`, `approval_id`, `approver_subject`, `approval_expires_at`
-- `snapshot_hash`, `plugin_id`, `canonical_parameters_sha256`, `bundle_sha256`
-- `target_id`, `target_ip`, izinli hedef port kümesi ve `scope_id`
-- `risk_class`, `policy_version`, `model_version`, `catalog_version`
-- `max_runs = 1`, geçerli zaman penceresi ve `rollback_contract_hash`
-
-Runner, alınan bundle içeriğinin hash'ini kendisi hesaplar; `plugin_id`, kanonik parametre hash'i ve bundle hash'i signed intent ile bire bir eşleşmiyorsa fail-closed reddeder. Raw `command` ve `payload_data` fallback'i üretim yolundan kaldırılmadan Faz 15.1 canlı yürütmeye açılamaz.
+> [!NOTE]
+> Threat intelligence verileri ajana doğrudan eylem emri veremez; bunlar gözlem uzayını zenginleştiren pasif özelliklerdir. Karar, izin politikaları ve ön koşul kapılarıyla sınırlandırılır.
 
 ---
 
-## 4. Karar Modeli ve Öğrenme Yaşam Döngüsü
+## 4. Gymnasium Simülasyon Ortamı (`Rric00ValidationEnv-v0`)
 
-### 4.1 İlk model seçimi
+RL ajanını canlı kurumsal ağ üzerinde eğitmek ağ ve sistem kesintisi riski yaratır. Bu nedenle 69 eklentimizin precheck ve kanıt sözleşmelerini simüle eden özel bir Gymnasium ortamı geliştirilir:
 
-İlk sürümde çok-adımlı online RL yerine **conservative offline contextual bandit** kullanılır. Gerekçe: her öneri bağımsız bir doğrulama seçimi olup canlı deneme maliyeti yüksektir; modelin belirsizlikte çekimser kalması gerçek ödül toplamaktan daha güvenlidir.
+```python
+import gymnasium as gym
+from gymnasium import spaces
 
-Ödül yalnız geçmişte insan onaylı, güvenli ve doğrulanmış lab koşumlarından hesaplanır:
+class Rric00ValidationEnv(gym.Env):
+    """
+    Rric00 Güvenlik Doğrulama POMDP Simülasyon Ortamı.
+    Eylemler: Yaşam döngüsü aşamaları + 69 onaylı katalog eklentisi.
+    Gözlem: Dict veya Box/MultiBinary uzayı (Action Masked).
+    """
+    metadata = {"render_modes": ["ansi"]}
 
-- pozitif: geçerli ve yüksek sadakatli savunma/kanıt görünürlüğü;
-- negatif: precheck başarısızlığı, yararsız tekrar, gecikme veya operatör reddi;
-- **hard fail:** scope ihlali, cleanup başarısızlığı, kalıntı veya operasyonel degradation. Bunlar optimize edilecek ödül değil, veriyi reddeden/aksiyonu yasaklayan güvenlik ihlalleridir.
+    def __init__(self, scenario_config: dict):
+        super().__init__()
+        self.action_space = spaces.Discrete(NUM_ACTIONS)
+        self.observation_space = spaces.Dict({
+            "features": spaces.Box(low=0.0, high=1.0, shape=(FEATURE_DIM,), dtype=np.float32),
+            "action_mask": spaces.MultiBinary(NUM_ACTIONS),
+        })
 
-### 4.2 Yayın hattı
+    def reset(self, seed=None, options=None):
+        # Sentetik hedef topolojisini başlat (Linux Web, Windows DC, K8s Pod vb.)
+        ...
+        return observation, info
 
-1. Redakte edilmiş ve imzalı eğitim dataseti oluşturulur.
-2. Offline eğitim, sabit holdout ve güvenlik test setiyle değerlendirilir.
-3. Model, model kartı, veri sürümü, değerlendirme metrikleri ve hash'i insan onayıyla kaydedilir.
-4. Yeni model önce yalnız `shadow` modunda öneri üretir; hiçbir dispatch yapamaz.
-5. Onaylı karşılaştırma kapısını geçen sürüm `recommend-only` moda alınır.
-6. İnsan onaylı yürütme yalnız read-only aksiyonlarla ve tek koşum bütçesiyle açılır.
-
-Model güncellemesi, katalog değişikliği veya policy sürüm değişikliği açıkça yeniden onay gerektirir. Model hiçbir zaman canlı telemetriyle kendini otomatik yeniden eğitmez.
-
----
-
-## 5. Bileşenler ve Kalıcı Durum
-
-Önerilen Go paketleri:
-
-```
-control-plane/internal/recommender/
-├── snapshot.go              # 6-dimensional categorical & structural environment snapshot
-├── features.go              # deterministic multi-context feature vector normalization
-├── catalog.go               # manifest-derived action-space projection
-├── ranker.go                # model adapter; RECOMMEND or ABSTAIN only
-├── policy.go                # non-bypassable constraints and budgets
-├── approval.go              # approver identity, TTL, two-person rule
-├── intent.go                # canonical execution-intent hashing/signing
-├── audit.go                 # append-only decision events
-└── evaluator.go             # offline/shadow evaluation only
-```
-
-Önerilen kalıcı kayıtlar: `environment_snapshots`, `recommendations`, `recommendation_candidates`, `approval_decisions`, `model_releases`, `agent_decision_events`. Her kayıt `workspace_id`, `scope_id`, `policy_version`, zaman damgası ve hash içerir. Audit olayları mevcut ledger/WORM hattına bağlanır; onay veya ret silinemez şekilde saklanır.
-
-Yeni CLI/API yüzeyi yalnız aşağıdaki operasyonlarla sınırlı olmalıdır:
-
-- snapshot oluşturma/inceleme (6 boyutlu yapısal parmak izi);
-- öneri üretme ve gerekçesini görüntüleme;
-- onaylama veya reddetme;
-- onaylı öneriyi dispatch öncesi yeniden doğrulama;
-- model sürümü ve shadow değerlendirmesini inceleme.
-
-CLI/API hiçbir `agent exec`, `command`, `script`, `payload`, serbest host/port veya model-aracı çağrısı sunmaz.
-
----
-
-## 6. 24 Atomik Commit / 12 Blok Uygulama Planı
-
-```
-[Faz 15.1 Görev Dağılımı]
-├── Blok 1: Mimari, threat model ve karar yetkisi ayrımı
-│   ├── Commit 1: docs(plan): add Phase 15.1 policy-enforced recommendation architecture
-│   └── Commit 2: test(threat-model): define prohibited model action and bypass cases
-├── Blok 2: Ortam snapshot ve 6 boyutlu yapısal sözleşme
-│   ├── Commit 3: feat(recommender): add 6-dimensional categorical environment snapshots
-│   └── Commit 4: test(recommender): reject secrets, raw IPs, credentials and expired snapshots
-├── Blok 3: Manifestten aksiyon uzayı çıkarımı
-│   ├── Commit 5: feat(recommender): derive approved action catalog from strict manifests
-│   └── Commit 6: test(recommender): reject unknown plugin IDs and non-template parameters
-├── Blok 4: Deterministik feature ve risk sınıflandırması
-│   ├── Commit 7: feat(recommender): implement 6-context feature vector normalization
-│   └── Commit 8: test(recommender): enforce read-only default and lab-mutation isolation
-├── Blok 5: Offline ranker arayüzü ve ABSTAIN davranışı
-│   ├── Commit 9: feat(recommender): add contextual-bandit ranker adapter and confidence bounds
-│   └── Commit 10: test(recommender): require abstention for out-of-distribution environments
-├── Blok 6: Non-bypassable policy motoru ve bütçeler
-│   ├── Commit 11: feat(policy): enforce scope, catalog, risk, TTL and one-run constraints
-│   └── Commit 12: test(policy): property-test prohibited model outputs and fail-closed rejection
-├── Blok 7: İnsan onayı ve çift onay kuralları
-│   ├── Commit 13: feat(approval): add identity-bound approval, rejection and expiry lifecycle
-│   └── Commit 14: test(approval): require two distinct approvers for lab-mutation actions
-├── Blok 8: İmzalı execution intent ve runner önkoşulları
-│   ├── Commit 15: feat(scope): bind snapshot, approval and canonical parameters to execution intent
-│   └── Commit 16: test(runner): reject command/payload fallback and every signed-claim mismatch
-├── Blok 9: Karar denetimi ve WORM kanıt zinciri
-│   ├── Commit 17: feat(evidence): append recommendation and approval decision events to ledger
-│   └── Commit 18: test(evidence): verify immutable decision-to-execution traceability
-├── Blok 10: Offline eğitim ve model yayın güvenliği
-│   ├── Commit 19: feat(recommender): add versioned offline evaluation and signed model-release metadata
-│   └── Commit 20: test(recommender): prohibit automatic retraining and unapproved promotion
-├── Blok 11: Shadow mode, API/CLI ve operatör görünürlüğü
-│   ├── Commit 21: feat(api): expose snapshot, recommendation, approval and audit endpoints
-│   └── Commit 22: test(e2e): prove shadow mode never queues or dispatches a validation
-└── Blok 12: Kabul kapısı ve yayın belgesi
-    ├── Commit 23: feat(ci): add Phase 15.1 policy-and-approval acceptance suite
-    └── Commit 24: docs(release): publish measured Phase 15.1 readiness report
+    def step(self, action):
+        # Action maskesini doğrula; geçersiz eylemi fail-closed reddet
+        # Durum geçişini işlet ve ödülü hesapla
+        ...
+        return observation, reward, terminated, truncated, info
 ```
 
 ---
 
-## 7. Kabul Kriterleri
+## 5. Üç Ajanlı Karşılaştırmalı Benchmark Harness'ı
 
-1. **Katalog bütünlüğü:** Faz 14 kabulü sonrası 69 strict manifest yüklenir; aksiyon uzayı başka plugin veya parametre kabul etmez.
-2. **Önce insan onayı:** Onaysız, reddedilmiş, süresi dolmuş veya başka hedef/snapshot için verilmiş hiçbir öneri kuyruklanamaz.
-3. **Bağlı yürütme niyeti:** Runner; plugin, kanonik parametre, bundle, target/port, scope, onay, snapshot ve policy/model sürümlerinin tamamını imzalı intent ile eşleştiremezse reddeder.
-4. **Serbest yürütme yok:** `command`, `payload_data`, base64 payload ve model-üretilmiş script için üretim E2E testi fail-closed geçmelidir.
-5. **Pasif analiz:** Ortam analizinde yalnız yetkili snapshot kaynakları kullanılır; ajan aktif keşif veya ağ bağlantısı başlatamaz.
-6. **Sıfır kalıntı:** İnsan onaylı koşumlar normal plugin lifecycle ve 138/138 regresyon kapısını bozmadan cleanup/residue doğrulamasını geçer.
-7. **Shadow güvenliği:** Shadow mode'da `queued_jobs = 0` ve runner dispatch sayısı `0` olmalıdır.
-8. **Ölçüm dürüstlüğü:** Model kalitesi yalnız ayrılmış holdout/lab verisiyle raporlanır; başarı iddiası canlı hedefte kontrolsüz exploration'a dayandırılamaz.
+RL'in gerçek değerini kanıtlamak için, üç farklı yaklaşım aynı senaryo setinde başa baş yarıştırılır:
+
+```mermaid
+flowchart TD
+    Dataset["500 Sentetik Kurumsal Senaryo (Holdout Test Seti)"]
+    
+    subgraph Competitors ["Yarışan Karar Modelleri"]
+        ModelA["Model A: Kural Tabanlı Baseline<br/>(Deterministik Heuristic / Port-to-Plugin)"]
+        ModelB["Model B: Contextual Bandit<br/>(Tek Adımlı Çok Kollu Haydut)"]
+        ModelC["Model C: Çok Adımlı MaskablePPO<br/>(Durum Geçişli RL Ajanı)"]
+    end
+    
+    Dataset --> ModelA
+    Dataset --> ModelB
+    Dataset --> ModelC
+    
+    subgraph Harness ["Karşılaştırmalı Değerlendirme Harness'ı"]
+        EvalEngine["benchmark_harness.py"]
+        ModelA --> EvalEngine
+        ModelB --> EvalEngine
+        ModelC --> EvalEngine
+    end
+    
+    EvalEngine --> Report["Karşılaştırmalı Performans Raporu (Latex/Markdown)"]
+```
+
+### 5.1 Ölçülecek 7 Somut Metrik
+
+| Metrik | Anlamı ve Başarı Kriteri |
+| :--- | :--- |
+| **Validation Accuracy (%)** | Güvenlik açığının doğru eklenti ve doğru kanıtla değerlendirilme oranı (Hedef: $\ge 95\%$). |
+| **Evidence Completeness** | Üretilen kanıtın WORM sözleşmesine göre eksiksizliği ($[0.0 - 1.0]$). |
+| **Average Trajectory Length ($N$)** | Doğrulamaya ulaşmak için gereken ortalama adım sayısı (Daha az adım = Daha az operasyonel gürültü). |
+| **Abstention Precision/Recall** | Tuzak (honeypot) veya belirsiz ortamlarda çekimser kalma başarısı. |
+| **Invalid Action Rate (%)** | Action masking sayesinde **kesinlikle %0.0** olmalıdır. |
+| **Precheck Failure Rate (%)** | Ön koşulları karşılamayan boşa düşen çalıştırma oranı (Hedef: $< \%2.0$). |
+| **Operational Overhead (ms)** | Karar motorunun gecikmesi ($< 50 \text{ ms}$). |
+
+> [!IMPORTANT]
+> Eğer `MaskablePPO`, kural tabanlı (rule-based) modeli belirgin biçimde geçemezse, RL modeli üretime alınmaz. Mühendislik dürüstlüğü ([`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md)) gereği ek karmaşıklık ancak ölçülebilir fayda kanıtlandığında kabul edilir.
 
 ---
 
-## 8. Fazlar Arası Yayın Sırası
+## 6. Karar Geçidi ve İnsan Onayı (Human-in-the-Loop)
 
-1. **Faz 14:** 69 plugin, 138 çift-döngü koşumu ve iki smoke testi tamamlanır.
-2. **Faz 15:** 69 eklentiye uyumlu skill, manifest ve AI-simülasyon kapıları tamamlanır.
-3. **Faz 15.1 / Foundation:** command fallback kaldırılır; signed execution intent, policy, onay ve audit tamamlanır.
-4. **Faz 15.1 / Shadow:** model yalnız öneri üretir, operatör sonuçları karşılaştırır.
-5. **Faz 15.1 / Controlled:** yalnız read-only manifestler, açık insan onayı, tek koşum bütçesi ve geçerli snapshot ile dispatch edilir.
+Ajan optimum yörüngeyi tamamlayıp doğrulama eylemini önerdiğinde:
+1. **Politika Kapısı (Policy Gate):** Önerilen `plugin_id` ve parametreler PostgreSQL 5099 üzerindeki aktif kapsam (`scope`) ile karşılaştırılır.
+2. **İnsan Onayı:** Operatör CLI/API üzerinden gerekçeyi (`reasoning`), beklenen kanıtı ve operasyonel etkiyi görür; onaylar veya reddeder.
+3. **İmzalı `ExecutionIntent`:** Onaylanan karar, Ed25519 ile mühürlenir ve C Runner HAL'e teslim edilir. Runner hedefte çalıştırır, sıfır kalıntıyı teyit eder ve kanıtı WORM kasasına yazar.
 
-Bu sıra tersine çevrilemez: model eğitimi veya öneri kalitesi, fail-closed yürütme ve insan onayı kontrolünün yerine geçmez.
+---
+
+## 7. 24 Atomik Commit ve 12 Blokluk Revize Yol Haritası
+
+```
+[Faz 15.1 Revize Uygulama Planı (24 Commit / 12 Blok)]
+
+├── Blok 1 (Geliştirici 1): POMDP Matematiksel Modeli ve Mimari Spesifikasyonu
+│   ├── Commit 1: docs(plan): author Phase 15.1 multi-step POMDP recommendation and benchmark specification
+│   └── Commit 2: feat(recommender): define POMDP state observation and action lifecycle spaces
+│
+├── Blok 2 (Geliştirici 1): Yerel Tehdit İstihbaratı Katmanı (SQLite & Manifest)
+│   ├── Commit 3: feat(intel): implement local versioned SQLite threat intelligence store (NVD, EPSS, MITRE)
+│   └── Commit 4: test(intel): verify offline deterministic CVE and EPSS enrichment lookups
+│
+├── Blok 3 (Geliştirici 1): Rric00 Gymnasium Simülasyon Ortamı (Rric00ValidationEnv)
+│   ├── Commit 5: feat(gym): implement Rric00ValidationEnv-v0 simulation environment with 69 plugins
+│   └── Commit 6: test(gym): verify environment reset, step transitions, and state representation
+│
+├── Blok 4 (Geliştirici 1): Action Masking ve Katı Güvenlik Sınırları
+│   ├── Commit 7: feat(gym): implement deterministic action masking for scope, OS, and lifecycle constraints
+│   └── Commit 8: test(gym): assert invalid action rate is strictly zero under action masking
+│
+├── Blok 5 (Geliştirici 1): Kural Tabanlı (Rule-Based) Heuristic Baseline
+│   ├── Commit 9: feat(baseline): implement deterministic rule-based heuristic baseline agent
+│   └── Commit 10: test(baseline): evaluate rule-based agent on synthetic enterprise validation scenarios
+│
+├── Blok 6 (Geliştirici 1): Contextual Bandit Baseline Modeli
+│   ├── Commit 11: feat(baseline): implement single-step contextual bandit baseline agent
+│   └── Commit 12: test(baseline): benchmark contextual bandit against rule-based agent
+│
+├── Blok 7 (Geliştirici 2): PyTorch MaskablePPO Ajan Mimarisi
+│   ├── Commit 13: feat(rl): implement PyTorch MaskablePPO actor-critic network architecture
+│   └── Commit 14: feat(rl): implement trajectory rollout buffer and generalized advantage estimation (GAE)
+│
+├── Blok 8 (Geliştirici 2): Belirsizlik Tahmini ve ABSTAIN Karar Mekanizması
+│   ├── Commit 15: feat(rl): implement policy entropy and value variance uncertainty estimation
+│   └── Commit 16: test(rl): verify agent reliably outputs ABSTAIN for out-of-distribution environments
+│
+├── Blok 9 (Geliştirici 2): Eğitim Hattı ve Ağırlık Yönetimi (Checkpoints)
+│   ├── Commit 17: feat(train): implement offline training loop with loss logging and checkpointing
+│   └── Commit 18: test(train): verify convergence of policy loss and reward progression on simulation
+│
+├── Blok 10 (Geliştirici 2): Üçlü Karşılaştırmalı Değerlendirme Harness'ı (Benchmark)
+│   ├── Commit 19: feat(bench): implement benchmark_harness.py comparing Rule-Based, Bandit, and PPO
+│   └── Commit 20: test(bench): evaluate 7 core metrics across 500 holdout enterprise topologies
+│
+├── Blok 11 (Geliştirici 2): İnsan Onayı, İmzalı ExecutionIntent ve Port 5099
+│   ├── Commit 21: feat(recommender): bind approved PPO trajectory to signed ExecutionIntent
+│   └── Commit 22: test(recommender): assert fail-closed rejection of unapproved or tampered intents
+│
+└── Blok 12 (Geliştirici 2): Uçtan Uca Duman Kabul Testi ve Sürüm Onayı
+    ├── Commit 23: feat(ci): implement scripts/phase15_1_rl_acceptance_smoke_test.sh
+    └── Commit 24: docs(release): generate Phase 15.1 empirical validation and readiness report
+```
+
+---
+
+## 8. Doğrulama Kapıları ve Kabul Kriterleri (Reviewer Checklist)
+
+1. **Ampirik Üstünlük Şartı (Empirical Superiority Gate):** `benchmark_harness.py` çıktısında `MaskablePPO`; doğrulama doğruluğu (accuracy) ve yörünge verimliliğinde (trajectory length) kural tabanlı baseline'dan belirgin biçimde üstün olmalıdır. Aksi halde model üretime alınamaz.
+2. **Sıfır Geçersiz Eylem (%0.0 Invalid Actions):** Action masking sayesinde ajan hiçbir zaman kapsam dışı, uyumsuz OS veya ön koşulu sağlanmamış bir eylem seçememelidir.
+3. **Çevrimdışı Determinizm (Offline Determinism Gate):** Tehdit istihbaratı ve simülasyon eğitim hattı, harici internet bağlantısına ihtiyaç duymadan yerel `data/threat_intel/` SQLite dosyalarıyla çalışabilmelidir.
+4. **PostgreSQL Port 5099 Uyum Kuralı:** Tüm karar audit logları ve WORM mühürleri istisnasız `5099` portundaki veri tabanına işlenmelidir.
+5. **Kesin İnsan Onayı ve Sıfır Kalıntı:** Ajan öneri üretse dahi açık insan onayı olmadan hiçbir paket hedefe gidemez; onaylı icralar sonrası hedefte sıfır kalıntı (`system_residue_detected == False`) teyit edilmelidir.
