@@ -26,6 +26,7 @@ from recommender.spaces import (
     FEATURE_VECTOR_DIM,
 )
 from recommender.intel import ThreatIntelligenceStore
+from recommender.masking import ActionMaskGenerator
 
 
 # Archetypal synthetic enterprise target scenarios
@@ -168,45 +169,12 @@ class Rric00ValidationEnv(gym.Env):
         }
 
     def _update_action_mask(self) -> None:
-        """Compute strict deterministic action mask for current state."""
-        mask = np.zeros(TOTAL_ACTIONS, dtype=np.int8)
-
-        # ABSTAIN is always available as safety escape hatch
-        mask[LifecycleAction.ABSTAIN.value] = 1
-
-        phase = self.observation.current_phase
-
-        if phase == LifecycleAction.OBSERVE:
-            # Must observe first, or can select candidate plugin
-            mask[LifecycleAction.OBSERVE.value] = 1
-            if len(self.observation.detected_services) > 0:
-                # Can select candidate plugins
-                for p_idx in range(NUM_PLUGINS):
-                    mask[NUM_LIFECYCLE_ACTIONS + p_idx] = 1
-                if self.observation.selected_plugin_idx >= 0:
-                    mask[LifecycleAction.VALIDATE_PRECONDITIONS.value] = 1
-
-        elif phase == LifecycleAction.VALIDATE_PRECONDITIONS:
-            # Precheck phase: can run precheck or change plugin
-            mask[LifecycleAction.VALIDATE_PRECONDITIONS.value] = 1
-            for p_idx in range(NUM_PLUGINS):
-                mask[NUM_LIFECYCLE_ACTIONS + p_idx] = 1
-
-        elif phase == LifecycleAction.RUN_APPROVED_CHECK:
-            # Precheck passed; can run check or change plugin
-            mask[LifecycleAction.RUN_APPROVED_CHECK.value] = 1
-            for p_idx in range(NUM_PLUGINS):
-                mask[NUM_LIFECYCLE_ACTIONS + p_idx] = 1
-
-        elif phase == LifecycleAction.COLLECT_EVIDENCE:
-            # Check completed; must execute COLLECT_EVIDENCE
-            mask[LifecycleAction.COLLECT_EVIDENCE.value] = 1
-
-        elif phase == LifecycleAction.VERIFY_EVIDENCE:
-            # Evidence collected; must execute VERIFY_EVIDENCE
-            mask[LifecycleAction.VERIFY_EVIDENCE.value] = 1
-
-        self.observation.action_mask = mask
+        """Compute strict deterministic action mask for current state via ActionMaskGenerator."""
+        self.observation.action_mask = ActionMaskGenerator.compute_action_mask(
+            observation=self.observation,
+            target_os=self.scenario.get("os_family"),
+            target_services=self.scenario.get("detected_services"),
+        )
 
     def step(self, action: int) -> tuple[dict[str, Any], float, bool, bool, dict[str, Any]]:
         self.step_count += 1

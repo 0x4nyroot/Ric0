@@ -13,6 +13,7 @@ from .spaces import (
     FEATURE_VECTOR_DIM,
 )
 from .gym_env import Rric00ValidationEnv, SCENARIO_PROFILES
+from .masking import ActionMaskGenerator
 
 __all__ = [
     "EnvironmentObservation",
@@ -25,4 +26,5 @@ __all__ = [
     "FEATURE_VECTOR_DIM",
     "Rric00ValidationEnv",
     "SCENARIO_PROFILES",
+    "ActionMaskGenerator",
 ]
