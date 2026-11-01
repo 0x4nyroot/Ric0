@@ -54,8 +54,9 @@ class ActionMaskGenerator:
 
         # Rule 3: Phase-specific constraints
         if phase == LifecycleAction.OBSERVE:
-            # Must observe if services not yet discovered
-            mask[LifecycleAction.OBSERVE.value] = 1
+            # OBSERVE is only permitted if environment has not yet been observed
+            if observation.remaining_uncertainty > 0.8:
+                mask[LifecycleAction.OBSERVE.value] = 1
 
             if len(effective_services) > 0:
                 # Can select candidate plugins among compatible ones
