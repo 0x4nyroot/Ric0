@@ -1,0 +1,37 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1574-012-cor-profiler
+  name: 'Hijack Execution Flow: .NET CLR COR_PROFILER Environment Hijacking Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits COR_ENABLE_PROFILING and COR_PROFILER registry and environment
+    settings read-only.
+  category: Privilege Escalation
+mitre_attack:
+  tactic: TA0004 - Privilege Escalation
+  technique_id: T1574
+  matrix: enterprise
+  subtechnique_id: T1574.012
+requirements:
+  target_os:
+  - windows
+  - linux
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Hijack Execution Flow: .NET CLR COR_PROFILER
+    Environment Hijacking Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
