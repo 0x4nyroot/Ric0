@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1125-001-camera-entitlements
+  name: 'Video Capture: Privacy TCC Camera Access Entitlements Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits macOS TCC and Windows camera privacy access controls read-only
+    without accessing video streams.
+  category: Collection
+mitre_attack:
+  tactic: TA0009 - Collection
+  technique_id: T1125
+  matrix: enterprise
+  subtechnique_id: T1125.001
+requirements:
+  target_os:
+  - darwin
+  - windows
+  - linux
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Video Capture: Privacy TCC Camera
+    Access Entitlements Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true

@@ -1,0 +1,36 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1602-config-repos
+  name: 'Data from Configuration Repositories: Etcd and Consul Secret ACL Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits distributed configuration stores client certificate and ACL
+    authorization read-only.
+  category: Collection
+mitre_attack:
+  tactic: TA0009 - Collection
+  technique_id: T1602
+  matrix: enterprise
+requirements:
+  target_os:
+  - linux
+  - windows
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Data from Configuration Repositories:
+    Etcd and Consul Secret ACL Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
