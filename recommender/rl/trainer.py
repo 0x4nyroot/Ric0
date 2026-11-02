@@ -67,6 +67,9 @@ class MaskablePPOTrainer:
 
         self.global_step: int = 0
         self.training_logs: list[dict[str, Any]] = []
+        self.expert_feats: torch.Tensor | None = None
+        self.expert_masks: torch.Tensor | None = None
+        self.expert_acts: torch.Tensor | None = None
 
     def pretrain_behavioral_cloning(
         self,
@@ -101,6 +104,10 @@ class MaskablePPOTrainer:
         feats_t = torch.tensor(np.array(expert_feats), dtype=torch.float32, device=self.device)
         masks_t = torch.tensor(np.array(expert_masks), dtype=torch.int8, device=self.device)
         acts_t = torch.tensor(np.array(expert_acts), dtype=torch.int64, device=self.device)
+
+        self.expert_feats = feats_t
+        self.expert_masks = masks_t
+        self.expert_acts = acts_t
 
         criterion = nn.CrossEntropyLoss()
         optimizer = optim.Adam(self.model.parameters(), lr=lr)
@@ -207,6 +214,10 @@ class MaskablePPOTrainer:
                 entropy_loss = entropy.mean()
 
                 total_loss = policy_loss + (self.config.vf_coef * value_loss) - (self.config.ent_coef * entropy_loss)
+                if self.expert_feats is not None and self.expert_masks is not None and self.expert_acts is not None:
+                    _, expert_logits = self.model.get_distribution(self.expert_feats, self.expert_masks)
+                    bc_loss = nn.CrossEntropyLoss()(expert_logits, self.expert_acts)
+                    total_loss = total_loss + 0.5 * bc_loss
 
                 self.optimizer.zero_grad()
                 total_loss.backward()
