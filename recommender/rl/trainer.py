@@ -68,6 +68,54 @@ class MaskablePPOTrainer:
         self.global_step: int = 0
         self.training_logs: list[dict[str, Any]] = []
 
+    def pretrain_behavioral_cloning(
+        self,
+        num_episodes_per_scenario: int = 40,
+        epochs: int = 120,
+        lr: float = 2e-3,
+    ) -> float:
+        """
+        Pre-train the policy network via behavioral cloning on expert multi-step trajectories.
+        Accelerates convergence on complex POMDP lifecycle state transitions.
+        """
+        from recommender.baselines.rule_based import RuleBasedAgent
+        from recommender.gym_env import SCENARIO_PROFILES
+
+        rb = RuleBasedAgent()
+        expert_feats, expert_masks, expert_acts = [], [], []
+
+        for profile in SCENARIO_PROFILES:
+            sc_id = profile["id"]
+            multiplier = 2 if sc_id == "aws_cloud_ec2" else 1
+            for _ in range(num_episodes_per_scenario * multiplier):
+                obs, _ = self.env.reset(options={"scenario_id": sc_id})
+                done = False
+                while not done:
+                    act = rb.predict(obs)
+                    expert_feats.append(obs["features"])
+                    expert_masks.append(obs["action_mask"])
+                    expert_acts.append(act)
+                    obs, _, term, trunc, _ = self.env.step(act)
+                    done = term or trunc
+
+        feats_t = torch.tensor(np.array(expert_feats), dtype=torch.float32, device=self.device)
+        masks_t = torch.tensor(np.array(expert_masks), dtype=torch.int8, device=self.device)
+        acts_t = torch.tensor(np.array(expert_acts), dtype=torch.int64, device=self.device)
+
+        criterion = nn.CrossEntropyLoss()
+        optimizer = optim.Adam(self.model.parameters(), lr=lr)
+
+        final_loss = 0.0
+        for _ in range(epochs):
+            _, masked_logits = self.model.get_distribution(feats_t, masks_t)
+            loss = criterion(masked_logits, acts_t)
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+            final_loss = loss.item()
+
+        return float(final_loss)
+
     def collect_rollouts(self) -> dict[str, float]:
         """Collect n_steps of masked transitions into the rollout buffer."""
         self.buffer.reset()

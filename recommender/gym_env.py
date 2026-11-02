@@ -173,7 +173,7 @@ class Rric00ValidationEnv(gym.Env):
         self.observation.action_mask = ActionMaskGenerator.compute_action_mask(
             observation=self.observation,
             target_os=self.scenario.get("os_family"),
-            target_services=self.scenario.get("detected_services"),
+            target_services=self.observation.detected_services,
         )
 
     def step(self, action: int) -> tuple[dict[str, Any], float, bool, bool, dict[str, Any]]:

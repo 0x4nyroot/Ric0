@@ -22,7 +22,7 @@ class MaskableActorCritic(nn.Module):
         self,
         feature_dim: int = FEATURE_VECTOR_DIM,
         total_actions: int = TOTAL_ACTIONS,
-        hidden_dim: int = 128,
+        hidden_dim: int = 256,
     ) -> None:
         super().__init__()
         self.feature_dim = feature_dim

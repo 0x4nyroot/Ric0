@@ -45,13 +45,12 @@ class UncertaintyEstimator:
 
         risk = 0.0
 
-        # Target with 0 detected services is highly ambiguous
-        if len(observation.detected_services) == 0:
-            risk += 0.50
-
-        # Target with 0 CVEs and 0 EPSS after observation
-        if observation.remaining_uncertainty < 0.80 and observation.cve_count == 0 and observation.max_cvss == 0.0:
-            risk += 0.30
+        # Target with 0 detected services is only an OOD decoy IF observation has already occurred
+        if observation.remaining_uncertainty <= 0.80:
+            if len(observation.detected_services) == 0:
+                risk += 0.50
+            if observation.cve_count == 0 and observation.max_cvss == 0.0:
+                risk += 0.30
 
         # Unrecognized or exotic OS for server validation (e.g., darwin / macOS decoy)
         if observation.os_family.lower() in ("darwin", "unknown"):
