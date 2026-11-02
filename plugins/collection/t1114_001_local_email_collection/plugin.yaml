@@ -1,0 +1,37 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1114-001-local-email
+  name: 'Email Collection: Local Mailbox (.ost/.pst) File Permissions Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits Outlook and Thunderbird local mailbox file permissions read-only
+    without reading emails.
+  category: Collection
+mitre_attack:
+  tactic: TA0009 - Collection
+  technique_id: T1114
+  matrix: enterprise
+  subtechnique_id: T1114.001
+requirements:
+  target_os:
+  - windows
+  - linux
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Email Collection: Local Mailbox (.ost/.pst)
+    File Permissions Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
