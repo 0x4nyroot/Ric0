@@ -1,4 +1,4 @@
-"""
+r"""
 OS Credential Dumping: DCC2 Cached Domain Credentials DACL Audit (T1003.005)
 Audits HKLM\SECURITY\Cache registry key permissions read-only without extracting cached password hashes.
 

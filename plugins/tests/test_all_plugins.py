@@ -519,8 +519,8 @@ PLUGINS_METADATA = [
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 
 
-def _expand_to_all_150_plugins(base_metadata: list[dict]) -> list[dict]:
-    """Dynamically scales PLUGINS_METADATA to include all 150 MITRE validation plugins."""
+def _expand_to_all_350_plugins(base_metadata: list[dict]) -> list[dict]:
+    """Dynamically scales PLUGINS_METADATA to include all 350 MITRE validation plugins."""
     import glob
     import yaml
     from rico_validation_sdk.base import SecurityValidationPlugin
@@ -569,7 +569,7 @@ def _expand_to_all_150_plugins(base_metadata: list[dict]) -> list[dict]:
     return expanded
 
 
-PLUGINS_METADATA = _expand_to_all_150_plugins(PLUGINS_METADATA)
+PLUGINS_METADATA = _expand_to_all_350_plugins(PLUGINS_METADATA)
 
 
 def load_plugin_class(rel_path: str, class_name: str):
@@ -588,8 +588,8 @@ def load_plugin_class(rel_path: str, class_name: str):
 @pytest.mark.parametrize("meta", PLUGINS_METADATA, ids=[m["plugin_id"] for m in PLUGINS_METADATA])
 def test_plugin_full_lifecycle_and_zero_residue(meta):
     """
-    Parametrized test executing each of the 150 MITRE ATT&CK validation plugins
-    (19 baseline + 25 Phase 14A + 25 Phase 14B + 81 Phase 16) through its full lifecycle, enforcing:
+    Parametrized test executing each of the 350 MITRE ATT&CK validation plugins
+    (19 baseline + 25 Phase 14A + 25 Phase 14B + 81 Phase 16 + 200 Phase 17) through its full lifecycle, enforcing:
     1. Pre-check passing or gracefully failing
     2. Uniform JSON ValidationResult schema
     3. Mandatory Idempotent cleanup_success == True
@@ -637,8 +637,8 @@ def test_plugin_full_lifecycle_and_zero_residue(meta):
 @pytest.mark.parametrize("meta", PLUGINS_METADATA, ids=[m["plugin_id"] for m in PLUGINS_METADATA])
 def test_plugin_idempotent_back_to_back_execution(meta):
     """
-    Verify that back-to-back sequential execution of all 150 plugins leaves
-    no lingering artifacts that compromise the second run (300 total executions).
+    Verify that back-to-back sequential execution of all 350 plugins leaves
+    no lingering artifacts that compromise the second run (700 total executions).
     """
     cls = load_plugin_class(meta["path"], meta["class_name"])
 

@@ -1,4 +1,4 @@
-"""
+r"""
 Boot or Logon Autostart: Print Processor DLL Directory Write DACL Audit (T1547.012)
 Audits Spool\prtprocs directory write permissions and registry keys read-only.
 
