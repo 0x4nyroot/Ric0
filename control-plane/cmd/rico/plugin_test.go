@@ -29,7 +29,7 @@ func TestPluginCommand_HelpListAndValidate(t *testing.T) {
 	}
 }
 
-func TestPluginCommand_UnifiedCatalog150Count(t *testing.T) {
+func TestPluginCommand_UnifiedCatalog350Count(t *testing.T) {
 	root := findProjectRoot()
 	pluginsDir := filepath.Join(root, "plugins")
 
@@ -38,8 +38,8 @@ func TestPluginCommand_UnifiedCatalog150Count(t *testing.T) {
 		t.Fatalf("failed getting unified catalog stats: %v", err)
 	}
 
-	if stats.Total != 150 {
-		t.Errorf("expected 150 total plugins in catalog, got %d", stats.Total)
+	if stats.Total != 350 {
+		t.Errorf("expected 350 total plugins in catalog, got %d", stats.Total)
 	}
 
 	if stats.Baseline != 19 {
@@ -57,6 +57,15 @@ func TestPluginCommand_UnifiedCatalog150Count(t *testing.T) {
 	if stats.Phase16 != 81 {
 		t.Errorf("expected 81 Phase 16 plugins, got %d", stats.Phase16)
 	}
+
+	if stats.Phase17 != 200 {
+		t.Errorf("expected 200 Phase 17 plugins, got %d", stats.Phase17)
+	}
+}
+
+func TestPluginCommand_UnifiedCatalog150Count(t *testing.T) {
+	// Alias pointing to UnifiedCatalog350Count for backward compatibility
+	TestPluginCommand_UnifiedCatalog350Count(t)
 }
 
 func TestPluginCommand_UnifiedCatalog69Count(t *testing.T) {
