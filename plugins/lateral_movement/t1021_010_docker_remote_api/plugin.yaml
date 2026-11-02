@@ -1,0 +1,37 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1021-010-docker-api
+  name: 'Remote Services: Docker Remote Daemon Port 2375 Unauthenticated Access Probe'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Sends a single TCP SYN probe to Docker daemon Port 2375 to verify TLS/auth
+    enforcement with immediate TCP reset.
+  category: Lateral Movement
+mitre_attack:
+  tactic: TA0008 - Lateral Movement
+  technique_id: T1021
+  matrix: enterprise
+  subtechnique_id: T1021.010
+requirements:
+  target_os:
+  - linux
+  - windows
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: true
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Remote Services: Docker Remote Daemon
+    Port 2375 Unauthenticated Access Probe'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true

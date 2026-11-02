@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1005-001-local-db
+  name: 'Data from Local System: SQLite Database File Handle Access Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits local application database files filesystem permissions and
+    locking read-only.
+  category: Collection
+mitre_attack:
+  tactic: TA0009 - Collection
+  technique_id: T1005
+  matrix: enterprise
+  subtechnique_id: T1005.001
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Data from Local System: SQLite Database
+    File Handle Access Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
