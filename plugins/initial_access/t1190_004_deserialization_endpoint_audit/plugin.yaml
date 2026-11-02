@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1190-004-deserialization
+  name: 'Exploit Public-Facing Application: Insecure Deserialization Endpoint Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits serialized object acceptance policies and look-ahead deserialization
+    filters read-only.
+  category: Initial Access
+mitre_attack:
+  tactic: TA0001 - Initial Access
+  technique_id: T1190
+  matrix: enterprise
+  subtechnique_id: T1190.004
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Exploit Public-Facing Application:
+    Insecure Deserialization Endpoint Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
