@@ -100,7 +100,7 @@ class Rric00ValidationEnv(gym.Env):
     Actions:
       0..5: Lifecycle transitions (OBSERVE, VALIDATE_PRECONDITIONS, RUN_APPROVED_CHECK,
                                   COLLECT_EVIDENCE, VERIFY_EVIDENCE, ABSTAIN)
-      6..155: Plugin selection from the 150-plugin verified catalog.
+      6..355: Plugin selection from the 350-plugin verified catalog.
     """
     metadata = {"render_modes": ["ansi"]}
 
@@ -109,10 +109,10 @@ class Rric00ValidationEnv(gym.Env):
         self.intel_store = intel_store or ThreatIntelligenceStore()
         self.max_steps = max_steps
 
-        # Action space: 6 lifecycle actions + 150 plugin selections
+        # Action space: 6 lifecycle actions + 350 plugin selections
         self.action_space = spaces.Discrete(TOTAL_ACTIONS)
 
-        # Observation space: 36-dim normalized feature vector + 156-dim boolean action mask
+        # Observation space: 36-dim normalized feature vector + 356-dim boolean action mask
         self.observation_space = spaces.Dict({
             "features": spaces.Box(low=0.0, high=1.0, shape=(FEATURE_VECTOR_DIM,), dtype=np.float32),
             "action_mask": spaces.Box(low=0, high=1, shape=(TOTAL_ACTIONS,), dtype=np.int8),

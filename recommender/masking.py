@@ -21,7 +21,7 @@ from recommender.spaces import (
 
 class ActionMaskGenerator:
     """
-    Computes strict binary action mask (shape: 156, dtype: int8).
+    Computes strict binary action mask (shape: 356, dtype: int8).
     1 = Permitted Action, 0 = Masked / Forbidden Action (-inf logit in policy).
     """
 

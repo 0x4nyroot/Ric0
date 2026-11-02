@@ -73,9 +73,9 @@ class MaskablePPOTrainer:
 
     def pretrain_behavioral_cloning(
         self,
-        num_episodes_per_scenario: int = 40,
-        epochs: int = 120,
-        lr: float = 2e-3,
+        num_episodes_per_scenario: int = 50,
+        epochs: int = 180,
+        lr: float = 2.5e-3,
     ) -> float:
         """
         Pre-train the policy network via behavioral cloning on expert multi-step trajectories.
@@ -89,7 +89,7 @@ class MaskablePPOTrainer:
 
         for profile in SCENARIO_PROFILES:
             sc_id = profile["id"]
-            multiplier = 2 if sc_id == "aws_cloud_ec2" else 1
+            multiplier = 2 if sc_id in ("aws_cloud_ec2", "k8s_worker_pod") else 1
             for _ in range(num_episodes_per_scenario * multiplier):
                 obs, _ = self.env.reset(options={"scenario_id": sc_id})
                 done = False

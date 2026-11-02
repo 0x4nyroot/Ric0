@@ -38,7 +38,7 @@ class MaskableActorCritic(nn.Module):
             nn.Tanh(),
         )
 
-        # Actor head: output logits for all 156 actions
+        # Actor head: output logits for all 356 actions
         self.actor_head = nn.Sequential(
             nn.Linear(hidden_dim, hidden_dim // 2),
             nn.Tanh(),
