@@ -1,0 +1,37 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1546-007-netsh-helper
+  name: 'Event Triggered Execution: Netsh Helper DLL Registry DACL Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits netsh helper DLL registration registry keys for unauthorized
+    helper libraries read-only.
+  category: Persistence
+mitre_attack:
+  tactic: TA0003 - Persistence
+  technique_id: T1546
+  matrix: enterprise
+  subtechnique_id: T1546.007
+requirements:
+  target_os:
+  - windows
+  - linux
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Event Triggered Execution: Netsh
+    Helper DLL Registry DACL Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
