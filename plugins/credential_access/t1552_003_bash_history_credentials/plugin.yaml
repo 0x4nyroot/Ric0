@@ -1,0 +1,37 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1552-003-bash-history
+  name: 'Unsecured Credentials: Plaintext Secrets in Shell History Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits user shell history files for unmasked credential flags read-only
+    without storing outputs.
+  category: Credential Access
+mitre_attack:
+  tactic: TA0006 - Credential Access
+  technique_id: T1552
+  matrix: enterprise
+  subtechnique_id: T1552.003
+requirements:
+  target_os:
+  - linux
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Unsecured Credentials: Plaintext
+    Secrets in Shell History Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true

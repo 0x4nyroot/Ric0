@@ -1,0 +1,37 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1552-002-registry-creds
+  name: 'Unsecured Credentials: Saved Session Credentials in Registry Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Scans PuTTY and WinSCP saved session registry keys for unencrypted
+    credentials read-only.
+  category: Credential Access
+mitre_attack:
+  tactic: TA0006 - Credential Access
+  technique_id: T1552
+  matrix: enterprise
+  subtechnique_id: T1552.002
+requirements:
+  target_os:
+  - windows
+  - linux
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Unsecured Credentials: Saved Session
+    Credentials in Registry Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
