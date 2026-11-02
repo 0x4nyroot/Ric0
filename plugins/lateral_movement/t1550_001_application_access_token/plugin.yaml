@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1550-001-access-token
+  name: 'Use Alternate Authentication Material: Application Access Token Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits OAuth Bearer token validation and token reuse detection controls
+    read-only.
+  category: Lateral Movement
+mitre_attack:
+  tactic: TA0008 - Lateral Movement
+  technique_id: T1550
+  matrix: enterprise
+  subtechnique_id: T1550.001
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Use Alternate Authentication Material:
+    Application Access Token Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
