@@ -7,10 +7,13 @@ from .actor_critic import MaskableActorCritic
 from .rollout_buffer import RolloutBuffer
 from .uncertainty import UncertaintyEstimator
 from .ppo_agent import MaskablePPOAgent
+from .trainer import MaskablePPOTrainer, PPOConfig
 
 __all__ = [
     "MaskableActorCritic",
     "RolloutBuffer",
     "UncertaintyEstimator",
     "MaskablePPOAgent",
+    "MaskablePPOTrainer",
+    "PPOConfig",
 ]
