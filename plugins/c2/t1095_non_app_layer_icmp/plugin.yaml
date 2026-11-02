@@ -1,0 +1,37 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1095-non-app-layer-icmp
+  name: 'Non-Application Layer Protocol: ICMP Egress Canary Validation'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Validates ICMP filtering controls using a bounded 32-byte synthetic
+    canary ping probe.
+  category: Command and Control
+mitre_attack:
+  tactic: TA0011 - Command and Control
+  technique_id: T1095
+  matrix: enterprise
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: true
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Non-Application Layer Protocol: ICMP
+    Egress Canary Validation'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true

@@ -1,0 +1,37 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1190-public-app-audit
+  name: 'Exploit Public-Facing Application: HTTP Security Headers and Methods Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits public-facing web server configuration, verifying HTTP methods
+    and security headers (HSTS, CSP) read-only without sending exploitation payloads.
+  category: Initial Access
+mitre_attack:
+  tactic: TA0001 - Initial Access
+  technique_id: T1190
+  matrix: enterprise
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Exploit Public-Facing Application:
+    HTTP Security Headers and Methods Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true

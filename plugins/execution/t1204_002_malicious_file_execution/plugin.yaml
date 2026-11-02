@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1204-002-malicious-file-execution
+  name: 'User Execution: Ephemeral Canary File Execution and Unlink Telemetry'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Executes a benign 0-residue canary script in volatile staging, validating
+    EDR execution telemetry and unlinking immediately.
+  category: Execution
+mitre_attack:
+  tactic: TA0002 - Execution
+  technique_id: T1204
+  matrix: enterprise
+  subtechnique_id: T1204.002
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: fully_reversible
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for User Execution: Ephemeral Canary
+    File Execution and Unlink Telemetry'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true

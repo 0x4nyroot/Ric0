@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1566-001-spearphishing-attachment
+  name: 'Phishing: Spearphishing Attachment Canary Extension and MOTW Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Creates a temporary benign canary attachment marker in staging, verifies
+    Mark-of-the-Web zone attributes, and unlinks immediately.
+  category: Initial Access
+mitre_attack:
+  tactic: TA0001 - Initial Access
+  technique_id: T1566
+  matrix: enterprise
+  subtechnique_id: T1566.001
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: fully_reversible
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Phishing: Spearphishing Attachment
+    Canary Extension and MOTW Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
