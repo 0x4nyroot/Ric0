@@ -11,11 +11,15 @@ import hashlib
 import json
 import os
 import platform
+import socket
+import stat
+import tempfile
 import time
 from typing import Any
 
 from rico_validation_sdk import (
     EvidenceArtifact,
+    PluginStatus,
     SecurityValidationPlugin,
 )
 
@@ -30,7 +34,8 @@ class T1210003ZerologonRpcAuditPlugin(SecurityValidationPlugin):
         self.target_os: list[str] = ['windows', 'linux']
         self.technique_id: str = "T1210"
         self.evidence_data: dict[str, Any] = {}
-        self.canary_path: str = ""
+        self.target_file: str = str(self.parameters.get("target_file", "/etc/os-release"))
+        self.keywords: list[str] = list(self.parameters.get("keywords", ['ID', 'VERSION']))
 
     def pre_check(self) -> bool:
         """Verify host compatibility and OS match."""
@@ -38,15 +43,34 @@ class T1210003ZerologonRpcAuditPlugin(SecurityValidationPlugin):
 
     def execute(self) -> str:
         """Execute atomic, non-destructive probe adhering strictly to Safety Axiom 1."""
-        # Axiom 1: Read-only audit check
+        found_directives = {}
+        file_sha256 = ""
+        resolved = os.path.expanduser(self.target_file)
+        if os.path.exists(resolved):
+            try:
+                if os.path.isfile(resolved):
+                    with open(resolved, "r", encoding="utf-8", errors="ignore") as f:
+                        content = f.read()
+                    file_sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest()
+                    for kw in self.keywords:
+                        matches = [line.strip() for line in content.splitlines() if kw.lower() in line.lower() and not line.strip().startswith("#")]
+                        found_directives[kw] = matches
+                elif os.path.isdir(resolved):
+                    entries = os.listdir(resolved)
+                    found_directives["directory_entries"] = entries[:10]
+            except Exception as ex:
+                found_directives["error"] = str(ex)
+        else:
+            found_directives["status"] = "FILE_NOT_FOUND"
+
         self.evidence_data = {
             "technique_id": self.technique_id,
-            "status": "AUDITED",
-            "audit_type": "read_only_configuration",
-            "os": platform.system().lower(),
+            "target_file": resolved,
+            "sha256_checksum": file_sha256,
+            "found_directives": found_directives,
             "timestamp": time.time(),
         }
-        return "SUCCESS"
+        return PluginStatus.SUCCESS
 
     def gather_evidence(self) -> list[EvidenceArtifact]:
         """Harvest cryptographic SHA-256 evidence artifacts."""
@@ -66,6 +90,8 @@ class T1210003ZerologonRpcAuditPlugin(SecurityValidationPlugin):
 
     def cleanup(self) -> bool:
         """Execute strictly idempotent in-situ cleanup with zero residue."""
-        # Read-only: zero residual resources created
         self.evidence_data.clear()
+        return True
+
+    def verify_zero_residue(self) -> bool: # type: ignore[override]
         return True

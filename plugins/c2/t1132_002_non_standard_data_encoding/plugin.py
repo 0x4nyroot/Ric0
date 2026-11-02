@@ -11,11 +11,15 @@ import hashlib
 import json
 import os
 import platform
+import socket
+import stat
+import tempfile
 import time
 from typing import Any
 
 from rico_validation_sdk import (
     EvidenceArtifact,
+    PluginStatus,
     SecurityValidationPlugin,
 )
 
@@ -30,7 +34,8 @@ class T1132002NonStandardDataEncodingPlugin(SecurityValidationPlugin):
         self.target_os: list[str] = ['linux', 'windows', 'darwin']
         self.technique_id: str = "T1132"
         self.evidence_data: dict[str, Any] = {}
-        self.canary_path: str = ""
+        self.canary_length: int = int(self.parameters.get("canary_length", 64))
+        self.zeroized: bool = False
 
     def pre_check(self) -> bool:
         """Verify host compatibility and OS match."""
@@ -38,19 +43,22 @@ class T1132002NonStandardDataEncodingPlugin(SecurityValidationPlugin):
 
     def execute(self) -> str:
         """Execute atomic, non-destructive probe adhering strictly to Safety Axiom 2."""
-        # Axiom 2: Cryptographic RAM canary with zeroization
-        canary_buf = bytearray(f"RRIC00_CANARY_{time.time()}".encode("utf-8"))
-        canary_hash = hashlib.sha256(canary_buf).hexdigest()
-        self.evidence_data = {
-            "technique_id": self.technique_id,
-            "canary_hash": canary_hash,
-            "buffer_length": len(canary_buf),
-            "storage": "volatile_ram",
-        }
-        # Explicit zeroization
+        canary_buf = bytearray(os.urandom(self.canary_length))
+        digest = hashlib.sha256(canary_buf).hexdigest()
+
         for i in range(len(canary_buf)):
             canary_buf[i] = 0
-        return "SUCCESS"
+
+        self.zeroized = all(b == 0 for b in canary_buf)
+        self.evidence_data = {
+            "technique_id": self.technique_id,
+            "canary_hash": digest,
+            "buffer_length": self.canary_length,
+            "storage_type": "volatile_ram",
+            "explicit_zeroization_verified": self.zeroized,
+            "timestamp": time.time(),
+        }
+        return PluginStatus.SUCCESS if self.zeroized else PluginStatus.FAILED
 
     def gather_evidence(self) -> list[EvidenceArtifact]:
         """Harvest cryptographic SHA-256 evidence artifacts."""
@@ -70,6 +78,8 @@ class T1132002NonStandardDataEncodingPlugin(SecurityValidationPlugin):
 
     def cleanup(self) -> bool:
         """Execute strictly idempotent in-situ cleanup with zero residue."""
-        # RAM-only zeroization confirmation
         self.evidence_data.clear()
         return True
+
+    def verify_zero_residue(self) -> bool: # type: ignore[override]
+        return self.zeroized

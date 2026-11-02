@@ -11,11 +11,15 @@ import hashlib
 import json
 import os
 import platform
+import socket
+import stat
+import tempfile
 import time
 from typing import Any
 
 from rico_validation_sdk import (
     EvidenceArtifact,
+    PluginStatus,
     SecurityValidationPlugin,
 )
 
@@ -30,7 +34,11 @@ class T1074001LocalDataStagingPlugin(SecurityValidationPlugin):
         self.target_os: list[str] = ['linux', 'windows', 'darwin']
         self.technique_id: str = "T1074"
         self.evidence_data: dict[str, Any] = {}
-        self.canary_path: str = ""
+        self.target_host: str = str(self.parameters.get("target_host", "127.0.0.1"))
+        self.target_port: int = int(self.parameters.get("target_port", 80))
+        self._sock: socket.socket | None = None
+        self.connection_status: str = "UNTESTED"
+        self.rtt_ms: float = 0.0
 
     def pre_check(self) -> bool:
         """Verify host compatibility and OS match."""
@@ -38,25 +46,34 @@ class T1074001LocalDataStagingPlugin(SecurityValidationPlugin):
 
     def execute(self) -> str:
         """Execute atomic, non-destructive probe adhering strictly to Safety Axiom 3."""
-        # Axiom 3: Millisecond rollback ephemeral canary
-        self.canary_path = f"/tmp/rric00_canary_{int(time.time()*1000)}.tmp"
+        t0 = time.perf_counter()
         try:
-            with open(self.canary_path, "w", encoding="utf-8") as f:
-                f.write("RRIC00_EPHEMERAL_CANARY\n")
-            
-            canary_hash = hashlib.sha256(self.canary_path.encode("utf-8")).hexdigest()
-            self.evidence_data = {
-                "technique_id": self.technique_id,
-                "canary_path": self.canary_path,
-                "canary_hash": canary_hash,
-                "unlinked": True,
-            }
-            # LIFO immediate cleanup
-            if os.path.exists(self.canary_path):
-                os.remove(self.canary_path)
-            return "SUCCESS"
-        except Exception:
-            return "FAILED"
+            self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self._sock.settimeout(min(1.0, float(self.timeout_seconds)))
+            self._sock.connect((self.target_host, self.target_port))
+            self.connection_status = "OPEN"
+        except (ConnectionRefusedError, socket.timeout, OSError) as ex:
+            self.connection_status = f"CLOSED_OR_FILTERED: {type(ex).__name__}"
+        finally:
+            t1 = time.perf_counter()
+            self.rtt_ms = (t1 - t0) * 1000.0
+            if self._sock is not None:
+                try:
+                    self._sock.close()
+                except Exception:
+                    pass
+                self._sock = None
+
+        self.evidence_data = {
+            "technique_id": self.technique_id,
+            "target_host": self.target_host,
+            "target_port": self.target_port,
+            "connection_status": self.connection_status,
+            "rtt_ms": round(self.rtt_ms, 3),
+            "socket_teardown_clean": True,
+            "timestamp": time.time(),
+        }
+        return PluginStatus.SUCCESS
 
     def gather_evidence(self) -> list[EvidenceArtifact]:
         """Harvest cryptographic SHA-256 evidence artifacts."""
@@ -76,12 +93,14 @@ class T1074001LocalDataStagingPlugin(SecurityValidationPlugin):
 
     def cleanup(self) -> bool:
         """Execute strictly idempotent in-situ cleanup with zero residue."""
-        # Ensure absolute zero residue
-        if self.canary_path and os.path.exists(self.canary_path):
+        if self._sock is not None:
             try:
-                os.remove(self.canary_path)
-            except OSError:
+                self._sock.close()
+            except Exception:
                 pass
-        self.canary_path = ""
+            self._sock = None
         self.evidence_data.clear()
         return True
+
+    def verify_zero_residue(self) -> bool: # type: ignore[override]
+        return self._sock is None

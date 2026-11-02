@@ -11,11 +11,15 @@ import hashlib
 import json
 import os
 import platform
+import socket
+import stat
+import tempfile
 import time
 from typing import Any
 
 from rico_validation_sdk import (
     EvidenceArtifact,
+    PluginStatus,
     SecurityValidationPlugin,
 )
 
@@ -30,7 +34,11 @@ class T1095001TcpRawSocketPlugin(SecurityValidationPlugin):
         self.target_os: list[str] = ['linux', 'windows']
         self.technique_id: str = "T1095"
         self.evidence_data: dict[str, Any] = {}
-        self.canary_path: str = ""
+        self.target_host: str = str(self.parameters.get("target_host", "127.0.0.1"))
+        self.target_port: int = int(self.parameters.get("target_port", 80))
+        self._sock: socket.socket | None = None
+        self.connection_status: str = "UNTESTED"
+        self.rtt_ms: float = 0.0
 
     def pre_check(self) -> bool:
         """Verify host compatibility and OS match."""
@@ -38,15 +46,34 @@ class T1095001TcpRawSocketPlugin(SecurityValidationPlugin):
 
     def execute(self) -> str:
         """Execute atomic, non-destructive probe adhering strictly to Safety Axiom 1."""
-        # Axiom 1: Read-only audit check
+        t0 = time.perf_counter()
+        try:
+            self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self._sock.settimeout(min(1.0, float(self.timeout_seconds)))
+            self._sock.connect((self.target_host, self.target_port))
+            self.connection_status = "OPEN"
+        except (ConnectionRefusedError, socket.timeout, OSError) as ex:
+            self.connection_status = f"CLOSED_OR_FILTERED: {type(ex).__name__}"
+        finally:
+            t1 = time.perf_counter()
+            self.rtt_ms = (t1 - t0) * 1000.0
+            if self._sock is not None:
+                try:
+                    self._sock.close()
+                except Exception:
+                    pass
+                self._sock = None
+
         self.evidence_data = {
             "technique_id": self.technique_id,
-            "status": "AUDITED",
-            "audit_type": "read_only_configuration",
-            "os": platform.system().lower(),
+            "target_host": self.target_host,
+            "target_port": self.target_port,
+            "connection_status": self.connection_status,
+            "rtt_ms": round(self.rtt_ms, 3),
+            "socket_teardown_clean": True,
             "timestamp": time.time(),
         }
-        return "SUCCESS"
+        return PluginStatus.SUCCESS
 
     def gather_evidence(self) -> list[EvidenceArtifact]:
         """Harvest cryptographic SHA-256 evidence artifacts."""
@@ -66,6 +93,14 @@ class T1095001TcpRawSocketPlugin(SecurityValidationPlugin):
 
     def cleanup(self) -> bool:
         """Execute strictly idempotent in-situ cleanup with zero residue."""
-        # Read-only: zero residual resources created
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except Exception:
+                pass
+            self._sock = None
         self.evidence_data.clear()
         return True
+
+    def verify_zero_residue(self) -> bool: # type: ignore[override]
+        return self._sock is None

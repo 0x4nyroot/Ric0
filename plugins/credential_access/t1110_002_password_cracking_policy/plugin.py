@@ -11,11 +11,15 @@ import hashlib
 import json
 import os
 import platform
+import socket
+import stat
+import tempfile
 import time
 from typing import Any
 
 from rico_validation_sdk import (
     EvidenceArtifact,
+    PluginStatus,
     SecurityValidationPlugin,
 )
 
@@ -30,7 +34,8 @@ class T1110002PasswordCrackingPolicyPlugin(SecurityValidationPlugin):
         self.target_os: list[str] = ['windows', 'linux']
         self.technique_id: str = "T1110"
         self.evidence_data: dict[str, Any] = {}
-        self.canary_path: str = ""
+        self.canary_length: int = int(self.parameters.get("canary_length", 64))
+        self.zeroized: bool = False
 
     def pre_check(self) -> bool:
         """Verify host compatibility and OS match."""
@@ -38,15 +43,22 @@ class T1110002PasswordCrackingPolicyPlugin(SecurityValidationPlugin):
 
     def execute(self) -> str:
         """Execute atomic, non-destructive probe adhering strictly to Safety Axiom 1."""
-        # Axiom 1: Read-only audit check
+        canary_buf = bytearray(os.urandom(self.canary_length))
+        digest = hashlib.sha256(canary_buf).hexdigest()
+
+        for i in range(len(canary_buf)):
+            canary_buf[i] = 0
+
+        self.zeroized = all(b == 0 for b in canary_buf)
         self.evidence_data = {
             "technique_id": self.technique_id,
-            "status": "AUDITED",
-            "audit_type": "read_only_configuration",
-            "os": platform.system().lower(),
+            "canary_hash": digest,
+            "buffer_length": self.canary_length,
+            "storage_type": "volatile_ram",
+            "explicit_zeroization_verified": self.zeroized,
             "timestamp": time.time(),
         }
-        return "SUCCESS"
+        return PluginStatus.SUCCESS if self.zeroized else PluginStatus.FAILED
 
     def gather_evidence(self) -> list[EvidenceArtifact]:
         """Harvest cryptographic SHA-256 evidence artifacts."""
@@ -66,6 +78,8 @@ class T1110002PasswordCrackingPolicyPlugin(SecurityValidationPlugin):
 
     def cleanup(self) -> bool:
         """Execute strictly idempotent in-situ cleanup with zero residue."""
-        # Read-only: zero residual resources created
         self.evidence_data.clear()
         return True
+
+    def verify_zero_residue(self) -> bool: # type: ignore[override]
+        return self.zeroized

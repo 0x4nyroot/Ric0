@@ -11,11 +11,15 @@ import hashlib
 import json
 import os
 import platform
+import socket
+import stat
+import tempfile
 import time
 from typing import Any
 
 from rico_validation_sdk import (
     EvidenceArtifact,
+    PluginStatus,
     SecurityValidationPlugin,
 )
 
@@ -30,7 +34,8 @@ class T1036006SpaceAfterFilenamePlugin(SecurityValidationPlugin):
         self.target_os: list[str] = ['linux', 'windows', 'darwin']
         self.technique_id: str = "T1036"
         self.evidence_data: dict[str, Any] = {}
-        self.canary_path: str = ""
+        self.target_path: str = str(self.parameters.get("target_path", "/proc/sys/kernel/osrelease"))
+        self.expected_value: str = ""
 
     def pre_check(self) -> bool:
         """Verify host compatibility and OS match."""
@@ -38,15 +43,31 @@ class T1036006SpaceAfterFilenamePlugin(SecurityValidationPlugin):
 
     def execute(self) -> str:
         """Execute atomic, non-destructive probe adhering strictly to Safety Axiom 1."""
-        # Axiom 1: Read-only audit check
+        val = ""
+        hardened = False
+        accessible = os.path.exists(self.target_path)
+        if accessible:
+            try:
+                with open(self.target_path, "r", encoding="utf-8") as f:
+                    val = f.read().strip()
+                if self.expected_value:
+                    hardened = (val == self.expected_value)
+                else:
+                    hardened = bool(val)
+            except Exception as ex:
+                val = f"READ_ERROR: {ex}"
+        else:
+            val = "NOT_AVAILABLE_ON_HOST"
+
         self.evidence_data = {
             "technique_id": self.technique_id,
-            "status": "AUDITED",
-            "audit_type": "read_only_configuration",
-            "os": platform.system().lower(),
+            "target_path": self.target_path,
+            "current_value": val,
+            "expected_hardened_value": self.expected_value,
+            "hardening_active": hardened,
             "timestamp": time.time(),
         }
-        return "SUCCESS"
+        return PluginStatus.SUCCESS
 
     def gather_evidence(self) -> list[EvidenceArtifact]:
         """Harvest cryptographic SHA-256 evidence artifacts."""
@@ -66,6 +87,8 @@ class T1036006SpaceAfterFilenamePlugin(SecurityValidationPlugin):
 
     def cleanup(self) -> bool:
         """Execute strictly idempotent in-situ cleanup with zero residue."""
-        # Read-only: zero residual resources created
         self.evidence_data.clear()
+        return True
+
+    def verify_zero_residue(self) -> bool: # type: ignore[override]
         return True

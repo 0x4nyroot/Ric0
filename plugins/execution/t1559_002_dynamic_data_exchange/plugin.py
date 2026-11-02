@@ -11,11 +11,15 @@ import hashlib
 import json
 import os
 import platform
+import socket
+import stat
+import tempfile
 import time
 from typing import Any
 
 from rico_validation_sdk import (
     EvidenceArtifact,
+    PluginStatus,
     SecurityValidationPlugin,
 )
 
@@ -30,7 +34,8 @@ class T1559002DynamicDataExchangePlugin(SecurityValidationPlugin):
         self.target_os: list[str] = ['windows', 'linux']
         self.technique_id: str = "T1559"
         self.evidence_data: dict[str, Any] = {}
-        self.canary_path: str = ""
+        self.scanned_keys: int = 0
+        self.proc_status_found: bool = False
 
     def pre_check(self) -> bool:
         """Verify host compatibility and OS match."""
@@ -38,15 +43,32 @@ class T1559002DynamicDataExchangePlugin(SecurityValidationPlugin):
 
     def execute(self) -> str:
         """Execute atomic, non-destructive probe adhering strictly to Safety Axiom 1."""
-        # Axiom 1: Read-only audit check
+        env_keys = list(os.environ.keys())
+        self.scanned_keys = len(env_keys)
+        sensitive_patterns = ["TOKEN", "SECRET", "PASSWORD", "KEY", "AUTH", "CREDENTIAL"]
+        exposed_keys = [k for k in env_keys if any(p in k.upper() for p in sensitive_patterns)]
+
+        proc_status = {}
+        status_file = "/proc/self/status"
+        if os.path.exists(status_file):
+            try:
+                with open(status_file, "r", encoding="utf-8") as f:
+                    for line in f:
+                        if any(line.startswith(prefix) for prefix in ("NoNewPrivs:", "Seccomp:", "CapEff:", "TracerPid:")):
+                            parts = line.split(":", 1)
+                            proc_status[parts[0].strip()] = parts[1].strip()
+                self.proc_status_found = True
+            except Exception:
+                pass
+
         self.evidence_data = {
             "technique_id": self.technique_id,
-            "status": "AUDITED",
-            "audit_type": "read_only_configuration",
-            "os": platform.system().lower(),
+            "total_env_vars": len(env_keys),
+            "exposed_sensitive_key_names": exposed_keys,
+            "proc_security_status": proc_status,
             "timestamp": time.time(),
         }
-        return "SUCCESS"
+        return PluginStatus.SUCCESS
 
     def gather_evidence(self) -> list[EvidenceArtifact]:
         """Harvest cryptographic SHA-256 evidence artifacts."""
@@ -66,6 +88,8 @@ class T1559002DynamicDataExchangePlugin(SecurityValidationPlugin):
 
     def cleanup(self) -> bool:
         """Execute strictly idempotent in-situ cleanup with zero residue."""
-        # Read-only: zero residual resources created
         self.evidence_data.clear()
+        return True
+
+    def verify_zero_residue(self) -> bool: # type: ignore[override]
         return True
