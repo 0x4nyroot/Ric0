@@ -1,0 +1,36 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1210-004-printnightmare
+  name: 'Exploitation of Remote Services: Spooler Remote RPC Binding DACL Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits Print Spooler remote RPC listener disablement policy read-only.
+  category: Lateral Movement
+mitre_attack:
+  tactic: TA0008 - Lateral Movement
+  technique_id: T1210
+  matrix: enterprise
+  subtechnique_id: T1210.004
+requirements:
+  target_os:
+  - windows
+  - linux
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Exploitation of Remote Services:
+    Spooler Remote RPC Binding DACL Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
