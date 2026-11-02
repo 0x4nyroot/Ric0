@@ -1,0 +1,37 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1036-003-rename-utilities
+  name: 'Masquerading: Rename System Utilities Execution Telemetry Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits LOLBAS execution telemetry when standard binaries are run outside
+    system directories read-only.
+  category: Defense Evasion
+mitre_attack:
+  tactic: TA0005 - Defense Evasion
+  technique_id: T1036
+  matrix: enterprise
+  subtechnique_id: T1036.003
+requirements:
+  target_os:
+  - windows
+  - linux
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Masquerading: Rename System Utilities
+    Execution Telemetry Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
