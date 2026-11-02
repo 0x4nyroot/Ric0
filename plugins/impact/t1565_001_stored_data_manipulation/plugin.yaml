@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1565-001-data-manipulation
+  name: 'Data Manipulation: File Hash Integrity Marker Verification Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits file integrity monitoring (FIM) telemetry and hash baseline
+    enforcement read-only.
+  category: Impact
+mitre_attack:
+  tactic: TA0040 - Impact
+  technique_id: T1565
+  matrix: enterprise
+  subtechnique_id: T1565.001
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Data Manipulation: File Hash Integrity
+    Marker Verification Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true

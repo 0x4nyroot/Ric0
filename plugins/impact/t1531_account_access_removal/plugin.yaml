@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1531-account-removal
+  name: 'Account Access Removal: Administrative Password Reset and Lockout Policy
+    Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits password reset authorization workflows and admin account lockout
+    protection read-only.
+  category: Impact
+mitre_attack:
+  tactic: TA0040 - Impact
+  technique_id: T1531
+  matrix: enterprise
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Account Access Removal: Administrative
+    Password Reset and Lockout Policy Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
