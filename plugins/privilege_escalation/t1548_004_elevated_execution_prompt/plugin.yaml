@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1548-004-elevated-execution-prompt
+  name: 'Abuse Elevation Control Mechanism: Elevated Execution with Prompt Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits polkit and elevation authorization prompt policies read-only
+    without requesting privileges.
+  category: Privilege Escalation
+mitre_attack:
+  tactic: TA0004 - Privilege Escalation
+  technique_id: T1548
+  matrix: enterprise
+  subtechnique_id: T1548.004
+requirements:
+  target_os:
+  - linux
+  - darwin
+  - windows
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Abuse Elevation Control Mechanism:
+    Elevated Execution with Prompt Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true

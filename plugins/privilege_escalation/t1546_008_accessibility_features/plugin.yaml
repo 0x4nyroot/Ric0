@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1546-008-accessibility-features
+  name: 'Event Triggered Execution: Accessibility Features Binary Integrity Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits accessibility binaries (sethc.exe, utilman.exe) filesystem integrity
+    and DACL permissions read-only.
+  category: Privilege Escalation
+mitre_attack:
+  tactic: TA0004 - Privilege Escalation
+  technique_id: T1546
+  matrix: enterprise
+  subtechnique_id: T1546.008
+requirements:
+  target_os:
+  - windows
+  - linux
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Event Triggered Execution: Accessibility
+    Features Binary Integrity Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true

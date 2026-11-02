@@ -1,0 +1,37 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1485-data-destruction-canary
+  name: 'Data Destruction: Ephemeral Canary Unlink Telemetry Verification'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Validates file deletion/destruction EDR telemetry by creating a temporary
+    canary file in staging and unlinking it immediately.
+  category: Impact
+mitre_attack:
+  tactic: TA0040 - Impact
+  technique_id: T1485
+  matrix: enterprise
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: fully_reversible
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Data Destruction: Ephemeral Canary
+    Unlink Telemetry Verification'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true

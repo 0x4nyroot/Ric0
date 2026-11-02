@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1574-001-dll-search-order
+  name: 'Hijack Execution Flow: DLL Search Order Directory Write DACL Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Checks application directories and system PATH for insecure world-writable
+    permissions read-only.
+  category: Privilege Escalation
+mitre_attack:
+  tactic: TA0004 - Privilege Escalation
+  technique_id: T1574
+  matrix: enterprise
+  subtechnique_id: T1574.001
+requirements:
+  target_os:
+  - windows
+  - linux
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Hijack Execution Flow: DLL Search
+    Order Directory Write DACL Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
