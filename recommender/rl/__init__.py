@@ -1,9 +1,16 @@
 """
 PyTorch Reinforcement Learning Subpackage for Rric00 Validation Engine.
-Provides MaskableActorCritic, RolloutBuffer, PPOAgent, and Training Harness.
+Provides MaskableActorCritic, RolloutBuffer, UncertaintyEstimator, MaskablePPOAgent, and Training Harness.
 """
 
 from .actor_critic import MaskableActorCritic
 from .rollout_buffer import RolloutBuffer
+from .uncertainty import UncertaintyEstimator
+from .ppo_agent import MaskablePPOAgent
 
-__all__ = ["MaskableActorCritic", "RolloutBuffer"]
+__all__ = [
+    "MaskableActorCritic",
+    "RolloutBuffer",
+    "UncertaintyEstimator",
+    "MaskablePPOAgent",
+]
