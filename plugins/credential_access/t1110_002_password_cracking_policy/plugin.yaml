@@ -1,0 +1,37 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1110-002-cracking-policy
+  name: 'Brute Force: Password Hash Complexity against Weak Dictionary Rules Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits active fine-grained password policy (FGPP) complexity and entropy
+    rules read-only.
+  category: Credential Access
+mitre_attack:
+  tactic: TA0006 - Credential Access
+  technique_id: T1110
+  matrix: enterprise
+  subtechnique_id: T1110.002
+requirements:
+  target_os:
+  - windows
+  - linux
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Brute Force: Password Hash Complexity
+    against Weak Dictionary Rules Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
