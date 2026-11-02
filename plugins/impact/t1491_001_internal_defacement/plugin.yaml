@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1491-001-internal-defacement
+  name: 'Defacement: Internal Web Staging Defacement Canary Probe'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Writes a temporary canary HTML file to isolated staging, validates
+    file-creation telemetry, and unlinks in finally block.
+  category: Impact
+mitre_attack:
+  tactic: TA0040 - Impact
+  technique_id: T1491
+  matrix: enterprise
+  subtechnique_id: T1491.001
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: fully_reversible
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Defacement: Internal Web Staging
+    Defacement Canary Probe'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true

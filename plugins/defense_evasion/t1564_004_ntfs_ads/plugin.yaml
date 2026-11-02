@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1564-004-ntfs-ads
+  name: 'Hide Artifacts: NTFS Alternate Data Streams Zone.Identifier Canary'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Validates alternate data stream inspection with a temporary canary
+    stream that is unlinked immediately in finally block.
+  category: Defense Evasion
+mitre_attack:
+  tactic: TA0005 - Defense Evasion
+  technique_id: T1564
+  matrix: enterprise
+  subtechnique_id: T1564.004
+requirements:
+  target_os:
+  - windows
+  - linux
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: fully_reversible
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Hide Artifacts: NTFS Alternate Data
+    Streams Zone.Identifier Canary'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
