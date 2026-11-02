@@ -1,0 +1,37 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1498-network-dos-flood
+  name: 'Network Denial of Service: SYN Cookies and Network Hardening Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits net.ipv4.tcp_syncookies and SYN flood protection sysctl parameters
+    read-only without sending flood traffic.
+  category: Impact
+mitre_attack:
+  tactic: TA0040 - Impact
+  technique_id: T1498
+  matrix: enterprise
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Network Denial of Service: SYN Cookies
+    and Network Hardening Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
