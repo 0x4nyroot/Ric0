@@ -26,9 +26,9 @@ from recommender.spaces import (
 
 def test_action_space_dimensions():
     assert NUM_LIFECYCLE_ACTIONS == 6
-    assert NUM_PLUGINS == 69
-    assert TOTAL_ACTIONS == 75
-    assert len(INDEXED_PLUGIN_IDS) == 69
+    assert NUM_PLUGINS == 150
+    assert TOTAL_ACTIONS == 156
+    assert len(INDEXED_PLUGIN_IDS) == 150
 
 
 def test_environment_observation_defaults():

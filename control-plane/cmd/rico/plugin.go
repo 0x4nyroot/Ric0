@@ -79,11 +79,17 @@ func handlePluginList(args []string) error {
 
 	phase14ACount := 0
 	phase14BCount := 0
+	phase16Count := 0
 	baselineCount := 0
 
 	for _, p := range plugins {
 		tech := p.Manifest.MitreAttack.TechniqueID
-		if manifest.IsPhase14BTechnique(tech) {
+		if p.Manifest.MitreAttack.SubtechniqueID != nil && *p.Manifest.MitreAttack.SubtechniqueID != "" {
+			tech = *p.Manifest.MitreAttack.SubtechniqueID
+		}
+		if manifest.IsPhase16Technique(tech) {
+			phase16Count++
+		} else if manifest.IsPhase14BTechnique(tech) {
 			phase14BCount++
 		} else if manifest.IsPhase14ATechnique(tech) {
 			phase14ACount++
@@ -93,8 +99,8 @@ func handlePluginList(args []string) error {
 	}
 
 	if summaryOnly {
-		fmt.Printf("[INFO] Unified Plugin Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d)\n",
-			count, baselineCount, phase14ACount, phase14BCount)
+		fmt.Printf("[INFO] Unified Plugin Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d, Phase 16: %d)\n",
+			count, baselineCount, phase14ACount, phase14BCount, phase16Count)
 		return nil
 	}
 
@@ -117,8 +123,8 @@ func handlePluginList(args []string) error {
 	}
 	_ = w.Flush()
 	fmt.Println()
-	fmt.Printf("[SUMMARY] Unified Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d) strictly verified.\n",
-		count, baselineCount, phase14ACount, phase14BCount)
+	fmt.Printf("[SUMMARY] Unified Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d, Phase 16: %d) strictly verified.\n",
+		count, baselineCount, phase14ACount, phase14BCount, phase16Count)
 	return nil
 }
 
@@ -128,6 +134,7 @@ type UnifiedCatalogStats struct {
 	Baseline int
 	Phase14A int
 	Phase14B int
+	Phase16  int
 }
 
 // GetUnifiedCatalogStats scans the plugins directory and computes phase statistics.
@@ -143,7 +150,12 @@ func GetUnifiedCatalogStats(pluginsDir string) (UnifiedCatalogStats, error) {
 	stats := UnifiedCatalogStats{Total: count}
 	for _, p := range reg.List() {
 		tech := p.Manifest.MitreAttack.TechniqueID
-		if manifest.IsPhase14BTechnique(tech) {
+		if p.Manifest.MitreAttack.SubtechniqueID != nil && *p.Manifest.MitreAttack.SubtechniqueID != "" {
+			tech = *p.Manifest.MitreAttack.SubtechniqueID
+		}
+		if manifest.IsPhase16Technique(tech) {
+			stats.Phase16++
+		} else if manifest.IsPhase14BTechnique(tech) {
 			stats.Phase14B++
 		} else if manifest.IsPhase14ATechnique(tech) {
 			stats.Phase14A++

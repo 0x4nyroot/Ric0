@@ -519,6 +519,59 @@ PLUGINS_METADATA = [
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 
 
+def _expand_to_all_150_plugins(base_metadata: list[dict]) -> list[dict]:
+    """Dynamically scales PLUGINS_METADATA to include all 150 MITRE validation plugins."""
+    import glob
+    import yaml
+    from rico_validation_sdk.base import SecurityValidationPlugin
+
+    known_paths = {os.path.normpath(os.path.join(PROJECT_ROOT, m["path"])) for m in base_metadata}
+    expanded = list(base_metadata)
+
+    yaml_files = sorted(glob.glob(os.path.join(PROJECT_ROOT, "plugins/**/plugin.yaml"), recursive=True))
+    for yf in yaml_files:
+        dirpath = os.path.dirname(yf)
+        pyfile = os.path.join(dirpath, "plugin.py")
+        norm_py = os.path.normpath(pyfile)
+        if norm_py in known_paths:
+            continue
+        with open(yf, "r", encoding="utf-8") as f:
+            ydata = yaml.safe_load(f)
+        pid = ydata["metadata"]["id"]
+        mid = ydata.get("mitre_attack", {}).get("subtechnique_id") or ydata.get("mitre_attack", {}).get("technique_id")
+
+        rel_py = os.path.relpath(pyfile, PROJECT_ROOT)
+        spec = importlib.util.spec_from_file_location(f"disc_{pid.replace('-', '_')}", pyfile)
+        if spec and spec.loader:
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            for attr in dir(mod):
+                v = getattr(mod, attr)
+                if isinstance(v, type) and issubclass(v, SecurityValidationPlugin) and v is not SecurityValidationPlugin:
+                    expanded.append({
+                        "plugin_id": pid,
+                        "mitre_id": mid,
+                        "name": pid.replace("plugin-mitre-", ""),
+                        "path": rel_py,
+                        "class_name": attr,
+                        "params": {},
+                    })
+                    known_paths.add(norm_py)
+                    break
+
+    # Ensure all entries have plugin_id
+    for item in expanded:
+        if "plugin_id" not in item:
+            # derive from path or name
+            item["plugin_id"] = f"plugin-mitre-{item['name'].replace('_', '-')}"
+
+    expanded.sort(key=lambda m: m["plugin_id"])
+    return expanded
+
+
+PLUGINS_METADATA = _expand_to_all_150_plugins(PLUGINS_METADATA)
+
+
 def load_plugin_class(rel_path: str, class_name: str):
     """Dynamically load plugin class without namespace collisions."""
     abs_path = os.path.join(PROJECT_ROOT, rel_path)
@@ -532,11 +585,11 @@ def load_plugin_class(rel_path: str, class_name: str):
     return cls
 
 
-@pytest.mark.parametrize("meta", PLUGINS_METADATA, ids=[m["mitre_id"] for m in PLUGINS_METADATA])
+@pytest.mark.parametrize("meta", PLUGINS_METADATA, ids=[m["plugin_id"] for m in PLUGINS_METADATA])
 def test_plugin_full_lifecycle_and_zero_residue(meta):
     """
-    Parametrized test executing each of the 69 MITRE ATT&CK validation plugins
-    (19 baseline + 25 Phase 14A + 25 Phase 14B) through its full lifecycle, enforcing:
+    Parametrized test executing each of the 150 MITRE ATT&CK validation plugins
+    (19 baseline + 25 Phase 14A + 25 Phase 14B + 81 Phase 16) through its full lifecycle, enforcing:
     1. Pre-check passing or gracefully failing
     2. Uniform JSON ValidationResult schema
     3. Mandatory Idempotent cleanup_success == True
@@ -581,11 +634,11 @@ def test_plugin_full_lifecycle_and_zero_residue(meta):
             assert len(ev["sha256"]) == 64  # Valid SHA-256 hex string
 
 
-@pytest.mark.parametrize("meta", PLUGINS_METADATA, ids=[m["mitre_id"] for m in PLUGINS_METADATA])
+@pytest.mark.parametrize("meta", PLUGINS_METADATA, ids=[m["plugin_id"] for m in PLUGINS_METADATA])
 def test_plugin_idempotent_back_to_back_execution(meta):
     """
-    Verify that back-to-back sequential execution of all 69 plugins leaves
-    no lingering artifacts that compromise the second run (138 total executions).
+    Verify that back-to-back sequential execution of all 150 plugins leaves
+    no lingering artifacts that compromise the second run (300 total executions).
     """
     cls = load_plugin_class(meta["path"], meta["class_name"])
 
