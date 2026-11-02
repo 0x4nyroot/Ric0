@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1132-001-standard-encoding
+  name: 'Data Encoding: Base64 and Hex Egress Canary Telemetry Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Tests network inspection of standard base64/hex encoded canary payloads
+    read-only.
+  category: Command and Control
+mitre_attack:
+  tactic: TA0011 - Command and Control
+  technique_id: T1132
+  matrix: enterprise
+  subtechnique_id: T1132.001
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: fully_reversible
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Data Encoding: Base64 and Hex Egress
+    Canary Telemetry Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - canary_hash
+  sha256_hashing: true

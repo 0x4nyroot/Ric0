@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1132-002-custom-encoding
+  name: 'Data Encoding: XOR and Custom Alphabet Encoding Canary Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Tests DPI anomaly detection on XOR-encoded volatile memory buffers
+    with instant wipe.
+  category: Command and Control
+mitre_attack:
+  tactic: TA0011 - Command and Control
+  technique_id: T1132
+  matrix: enterprise
+  subtechnique_id: T1132.002
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: fully_reversible
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Data Encoding: XOR and Custom Alphabet
+    Encoding Canary Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - canary_hash
+  sha256_hashing: true
