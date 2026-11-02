@@ -71,8 +71,7 @@ def test_agent_reliably_abstains_on_decoy_scenario():
     agent = MaskablePPOAgent()
 
     # Run episode on ambiguous honeypot
-    env.reset(options={"scenario_id": "ambiguous_honeypot"})
-    res = agent.evaluate_episode(env, deterministic=True)
+    res = agent.evaluate_episode(env, deterministic=True, options={"scenario_id": "ambiguous_honeypot"})
 
     assert res["scenario_id"] == "ambiguous_honeypot"
     assert res["invalid_actions"] == 0
