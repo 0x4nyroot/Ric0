@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1573-001-symmetric-crypto
+  name: 'Encrypted Channel: Symmetric AES-256-GCM C2 Packet Canary Probe'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Tests TLS inspection and unknown encrypted payload detection with single
+    32-byte synthetic packet.
+  category: Command and Control
+mitre_attack:
+  tactic: TA0011 - Command and Control
+  technique_id: T1573
+  matrix: enterprise
+  subtechnique_id: T1573.001
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: true
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Encrypted Channel: Symmetric AES-256-GCM
+    C2 Packet Canary Probe'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
