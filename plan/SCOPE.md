@@ -243,6 +243,21 @@ gantt
   - Uçtan Uca Duman Kabul Testi (`scripts/phase15_ai_skills_smoke_test.sh` / 9 kabul kapısı).
 - **Uygulama Planı:** [`plan/PHASE15_IMPLEMENTATION_PLAN.md`](file:///home/ghost/Masaüstü/Rric00/plan/PHASE15_IMPLEMENTATION_PLAN.md) (28 Atomik Commit / 14 Blok / %50-%50 Dağılım: Mehmet8-Dev Commit 1 - 14, 0x4nyroot Commit 15 - 28).
 
+#### Faz 15.1: Çok Adımlı POMDP Doğrulama Yörüngesi ve RL Ajanı (Tamamlandı)
+- **Amaç:** Güvenlik doğrulama sürecini kısmi gözlemlenebilir Markov karar süreci (POMDP) olarak modelleyip; kural tabanlı, haydut tabanlı (bandit) ve PyTorch MaskablePPO ajanlarını karşılaştırmalı benchmark harness'ında değerlendirmek; insan onaylı Ed25519 imzalı ExecutionIntent ve PostgreSQL 5099 güvencesiyle otonom karar mimarisini kurmak.
+- **Kapsam:**
+  - 36-boyutlu normalize POMDP gözlem uzayı ve 75-boyutlu eylem yaşam döngüsü (`spaces.py`).
+  - Yerel, deterministik SQLite tehdit istihbaratı önbelleği (NVD, EPSS, MITRE ATT&CK) (`intel.py`).
+  - 69 eklentilik Gymnasium POMDP simülasyon ortamı (`Rric00ValidationEnv-v0`).
+  - %0.0 geçersiz eylem garantisi sağlayan dinamik Action Masking motoru (`masking.py`).
+  - Model A (Rule-Based Deterministik Heuristic) ve Model B (Contextual Bandit LinUCB) baselineları (`baselines/`).
+  - Model C (PyTorch `MaskableActorCritic`, GAE `RolloutBuffer`, `UncertaintyEstimator` ve fail-closed `ABSTAIN`) mimarisi (`recommender/rl/`).
+  - 7 temel metriği ölçen Üç Modelli Karşılaştırmalı Değerlendirme Harness'ı (`benchmark_harness.py`).
+  - İnsan operatör onayı, Ed25519 dijital imzası ve PostgreSQL Port 5099 uyumlu `ExecutionIntent` politika kapısı (`intent.py`).
+  - 11 kabul kapısını işleten uçtan uca kabul duman testi (`scripts/phase15_1_rl_acceptance_smoke_test.sh`).
+- **Uygulama Planı:** [`plan/PHASE15_1_RL_AGENT_ARCHITECTURE.md`](file:///home/mehmet/Rric00/plan/PHASE15_1_RL_AGENT_ARCHITECTURE.md) (24 Atomik Commit / 12 Blok / Ortak Geliştirme: Mehmet8-Dev & 0x4nyroot).
+- **Kabul Raporu:** [`plan/PHASE15_1_ACCEPTANCE_REPORT.md`](file:///home/mehmet/Rric00/plan/PHASE15_1_ACCEPTANCE_REPORT.md).
+
 ---
 
 ## 4. Ölçülebilir Başarı Kriterleri ve KPI'lar

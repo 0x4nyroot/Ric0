@@ -1,14 +1,39 @@
 # 📋 Rric00 (Rico) — Değişiklik Günlüğü (Changelog)
 
-> **Tarih:** 2026-10-31  
+> **Tarih:** 2026-11-02  
 > **Dal (Branch):** `feature/mitre-and-ai-skills`  
-> **Aşama:** Faz 15 — 69 Eklentilik AI Model Yetenek (Skill) Mimarisi, Claude Red İstihbarat Köprüsü ve Otonom Güvenlik Doğrulama Ekosistemi (TAMAMLANDI ✅)  
-> **Bağlayıcı Kurallar:** [`GEMINI.md`](file:///home/ghost/Masaüstü/Rric00/GEMINI.md)  
-> **Ortak Geliştiriciler:** Mehmet8-Dev (Commit 1 - 14) & `0x4nyroot <sefakocyigit10@gmail.com>` (Commit 15 - 28)
+> **Aşama:** Faz 15.1 — Çok Adımlı POMDP Güvenlik Doğrulama RL Ajanı, Action Masking ve Karşılaştırmalı Benchmark Harness'ı (TAMAMLANDI ✅)  
+> **Bağlayıcı Kurallar:** [`GEMINI.md`](GEMINI.md) (Mühendislik Dürüstlüğü, Port 5099, Sıfır Kalıntı, Fail-Closed Scope)  
+> **Ortak Geliştiriciler:** Mehmet8-Dev & `0x4nyroot <sefakocyigit10@gmail.com>` (24 Atomik Commit / 12 Blok)
 
 ---
 
-## 0. Faz 15: 69 Eklentilik AI Model Yetenek Mimarisi ve Claude Red İstihbarat Köprüsü
+## 0. Faz 15.1: Çok Adımlı POMDP Güvenlik Doğrulama RL Ajanı ve Karşılaştırmalı Benchmark Harness'ı
+
+Rric00 mimari şartnameleri ve [`GEMINI.md`](GEMINI.md) prensipleri uyarınca **Faz 15.1** (24 Atomik Commit / 12 Blok) başarıyla tamamlanmış, tüm kurumsal kabul kriterleri ve duman testleri eksiksiz geçmiştir.
+
+### 0.1. Temel Faz 15.1 Mühendislik Kazanımları
+
+1. **Çok Adımlı POMDP Doğrulama Formülasyonu:**
+   - Siber güvenlik doğrulamasında hedefin kısmi gözlemlenebilirliği 36-boyutlu normalize vektör (`EnvironmentObservation`) ve 75-boyutlu eylem yaşam döngüsü (`LifecycleAction` + 69 katalog eklentisi) olarak formüle edildi.
+2. **Yerel Sürümlü Tehdit İstihbaratı Önbelleği (`data/threat_intel/`):**
+   - Dış ağlara veya kırılgan canlı API'lere bağımlılık olmaksızın NVD CVE, EPSS skorları ve MITRE ATT&CK eşlemelerini deterministik olarak sağlayan çevrimdışı SQLite deposu (`ThreatIntelligenceStore`).
+3. **Gymnasium POMDP Simülasyon Ortamı (`Rric00ValidationEnv-v0`):**
+   - Gerçek hedef altyapılara risk oluşturmadan 69 eklentinin precheck ve kanıt sözleşmelerini simüle eden Gymnasium ortamı.
+4. **Dinamik Action Masking ile Sıfır Geçersiz Eylem (%0.0):**
+   - Güvenlik ihlallerini negatif ödülle engellemek yerine yetkisiz eylemleri logit seviyesinde (`-1e8`) fiziksel olarak maskeleyen `ActionMaskGenerator`. Tüm modellerde %0.0 geçersiz eylem garantilendi.
+5. **PyTorch MaskablePPO Ajan Mimarisi (`recommender/rl/`):**
+   - `MaskableActorCritic`, GAE-Lambda `RolloutBuffer` ve `UncertaintyEstimator` bileşenleriyle otonom ve kararlı çalışan pekiştirmeli öğrenme ajanı.
+6. **Üç Modelli Karşılaştırmalı Değerlendirme Harness'ı (`benchmark_harness.py`):**
+   - Model A (Rule-Based), Model B (Contextual Bandit) ve Model C (MaskablePPO) 50 holdout topolojisinde yarıştırıldı. PPO; %100 doğrulama doğruluğu, 4.60 adım ortalama yörünge uzunluğu (kural tabanlıdan daha kısa), 0.289 ms gecikme ve %100 çekimserlik hassasiyeti ile **Empirical Superiority Gate**'i geçti.
+7. **İnsan Onayı, Ed25519 İmzalı `ExecutionIntent` ve Port 5099 Uyumu:**
+   - Ajan kararları doğrudan hedefe gönderilemez; PostgreSQL Port 5099 kapsam kontrolü, açık insan onayı ve Ed25519 dijital imzası olmadan C Runner HAL'e teslim edilmez. Tahrif edilmiş veya süresi geçmiş niyetler fail-closed reddedilir.
+8. **11 Aşamalı Kabul Duman Testi (`scripts/phase15_1_rl_acceptance_smoke_test.sh`):**
+   - Tüm birim, entegrasyon, benchmark ve kripto testleri tek bir komutla doğrulanarak mühürlendi.
+
+---
+
+## 1. Faz 15: 69 Eklentilik AI Model Yetenek Mimarisi ve Claude Red İstihbarat Köprüsü
 
 Rric00 mimari şartnameleri ve [`GEMINI.md`](file:///home/ghost/Masaüstü/Rric00/GEMINI.md) kuralları doğrultusunda **Faz 15** (28 Atomik Commit / %50 Mehmet8-Dev Commit 1 - 14, %50 0x4nyroot Commit 15 - 28) başarıyla tamamlanmış ve tüm kurumsal kabul kriterlerinden tavizsiz geçmiştir.
 

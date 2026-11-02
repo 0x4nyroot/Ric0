@@ -239,53 +239,53 @@ Ajan optimum yörüngeyi tamamlayıp doğrulama eylemini önerdiğinde:
 ## 7. 24 Atomik Commit ve 12 Blokluk Revize Yol Haritası
 
 ```
-[Faz 15.1 Revize Uygulama Planı (24 Commit / 12 Blok)]
+[Faz 15.1 Revize Uygulama Planı (24 Commit / 12 Blok) — TAMAMLANDI ✅]
 
-├── Blok 1 (Geliştirici 1): POMDP Matematiksel Modeli ve Mimari Spesifikasyonu
+├── [x] Blok 1 (Geliştirici 1): POMDP Matematiksel Modeli ve Mimari Spesifikasyonu
 │   ├── Commit 1: docs(plan): author Phase 15.1 multi-step POMDP recommendation and benchmark specification
 │   └── Commit 2: feat(recommender): define POMDP state observation and action lifecycle spaces
 │
-├── Blok 2 (Geliştirici 1): Yerel Tehdit İstihbaratı Katmanı (SQLite & Manifest)
+├── [x] Blok 2 (Geliştirici 1): Yerel Tehdit İstihbaratı Katmanı (SQLite & Manifest)
 │   ├── Commit 3: feat(intel): implement local versioned SQLite threat intelligence store (NVD, EPSS, MITRE)
 │   └── Commit 4: test(intel): verify offline deterministic CVE and EPSS enrichment lookups
 │
-├── Blok 3 (Geliştirici 1): Rric00 Gymnasium Simülasyon Ortamı (Rric00ValidationEnv)
+├── [x] Blok 3 (Geliştirici 1): Rric00 Gymnasium Simülasyon Ortamı (Rric00ValidationEnv)
 │   ├── Commit 5: feat(gym): implement Rric00ValidationEnv-v0 simulation environment with 69 plugins
 │   └── Commit 6: test(gym): verify environment reset, step transitions, and state representation
 │
-├── Blok 4 (Geliştirici 1): Action Masking ve Katı Güvenlik Sınırları
+├── [x] Blok 4 (Geliştirici 1): Action Masking ve Katı Güvenlik Sınırları
 │   ├── Commit 7: feat(gym): implement deterministic action masking for scope, OS, and lifecycle constraints
 │   └── Commit 8: test(gym): assert invalid action rate is strictly zero under action masking
 │
-├── Blok 5 (Geliştirici 1): Kural Tabanlı (Rule-Based) Heuristic Baseline
+├── [x] Blok 5 (Geliştirici 1): Kural Tabanlı (Rule-Based) Heuristic Baseline
 │   ├── Commit 9: feat(baseline): implement deterministic rule-based heuristic baseline agent
 │   └── Commit 10: test(baseline): evaluate rule-based agent on synthetic enterprise validation scenarios
 │
-├── Blok 6 (Geliştirici 1): Contextual Bandit Baseline Modeli
+├── [x] Blok 6 (Geliştirici 1): Contextual Bandit Baseline Modeli
 │   ├── Commit 11: feat(baseline): implement single-step contextual bandit baseline agent
 │   └── Commit 12: test(baseline): benchmark contextual bandit against rule-based agent
 │
-├── Blok 7 (Geliştirici 2): PyTorch MaskablePPO Ajan Mimarisi
+├── [x] Blok 7 (Geliştirici 2): PyTorch MaskablePPO Ajan Mimarisi
 │   ├── Commit 13: feat(rl): implement PyTorch MaskablePPO actor-critic network architecture
 │   └── Commit 14: feat(rl): implement trajectory rollout buffer and generalized advantage estimation (GAE)
 │
-├── Blok 8 (Geliştirici 2): Belirsizlik Tahmini ve ABSTAIN Karar Mekanizması
+├── [x] Blok 8 (Geliştirici 2): Belirsizlik Tahmini ve ABSTAIN Karar Mekanizması
 │   ├── Commit 15: feat(rl): implement policy entropy and value variance uncertainty estimation
 │   └── Commit 16: test(rl): verify agent reliably outputs ABSTAIN for out-of-distribution environments
 │
-├── Blok 9 (Geliştirici 2): Eğitim Hattı ve Ağırlık Yönetimi (Checkpoints)
+├── [x] Blok 9 (Geliştirici 2): Eğitim Hattı ve Ağırlık Yönetimi (Checkpoints)
 │   ├── Commit 17: feat(train): implement offline training loop with loss logging and checkpointing
 │   └── Commit 18: test(train): verify convergence of policy loss and reward progression on simulation
 │
-├── Blok 10 (Geliştirici 2): Üçlü Karşılaştırmalı Değerlendirme Harness'ı (Benchmark)
+├── [x] Blok 10 (Geliştirici 2): Üçlü Karşılaştırmalı Değerlendirme Harness'ı (Benchmark)
 │   ├── Commit 19: feat(bench): implement benchmark_harness.py comparing Rule-Based, Bandit, and PPO
 │   └── Commit 20: test(bench): evaluate 7 core metrics across 500 holdout enterprise topologies
 │
-├── Blok 11 (Geliştirici 2): İnsan Onayı, İmzalı ExecutionIntent ve Port 5099
+├── [x] Blok 11 (Geliştirici 2): İnsan Onayı, İmzalı ExecutionIntent ve Port 5099
 │   ├── Commit 21: feat(recommender): bind approved PPO trajectory to signed ExecutionIntent
 │   └── Commit 22: test(recommender): assert fail-closed rejection of unapproved or tampered intents
 │
-└── Blok 12 (Geliştirici 2): Uçtan Uca Duman Kabul Testi ve Sürüm Onayı
+└── [x] Blok 12 (Geliştirici 2): Uçtan Uca Duman Kabul Testi ve Sürüm Onayı
     ├── Commit 23: feat(ci): implement scripts/phase15_1_rl_acceptance_smoke_test.sh
     └── Commit 24: docs(release): generate Phase 15.1 empirical validation and readiness report
 ```
