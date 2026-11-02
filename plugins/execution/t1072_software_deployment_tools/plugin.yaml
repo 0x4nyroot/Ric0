@@ -1,0 +1,36 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1072-software-deployment
+  name: 'Software Deployment Tools: Ansible and SCCM Agent Security Policy Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits configuration management agent execution policies and digital
+    signature verification read-only.
+  category: Execution
+mitre_attack:
+  tactic: TA0002 - Execution
+  technique_id: T1072
+  matrix: enterprise
+requirements:
+  target_os:
+  - linux
+  - windows
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Software Deployment Tools: Ansible
+    and SCCM Agent Security Policy Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
