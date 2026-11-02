@@ -1,0 +1,37 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1570-002-smb-transfer
+  name: 'Lateral Tool Transfer: SMB Admin Share File Transfer Telemetry Audit'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Audits Windows Event 5140/5145 share file access auditing configuration
+    read-only.
+  category: Lateral Movement
+mitre_attack:
+  tactic: TA0008 - Lateral Movement
+  technique_id: T1570
+  matrix: enterprise
+  subtechnique_id: T1570.002
+requirements:
+  target_os:
+  - windows
+  - linux
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: read_only
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Lateral Tool Transfer: SMB Admin
+    Share File Transfer Telemetry Audit'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - status
+  sha256_hashing: true
