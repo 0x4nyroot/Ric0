@@ -1,0 +1,38 @@
+schema_version: '3.0'
+metadata:
+  id: plugin-mitre-t1027-003-steganography
+  name: 'Obfuscated Files: Synthetic Image Header Data Steganography Probe'
+  version: 1.0.0
+  author: Rric00 Core Security Engineering
+  description: Generates a synthetic volatile image header with canary comment metadata,
+    validating detection without disk writes.
+  category: Defense Evasion
+mitre_attack:
+  tactic: TA0005 - Defense Evasion
+  technique_id: T1027
+  matrix: enterprise
+  subtechnique_id: T1027.003
+requirements:
+  target_os:
+  - linux
+  - windows
+  - darwin
+  architectures:
+  - x86_64
+  - arm64
+  privileges_required: user
+safety_contract:
+  timeout_seconds: 30
+  reversibility: fully_reversible
+  impact_level: low
+  requires_network: false
+cleanup:
+  mandatory: true
+  action_type: in_situ
+  description: 'Zero-residue in-situ cleanup for Obfuscated Files: Synthetic Image
+    Header Data Steganography Probe'
+evidence_contract:
+  expected_keys:
+  - technique_id
+  - canary_hash
+  sha256_hashing: true
