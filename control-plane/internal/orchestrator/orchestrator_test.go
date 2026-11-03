@@ -93,7 +93,15 @@ func (m *mockValidationRunRepo) GetState(ctx context.Context, id string) (statem
 }
 
 func (m *mockValidationRunRepo) GetByCampaignID(ctx context.Context, campaignID string) ([]store.ValidationRun, error) {
-	return nil, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var list []store.ValidationRun
+	for _, r := range m.runs {
+		if r.CampaignID == campaignID {
+			list = append(list, *r)
+		}
+	}
+	return list, nil
 }
 
 func (m *mockValidationRunRepo) UpdateState(ctx context.Context, id string, expectedState, newState statemachine.State) error {
