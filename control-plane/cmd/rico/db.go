@@ -130,13 +130,10 @@ func handleDBMigrate() error {
 	root := findProjectRoot()
 	migrationsPath := filepath.Join(root, "deployments", "migrations")
 
-	cfg := store.Config{
-		Host:     "127.0.0.1",
-		Port:     5099,
-		Database: "rric00_evidence_db",
-		User:     "rric00_admin",
-		Password: "rric00_secure_pass",
-		SSLMode:  "disable",
+	cfg, err := store.LoadConfigFromEnv()
+	if err != nil {
+		cfg = store.DefaultConfig()
+		cfg.SSLMode = "disable"
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -159,13 +156,10 @@ func handleDBMigrate() error {
 }
 
 func handleDBStatus() error {
-	cfg := store.Config{
-		Host:     "127.0.0.1",
-		Port:     5099,
-		Database: "rric00_evidence_db",
-		User:     "rric00_admin",
-		Password: "rric00_secure_pass",
-		SSLMode:  "disable",
+	cfg, err := store.LoadConfigFromEnv()
+	if err != nil {
+		cfg = store.DefaultConfig()
+		cfg.SSLMode = "disable"
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

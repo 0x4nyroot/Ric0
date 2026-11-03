@@ -105,11 +105,7 @@ jobs:
           RICO_DB_PORT: 5099
           RICO_DB_SSLMODE: disable
         run: |
-          cd control-plane
-          go run ./cmd/rico-server -dev=false -migrate=true -migrations-path=../deployments/migrations -db-port=5099 -db-sslmode=disable -http-addr="" -wire-addr="" &
-          MIG_PID=$!
-          sleep 2
-          kill $MIG_PID 2>/dev/null || true
+          ./bin/rico db migrate
 
       - name: Run Live PostgreSQL (Port 5099) E2E Test
         env:

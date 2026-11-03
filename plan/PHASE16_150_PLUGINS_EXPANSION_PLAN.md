@@ -220,7 +220,7 @@ flowchart TD
         Loader["pluginengine.FilesystemLoader (Dinamik Tarama)"]
         Catalog["manifest.Phase16Catalog (Go Statik Metrikler)"]
         CLI["./bin/rico plugin list (150 Eklenti)"]
-        DB["PostgreSQL (Port 5099 - 005_phase16.sql)"]
+        DB["PostgreSQL (Port 5099 - 008_phase16.sql)"]
     end
 
     subgraph Recommender ["POMDP & RL Recommender"]
@@ -255,7 +255,7 @@ flowchart TD
 ### 5.2. Go Control Plane ve CLI Kataloğu
 - `control-plane/internal/manifest/catalog.go`: `Phase16Catalog` tablosu eklenerek 81 yeni tekniğin `MitreTechniqueCatalogEntry` kayıtları tanımlanacak.
 - `control-plane/cmd/rico/plugin_test.go`: 150 eklenti sayısı doğrulama testi güncellenecek.
-- `deployments/migrations/005_phase16_150_plugins_catalog.up.sql`: Port 5099 PostgreSQL için 81 yeni eklentinin kayıt SQL'i oluşturulacak.
+- `deployments/migrations/008_phase16_150_plugins_catalog.up.sql`: Port 5099 PostgreSQL için 81 yeni eklentinin kayıt SQL'i oluşturulacak.
 
 ### 5.3. Bütünleşik Çift Döngü Regresyon Testi (`plugins/tests/test_all_plugins.py`)
 - `PLUGINS_METADATA` dizisi 150 eklentiye çıkarılacak.

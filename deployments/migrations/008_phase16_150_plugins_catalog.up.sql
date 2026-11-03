@@ -1,6 +1,6 @@
 -- Rric00 Evidence-Driven Security Validation Platform
 -- PostgreSQL 16+ Database Migration (Strict Port: 5099)
--- Migration: 005_phase16_150_plugins_catalog.up.sql
+-- Migration: 008_phase16_150_plugins_catalog.up.sql
 -- Registers the 81 new enterprise MITRE ATT&CK validation plugins in the PostgreSQL catalog.
 -- Conforms strictly to GEMINI.md: Fail-Closed Scope, Zero-Residue Policy, Port 5099.
 

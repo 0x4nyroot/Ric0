@@ -49,8 +49,8 @@ echo "=== [STEP 6/8] Running Complete Recommender RL & Benchmark Suite ==="
 pytest recommender/tests/ -q
 echo "✓ All recommender suite tests passed."
 
-echo "=== [STEP 7/8] Verifying Database Migration 005 (Port 5099 Compliance) ==="
-MIGRATION_FILE="deployments/migrations/005_phase16_150_plugins_catalog.up.sql"
+echo "=== [STEP 7/8] Verifying Database Migration 008 (Port 5099 Compliance) ==="
+MIGRATION_FILE="deployments/migrations/008_phase16_150_plugins_catalog.up.sql"
 if [ ! -f "$MIGRATION_FILE" ]; then
     echo "❌ Migration file $MIGRATION_FILE not found!"
     exit 1
@@ -62,7 +62,7 @@ grep -q "5099" "$MIGRATION_FILE" || {
 INSERT_COUNT=$(grep -c "INSERT INTO plugins" "$MIGRATION_FILE")
 echo "[INFO] Migration registers $INSERT_COUNT new plugins into PostgreSQL catalog (Port 5099)."
 if [ "$INSERT_COUNT" -eq 81 ]; then
-    echo "✓ Exact 81 Phase 16 plugins registered in migration 005."
+    echo "✓ Exact 81 Phase 16 plugins registered in migration 008."
 else
     echo "❌ Expected 81 plugin inserts in migration 005, found $INSERT_COUNT"
     exit 1

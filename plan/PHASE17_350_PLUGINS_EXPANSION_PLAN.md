@@ -341,7 +341,7 @@ flowchart TD
         Loader["pluginengine.FilesystemLoader (Dinamik Tarama)"]
         Catalog["manifest.Phase17Catalog (350 Eklenti)"]
         CLI["./bin/rico plugin list (350 Eklenti)"]
-        DB["PostgreSQL (Port 5099 - 006_phase17.sql)"]
+        DB["PostgreSQL (Port 5099 - 009_phase17.sql)"]
     end
 
     subgraph Recommender ["POMDP & RL Recommender"]
@@ -378,7 +378,7 @@ flowchart TD
 - `control-plane/cmd/rico/plugin_test.go`: `stats.Total == 350` kontrolü yapılır.
 
 ### 5.3. Veritabanı Migrasyonu (PostgreSQL Port 5099)
-- `deployments/migrations/006_phase17_350_plugins_catalog.up.sql`: 200 yeni eklentinin kayıt SQL'i oluşturulur.
+- `deployments/migrations/009_phase17_350_plugins_catalog.up.sql`: 200 yeni eklentinin kayıt SQL'i oluşturulur.
 
 ### 5.4. Bütünleşik Çift Döngü Regresyon Testi (700 Koşu)
 - `plugins/tests/test_all_plugins.py`: 350 eklenti arka arkaya ikişer kez koşturularak ($350 \times 2 = \mathbf{700 \text{ test}}$) sıfır kalıntı ve LIFO geri alma test edilir.
