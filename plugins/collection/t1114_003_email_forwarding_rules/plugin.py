@@ -9,11 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import platform
 import socket
-import stat
-import tempfile
 import time
 from typing import Any
 
@@ -52,7 +48,7 @@ class T1114003EmailForwardingRulesPlugin(SecurityValidationPlugin):
             self._sock.settimeout(min(1.0, float(self.timeout_seconds)))
             self._sock.connect((self.target_host, self.target_port))
             self.connection_status = "OPEN"
-        except (ConnectionRefusedError, socket.timeout, OSError) as ex:
+        except (TimeoutError, ConnectionRefusedError, OSError) as ex:
             self.connection_status = f"CLOSED_OR_FILTERED: {type(ex).__name__}"
         finally:
             t1 = time.perf_counter()
@@ -84,7 +80,7 @@ class T1114003EmailForwardingRulesPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1114_003_email_forwarding_rules_evidence",
+                identifier="t1114_003_email_forwarding_rules_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

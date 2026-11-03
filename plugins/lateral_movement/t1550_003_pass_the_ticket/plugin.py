@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import platform
 import time
 from typing import Any
@@ -57,7 +56,7 @@ class T1550003PassTheTicketPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1550_003_pass_the_ticket_evidence",
+                identifier="t1550_003_pass_the_ticket_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

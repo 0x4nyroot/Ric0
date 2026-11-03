@@ -9,9 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import platform
-import time
 from typing import Any
 
 from rico_validation_sdk import (
@@ -56,7 +53,7 @@ class T1030DataTransferSizeLimitsPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1030_data_transfer_size_limits_evidence",
+                identifier="t1030_data_transfer_size_limits_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

@@ -10,10 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
-import socket
-import stat
-import tempfile
 import time
 from typing import Any
 
@@ -49,7 +45,7 @@ class T1556004NetworkProviderDllsPlugin(SecurityValidationPlugin):
         if os.path.exists(resolved):
             try:
                 if os.path.isfile(resolved):
-                    with open(resolved, "r", encoding="utf-8", errors="ignore") as f:
+                    with open(resolved, encoding="utf-8", errors="ignore") as f:
                         content = f.read()
                     file_sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest()
                     for kw in self.keywords:
@@ -81,7 +77,7 @@ class T1556004NetworkProviderDllsPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1556_004_network_provider_dlls_evidence",
+                identifier="t1556_004_network_provider_dlls_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

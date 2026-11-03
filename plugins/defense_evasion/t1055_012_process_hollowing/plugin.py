@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import platform
 import time
 from typing import Any
@@ -57,7 +56,7 @@ class T1055012ProcessHollowingPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1055_012_process_hollowing_evidence",
+                identifier="t1055_012_process_hollowing_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

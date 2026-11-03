@@ -10,10 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
-import socket
-import stat
-import tempfile
 import time
 from typing import Any
 
@@ -48,7 +44,7 @@ class T1055008PtraceSystemCallsPlugin(SecurityValidationPlugin):
         accessible = os.path.exists(self.target_path)
         if accessible:
             try:
-                with open(self.target_path, "r", encoding="utf-8") as f:
+                with open(self.target_path, encoding="utf-8") as f:
                     val = f.read().strip()
                 if self.expected_value:
                     hardened = (val == self.expected_value)
@@ -78,7 +74,7 @@ class T1055008PtraceSystemCallsPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1055_008_ptrace_system_calls_evidence",
+                identifier="t1055_008_ptrace_system_calls_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

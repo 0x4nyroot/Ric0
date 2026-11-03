@@ -10,9 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
-import socket
-import stat
 import tempfile
 import time
 from typing import Any
@@ -46,7 +43,7 @@ class T1053006SystemdTimersPlugin(SecurityValidationPlugin):
         """Execute atomic, non-destructive probe adhering strictly to Safety Axiom 3."""
         canary_fd, self.canary_path = tempfile.mkstemp(prefix="rric00_canary_", dir=self.canary_dir)
         try:
-            token = f"RRIC00_EPHEMERAL_CANARY_{os.getpid()}_{time.time()}\n".encode("utf-8")
+            token = f"RRIC00_EPHEMERAL_CANARY_{os.getpid()}_{time.time()}\n".encode()
             os.write(canary_fd, token)
             os.close(canary_fd)
             digest = hashlib.sha256(token).hexdigest()
@@ -81,7 +78,7 @@ class T1053006SystemdTimersPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1053_006_systemd_timers_evidence",
+                identifier="t1053_006_systemd_timers_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

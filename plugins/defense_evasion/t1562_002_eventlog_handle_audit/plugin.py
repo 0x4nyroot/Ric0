@@ -21,9 +21,6 @@ class EventLogHandleAccessAudit(SecurityValidationPlugin):
         self.simulate: bool = bool(self.parameters.get("simulate_in_memory", True))
         self.findings: dict[str, Any] = {}
 
-    def pre_check() -> bool:
-        return True
-
     def pre_check(self) -> bool:
         return True
 
@@ -44,6 +41,7 @@ class EventLogHandleAccessAudit(SecurityValidationPlugin):
             "handle_manipulation_allowed": False,
             "service_disrupted": False,
             "journald_active": journald_found if is_linux and not self.simulate else True,
+            "journald_writable": journald_writable if is_linux and not self.simulate else False,
             "simulated": self.simulate,
         }
         return "SUCCESS"

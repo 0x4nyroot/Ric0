@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import platform
 import time
 from typing import Any
@@ -57,7 +56,7 @@ class T1134002CreateProcessTokenPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1134_002_create_process_token_evidence",
+                identifier="t1134_002_create_process_token_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

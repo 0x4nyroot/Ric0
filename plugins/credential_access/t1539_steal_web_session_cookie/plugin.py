@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import platform
 import time
 from typing import Any
@@ -57,7 +56,7 @@ class T1539StealWebSessionCookiePlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1539_steal_web_session_cookie_evidence",
+                identifier="t1539_steal_web_session_cookie_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

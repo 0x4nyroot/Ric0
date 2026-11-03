@@ -10,10 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
-import socket
-import stat
-import tempfile
 import time
 from typing import Any
 
@@ -69,7 +65,7 @@ class T1001DataObfuscationPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1001_data_obfuscation_evidence",
+                identifier="t1001_data_obfuscation_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

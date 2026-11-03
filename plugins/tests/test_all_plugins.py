@@ -535,7 +535,7 @@ def _expand_to_all_350_plugins(base_metadata: list[dict]) -> list[dict]:
         norm_py = os.path.normpath(pyfile)
         if norm_py in known_paths:
             continue
-        with open(yf, "r", encoding="utf-8") as f:
+        with open(yf, encoding="utf-8") as f:
             ydata = yaml.safe_load(f)
         pid = ydata["metadata"]["id"]
         mid = ydata.get("mitre_attack", {}).get("subtechnique_id") or ydata.get("mitre_attack", {}).get("technique_id")

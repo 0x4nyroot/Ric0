@@ -10,10 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
-import socket
-import stat
-import tempfile
 import time
 from typing import Any
 
@@ -52,7 +48,7 @@ class T1195003CompromiseHardwareSupplyChainPlugin(SecurityValidationPlugin):
         status_file = "/proc/self/status"
         if os.path.exists(status_file):
             try:
-                with open(status_file, "r", encoding="utf-8") as f:
+                with open(status_file, encoding="utf-8") as f:
                     for line in f:
                         if any(line.startswith(prefix) for prefix in ("NoNewPrivs:", "Seccomp:", "CapEff:", "TracerPid:")):
                             parts = line.split(":", 1)
@@ -79,7 +75,7 @@ class T1195003CompromiseHardwareSupplyChainPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1195_003_compromise_hardware_supply_chain_evidence",
+                identifier="t1195_003_compromise_hardware_supply_chain_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

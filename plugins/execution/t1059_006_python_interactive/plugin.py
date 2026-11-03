@@ -31,7 +31,7 @@ class PythonInteractiveExecutionProbe(SecurityValidationPlugin):
         if not self.simulate:
             cmd = [sys.executable, "-I", "-B", "-c", "import sys; sys.stdout.write('rric00_interactive_python_ok')"]
             try:
-                proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5, check=False)
+                proc = subprocess.run(cmd, capture_output=True, timeout=5, check=False)
                 output_str = proc.stdout.decode("utf-8", errors="replace")
                 exit_code = proc.returncode
             except Exception as e:

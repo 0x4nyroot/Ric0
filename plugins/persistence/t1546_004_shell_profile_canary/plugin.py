@@ -39,7 +39,7 @@ class ShellProfileCanaryRollback(SecurityValidationPlugin):
             with open(staging_path, "a", encoding="utf-8") as f:
                 f.write(f"\n{self.canary_comment}\n")
 
-            with open(staging_path, "r", encoding="utf-8") as f:
+            with open(staging_path, encoding="utf-8") as f:
                 mod_content = f.read()
 
             self.state = {

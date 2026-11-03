@@ -27,7 +27,7 @@ class RemoteSystemDiscoveryProbe(SecurityValidationPlugin):
     def execute(self) -> str:
         if sys.platform.startswith("linux") and not self.simulate and os.path.exists("/proc/net/arp"):
             try:
-                with open("/proc/net/arp", "r", encoding="utf-8") as f:
+                with open("/proc/net/arp", encoding="utf-8") as f:
                     lines = f.readlines()[1:]  # skip header
                 for line in lines[: self.max_sample]:
                     parts = line.strip().split()

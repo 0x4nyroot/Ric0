@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import platform
 import time
 from typing import Any
@@ -57,7 +56,7 @@ class T1547004WinlogonHelperPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1547_004_winlogon_helper_evidence",
+                identifier="t1547_004_winlogon_helper_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

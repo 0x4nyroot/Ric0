@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import platform
 import time
 from typing import Any
@@ -57,7 +56,7 @@ class T1069001LocalGroupsPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1069_001_local_groups_evidence",
+                identifier="t1069_001_local_groups_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

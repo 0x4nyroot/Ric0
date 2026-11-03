@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import platform
 import time
 from typing import Any
 
@@ -39,7 +37,7 @@ class T1560002ArchiveViaLibraryPlugin(SecurityValidationPlugin):
     def execute(self) -> str:
         """Execute atomic, non-destructive probe adhering strictly to Safety Axiom 2."""
         # Axiom 2: Cryptographic RAM canary with zeroization
-        canary_buf = bytearray(f"RRIC00_CANARY_{time.time()}".encode("utf-8"))
+        canary_buf = bytearray(f"RRIC00_CANARY_{time.time()}".encode())
         canary_hash = hashlib.sha256(canary_buf).hexdigest()
         self.evidence_data = {
             "technique_id": self.technique_id,
@@ -61,7 +59,7 @@ class T1560002ArchiveViaLibraryPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1560_002_archive_via_library_evidence",
+                identifier="t1560_002_archive_via_library_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

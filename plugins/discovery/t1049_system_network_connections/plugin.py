@@ -27,7 +27,7 @@ class SystemNetworkConnectionsDiscovery(SecurityValidationPlugin):
     def execute(self) -> str:
         if sys.platform.startswith("linux") and not self.simulate and os.path.exists("/proc/net/tcp"):
             try:
-                with open("/proc/net/tcp", "r", encoding="utf-8") as f:
+                with open("/proc/net/tcp", encoding="utf-8") as f:
                     lines = f.readlines()[1:]  # skip header
                 for line in lines[: self.max_sockets]:
                     parts = line.strip().split()

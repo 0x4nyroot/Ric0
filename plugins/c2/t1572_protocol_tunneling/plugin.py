@@ -9,9 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import platform
-import time
 from typing import Any
 
 from rico_validation_sdk import (
@@ -56,7 +53,7 @@ class T1572ProtocolTunnelingPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1572_protocol_tunneling_evidence",
+                identifier="t1572_protocol_tunneling_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

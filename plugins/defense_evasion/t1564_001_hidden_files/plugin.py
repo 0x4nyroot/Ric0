@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
 import time
 from typing import Any
 
@@ -43,7 +42,7 @@ class T1564001HiddenFilesPlugin(SecurityValidationPlugin):
         try:
             with open(self.canary_path, "w", encoding="utf-8") as f:
                 f.write("RRIC00_EPHEMERAL_CANARY\n")
-            
+
             canary_hash = hashlib.sha256(self.canary_path.encode("utf-8")).hexdigest()
             self.evidence_data = {
                 "technique_id": self.technique_id,
@@ -67,7 +66,7 @@ class T1564001HiddenFilesPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1564_001_hidden_files_evidence",
+                identifier="t1564_001_hidden_files_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

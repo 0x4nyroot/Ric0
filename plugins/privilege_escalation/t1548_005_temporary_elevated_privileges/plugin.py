@@ -10,10 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
-import socket
 import stat
-import tempfile
 import time
 from typing import Any
 
@@ -88,7 +85,7 @@ class T1548005TemporaryElevatedPrivilegesPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1548_005_temporary_elevated_privileges_evidence",
+                identifier="t1548_005_temporary_elevated_privileges_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )

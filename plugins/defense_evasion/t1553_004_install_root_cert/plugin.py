@@ -26,12 +26,12 @@ class TemporaryRootCertificateCanary(SecurityValidationPlugin):
     def execute(self) -> str:
         staging_cert = f"/tmp/rric00_test_root_ca_{os.getpid()}.crt"
         cert_content = (
-            f"-----BEGIN CERTIFICATE-----\n"
-            f"MIIBkTCB+wIBADANBgkqhkiG9w0BAQsFADAvMS0wKwYDVQQDDCRScmljMDAgU3lu\n"
-            f"dGhldGljIFZhbGlkYXRpb24gUm9vdCBDQTAeFw0yNjEwMzAwMDAwMDBaFw0yNjEx\n"
-            f"MTAwMDAwMDBaMC8xLTArBgNVBAMMJFJyaWMwMCBTeW50aGV0aWMgVmFsaWRhdGlv\n"
-            f"biBSb290IENBMFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAM3T1q2q3CanaryCert\n"
-            f"-----END CERTIFICATE-----\n"
+            "-----BEGIN CERTIFICATE-----\n"
+            "MIIBkTCB+wIBADANBgkqhkiG9w0BAQsFADAvMS0wKwYDVQQDDCRScmljMDAgU3lu\n"
+            "dGhldGljIFZhbGlkYXRpb24gUm9vdCBDQTAeFw0yNjEwMzAwMDAwMDBaFw0yNjEx\n"
+            "MTAwMDAwMDBaMC8xLTArBgNVBAMMJFJyaWMwMCBTeW50aGV0aWMgVmFsaWRhdGlv\n"
+            "biBSb290IENBMFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAM3T1q2q3CanaryCert\n"
+            "-----END CERTIFICATE-----\n"
         )
 
         if not self.simulate:

@@ -65,7 +65,7 @@ class KubeletAPIProbe(SecurityValidationPlugin):
                 else:
                     self.status_code = 999
             return "SUCCESS"
-        except (socket.timeout, ConnectionRefusedError, OSError) as e:
+        except (TimeoutError, ConnectionRefusedError, OSError) as e:
             self.port_open = False
             self.response_summary = f"CONNECTION_FAILED: {type(e).__name__}"
             return "SUCCESS"

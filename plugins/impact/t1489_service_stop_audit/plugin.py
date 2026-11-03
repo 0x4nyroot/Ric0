@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import platform
 import time
 from typing import Any
@@ -57,7 +56,7 @@ class T1489ServiceStopAuditPlugin(SecurityValidationPlugin):
         evidence.append(
             EvidenceArtifact(
                 artifact_type="json_evidence",
-                identifier=f"t1489_service_stop_audit_evidence",
+                identifier="t1489_service_stop_audit_evidence",
                 sha256=digest,
                 data=self.evidence_data,
             )
