@@ -30,10 +30,17 @@ static void test_win_hal_memory_secure_zero(void) {
 
     rico_hal_secure_zero(buffer, sizeof(buffer));
 
+    assert(rico_hal_memory_is_zero(buffer, sizeof(buffer)) == true);
     for (size_t i = 0; i < sizeof(buffer); i++) {
         assert(buffer[i] == 0);
     }
-    printf("    -> 256 bytes securely zeroed with SecureZeroMemory (PASS)\n");
+
+    /* Test explicit memory wipe helper */
+    memset(buffer, 0x55, sizeof(buffer));
+    rico_hal_memory_wipe(buffer, sizeof(buffer));
+    assert(rico_hal_memory_is_zero(buffer, sizeof(buffer)) == true);
+
+    printf("    -> 256 bytes securely zeroed with SecureZeroMemory & barrier (PASS)\n");
 }
 
 static void test_win_hal_interface_verification(void) {
@@ -51,10 +58,10 @@ static void test_win_hal_interface_verification(void) {
 }
 
 static void test_win_hal_process_basic(void) {
-    printf("  [TEST] Windows HAL: Sandboxed process execution (cmd.exe echo)...\n");
+    printf("  [TEST] Windows HAL: Sandboxed process execution (cmd.exe echo with Unicode)...\n");
     rico_hal_process_params_t params = {
         .executable = NULL,
-        .command_line = "cmd.exe /c echo rico_win_hal_success",
+        .command_line = "cmd.exe /c echo rico_win_hal_success_güvenlik",
         .argv = NULL,
         .envp = NULL,
         .stdin_data = NULL,
@@ -74,7 +81,7 @@ static void test_win_hal_process_basic(void) {
 
     free(res.stdout_buf);
     free(res.stderr_buf);
-    printf("    -> Basic Windows process output verified (PASS)\n");
+    printf("    -> Basic Windows process output & Unicode handling verified (PASS)\n");
 }
 
 static void test_win_hal_process_timeout_watchdog(void) {

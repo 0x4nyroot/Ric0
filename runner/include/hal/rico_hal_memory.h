@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -21,6 +22,9 @@ static inline void rico_hal_secure_zero(void *ptr, size_t len) {
         SecureZeroMemory(ptr, len);
     }
 }
+void rico_hal_memory_wipe(void *ptr, size_t len);
+bool rico_hal_memory_is_zero(const void *ptr, size_t len);
+
 #elif defined(__linux__)
 #include <string.h>
 #include <strings.h>
@@ -34,6 +38,18 @@ static inline void rico_hal_secure_zero(void *ptr, size_t len) {
 #endif
     }
 }
+static inline void rico_hal_memory_wipe(void *ptr, size_t len) {
+    rico_hal_secure_zero(ptr, len);
+}
+static inline bool rico_hal_memory_is_zero(const void *ptr, size_t len) {
+    if (!ptr || len == 0) return true;
+    const volatile unsigned char *p = (const volatile unsigned char *)ptr;
+    unsigned char acc = 0;
+    for (size_t i = 0; i < len; i++) {
+        acc |= p[i];
+    }
+    return (acc == 0);
+}
 #else
 #include <string.h>
 static inline void rico_hal_secure_zero(void *ptr, size_t len) {
@@ -41,6 +57,18 @@ static inline void rico_hal_secure_zero(void *ptr, size_t len) {
         volatile unsigned char *p = (volatile unsigned char *)ptr;
         while (len--) *p++ = 0;
     }
+}
+static inline void rico_hal_memory_wipe(void *ptr, size_t len) {
+    rico_hal_secure_zero(ptr, len);
+}
+static inline bool rico_hal_memory_is_zero(const void *ptr, size_t len) {
+    if (!ptr || len == 0) return true;
+    const volatile unsigned char *p = (const volatile unsigned char *)ptr;
+    unsigned char acc = 0;
+    for (size_t i = 0; i < len; i++) {
+        acc |= p[i];
+    }
+    return (acc == 0);
 }
 #endif
 
