@@ -304,6 +304,9 @@ func main() {
 		pluginAPI := NewPluginAPI(pluginReg, pluginPipeline)
 		pluginAPI.RegisterRoutes(mux)
 
+		detectionAPI := NewDetectionAPI(nil, repos.Detections)
+		detectionAPI.RegisterRoutes(mux)
+
 		httpServer = &http.Server{
 			Addr:              *httpAddr,
 			Handler:           mux,
