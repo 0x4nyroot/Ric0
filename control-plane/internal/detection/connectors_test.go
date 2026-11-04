@@ -1,0 +1,225 @@
+package detection_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/rric00/control-plane/internal/detection"
+)
+
+func TestCrowdStrikeProvider_MockFlow(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth2/token":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "mock-cs-jwt-token",
+				"expires_in":   3600,
+			})
+		case "/detects/queries/detects/v1":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"resources": []string{"det-id-999"},
+			})
+		case "/detects/entities/summaries/GET/v1":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"resources": []map[string]any{
+					{
+						"detection_id":               "det-id-999",
+						"created_timestamp":          time.Now().Format(time.RFC3339),
+						"max_severity_displayname":   "Critical",
+						"status":                     "new",
+						"behaviors": []map[string]any{
+							{
+								"rule_name":           "Falcon_IOA_CredentialDumping",
+								"pattern_disposition": 3, // Block & Kill
+							},
+						},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	prov, err := detection.NewCrowdStrikeProvider(detection.CrowdStrikeConfig{
+		BaseURL:      ts.URL,
+		ClientID:     "mock-client-id",
+		ClientSecret: "mock-client-secret",
+	})
+	if err != nil {
+		t.Fatalf("failed to create provider: %v", err)
+	}
+
+	ctx := context.Background()
+	if err := prov.Ping(ctx); err != nil {
+		t.Fatalf("ping failed: %v", err)
+	}
+
+	now := time.Now()
+	query := detection.DetectionQuery{
+		RunID:       "run-cs-1",
+		TargetIP:    "192.168.1.100",
+		TechniqueID: "T1003.001",
+		StartTime:   now.Add(-1 * time.Minute),
+		EndTime:     now,
+	}
+
+	records, err := prov.QueryDetections(ctx, query)
+	if err != nil {
+		t.Fatalf("query detections failed: %v", err)
+	}
+
+	if len(records) != 1 {
+		t.Fatalf("expected 1 record, got %d", len(records))
+	}
+	if records[0].Verdict != detection.VerdictBlocked {
+		t.Errorf("expected VerdictBlocked, got %s", records[0].Verdict)
+	}
+	if records[0].Severity != "CRITICAL" {
+		t.Errorf("expected CRITICAL severity, got %s", records[0].Severity)
+	}
+}
+
+func TestDefenderProvider_MockFlow(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mock-tenant/oauth2/v2.0/token" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "mock-mde-jwt-token",
+				"expires_in":   3600,
+			})
+			return
+		}
+
+		if r.URL.Path == "/v1.0/security/alerts_v2" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"value": []map[string]any{
+					{
+						"id":              "alert-mde-123",
+						"title":           "Suspicious Process Execution",
+						"severity":        "High",
+						"status":          "New",
+						"createdDateTime": time.Now().Format(time.RFC3339),
+						"mitreTechniques": []string{"T1059.001"},
+						"evidence": []map[string]any{
+							{
+								"deviceDnsName": "test-host.corp",
+								"ipAddress":     "10.0.0.50",
+								"action":        "remediated",
+							},
+						},
+					},
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	prov, err := detection.NewDefenderProvider(detection.DefenderConfig{
+		BaseURL:      ts.URL,
+		TenantID:     "mock-tenant",
+		ClientID:     "mock-client-id",
+		ClientSecret: "mock-client-secret",
+	})
+	if err != nil {
+		t.Fatalf("failed to create provider: %v", err)
+	}
+
+	ctx := context.Background()
+	now := time.Now()
+	query := detection.DetectionQuery{
+		RunID:       "run-mde-1",
+		TargetIP:    "10.0.0.50",
+		TechniqueID: "T1059.001",
+		StartTime:   now.Add(-1 * time.Minute),
+		EndTime:     now,
+	}
+
+	records, err := prov.QueryDetections(ctx, query)
+	if err != nil {
+		t.Fatalf("query detections failed: %v", err)
+	}
+
+	if len(records) != 1 {
+		t.Fatalf("expected 1 record, got %d", len(records))
+	}
+	if records[0].Verdict != detection.VerdictBlocked {
+		t.Errorf("expected VerdictBlocked (remediated), got %s", records[0].Verdict)
+	}
+}
+
+func TestSplunkProvider_MockFlow(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/services/server/info":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
+		case "/services/search/v2/jobs":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"results": []map[string]any{
+					{
+						"_time":      time.Now().Format(time.RFC3339),
+						"alert_name": "Suspicious Recon Activity",
+						"severity":   "Medium",
+						"action":     "allowed",
+						"dest_ip":    "172.16.0.22",
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	prov, err := detection.NewSplunkProvider(detection.SplunkConfig{
+		BaseURL: ts.URL,
+		Token:   "mock-splunk-token",
+		Index:   "main",
+	})
+	if err != nil {
+		t.Fatalf("failed to create provider: %v", err)
+	}
+
+	ctx := context.Background()
+	if err := prov.Ping(ctx); err != nil {
+		t.Fatalf("ping failed: %v", err)
+	}
+
+	now := time.Now()
+	query := detection.DetectionQuery{
+		RunID:       "run-spl-1",
+		TargetIP:    "172.16.0.22",
+		TechniqueID: "T1082",
+		StartTime:   now.Add(-1 * time.Minute),
+		EndTime:     now,
+	}
+
+	records, err := prov.QueryDetections(ctx, query)
+	if err != nil {
+		t.Fatalf("query detections failed: %v", err)
+	}
+
+	if len(records) != 1 {
+		t.Fatalf("expected 1 record, got %d", len(records))
+	}
+	if records[0].Verdict != detection.VerdictDetected {
+		t.Errorf("expected VerdictDetected (allowed), got %s", records[0].Verdict)
+	}
+	if records[0].Severity != "MEDIUM" {
+		t.Errorf("expected MEDIUM severity, got %s", records[0].Severity)
+	}
+}
