@@ -1,19 +1,19 @@
 CC ?= gcc
-CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O2 -Iinclude -Iinclude/crypto
+CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O2 -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
 
 VALGRIND_BIN ?= valgrind
 CLANG_BIN ?= clang
 MUSL_CC ?= musl-gcc
 WIN_CC ?= x86_64-w64-mingw32-gcc
-WIN_CFLAGS ?= -Wall -Wextra -Werror -std=c11 -O2 -Iinclude -Iinclude/crypto
+WIN_CFLAGS ?= -Wall -Wextra -Werror -std=c11 -O2 -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
 WIN_LDFLAGS ?= -lws2_32 -liphlpapi
 
 CRYPTO_SRC = src/crypto/monocypher.c src/crypto/monocypher-ed25519.c src/crypto.c
 HAL_LINUX_SRC = src/hal/linux/hal_linux_process.c src/hal/linux/hal_linux_net.c src/hal/linux/hal_linux_memory.c src/hal/linux/hal_linux_time.c src/hal/linux/hal_linux_interface.c
 HAL_WINDOWS_SRC = src/hal/windows/hal_windows_process.c src/hal/windows/hal_windows_net.c src/hal/windows/hal_windows_memory.c src/hal/windows/hal_windows_time.c src/hal/windows/hal_windows_interface.c
 
-COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c $(CRYPTO_SRC) $(HAL_LINUX_SRC)
-COMMON_WIN_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c $(CRYPTO_SRC) $(HAL_WINDOWS_SRC)
+COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c src/probe_engine.c src/rico_probe.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_LINUX_SRC)
+COMMON_WIN_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c src/probe_engine.c src/rico_probe.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_WINDOWS_SRC)
 
 BUILD_DIR ?= build
 OBJ_DIR = $(BUILD_DIR)/obj
@@ -30,15 +30,15 @@ ASAN_OBJS = $(patsubst src/%.c, $(ASAN_OBJ_DIR)/%.o, $(COMMON_SRC))
 CLANG_ASAN_OBJS = $(patsubst src/%.c, $(CLANG_ASAN_OBJ_DIR)/%.o, $(COMMON_SRC))
 CLANG_UBSAN_OBJS = $(patsubst src/%.c, $(CLANG_UBSAN_OBJ_DIR)/%.o, $(COMMON_SRC))
 
-ASAN_CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Iinclude/crypto
+ASAN_CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
 ASAN_LDFLAGS ?= -fsanitize=address,undefined
 ASAN_STRICT_ENV = ASAN_OPTIONS="detect_leaks=1:abort_on_error=1:halt_on_error=1:strict_string_checks=1" UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1"
 
-CLANG_CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto
+CLANG_CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
 CLANG_ASAN_CFLAGS ?= $(CLANG_CFLAGS) -fsanitize=address -fno-omit-frame-pointer
 CLANG_UBSAN_CFLAGS ?= $(CLANG_CFLAGS) -fsanitize=undefined -fno-omit-frame-pointer
 
-TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience
+TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience bin/test_probe_engine
 RUNNER_BIN = bin/rico-runner
 MUSL_BIN = bin/rico_runner_musl
 WIN_BIN = bin/rico_runner.exe
@@ -156,6 +156,7 @@ test: $(TEST_BINS)
 	./bin/test_valgrind_lifecycle
 	./bin/test_asan_comprehensive
 	./bin/test_crash_resilience
+	./bin/test_probe_engine
 
 test_asan: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto
 test_asan: clean test
@@ -190,13 +191,14 @@ test_clang_ubsan: check_clang $(CLANG_UBSAN_TEST_BINS)
 	done
 	@echo "✓ All test suites passed Clang UBSan gate with zero errors."
 
-test_asan_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto
-test_asan_full: clean bin/test_asan_comprehensive bin/test_valgrind_lifecycle
+test_asan_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
+test_asan_full: clean bin/test_asan_comprehensive bin/test_valgrind_lifecycle bin/test_probe_engine
 	./bin/test_asan_comprehensive
 	./bin/test_valgrind_lifecycle
+	./bin/test_probe_engine
 	@echo "✓ All AddressSanitizer and UndefinedBehaviorSanitizer checks passed with 0 errors."
 
-test_valgrind_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto
+test_valgrind_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
 test_valgrind_full: clean bin/test_valgrind_lifecycle
 	@which $(VALGRIND_BIN) > /dev/null 2>&1 || { \
 		echo "❌ [FATAL] '$(VALGRIND_BIN)' not found in PATH! Silent fallback to ASan is forbidden by GEMINI.md."; \
@@ -206,7 +208,7 @@ test_valgrind_full: clean bin/test_valgrind_lifecycle
 	$(VALGRIND_BIN) --leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1 ./bin/test_valgrind_lifecycle
 	@echo "✓ Comprehensive Valgrind verification passed with 0 leaks."
 
-valgrind: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto
+valgrind: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
 valgrind: clean $(TEST_BINS)
 	@which $(VALGRIND_BIN) > /dev/null 2>&1 || { \
 		echo "❌ [FATAL] '$(VALGRIND_BIN)' not found in PATH! Silent fallback to ASan is forbidden by GEMINI.md."; \
@@ -218,7 +220,7 @@ valgrind: clean $(TEST_BINS)
 	done
 	@echo "✓ Valgrind 0-byte memory leak check passed on all test suites."
 
-valgrind_strict: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto
+valgrind_strict: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
 valgrind_strict: clean $(TEST_BINS)
 	@which $(VALGRIND_BIN) > /dev/null 2>&1 || { \
 		echo "❌ [FATAL] '$(VALGRIND_BIN)' not found in PATH! Install valgrind to run valgrind_strict."; \
