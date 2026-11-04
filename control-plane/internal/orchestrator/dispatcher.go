@@ -623,6 +623,20 @@ func (d *WireDispatcher) acceptLoop() {
 	}
 }
 
+// HandleConnection enables external connection managers, such as reverse tunneling,
+// HTTP CONNECT proxies, or WebSocket upgrade gateways, to hand off established
+// connections to the dispatcher.
+func (d *WireDispatcher) HandleConnection(conn net.Conn) {
+	if conn == nil {
+		return
+	}
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		d.handleIncomingConn(conn)
+	}()
+}
+
 func (d *WireDispatcher) handleIncomingConn(conn net.Conn) {
 	// 1. El sıkışma için zaman aşımı sınırı
 	_ = conn.SetDeadline(time.Now().Add(d.cfg.HandshakeTimeout))
