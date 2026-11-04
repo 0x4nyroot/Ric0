@@ -27,6 +27,11 @@ from recommender.spaces import (
 )
 from recommender.intel import ThreatIntelligenceStore
 from recommender.masking import ActionMaskGenerator
+from recommender.domain_randomization import (
+    DomainRandomizer,
+    DomainRandomizationConfig,
+    NetworkPerturbationResult,
+)
 
 
 # Archetypal synthetic enterprise target scenarios
@@ -104,10 +109,16 @@ class Rric00ValidationEnv(gym.Env):
     """
     metadata = {"render_modes": ["ansi"]}
 
-    def __init__(self, intel_store: ThreatIntelligenceStore | None = None, max_steps: int = 15):
+    def __init__(
+        self,
+        intel_store: ThreatIntelligenceStore | None = None,
+        max_steps: int = 15,
+        domain_randomizer: DomainRandomizer | None = None,
+    ):
         super().__init__()
         self.intel_store = intel_store or ThreatIntelligenceStore()
         self.max_steps = max_steps
+        self.domain_randomizer = domain_randomizer or DomainRandomizer(DomainRandomizationConfig(enabled=False))
 
         # Action space: 6 lifecycle actions + 350 plugin selections
         self.action_space = spaces.Discrete(TOTAL_ACTIONS)
@@ -158,6 +169,13 @@ class Rric00ValidationEnv(gym.Env):
             remaining_uncertainty=1.0,
             selected_plugin_idx=-1,
         )
+
+        if (options or {}).get("enable_domain_randomization", False):
+            self.domain_randomizer.config.enabled = True
+
+        if self.domain_randomizer.config.enabled:
+            init_net = self.domain_randomizer.sample_network_conditions()
+            self.domain_randomizer.perturb_observation(self.observation, init_net)
 
         self._update_action_mask()
         return self._get_obs(), {"scenario_id": self.scenario["id"]}
@@ -275,6 +293,16 @@ class Rric00ValidationEnv(gym.Env):
             self.observation.current_phase = LifecycleAction.VALIDATE_PRECONDITIONS
             reward = 0.0  # Neutral step, sets candidate
             info["selected_plugin"] = INDEXED_PLUGIN_IDS[plugin_idx]
+
+        if self.domain_randomizer.config.enabled:
+            reward, self.observation.evidence_fidelity, info = self.domain_randomizer.apply_step_effects(
+                action=action,
+                base_reward=reward,
+                evidence_fidelity=self.observation.evidence_fidelity,
+                info=info,
+            )
+            net_cond = self.domain_randomizer.sample_network_conditions()
+            self.domain_randomizer.perturb_observation(self.observation, net_cond)
 
         self._update_action_mask()
         return self._get_obs(), reward, terminated, truncated, info

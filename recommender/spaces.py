@@ -763,6 +763,9 @@ class EnvironmentObservation:
     evidence_fidelity: float = 0.0                # [0.0 - 1.0]
     remaining_uncertainty: float = 1.0            # [0.0 - 1.0]
     selected_plugin_idx: int = -1                 # -1 or index in INDEXED_PLUGIN_IDS
+    network_latency_ms: float = 0.0               # [0.0 - 500.0] ms
+    packet_loss_rate: float = 0.0                 # [0.0 - 1.0]
+    connection_healthy: bool = True               # True if no RST or drop
     action_mask: np.ndarray = field(
         default_factory=lambda: np.ones(TOTAL_ACTIONS, dtype=np.int8)
     )
@@ -807,6 +810,11 @@ class EnvironmentObservation:
         if self.selected_plugin_idx >= 0:
             vec[31] = 1.0
             vec[32] = float(self.selected_plugin_idx) / float(NUM_PLUGINS)
+
+        # 7. Network Telemetry & Degradation Signals (indices 33..35)
+        vec[33] = float(np.clip(self.network_latency_ms / 500.0, 0.0, 1.0))
+        vec[34] = float(np.clip(self.packet_loss_rate, 0.0, 1.0))
+        vec[35] = 1.0 if self.connection_healthy else 0.0
 
         return vec
 
