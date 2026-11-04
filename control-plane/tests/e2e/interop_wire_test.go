@@ -1,4 +1,4 @@
-package protocol_test
+package e2e
 
 import (
 	"crypto/ed25519"
