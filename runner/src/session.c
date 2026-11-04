@@ -6,6 +6,7 @@
 #include "crypto.h"
 #include "scope.h"
 #include "executor_python.h"
+#include "probe_engine.h"
 #include "hal/rico_hal.h"
 #include <stdio.h>
 #include <string.h>
@@ -682,64 +683,114 @@ int runner_session_run_client(const char *server_host,
             executor_result_t exec_res;
             memset(&exec_res, 0, sizeof(exec_res));
 
-            if (is_bundle) {
-                // Eklenti Paketi (Plugin Bundle) memfd üzerinden Python ile çalıştırma
-                char entrypoint[128] = "plugin.py";
-                const char *p_ep = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "entrypoint");
-                if (p_ep) {
-                    runner_extract_json_string(p_ep, (const char *)decrypted + rx_frame.payload_len, entrypoint, sizeof(entrypoint));
+            // A. Check for Native C Validation Probe (Pure RAM execution, zero Python)
+            char plugin_id[128] = {0};
+            const char *p_pid = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "plugin_id");
+            if (p_pid) {
+                runner_extract_json_string(p_pid, (const char *)decrypted + rx_frame.payload_len, plugin_id, sizeof(plugin_id));
+            }
+            if (plugin_id[0] == '\0') {
+                const char *p_tid = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "technique_id");
+                if (p_tid) {
+                    runner_extract_json_string(p_tid, (const char *)decrypted + rx_frame.payload_len, plugin_id, sizeof(plugin_id));
                 }
+            }
 
-                uint8_t plugin_code[32768];
-                size_t plugin_code_len = 0;
+            char entrypoint[128] = "plugin.py";
+            const char *p_ep = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "entrypoint");
+            if (p_ep) {
+                runner_extract_json_string(p_ep, (const char *)decrypted + rx_frame.payload_len, entrypoint, sizeof(entrypoint));
+            }
 
-                const char *p_files = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "files");
-                if (p_files) {
-                    const char *p_file_val = runner_find_json_key(p_files, (size_t)(((const char *)decrypted + rx_frame.payload_len) - p_files), entrypoint);
-                    if (p_file_val) {
-                        char b64_code[32768];
-                        if (runner_extract_json_string(p_file_val, (const char *)decrypted + rx_frame.payload_len, b64_code, sizeof(b64_code)) == 0) {
-                            int dlen = base64_decode(b64_code, strlen(b64_code), plugin_code, sizeof(plugin_code) - 1);
-                            if (dlen > 0) {
-                                plugin_code[dlen] = '\0';
-                                plugin_code_len = (size_t)dlen;
-                            } else {
-                                size_t blen = strlen(b64_code);
-                                if (blen < sizeof(plugin_code)) {
-                                    memcpy(plugin_code, b64_code, blen + 1);
-                                    plugin_code_len = blen;
+            char params_buf[4096] = {0};
+            const char *p_params = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "parameters");
+            if (p_params) {
+                extract_json_object_or_string(p_params, (const char *)decrypted + rx_frame.payload_len, params_buf, sizeof(params_buf));
+            }
+
+            const rico_probe_def_t *c_probe = NULL;
+            if (plugin_id[0] != '\0') {
+                c_probe = probe_engine_find(plugin_id);
+            }
+
+            if (c_probe) {
+                // Execute native C validation probe directly in memory via probe_engine
+                char *probe_out = NULL;
+                size_t probe_len = 0;
+                int p_rc = probe_engine_execute(c_probe->plugin_id,
+                                                params_buf[0] != '\0' ? params_buf : NULL,
+                                                arena,
+                                                &probe_out,
+                                                &probe_len);
+                if (p_rc == 0 && probe_out) {
+                    exec_res.exit_code = 0;
+                    exec_res.stdout_buf = probe_out;
+                    exec_res.stdout_len = probe_len;
+                    exec_res.execution_failed = false;
+                } else {
+                    exec_res.execution_failed = true;
+                    snprintf(exec_res.error_message, sizeof(exec_res.error_message),
+                             "Native C probe execution failed (code: %d)", p_rc);
+                }
+            } else if (plugin_id[0] != '\0' && !is_bundle) {
+                // Fail-Closed: Requested plugin was not found in native C catalog and not provided as bundle
+                exec_res.execution_failed = true;
+                snprintf(exec_res.error_message, sizeof(exec_res.error_message),
+                         "Requested plugin '%s' not found in native probe catalog", plugin_id);
+            } else if (is_bundle) {
+                // Eklenti Paketi (Plugin Bundle) memfd üzerinden Python ile çalıştırma
+                if (strcmp(entrypoint, "plugin.c") == 0) {
+                    // Native C bundle requested but not compiled into runner catalog
+                    exec_res.execution_failed = true;
+                    snprintf(exec_res.error_message, sizeof(exec_res.error_message),
+                             "Native C plugin '%s' (entrypoint plugin.c) is not registered in runner catalog",
+                             plugin_id[0] != '\0' ? plugin_id : "unknown");
+                } else {
+                    uint8_t plugin_code[32768];
+                    size_t plugin_code_len = 0;
+
+                    const char *p_files = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "files");
+                    if (p_files) {
+                        const char *p_file_val = runner_find_json_key(p_files, (size_t)(((const char *)decrypted + rx_frame.payload_len) - p_files), entrypoint);
+                        if (p_file_val) {
+                            char b64_code[32768];
+                            if (runner_extract_json_string(p_file_val, (const char *)decrypted + rx_frame.payload_len, b64_code, sizeof(b64_code)) == 0) {
+                                int dlen = base64_decode(b64_code, strlen(b64_code), plugin_code, sizeof(plugin_code) - 1);
+                                if (dlen > 0) {
+                                    plugin_code[dlen] = '\0';
+                                    plugin_code_len = (size_t)dlen;
+                                } else {
+                                    size_t blen = strlen(b64_code);
+                                    if (blen < sizeof(plugin_code)) {
+                                        memcpy(plugin_code, b64_code, blen + 1);
+                                        plugin_code_len = blen;
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                char params_buf[4096] = {0};
-                const char *p_params = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "parameters");
-                if (p_params) {
-                    extract_json_object_or_string(p_params, (const char *)decrypted + rx_frame.payload_len, params_buf, sizeof(params_buf));
-                }
+                    int64_t b_timeout = 0;
+                    const char *p_tm = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "timeout");
+                    if (p_tm) {
+                        runner_extract_json_int64(p_tm, (const char *)decrypted + rx_frame.payload_len, &b_timeout);
+                    }
+                    uint32_t eff_timeout = (b_timeout > 0) ? (uint32_t)b_timeout : timeout_sec;
 
-                int64_t b_timeout = 0;
-                const char *p_tm = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "timeout");
-                if (p_tm) {
-                    runner_extract_json_int64(p_tm, (const char *)decrypted + rx_frame.payload_len, &b_timeout);
-                }
-                uint32_t eff_timeout = (b_timeout > 0) ? (uint32_t)b_timeout : timeout_sec;
-
-                if (plugin_code_len > 0) {
-                    runner_execute_python_plugin(plugin_code, plugin_code_len,
-                                                 params_buf[0] != '\0' ? params_buf : NULL,
-                                                 eff_timeout, arena, &exec_res);
-                } else {
-                    exec_res.execution_failed = true;
-                    snprintf(exec_res.error_message, sizeof(exec_res.error_message),
-                             "Entrypoint '%s' not found in bundle files", entrypoint);
+                    if (plugin_code_len > 0) {
+                        runner_execute_python_plugin(plugin_code, plugin_code_len,
+                                                     params_buf[0] != '\0' ? params_buf : NULL,
+                                                     eff_timeout, arena, &exec_res);
+                    } else {
+                        exec_res.execution_failed = true;
+                        snprintf(exec_res.error_message, sizeof(exec_res.error_message),
+                                 "Entrypoint '%s' not found in bundle files", entrypoint);
+                    }
                 }
             } else {
                 // Ham komut veya betik yükü çalıştırma (Backward-compatible fallback)
-                const uint8_t *exec_payload = decrypted;
-                size_t exec_len = rx_frame.payload_len;
+                const uint8_t *exec_payload = NULL;
+                size_t exec_len = 0;
                 uint8_t decoded_payload[8192];
 
                 const char *p_pdata = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "payload_data");
@@ -769,26 +820,51 @@ int runner_session_run_client(const char *server_host,
                     }
                 }
 
-                executor_run_payload(exec_payload, exec_len, timeout_sec, arena, &exec_res);
+                if (!exec_payload || exec_len == 0) {
+                    exec_res.execution_failed = true;
+                    snprintf(exec_res.error_message, sizeof(exec_res.error_message),
+                             "No executable payload, command, or valid plugin found in task assign frame");
+                } else {
+                    executor_run_payload(exec_payload, exec_len, timeout_sec, arena, &exec_res);
+                }
             }
 
             // 3. Kanıt yükünü EvidenceChunkPayload uyumlu JSON olarak formatla
             const char *out_str = exec_res.stdout_buf ? exec_res.stdout_buf : "";
+            if (out_str[0] == '\0' && exec_res.execution_failed) {
+                char *err_json = (char *)arena_alloc(arena, 512);
+                if (err_json) {
+                    snprintf(err_json, 512,
+                             "{\"status\":\"FAILED\",\"execution_failed\":true,\"error\":\"%s\"}",
+                             exec_res.error_message[0] != '\0' ? exec_res.error_message : "Unknown execution failure");
+                    out_str = err_json;
+                }
+            }
             size_t raw_len = strlen(out_str);
-            size_t send_len = raw_len > 1024 ? 1024 : raw_len;
 
             uint8_t ev_sha[RICO_SHA256_DIGEST_SIZE];
-            crypto_sha256(ev_sha, (const uint8_t*)out_str, send_len);
+            crypto_sha256(ev_sha, (const uint8_t*)out_str, raw_len);
             char sha_hex[65];
             for (size_t i = 0; i < 32; i++) {
                 snprintf(sha_hex + (i * 2), 3, "%02x", ev_sha[i]);
             }
+            sha_hex[64] = '\0';
 
-            char ev_b64[2048];
-            base64_encode((const uint8_t*)out_str, send_len, ev_b64, sizeof(ev_b64));
+            size_t b64_cap = ((raw_len + 2) / 3) * 4 + 4;
+            char *ev_b64 = (char *)arena_alloc(arena, b64_cap);
+            if (!ev_b64) {
+                ev_b64 = "";
+            } else {
+                base64_encode((const uint8_t*)out_str, raw_len, ev_b64, b64_cap);
+            }
 
-            char esc_stdout[2048];
-            json_escape_string(out_str, send_len, esc_stdout, sizeof(esc_stdout));
+            size_t esc_cap = raw_len * 2 + 16;
+            char *esc_stdout = (char *)arena_alloc(arena, esc_cap);
+            if (!esc_stdout) {
+                esc_stdout = "";
+            } else {
+                json_escape_string(out_str, raw_len, esc_stdout, esc_cap);
+            }
 
             char attest_pub_b64[64] = {0};
             char attest_sig_b64[128] = {0};
@@ -800,18 +876,22 @@ int runner_session_run_client(const char *server_host,
                 }
             }
 
-            char ev_json[8192];
-            int n;
-            if (attest_pub_b64[0] != '\0' && attest_sig_b64[0] != '\0') {
-                n = snprintf(ev_json, sizeof(ev_json),
-                             "{\"task_id\":\"%s\",\"chunk_index\":0,\"total_chunks\":1,\"is_last_chunk\":true,\"sha256_checksum\":\"%s\",\"data\":\"%s\",\"stdout\":\"%s\",\"attestation_public_key\":\"%s\",\"attestation_signature\":\"%s\"}",
-                             current_task_id, sha_hex, ev_b64, esc_stdout, attest_pub_b64, attest_sig_b64);
-            } else {
-                n = snprintf(ev_json, sizeof(ev_json),
-                             "{\"task_id\":\"%s\",\"chunk_index\":0,\"total_chunks\":1,\"is_last_chunk\":true,\"sha256_checksum\":\"%s\",\"data\":\"%s\",\"stdout\":\"%s\"}",
-                             current_task_id, sha_hex, ev_b64, esc_stdout);
+            size_t ev_json_cap = b64_cap + esc_cap + 2048;
+            char *ev_json = (char *)arena_alloc(arena, ev_json_cap);
+            size_t ev_len = 0;
+            if (ev_json) {
+                int n;
+                if (attest_pub_b64[0] != '\0' && attest_sig_b64[0] != '\0') {
+                    n = snprintf(ev_json, ev_json_cap,
+                                 "{\"task_id\":\"%s\",\"chunk_index\":0,\"total_chunks\":1,\"is_last_chunk\":true,\"sha256_checksum\":\"%s\",\"data\":\"%s\",\"stdout\":\"%s\",\"attestation_public_key\":\"%s\",\"attestation_signature\":\"%s\"}",
+                                 current_task_id, sha_hex, ev_b64, esc_stdout, attest_pub_b64, attest_sig_b64);
+                } else {
+                    n = snprintf(ev_json, ev_json_cap,
+                                 "{\"task_id\":\"%s\",\"chunk_index\":0,\"total_chunks\":1,\"is_last_chunk\":true,\"sha256_checksum\":\"%s\",\"data\":\"%s\",\"stdout\":\"%s\"}",
+                                 current_task_id, sha_hex, ev_b64, esc_stdout);
+                }
+                ev_len = (n > 0 && (size_t)n < ev_json_cap) ? (size_t)n : strlen(ev_json);
             }
-            size_t ev_len = (n > 0 && (size_t)n < sizeof(ev_json)) ? (size_t)n : strlen(ev_json);
 
             // 4. Şifreli kanıt akışını Control Plane'e ilet (FRAME_EVIDENCE_STREAM + FLAG_LAST_CHUNK)
             uint8_t ev_nonce[12];
