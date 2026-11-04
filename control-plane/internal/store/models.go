@@ -409,3 +409,45 @@ func (r *ScopeRevocation) Validate() error {
 	return nil
 }
 
+// DetectionRecord models a closed-loop EDR/SIEM alert correlation entry.
+type DetectionRecord struct {
+	ID           string    `json:"id"`
+	RunID        string    `json:"run_id"`
+	Source       string    `json:"source"`
+	AlertID      string    `json:"alert_id"`
+	AlertTitle   string    `json:"alert_title"`
+	Severity     string    `json:"severity"`
+	Verdict      string    `json:"verdict"`
+	DetectedAt   time.Time `json:"detected_at"`
+	LatencyMs    int64     `json:"latency_ms"`
+	RawTelemetry []byte    `json:"raw_telemetry,omitempty"`
+	MatchedRule  string    `json:"matched_rule,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+// Validate performs integrity checks on a DetectionRecord entity.
+func (d *DetectionRecord) Validate() error {
+	if d.RunID == "" {
+		return fmt.Errorf("run_id cannot be empty")
+	}
+	if d.Source == "" {
+		return fmt.Errorf("source cannot be empty")
+	}
+	if d.AlertID == "" {
+		return fmt.Errorf("alert_id cannot be empty")
+	}
+	if d.AlertTitle == "" {
+		return fmt.Errorf("alert_title cannot be empty")
+	}
+	if d.Verdict == "" {
+		return fmt.Errorf("verdict cannot be empty")
+	}
+	if d.LatencyMs < 0 {
+		return fmt.Errorf("latency_ms cannot be negative")
+	}
+	if len(d.RawTelemetry) > 0 && !json.Valid(d.RawTelemetry) {
+		return fmt.Errorf("raw_telemetry must be valid JSON")
+	}
+	return nil
+}
+
