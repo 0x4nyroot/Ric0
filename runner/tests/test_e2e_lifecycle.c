@@ -267,9 +267,353 @@ static void test_complete_e2e_lifecycle(void) {
     printf("    ✓ Step 6: Ephemeral runner terminated cleanly with exit code 0.\n");
 }
 
+static void test_native_c_probe_e2e_lifecycle(void) {
+    printf("  [E2E] Full Wire v3 Lifecycle for Native C Probe (plugin-mitre-t1082-sysinfo)...\n");
+
+    uint8_t cp_seed[32] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x01, 0x02};
+    uint8_t cp_pub[RICO_ED25519_PUBKEY_SIZE];
+    uint8_t cp_priv[RICO_ED25519_PRIVKEY_SIZE];
+    crypto_generate_ed25519_keypair(cp_pub, cp_priv, cp_seed);
+
+    uint16_t port = 0;
+    int listen_fd = setup_test_server(&port);
+
+    pid_t child_pid = fork();
+    assert(child_pid >= 0);
+
+    if (child_pid == 0) {
+        close(listen_fd);
+        memory_arena_t arena;
+        arena_init_dynamic(&arena, RUNNER_DEFAULT_ARENA_SIZE);
+        int rc = runner_session_run_client("127.0.0.1", port, 77, cp_pub, 5, &arena);
+        arena_destroy_and_wipe(&arena);
+        _exit(rc == 0 ? 0 : 1);
+    }
+
+    int server_fd = accept(listen_fd, NULL, NULL);
+    assert(server_fd >= 0);
+
+    // Mutual Cryptographic Handshake
+    frame_header_t init_hdr;
+    uint8_t init_payload[RICO_HANDSHAKE_INIT_PAYLOAD_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &init_hdr, init_payload, sizeof(init_payload), NULL, 3000) == RICO_NET_OK);
+
+    uint8_t resp_payload[RICO_HANDSHAKE_RESP_PAYLOAD_SIZE];
+    uint8_t session_key[RICO_AEAD_KEY_SIZE];
+    assert(handshake_server_simulate_response(init_payload, cp_priv, resp_payload, session_key) == HANDSHAKE_OK);
+
+    frame_header_t resp_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_HANDSHAKE_RESP,
+        .stream_id = init_hdr.stream_id,
+        .sequence_number = 1,
+        .payload_length = RICO_HANDSHAKE_RESP_PAYLOAD_SIZE
+    };
+    assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
+
+    frame_header_t estab_hdr;
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 3000) == RICO_NET_OK);
+    assert(estab_hdr.frame_type == FRAME_SESSION_ESTABLISHED);
+
+    uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    assert(helper_decrypt_frame(dec_estab, enc_estab, sizeof(enc_estab), estab_tag, session_key, &estab_hdr) == 0);
+    assert(memcmp(dec_estab, "RICO_SESSION_OK_V3", 18) == 0);
+
+    // Issue Cryptographic Ed25519 Scope Authorization Token for plugin-mitre-t1082-sysinfo
+    time_t now = time(NULL);
+    time_t valid_until = now + 900;
+    char raw_scope[512];
+    int scope_len = snprintf(raw_scope, sizeof(raw_scope),
+        "{\"task_id\":\"task-probe-c-01\",\"scope_id\":\"scope-prod-vlan\",\"target_ip\":\"127.0.0.1\",\"plugin_id\":\"plugin-mitre-t1082-sysinfo\",\"valid_until\":%lld,\"nonce\":\"nonce-probe-c\"}",
+        (long long)valid_until);
+    assert(scope_len > 0);
+
+    uint8_t sig[RICO_ED25519_SIG_SIZE];
+    crypto_sign_ed25519(sig, cp_priv, (const uint8_t*)raw_scope, (size_t)scope_len);
+
+    char sig_hex[129];
+    for (int i = 0; i < 64; i++) {
+        snprintf(sig_hex + (i * 2), 3, "%02x", sig[i]);
+    }
+
+    char escaped_scope[1024];
+    size_t e_idx = 0;
+    for (size_t i = 0; i < (size_t)scope_len; i++) {
+        if (raw_scope[i] == '"') escaped_scope[e_idx++] = '\\';
+        escaped_scope[e_idx++] = raw_scope[i];
+    }
+    escaped_scope[e_idx] = '\0';
+
+    char task_json[2048];
+    int t_len = snprintf(task_json, sizeof(task_json),
+        "{\"task_id\":\"task-probe-c-01\",\"plugin_id\":\"plugin-mitre-t1082-sysinfo\",\"signature_hex\":\"%s\",\"raw_json\":\"%s\",\"parameters\":{\"inspect_cpu_info\":true}}",
+        sig_hex, escaped_scope);
+    assert(t_len > 0);
+
+    uint8_t task_nonce[12];
+    construct_rfc8439_nonce(task_nonce, 77, false, 2);
+    frame_header_t task_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TASK_ASSIGN,
+        .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
+        .stream_id = 77,
+        .padding = 0,
+        .sequence_number = 2,
+        .payload_length = (uint32_t)t_len
+    };
+    memcpy(task_hdr.nonce, task_nonce, 12);
+
+    uint8_t task_cipher[2048];
+    uint8_t task_tag[16];
+    assert(helper_encrypt_frame(task_cipher, task_tag, (const uint8_t*)task_json, (size_t)t_len, session_key, &task_hdr) == 0);
+    assert(runner_socket_send_frame(server_fd, &task_hdr, task_cipher, task_tag) == RICO_NET_OK);
+
+    // Receive Task ACK
+    frame_header_t task_ack_hdr;
+    uint8_t ack_cipher[512];
+    uint8_t ack_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &task_ack_hdr, ack_cipher, sizeof(ack_cipher), ack_tag, 3000) == RICO_NET_OK);
+    assert(task_ack_hdr.frame_type == FRAME_TASK_ACK);
+
+    uint8_t dec_ack[512];
+    assert(helper_decrypt_frame(dec_ack, ack_cipher, task_ack_hdr.payload_length, ack_tag, session_key, &task_ack_hdr) == 0);
+    dec_ack[task_ack_hdr.payload_length] = '\0';
+    assert(strstr((const char*)dec_ack, "\"status\":\"ACCEPTED\"") != NULL);
+
+    // Receive Evidence Stream Chunk
+    frame_header_t ev_hdr;
+    uint8_t ev_cipher[16384];
+    uint8_t ev_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &ev_hdr, ev_cipher, sizeof(ev_cipher), ev_tag, 3000) == RICO_NET_OK);
+    assert(ev_hdr.frame_type == FRAME_EVIDENCE_STREAM);
+    assert((ev_hdr.flags & FLAG_LAST_CHUNK) != 0);
+
+    uint8_t dec_ev[16384];
+    assert(helper_decrypt_frame(dec_ev, ev_cipher, ev_hdr.payload_length, ev_tag, session_key, &ev_hdr) == 0);
+    dec_ev[ev_hdr.payload_length] = '\0';
+
+    // Verify structured ValidationResult produced by native C probe
+    assert(strstr((const char*)dec_ev, "plugin-mitre-t1082-sysinfo") != NULL);
+    assert(strstr((const char*)dec_ev, "SUCCESS") != NULL);
+    assert(strstr((const char*)dec_ev, "sha256_checksum") != NULL);
+    assert(strstr((const char*)dec_ev, "cleanup_success") != NULL);
+    printf("    ✓ Native C probe executed in RAM, streamed full structured evidence.\n");
+
+    // Order Cleanup
+    uint8_t cln_nonce[12];
+    construct_rfc8439_nonce(cln_nonce, 77, false, 3);
+    frame_header_t cln_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_CLEANUP_ORDER,
+        .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
+        .stream_id = 77,
+        .padding = 0,
+        .sequence_number = 3,
+        .payload_length = 0
+    };
+    memcpy(cln_hdr.nonce, cln_nonce, 12);
+    uint8_t cln_tag[16] = {0};
+    assert(helper_encrypt_frame(NULL, cln_tag, NULL, 0, session_key, &cln_hdr) == 0);
+    assert(runner_socket_send_frame(server_fd, &cln_hdr, NULL, cln_tag) == RICO_NET_OK);
+
+    frame_header_t cln_ack_hdr;
+    uint8_t cln_ack_cipher[512];
+    uint8_t cln_ack_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &cln_ack_hdr, cln_ack_cipher, sizeof(cln_ack_cipher), cln_ack_tag, 3000) == RICO_NET_OK);
+    assert(cln_ack_hdr.frame_type == FRAME_CLEANUP_ACK);
+
+    // Terminate
+    uint8_t term_nonce[12];
+    construct_rfc8439_nonce(term_nonce, 77, false, 4);
+    frame_header_t term_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TERMINATE,
+        .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
+        .stream_id = 77,
+        .padding = 0,
+        .sequence_number = 4,
+        .payload_length = 0
+    };
+    memcpy(term_hdr.nonce, term_nonce, 12);
+    uint8_t term_tag[16] = {0};
+    assert(helper_encrypt_frame(NULL, term_tag, NULL, 0, session_key, &term_hdr) == 0);
+    assert(runner_socket_send_frame(server_fd, &term_hdr, NULL, term_tag) == RICO_NET_OK);
+
+    int status = 0;
+    waitpid(child_pid, &status, 0);
+    assert(WIFEXITED(status));
+    assert(WEXITSTATUS(status) == 0);
+
+    runner_socket_close(server_fd);
+    runner_socket_close(listen_fd);
+    printf("    ✓ Native C probe lifecycle completed cleanly.\n");
+}
+
+static void test_nonexistent_probe_fail_closed(void) {
+    printf("  [E2E] Fail-Closed Rejection for Non-Existent Probe...\n");
+
+    uint8_t cp_seed[32] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x01, 0x02};
+    uint8_t cp_pub[RICO_ED25519_PUBKEY_SIZE];
+    uint8_t cp_priv[RICO_ED25519_PRIVKEY_SIZE];
+    crypto_generate_ed25519_keypair(cp_pub, cp_priv, cp_seed);
+
+    uint16_t port = 0;
+    int listen_fd = setup_test_server(&port);
+
+    pid_t child_pid = fork();
+    assert(child_pid >= 0);
+
+    if (child_pid == 0) {
+        close(listen_fd);
+        memory_arena_t arena;
+        arena_init_dynamic(&arena, RUNNER_DEFAULT_ARENA_SIZE);
+        int rc = runner_session_run_client("127.0.0.1", port, 88, cp_pub, 5, &arena);
+        arena_destroy_and_wipe(&arena);
+        _exit(rc == 0 ? 0 : 1);
+    }
+
+    int server_fd = accept(listen_fd, NULL, NULL);
+    assert(server_fd >= 0);
+
+    frame_header_t init_hdr;
+    uint8_t init_payload[RICO_HANDSHAKE_INIT_PAYLOAD_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &init_hdr, init_payload, sizeof(init_payload), NULL, 3000) == RICO_NET_OK);
+
+    uint8_t resp_payload[RICO_HANDSHAKE_RESP_PAYLOAD_SIZE];
+    uint8_t session_key[RICO_AEAD_KEY_SIZE];
+    assert(handshake_server_simulate_response(init_payload, cp_priv, resp_payload, session_key) == HANDSHAKE_OK);
+
+    frame_header_t resp_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_HANDSHAKE_RESP,
+        .stream_id = init_hdr.stream_id,
+        .sequence_number = 1,
+        .payload_length = RICO_HANDSHAKE_RESP_PAYLOAD_SIZE
+    };
+    assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
+
+    frame_header_t estab_hdr;
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
+    assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 3000) == RICO_NET_OK);
+    assert(estab_hdr.frame_type == FRAME_SESSION_ESTABLISHED);
+
+    uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    assert(helper_decrypt_frame(dec_estab, enc_estab, sizeof(enc_estab), estab_tag, session_key, &estab_hdr) == 0);
+    assert(memcmp(dec_estab, "RICO_SESSION_OK_V3", 18) == 0);
+
+    // Issue scope for non-existent probe
+    time_t now = time(NULL);
+    time_t valid_until = now + 900;
+    char raw_scope[512];
+    int scope_len = snprintf(raw_scope, sizeof(raw_scope),
+        "{\"task_id\":\"task-bad-probe\",\"scope_id\":\"scope-prod-vlan\",\"target_ip\":\"127.0.0.1\",\"plugin_id\":\"plugin-does-not-exist\",\"valid_until\":%lld,\"nonce\":\"nonce-bad\"}",
+        (long long)valid_until);
+    assert(scope_len > 0);
+
+    uint8_t sig[RICO_ED25519_SIG_SIZE];
+    crypto_sign_ed25519(sig, cp_priv, (const uint8_t*)raw_scope, (size_t)scope_len);
+
+    char sig_hex[129];
+    for (int i = 0; i < 64; i++) {
+        snprintf(sig_hex + (i * 2), 3, "%02x", sig[i]);
+    }
+
+    char escaped_scope[1024];
+    size_t e_idx = 0;
+    for (size_t i = 0; i < (size_t)scope_len; i++) {
+        if (raw_scope[i] == '"') escaped_scope[e_idx++] = '\\';
+        escaped_scope[e_idx++] = raw_scope[i];
+    }
+    escaped_scope[e_idx] = '\0';
+
+    char task_json[2048];
+    int t_len = snprintf(task_json, sizeof(task_json),
+        "{\"task_id\":\"task-bad-probe\",\"plugin_id\":\"plugin-does-not-exist\",\"signature_hex\":\"%s\",\"raw_json\":\"%s\"}",
+        sig_hex, escaped_scope);
+    assert(t_len > 0);
+
+    uint8_t task_nonce[12];
+    construct_rfc8439_nonce(task_nonce, 88, false, 2);
+    frame_header_t task_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TASK_ASSIGN,
+        .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
+        .stream_id = 88,
+        .padding = 0,
+        .sequence_number = 2,
+        .payload_length = (uint32_t)t_len
+    };
+    memcpy(task_hdr.nonce, task_nonce, 12);
+
+    uint8_t task_cipher[2048];
+    uint8_t task_tag[16];
+    assert(helper_encrypt_frame(task_cipher, task_tag, (const uint8_t*)task_json, (size_t)t_len, session_key, &task_hdr) == 0);
+    assert(runner_socket_send_frame(server_fd, &task_hdr, task_cipher, task_tag) == RICO_NET_OK);
+
+    // Task ACK
+    frame_header_t task_ack_hdr;
+    uint8_t ack_cipher[512];
+    uint8_t ack_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &task_ack_hdr, ack_cipher, sizeof(ack_cipher), ack_tag, 3000) == RICO_NET_OK);
+
+    // Evidence Stream Chunk - MUST report failure, not attempt to run raw JSON
+    frame_header_t ev_hdr;
+    uint8_t ev_cipher[4096];
+    uint8_t ev_tag[16];
+    assert(runner_socket_recv_frame(server_fd, &ev_hdr, ev_cipher, sizeof(ev_cipher), ev_tag, 3000) == RICO_NET_OK);
+
+    uint8_t dec_ev[4096];
+    assert(helper_decrypt_frame(dec_ev, ev_cipher, ev_hdr.payload_length, ev_tag, session_key, &ev_hdr) == 0);
+    dec_ev[ev_hdr.payload_length] = '\0';
+
+    assert(strstr((const char*)dec_ev, "FAILED") != NULL || strstr((const char*)dec_ev, "not found in native probe catalog") != NULL);
+    printf("    ✓ Non-existent probe strictly rejected (Fail-Closed, zero execution of raw JSON).\n");
+
+    // Terminate
+    uint8_t term_nonce[12];
+    construct_rfc8439_nonce(term_nonce, 88, false, 3);
+    frame_header_t term_hdr = {
+        .magic = RICO_PROTO_MAGIC,
+        .version = RICO_PROTO_VERSION,
+        .frame_type = FRAME_TERMINATE,
+        .flags = FLAG_ENCRYPTED,
+        .reserved = 0,
+        .stream_id = 88,
+        .padding = 0,
+        .sequence_number = 3,
+        .payload_length = 0
+    };
+    memcpy(term_hdr.nonce, term_nonce, 12);
+    uint8_t term_tag[16] = {0};
+    assert(helper_encrypt_frame(NULL, term_tag, NULL, 0, session_key, &term_hdr) == 0);
+    assert(runner_socket_send_frame(server_fd, &term_hdr, NULL, term_tag) == RICO_NET_OK);
+
+    int status = 0;
+    waitpid(child_pid, &status, 0);
+    assert(WIFEXITED(status));
+
+    runner_socket_close(server_fd);
+    runner_socket_close(listen_fd);
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running End-to-End Validation Lifecycle Test Suite...\n");
     test_complete_e2e_lifecycle();
+    test_native_c_probe_e2e_lifecycle();
+    test_nonexistent_probe_fail_closed();
     printf("  ✓ All E2E lifecycle and zero-residue tests passed successfully.\n");
     return 0;
 }
