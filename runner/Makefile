@@ -12,8 +12,8 @@ CRYPTO_SRC = src/crypto/monocypher.c src/crypto/monocypher-ed25519.c src/crypto.
 HAL_LINUX_SRC = src/hal/linux/hal_linux_process.c src/hal/linux/hal_linux_net.c src/hal/linux/hal_linux_memory.c src/hal/linux/hal_linux_time.c src/hal/linux/hal_linux_interface.c
 HAL_WINDOWS_SRC = src/hal/windows/hal_windows_process.c src/hal/windows/hal_windows_net.c src/hal/windows/hal_windows_memory.c src/hal/windows/hal_windows_time.c src/hal/windows/hal_windows_interface.c
 
-COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c src/probe_engine.c src/rico_probe.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_LINUX_SRC)
-COMMON_WIN_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/session.c src/executor.c src/executor_python.c src/probe_engine.c src/rico_probe.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_WINDOWS_SRC)
+COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/reverse_tunnel.c src/session.c src/executor.c src/executor_python.c src/probe_engine.c src/rico_probe.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_LINUX_SRC)
+COMMON_WIN_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/reverse_tunnel.c src/session.c src/executor.c src/executor_python.c src/probe_engine.c src/rico_probe.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_WINDOWS_SRC)
 
 BUILD_DIR ?= build
 OBJ_DIR = $(BUILD_DIR)/obj
@@ -38,7 +38,7 @@ CLANG_CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iincl
 CLANG_ASAN_CFLAGS ?= $(CLANG_CFLAGS) -fsanitize=address -fno-omit-frame-pointer
 CLANG_UBSAN_CFLAGS ?= $(CLANG_CFLAGS) -fsanitize=undefined -fno-omit-frame-pointer
 
-TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience bin/test_probe_engine
+TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_executor_python bin/test_cleanup_python bin/test_crypto bin/test_handshake bin/test_network bin/test_reverse_tunnel bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience bin/test_probe_engine
 RUNNER_BIN = bin/rico-runner
 MUSL_BIN = bin/rico_runner_musl
 WIN_BIN = bin/rico_runner.exe
@@ -146,6 +146,7 @@ test: $(TEST_BINS)
 	./bin/test_crypto
 	./bin/test_handshake
 	./bin/test_network
+	./bin/test_reverse_tunnel
 	./bin/test_interop_client
 	./bin/test_scope
 	./bin/test_scope_phase10

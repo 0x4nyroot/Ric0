@@ -61,7 +61,13 @@ static void print_usage(const char *prog) {
     printf("  --server <host>          Connect to Control Plane TCP server (Egress only)\n");
     printf("  --port <port>            Control Plane TCP port (default: 8443)\n");
     printf("  --stream-id <id>         Logical channel stream ID (default: 1)\n");
-    printf("  --cp-key <hex>           Control Plane master Ed25519 public key (64 hex)\n\n");
+    printf("  --cp-key <hex>           Control Plane master Ed25519 public key (64 hex)\n");
+    printf("  --reverse                Force reverse dialing mode\n");
+    printf("  --proxy-host <host>      HTTP CONNECT proxy hostname / IP\n");
+    printf("  --proxy-port <port>      HTTP CONNECT proxy port (default: 8080)\n");
+    printf("  --proxy-auth <user:pass> HTTP proxy basic authentication credentials\n");
+    printf("  --websocket              Enable RFC 6455 WebSocket transport encapsulation\n");
+    printf("  --ws-path <path>         WebSocket endpoint URI path (default: /wire/v3)\n\n");
     printf("Local Execution Mode:\n");
     printf("  --exec <cmd> [args...]   Execute a command or plugin directly in memory harness\n");
     printf("  --timeout <seconds>      Execution timeout in seconds (default: 30)\n");
@@ -111,6 +117,10 @@ int main(int argc, char *argv[]) {
     uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE];
     memcpy(cp_master_pubkey, DEFAULT_CP_MASTER_PUBKEY, sizeof(cp_master_pubkey));
 
+    reverse_tunnel_config_t tunnel_cfg;
+    reverse_tunnel_init_config(&tunnel_cfg);
+    bool use_reverse_tunnel = false;
+
     int exec_index = -1;
 
     for (int i = 1; i < argc; i++) {
@@ -127,6 +137,30 @@ int main(int argc, char *argv[]) {
                 rico_hal_net_cleanup();
                 return 1;
             }
+        } else if (strcmp(argv[i], "--reverse") == 0) {
+            use_reverse_tunnel = true;
+        } else if (strcmp(argv[i], "--proxy-host") == 0 && i + 1 < argc) {
+            use_reverse_tunnel = true;
+            tunnel_cfg.mode = REVERSE_MODE_HTTP_PROXY;
+            snprintf(tunnel_cfg.proxy_host, sizeof(tunnel_cfg.proxy_host), "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--proxy-port") == 0 && i + 1 < argc) {
+            tunnel_cfg.proxy_port = (uint16_t)strtoul(argv[++i], NULL, 10);
+        } else if (strcmp(argv[i], "--proxy-auth") == 0 && i + 1 < argc) {
+            const char *auth_arg = argv[++i];
+            const char *colon = strchr(auth_arg, ':');
+            if (colon) {
+                size_t ulen = (size_t)(colon - auth_arg);
+                if (ulen < sizeof(tunnel_cfg.proxy_auth_user)) {
+                    strncpy(tunnel_cfg.proxy_auth_user, auth_arg, ulen);
+                    tunnel_cfg.proxy_auth_user[ulen] = '\0';
+                }
+                snprintf(tunnel_cfg.proxy_auth_pass, sizeof(tunnel_cfg.proxy_auth_pass), "%s", colon + 1);
+            }
+        } else if (strcmp(argv[i], "--websocket") == 0) {
+            use_reverse_tunnel = true;
+            tunnel_cfg.mode = REVERSE_MODE_WEBSOCKET;
+        } else if (strcmp(argv[i], "--ws-path") == 0 && i + 1 < argc) {
+            snprintf(tunnel_cfg.ws_path, sizeof(tunnel_cfg.ws_path), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
             timeout_seconds = (unsigned int)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--task-id") == 0 && i + 1 < argc) {
@@ -158,8 +192,19 @@ int main(int argc, char *argv[]) {
         printf("[INFO] Starting Ephemeral Runner in network mode...\n");
         printf("[INFO] Control Plane: %s:%u (Stream ID: %u)\n", server_host, server_port, stream_id);
 
-        int rc = runner_session_run_client(server_host, server_port, stream_id,
+        int rc = 0;
+        if (use_reverse_tunnel) {
+            snprintf(tunnel_cfg.target_host, sizeof(tunnel_cfg.target_host), "%s", server_host);
+            tunnel_cfg.target_port = server_port;
+            tunnel_cfg.timeout_ms = (int)(timeout_seconds * 1000);
+            printf("[INFO] Reverse tunnel mode active (mode: %d, proxy: %s:%u, ws: %s)\n",
+                   tunnel_cfg.mode, tunnel_cfg.proxy_host, tunnel_cfg.proxy_port, tunnel_cfg.ws_path);
+            rc = runner_session_run_reverse_client(&tunnel_cfg, stream_id,
+                                                   cp_master_pubkey, timeout_seconds, &arena);
+        } else {
+            rc = runner_session_run_client(server_host, server_port, stream_id,
                                           cp_master_pubkey, timeout_seconds, &arena);
+        }
 #if defined(__linux__) || !defined(_WIN32)
         alarm(0);
 #endif

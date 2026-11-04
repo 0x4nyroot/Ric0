@@ -7,6 +7,7 @@
 #include "scope.h"
 #include "executor_python.h"
 #include "probe_engine.h"
+#include "reverse_tunnel.h"
 #include "hal/rico_hal.h"
 #include <stdio.h>
 #include <string.h>
@@ -320,27 +321,14 @@ static int verify_incoming_task_scope(
     return 0; // Verified OK!
 }
 
-int runner_session_run_client(const char *server_host,
-                              uint16_t server_port,
-                              uint32_t stream_id,
-                              const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
-                              unsigned int timeout_sec,
-                              memory_arena_t *arena)
+static int runner_session_run_with_fd(int fd,
+                                     uint32_t stream_id,
+                                     const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                     unsigned int timeout_sec,
+                                     memory_arena_t *arena)
 {
-    if (!server_host || server_port == 0 || !cp_master_pubkey || !arena) {
-        return -1;
-    }
-
     int timeout_ms = (int)(timeout_sec * 1000);
     if (timeout_ms <= 0) timeout_ms = RICO_DEFAULT_NET_TIMEOUT_MS;
-
-    // 1. Control Plane'e TCP ile bağlan (Egress Only)
-    int fd = runner_socket_connect(server_host, server_port, timeout_ms);
-    if (fd < 0) {
-        fprintf(stderr, "[ERROR] Failed to connect to Control Plane at %s:%u (code: %d)\n",
-                server_host, server_port, fd);
-        return -1;
-    }
 
     // 2. Kriptografik El Sıkışma FSM'sini Başlat
     handshake_client_ctx_t hs_ctx;
@@ -979,4 +967,47 @@ int runner_session_run_client(const char *server_host,
     handshake_client_wipe(&hs_ctx);
     runner_socket_close(fd);
     return exit_status;
+}
+
+int runner_session_run_client(const char *server_host,
+                              uint16_t server_port,
+                              uint32_t stream_id,
+                              const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                              unsigned int timeout_sec,
+                              memory_arena_t *arena)
+{
+    if (!server_host || server_port == 0 || !cp_master_pubkey || !arena) {
+        return -1;
+    }
+
+    int timeout_ms = (int)(timeout_sec * 1000);
+    if (timeout_ms <= 0) timeout_ms = RICO_DEFAULT_NET_TIMEOUT_MS;
+
+    int fd = runner_socket_connect(server_host, server_port, timeout_ms);
+    if (fd < 0) {
+        fprintf(stderr, "[ERROR] Failed to connect to Control Plane at %s:%u (code: %d)\n",
+                server_host, server_port, fd);
+        return -1;
+    }
+
+    return runner_session_run_with_fd(fd, stream_id, cp_master_pubkey, timeout_sec, arena);
+}
+
+int runner_session_run_reverse_client(const reverse_tunnel_config_t *tunnel_cfg,
+                                      uint32_t stream_id,
+                                      const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                      unsigned int timeout_sec,
+                                      memory_arena_t *arena)
+{
+    if (!tunnel_cfg || !cp_master_pubkey || !arena) {
+        return -1;
+    }
+
+    int fd = reverse_tunnel_dial(tunnel_cfg);
+    if (fd < 0) {
+        fprintf(stderr, "[ERROR] Failed to establish reverse tunnel dial (code: %d)\n", fd);
+        return -1;
+    }
+
+    return runner_session_run_with_fd(fd, stream_id, cp_master_pubkey, timeout_sec, arena);
 }
