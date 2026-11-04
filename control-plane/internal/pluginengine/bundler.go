@@ -46,14 +46,26 @@ func (b *PluginBundler) BundlePlugin(p *RegisteredPlugin, params map[string]any)
 	}
 
 	files := make(map[string]string)
+	entrypoint := "plugin.py"
 
-	// Read and base64-encode plugin.py
+	// Read and base64-encode plugin.c if present
+	if p.CPath != "" {
+		cBytes, err := os.ReadFile(p.CPath)
+		if err == nil {
+			files["plugin.c"] = base64.StdEncoding.EncodeToString(cBytes)
+			entrypoint = "plugin.c"
+		}
+	}
+
+	// Read and base64-encode plugin.py if present
 	if p.PyPath != "" {
 		pyBytes, err := os.ReadFile(p.PyPath)
-		if err != nil {
+		if err != nil && p.CPath == "" {
 			return nil, nil, fmt.Errorf("failed reading python code from '%s': %w", p.PyPath, err)
 		}
-		files["plugin.py"] = base64.StdEncoding.EncodeToString(pyBytes)
+		if err == nil {
+			files["plugin.py"] = base64.StdEncoding.EncodeToString(pyBytes)
+		}
 	}
 
 	// Read and base64-encode plugin.yaml if present
@@ -79,7 +91,7 @@ func (b *PluginBundler) BundlePlugin(p *RegisteredPlugin, params map[string]any)
 
 	bundle := &PluginBundle{
 		PluginID:   p.Manifest.Metadata.ID,
-		Entrypoint: "plugin.py",
+		Entrypoint: entrypoint,
 		Files:      files,
 		Parameters: params,
 		Timeout:    timeout,

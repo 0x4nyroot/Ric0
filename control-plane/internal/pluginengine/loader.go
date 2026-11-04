@@ -80,24 +80,41 @@ func (l *FilesystemLoader) Load(registry *PluginRegistry) (int, error) {
 			return fmt.Errorf("invalid manifest at '%s': %w", path, err)
 		}
 
-		// Verify plugin.py exists in same directory
+		// Verify plugin.c or plugin.py exists in same directory
+		cPath := filepath.Join(dir, "plugin.c")
 		pyPath := filepath.Join(dir, "plugin.py")
-		if _, err := os.Stat(pyPath); err != nil {
-			return fmt.Errorf("%w: '%s' not found for plugin '%s'", ErrMissingPythonEntrypoint, pyPath, parsedManifest.Metadata.ID)
+
+		var resolvedCPath, resolvedPyPath string
+		var targetCodePath string
+
+		if _, err := os.Stat(cPath); err == nil {
+			resolvedCPath = cPath
+			targetCodePath = cPath
+		}
+		if _, err := os.Stat(pyPath); err == nil {
+			resolvedPyPath = pyPath
+			if targetCodePath == "" {
+				targetCodePath = pyPath
+			}
+		}
+
+		if targetCodePath == "" {
+			return fmt.Errorf("%w: neither 'plugin.c' nor 'plugin.py' found for plugin '%s'", ErrMissingPythonEntrypoint, parsedManifest.Metadata.ID)
 		}
 
 		// Compute cryptographic SHA-256 for code integrity
-		pyHash, err := computeFileSHA256(pyPath)
+		codeHash, err := computeFileSHA256(targetCodePath)
 		if err != nil {
-			return fmt.Errorf("failed computing hash for '%s': %w", pyPath, err)
+			return fmt.Errorf("failed computing hash for '%s': %w", targetCodePath, err)
 		}
 
 		regPlugin := &RegisteredPlugin{
 			Manifest: parsedManifest,
 			Dir:      dir,
-			PyPath:   pyPath,
+			CPath:    resolvedCPath,
+			PyPath:   resolvedPyPath,
 			YamlPath: path,
-			Checksum: pyHash,
+			Checksum: codeHash,
 		}
 
 		if err := registry.Register(regPlugin); err != nil {
