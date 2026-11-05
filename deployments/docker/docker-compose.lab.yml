@@ -1,0 +1,195 @@
+# ==============================================================================
+# Rric00 (Rico) Production-Grade Multi-Target Security Validation Lab
+# Full Container Topology with Isolated Bridge Network
+# Complies strictly with GEMINI.md:
+#   - PostgreSQL on Port 5099
+#   - Zero Residue & Ephemeral Execution
+#   - Fail-Closed Scope Gatekeeper
+# ==============================================================================
+
+name: rric00-lab
+
+networks:
+  rric00_lab_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+volumes:
+  rric00_lab_pgdata:
+  rric00_lab_miniodata:
+
+services:
+  # 1. State Machine & Audit Ledger Database (Strictly Port 5099)
+  rico-postgres:
+    image: postgres:16-alpine
+    container_name: rico_lab_postgres_5099
+    networks:
+      - rric00_lab_net
+    command: -p 5099
+    environment:
+      POSTGRES_DB: rric00_evidence_db
+      POSTGRES_USER: rric00_admin
+      POSTGRES_PASSWORD: rric00_secure_pass
+    ports:
+      - "127.0.0.1:55099:5099" # Host access on 55099 avoids conflict; internal is strictly 5099
+    volumes:
+      - rric00_lab_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rric00_admin -d rric00_evidence_db -p 5099"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # 2. WORM Immutable Evidence Object Storage
+  rico-minio:
+    image: minio/minio:latest
+    container_name: rico_lab_minio_worm
+    networks:
+      - rric00_lab_net
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_STORAGE_USE_HTTPS: "off"
+    ports:
+      - "127.0.0.1:19000:9000"
+      - "127.0.0.1:19001:9001"
+    volumes:
+      - rric00_lab_miniodata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9000/minio/health/live || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # 3. Simulated Multi-Provider EDR & SIEM Sink
+  rico-siem-mock:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.siem_mock
+    container_name: rico_lab_siem_mock
+    networks:
+      - rric00_lab_net
+    environment:
+      PORT: "8088"
+    ports:
+      - "127.0.0.1:18088:8088"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8088/health || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # 4. Enterprise Egress HTTP CONNECT Proxy (Squid)
+  rico-egress-proxy:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.egress_proxy
+    container_name: rico_lab_egress_proxy
+    networks:
+      - rric00_lab_net
+    ports:
+      - "127.0.0.1:13128:3128"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 3128 || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # 5. Rric00 Central Control Plane (Go 1.22)
+  rico-control-plane:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.control_plane
+    container_name: rico_lab_control_plane
+    networks:
+      - rric00_lab_net
+    depends_on:
+      rico-postgres:
+        condition: service_healthy
+      rico-minio:
+        condition: service_healthy
+      rico-siem-mock:
+        condition: service_healthy
+    environment:
+      RICO_DB_HOST: rico-postgres
+      RICO_DB_PORT: "5099" # Mandatory GEMINI.md compliance: internal port strictly 5099
+      RICO_DB_NAME: rric00_evidence_db
+      RICO_DB_USER: rric00_admin
+      RICO_DB_PASSWORD: rric00_secure_pass
+      RICO_DB_SSLMODE: disable
+      RICO_S3_ENDPOINT: rico-minio:9000
+      RICO_S3_BUCKET: rric00-evidence-vault
+      RICO_S3_ACCESS_KEY: minioadmin
+      RICO_S3_SECRET_KEY: minioadmin
+      RICO_S3_USE_SSL: "false"
+      RICO_LISTEN_ADDR: ":8080"
+      RICO_RUNNER_PORT: ":8443"
+      RICO_DETECTION_PROVIDER: "simulated"
+    ports:
+      - "127.0.0.1:18080:8080"
+      - "127.0.0.1:18443:8443"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/health || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # 6. Target Node A: Standard Debian Linux (PAM, Sudo, SSH, Cron, Syslog)
+  rico-target-linux-standard:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.target_linux
+    container_name: rico_lab_target_linux_standard
+    networks:
+      - rric00_lab_net
+    depends_on:
+      rico-control-plane:
+        condition: service_healthy
+      rico-egress-proxy:
+        condition: service_healthy
+    environment:
+      RICO_SERVER_HOST: rico-control-plane
+      RICO_SERVER_PORT: "8443"
+      RICO_PROXY_HOST: rico-egress-proxy
+      RICO_PROXY_PORT: "3128"
+    restart: unless-stopped
+
+  # 7. Target Node B: Hardened Alpine Linux (musl-libc, Zero Python, Restricted User)
+  rico-target-linux-hardened:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.target_hardened
+    container_name: rico_lab_target_linux_hardened
+    networks:
+      - rric00_lab_net
+    depends_on:
+      rico-control-plane:
+        condition: service_healthy
+    environment:
+      RICO_SERVER_HOST: rico-control-plane
+      RICO_SERVER_PORT: "8443"
+    restart: unless-stopped
+
+  # 8. Target Node C: Windows HAL & Job Object Simulation (Wine64)
+  rico-target-windows-wine:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.target_windows_wine
+    container_name: rico_lab_target_windows_wine
+    networks:
+      - rric00_lab_net
+    depends_on:
+      rico-control-plane:
+        condition: service_healthy
+    environment:
+      RICO_SERVER_HOST: rico-control-plane
+      RICO_SERVER_PORT: "8443"
+    restart: unless-stopped

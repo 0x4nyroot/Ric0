@@ -1,0 +1,30 @@
+# Rric00 Hardened Alpine Target Node (Zero Python / Minimal musl Environment)
+FROM alpine:3.20
+
+RUN apk add --no-cache \
+    gcc \
+    make \
+    musl-dev \
+    curl \
+    netcat-openbsd \
+    ca-certificates
+
+# Create unprivileged restricted audit user
+RUN adduser -D -s /bin/sh restricted_user
+
+WORKDIR /app
+
+# Copy runner source & C plugins SDK
+COPY runner/ /app/runner/
+COPY plugins/sdk/c/ /app/plugins/sdk/c/
+
+# Compile the native C ephemeral runner with musl-libc
+RUN make -C /app/runner clean && make -C /app/runner
+
+# Verify Python is strictly absent
+RUN if which python || which python3; then echo "ERROR: Python must not exist in hardened target" && exit 1; fi
+
+ENV RICO_SERVER_HOST=rico-control-plane \
+    RICO_SERVER_PORT=8443
+
+CMD ["/bin/sh", "-c", "echo 'Rric00 Hardened Alpine Target Ready (Zero Python)' && tail -f /dev/null"]

@@ -1,0 +1,48 @@
+# Multi-stage build for Rric00 Go Control Plane
+FROM golang:1.22-alpine AS builder
+
+RUN apk add --no-cache git gcc musl-dev
+
+WORKDIR /src/control-plane
+
+# Cache go modules
+COPY control-plane/go.mod control-plane/go.sum* ./
+RUN go mod download
+
+# Copy full control-plane source code
+COPY control-plane/ /src/control-plane/
+
+# Build static binaries for server and operator CLI
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /bin/rico-server ./cmd/rico-server && \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /bin/rico ./cmd/rico
+
+# Runtime container
+FROM alpine:3.20
+
+RUN apk add --no-cache ca-certificates curl postgresql16-client netcat-openbsd tzdata
+
+WORKDIR /app
+
+COPY --from=builder /bin/rico-server /app/rico-server
+COPY --from=builder /bin/rico /app/rico
+
+# Copy database migrations strictly adhering to PostgreSQL 5099
+COPY deployments/migrations /app/deployments/migrations
+COPY plugins /app/plugins
+
+ENV RICO_DB_HOST=rico-postgres \
+    RICO_DB_PORT=5099 \
+    RICO_DB_NAME=rric00_evidence_db \
+    RICO_DB_USER=rric00_admin \
+    RICO_DB_PASSWORD=rric00_secure_pass \
+    RICO_DB_SSLMODE=disable \
+    RICO_LISTEN_ADDR=:8080 \
+    RICO_RUNNER_PORT=:8443
+
+EXPOSE 8080 8443
+
+HEALTHCHECK --interval=3s --timeout=3s --retries=10 \
+    CMD curl -f http://127.0.0.1:8080/health || exit 1
+
+ENTRYPOINT ["/app/rico-server"]
+CMD ["-migrations-path=/app/deployments/migrations", "-plugins-path=/app/plugins"]
