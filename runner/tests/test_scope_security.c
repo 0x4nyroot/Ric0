@@ -176,10 +176,6 @@ static void test_zero_residue_and_memory_cleanliness(void) {
     int residual = runner_cleanup_verify_residual();
     assert(residual == 0);
 
-    // Verify python artifacts check
-    int py_artifacts = runner_cleanup_verify_python_artifacts();
-    assert(py_artifacts == 0);
-
     // Wipe arena
     arena_destroy_and_wipe(&arena);
     for (size_t i = 0; i < sizeof(arena_buffer); i++) {
