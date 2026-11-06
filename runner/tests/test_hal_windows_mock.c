@@ -1,6 +1,9 @@
 #if defined(_WIN32)
 
 #include "hal/rico_hal.h"
+#include "arena.h"
+#include "cleanup.h"
+#include "executor.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -151,6 +154,31 @@ static void test_win_hal_net_lifecycle(void) {
     printf("    -> Winsock2 lifecycle and non-blocking timeout cleanly handled (PASS)\n");
 }
 
+static void test_win_payload_execution(void) {
+    printf("  [TEST] Windows Payload Execution: In-memory/ephemeral payload execution...\n");
+    static uint8_t arena_buf[1024 * 1024];
+    memory_arena_t arena;
+    arena_init_static(&arena, arena_buf, sizeof(arena_buf));
+
+    const char *batch_payload = "@echo off\r\necho rico_win_payload_executed\r\n";
+    executor_result_t res;
+    bool ok = executor_run_payload((const uint8_t *)batch_payload, strlen(batch_payload), 5, &arena, &res);
+    assert(ok == true);
+    assert(res.exit_code == 0);
+    assert(res.timed_out == false);
+    assert(res.execution_failed == false);
+    assert(res.stdout_buf != NULL);
+    assert(strstr(res.stdout_buf, "rico_win_payload_executed") != NULL);
+    printf("    -> Ephemeral payload ran cleanly with output captured (PASS)\n");
+}
+
+static void test_win_cleanup_residual(void) {
+    printf("  [TEST] Windows Cleanup: Zero-residue verification & cleanup...\n");
+    int rc = runner_cleanup_verify_residual();
+    assert(rc == 0);
+    printf("    -> Windows temp and process zero-residue verified (PASS)\n");
+}
+
 int main(void) {
     printf("=================================================================\n");
     printf("  Rric00 Phase 11 Windows HAL Unit Test Suite (MinGW / Wine)\n");
@@ -163,6 +191,8 @@ int main(void) {
     test_win_hal_process_timeout_watchdog();
     test_win_hal_process_pipe_deadlock_prevention();
     test_win_hal_net_lifecycle();
+    test_win_payload_execution();
+    test_win_cleanup_residual();
 
     printf("=================================================================\n");
     printf("  ALL PHASE 11 WINDOWS HAL TESTS PASSED (0 ERRORS)\n");

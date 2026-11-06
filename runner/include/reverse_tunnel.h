@@ -48,19 +48,19 @@ void reverse_tunnel_init_config(reverse_tunnel_config_t *cfg);
  * - WEBSOCKET: Connects (directly or via proxy) and completes RFC 6455 upgrade
  * Returns open socket fd on success, or negative RICO_NET_ERR_* on failure.
  */
-int reverse_tunnel_dial(const reverse_tunnel_config_t *cfg);
+rico_socket_t reverse_tunnel_dial(const reverse_tunnel_config_t *cfg);
 
 /**
  * ws_send_binary_frame:
  * Wraps raw bytes into an RFC 6455 Binary Frame with client masking key.
  */
-int ws_send_binary_frame(int fd, const uint8_t *data, size_t len, int timeout_ms);
+int ws_send_binary_frame(rico_socket_t sock, const uint8_t *data, size_t len, int timeout_ms);
 
 /**
  * ws_recv_binary_frame:
  * Receives an RFC 6455 Binary Frame and unmasks its payload.
  */
-int ws_recv_binary_frame(int fd, uint8_t *out_buf, size_t max_len, size_t *out_len, int timeout_ms);
+int ws_recv_binary_frame(rico_socket_t sock, uint8_t *out_buf, size_t max_len, size_t *out_len, int timeout_ms);
 
 #ifdef __cplusplus
 }

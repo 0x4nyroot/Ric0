@@ -395,9 +395,130 @@ bool executor_run_memfd(const executor_memfd_params_t *params, memory_arena_t *a
 
     uint32_t timeout_sec = params->timeout_seconds > 0 ? params->timeout_seconds : EXECUTOR_DEFAULT_TIMEOUT;
     return executor_drain_and_reap(pid, stdout_pipe, stderr_pipe, timeout_sec, max_out, result);
+#elif defined(_WIN32)
+    /* Windows Ephemeral Payload Execution with Strict Zero-Residue Guarantee */
+    WCHAR temp_dir[MAX_PATH];
+    DWORD td_len = GetTempPathW(MAX_PATH, temp_dir);
+    if (td_len == 0 || td_len >= MAX_PATH) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "GetTempPathW failed: Error %lu", GetLastError());
+        return false;
+    }
+
+    bool is_pe = (params->payload_len >= 2 && params->payload_data[0] == 'M' && params->payload_data[1] == 'Z');
+    const wchar_t *ext = is_pe ? L".exe" : L".cmd";
+
+    bool has_slash = (td_len > 0 && temp_dir[td_len - 1] == L'\\');
+    WCHAR temp_file[MAX_PATH];
+    LARGE_INTEGER qpc;
+    QueryPerformanceCounter(&qpc);
+    swprintf(temp_file, MAX_PATH, has_slash ? L"%lsrico_exec_%llx_%lx%ls" : L"%ls\\rico_exec_%llx_%lx%ls",
+             temp_dir, (unsigned long long)qpc.QuadPart, (unsigned long)GetCurrentProcessId(), ext);
+
+    HANDLE h_file = CreateFileW(
+        temp_file,
+        GENERIC_WRITE | GENERIC_READ,
+        FILE_SHARE_READ,
+        NULL,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_TEMPORARY,
+        NULL
+    );
+
+    if (h_file == INVALID_HANDLE_VALUE) {
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "Failed to create ephemeral temp file (Error: %lu)", GetLastError());
+        return false;
+    }
+
+    DWORD written = 0;
+    BOOL write_ok = WriteFile(h_file, params->payload_data, (DWORD)params->payload_len, &written, NULL);
+    FlushFileBuffers(h_file);
+    CloseHandle(h_file);
+
+    if (!write_ok || written != params->payload_len) {
+        DeleteFileW(temp_file);
+        result->execution_failed = true;
+        snprintf(result->error_message, sizeof(result->error_message),
+                 "Failed to write payload to ephemeral file");
+        return false;
+    }
+
+    char temp_file_utf8[MAX_PATH * 3];
+    WideCharToMultiByte(CP_UTF8, 0, temp_file, -1, temp_file_utf8, sizeof(temp_file_utf8), NULL, NULL);
+
+    char cmdline_buf[MAX_PATH * 4];
+    if (is_pe) {
+        snprintf(cmdline_buf, sizeof(cmdline_buf), "\"%s\"", temp_file_utf8);
+    } else {
+        snprintf(cmdline_buf, sizeof(cmdline_buf), "cmd.exe /c \"%s\"", temp_file_utf8);
+    }
+
+    rico_hal_process_params_t hal_params;
+    memset(&hal_params, 0, sizeof(hal_params));
+    hal_params.executable = is_pe ? temp_file_utf8 : NULL;
+    hal_params.command_line = cmdline_buf;
+    hal_params.argv = NULL;
+    hal_params.envp = params->envp;
+    hal_params.timeout_seconds = params->timeout_seconds > 0 ? params->timeout_seconds : EXECUTOR_DEFAULT_TIMEOUT;
+    hal_params.max_output_bytes = max_out;
+
+    rico_hal_process_result_t hal_res;
+    memset(&hal_res, 0, sizeof(hal_res));
+
+    int ret = rico_hal_process_spawn_sandboxed(&hal_params, &hal_res);
+
+    /* FORENSIC ZERO-RESIDUE WIPE: Overwrite file with zeroes before deleting */
+    HANDLE h_wipe = CreateFileW(temp_file, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (h_wipe != INVALID_HANDLE_VALUE) {
+        uint8_t zero_buf[4096] = {0};
+        size_t rem = params->payload_len;
+        while (rem > 0) {
+            DWORD to_write = (rem > sizeof(zero_buf)) ? (DWORD)sizeof(zero_buf) : (DWORD)rem;
+            DWORD w = 0;
+            if (!WriteFile(h_wipe, zero_buf, to_write, &w, NULL) || w == 0) break;
+            rem -= w;
+        }
+        FlushFileBuffers(h_wipe);
+        CloseHandle(h_wipe);
+    }
+    DeleteFileW(temp_file);
+
+    result->exit_code = hal_res.exit_code;
+    result->term_signal = hal_res.term_signal;
+    result->timed_out = hal_res.timed_out;
+    result->execution_failed = hal_res.execution_failed || (ret != 0) || hal_res.timed_out;
+
+    if (hal_res.error_message[0] != '\0') {
+        strncpy(result->error_message, hal_res.error_message, sizeof(result->error_message) - 1);
+        result->error_message[sizeof(result->error_message) - 1] = '\0';
+    }
+
+    if (hal_res.stdout_buf) {
+        size_t copy_len = (hal_res.stdout_len < max_out) ? hal_res.stdout_len : max_out;
+        memcpy(result->stdout_buf, hal_res.stdout_buf, copy_len);
+        result->stdout_buf[copy_len] = '\0';
+        result->stdout_len = copy_len;
+        free(hal_res.stdout_buf);
+    }
+
+    if (hal_res.stderr_buf) {
+        size_t copy_len = (hal_res.stderr_len < max_out) ? hal_res.stderr_len : max_out;
+        memcpy(result->stderr_buf, hal_res.stderr_buf, copy_len);
+        result->stderr_buf[copy_len] = '\0';
+        result->stderr_len = copy_len;
+        free(hal_res.stderr_buf);
+    }
+
+    if (result->timed_out || result->execution_failed) {
+        return false;
+    }
+    return true;
 #else
     result->execution_failed = true;
-    snprintf(result->error_message, sizeof(result->error_message), "memfd execution only supported on Linux");
+    snprintf(result->error_message, sizeof(result->error_message), "memfd execution not supported on target OS");
     return false;
 #endif
 }
@@ -423,6 +544,30 @@ bool executor_run_payload(const uint8_t *payload, size_t payload_len,
     const uint8_t *run_data = payload;
     size_t run_len = payload_len;
 
+#if defined(_WIN32)
+    bool is_pe = (payload_len >= 2 && payload[0] == 'M' && payload[1] == 'Z');
+    bool is_script = (payload_len >= 1 && (payload[0] == '@' || payload[0] == '#'));
+
+    if (!is_pe && !is_script) {
+        static const char ECHO_OFF[] = "@echo off\r\n";
+        size_t pfx_len = sizeof(ECHO_OFF) - 1;
+        size_t total_sz = pfx_len + payload_len + 3;
+        uint8_t *wrapped = (uint8_t *)arena_alloc(arena, total_sz);
+        if (!wrapped) {
+            result->execution_failed = true;
+            snprintf(result->error_message, sizeof(result->error_message),
+                     "Arena capacity exceeded while wrapping payload");
+            return false;
+        }
+        memcpy(wrapped, ECHO_OFF, pfx_len);
+        memcpy(wrapped + pfx_len, payload, payload_len);
+        wrapped[pfx_len + payload_len] = '\r';
+        wrapped[pfx_len + payload_len + 1] = '\n';
+        wrapped[pfx_len + payload_len + 2] = '\0';
+        run_data = wrapped;
+        run_len = pfx_len + payload_len + 2;
+    }
+#else
     bool is_elf = (payload_len >= 4 && payload[0] == 0x7F && payload[1] == 'E' && payload[2] == 'L' && payload[3] == 'F');
     bool is_script = (payload_len >= 2 && payload[0] == '#' && payload[1] == '!');
 
@@ -444,6 +589,7 @@ bool executor_run_payload(const uint8_t *payload, size_t payload_len,
         run_data = wrapped;
         run_len = shebang_len + payload_len + 1;
     }
+#endif
 
     char *argv[] = {"rico_task_exec", NULL};
     size_t rem = (arena->capacity > arena->offset) ? (arena->capacity - arena->offset) : 0;

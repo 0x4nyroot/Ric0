@@ -51,7 +51,7 @@ void reverse_tunnel_init_config(reverse_tunnel_config_t *cfg) {
     snprintf(cfg->ws_path, sizeof(cfg->ws_path), "/wire/v3");
 }
 
-static int read_http_line(int fd, char *buf, size_t max_len, int timeout_ms) {
+static int read_http_line(rico_socket_t sock, char *buf, size_t max_len, int timeout_ms) {
     size_t idx = 0;
     uint64_t start_ms = rico_hal_get_monotonic_ms();
 
@@ -62,7 +62,7 @@ static int read_http_line(int fd, char *buf, size_t max_len, int timeout_ms) {
         }
 
         uint8_t ch = 0;
-        int rc = runner_socket_recv_all(fd, &ch, 1, timeout_ms - (int)elapsed);
+        int rc = runner_socket_recv_all(sock, &ch, 1, timeout_ms - (int)elapsed);
         if (rc != RICO_NET_OK) return rc;
 
         buf[idx++] = (char)ch;
@@ -74,9 +74,9 @@ static int read_http_line(int fd, char *buf, size_t max_len, int timeout_ms) {
     return (int)idx;
 }
 
-static int read_http_response_status(int fd, int timeout_ms) {
+static int read_http_response_status(rico_socket_t sock, int timeout_ms) {
     char line[1024];
-    int rc = read_http_line(fd, line, sizeof(line), timeout_ms);
+    int rc = read_http_line(sock, line, sizeof(line), timeout_ms);
     if (rc <= 0) return rc;
 
     /* Parse status code from e.g. "HTTP/1.1 200 Connection established" */
@@ -88,7 +88,7 @@ static int read_http_response_status(int fd, int timeout_ms) {
 
     /* Consume remaining headers until empty line \r\n */
     while (1) {
-        rc = read_http_line(fd, line, sizeof(line), timeout_ms);
+        rc = read_http_line(sock, line, sizeof(line), timeout_ms);
         if (rc <= 0) break;
         if (strcmp(line, "\r\n") == 0 || strcmp(line, "\n") == 0) {
             break;
@@ -98,7 +98,7 @@ static int read_http_response_status(int fd, int timeout_ms) {
     return status_code;
 }
 
-static int establish_http_connect_proxy(int fd, const reverse_tunnel_config_t *cfg) {
+static int establish_http_connect_proxy(rico_socket_t sock, const reverse_tunnel_config_t *cfg) {
     char req[2048];
     int n = 0;
 
@@ -131,12 +131,12 @@ static int establish_http_connect_proxy(int fd, const reverse_tunnel_config_t *c
         return RICO_NET_ERR_INVALID_ARG;
     }
 
-    int rc = runner_socket_send_all(fd, (const uint8_t *)req, (size_t)n, cfg->timeout_ms);
+    int rc = runner_socket_send_all(sock, (const uint8_t *)req, (size_t)n, cfg->timeout_ms);
     if (rc != RICO_NET_OK) {
         return rc;
     }
 
-    int status = read_http_response_status(fd, cfg->timeout_ms);
+    int status = read_http_response_status(sock, cfg->timeout_ms);
     if (status != 200) {
         return RICO_NET_ERR_CONNECT;
     }
@@ -144,7 +144,7 @@ static int establish_http_connect_proxy(int fd, const reverse_tunnel_config_t *c
     return RICO_NET_OK;
 }
 
-static int establish_websocket_handshake(int fd, const reverse_tunnel_config_t *cfg) {
+static int establish_websocket_handshake(rico_socket_t sock, const reverse_tunnel_config_t *cfg) {
     char req[2048];
     const char *host_hdr = cfg->ws_host[0] != '\0' ? cfg->ws_host : cfg->target_host;
     const char *path = cfg->ws_path[0] != '\0' ? cfg->ws_path : "/wire/v3";
@@ -163,12 +163,12 @@ static int establish_websocket_handshake(int fd, const reverse_tunnel_config_t *
         return RICO_NET_ERR_INVALID_ARG;
     }
 
-    int rc = runner_socket_send_all(fd, (const uint8_t *)req, (size_t)n, cfg->timeout_ms);
+    int rc = runner_socket_send_all(sock, (const uint8_t *)req, (size_t)n, cfg->timeout_ms);
     if (rc != RICO_NET_OK) {
         return rc;
     }
 
-    int status = read_http_response_status(fd, cfg->timeout_ms);
+    int status = read_http_response_status(sock, cfg->timeout_ms);
     if (status != 101) {
         return RICO_NET_ERR_CONNECT;
     }
@@ -176,26 +176,26 @@ static int establish_websocket_handshake(int fd, const reverse_tunnel_config_t *
     return RICO_NET_OK;
 }
 
-int reverse_tunnel_dial(const reverse_tunnel_config_t *cfg) {
-    if (!cfg) return RICO_NET_ERR_INVALID_ARG;
+rico_socket_t reverse_tunnel_dial(const reverse_tunnel_config_t *cfg) {
+    if (!cfg) return RICO_INVALID_SOCKET;
 
-    int fd = -1;
+    rico_socket_t sock = RICO_INVALID_SOCKET;
 
     switch (cfg->mode) {
         case REVERSE_MODE_DIRECT_TCP:
-            fd = runner_socket_connect(cfg->target_host, cfg->target_port, cfg->timeout_ms);
+            sock = runner_socket_connect(cfg->target_host, cfg->target_port, cfg->timeout_ms);
             break;
 
         case REVERSE_MODE_HTTP_PROXY:
             if (cfg->proxy_host[0] == '\0' || cfg->proxy_port == 0) {
-                return RICO_NET_ERR_INVALID_ARG;
+                return RICO_INVALID_SOCKET;
             }
-            fd = runner_socket_connect(cfg->proxy_host, cfg->proxy_port, cfg->timeout_ms);
-            if (fd >= 0) {
-                int rc = establish_http_connect_proxy(fd, cfg);
+            sock = runner_socket_connect(cfg->proxy_host, cfg->proxy_port, cfg->timeout_ms);
+            if (sock != RICO_INVALID_SOCKET) {
+                int rc = establish_http_connect_proxy(sock, cfg);
                 if (rc != RICO_NET_OK) {
-                    runner_socket_close(fd);
-                    return rc;
+                    runner_socket_close(sock);
+                    return RICO_INVALID_SOCKET;
                 }
             }
             break;
@@ -203,41 +203,41 @@ int reverse_tunnel_dial(const reverse_tunnel_config_t *cfg) {
         case REVERSE_MODE_WEBSOCKET:
             if (cfg->proxy_host[0] != '\0' && cfg->proxy_port > 0) {
                 /* WebSocket over HTTP CONNECT proxy */
-                fd = runner_socket_connect(cfg->proxy_host, cfg->proxy_port, cfg->timeout_ms);
-                if (fd >= 0) {
-                    int rc = establish_http_connect_proxy(fd, cfg);
+                sock = runner_socket_connect(cfg->proxy_host, cfg->proxy_port, cfg->timeout_ms);
+                if (sock != RICO_INVALID_SOCKET) {
+                    int rc = establish_http_connect_proxy(sock, cfg);
                     if (rc != RICO_NET_OK) {
-                        runner_socket_close(fd);
-                        return rc;
+                        runner_socket_close(sock);
+                        return RICO_INVALID_SOCKET;
                     }
                 }
             } else {
                 /* Direct WebSocket */
-                fd = runner_socket_connect(cfg->target_host, cfg->target_port, cfg->timeout_ms);
+                sock = runner_socket_connect(cfg->target_host, cfg->target_port, cfg->timeout_ms);
             }
 
-            if (fd >= 0) {
-                int rc = establish_websocket_handshake(fd, cfg);
+            if (sock != RICO_INVALID_SOCKET) {
+                int rc = establish_websocket_handshake(sock, cfg);
                 if (rc != RICO_NET_OK) {
-                    runner_socket_close(fd);
-                    return rc;
+                    runner_socket_close(sock);
+                    return RICO_INVALID_SOCKET;
                 }
             }
             break;
 
         default:
-            return RICO_NET_ERR_INVALID_ARG;
+            return RICO_INVALID_SOCKET;
     }
 
-    return fd;
+    return sock;
 }
 
 /* ============================================================================
  * RFC 6455 WebSocket Framing Primitives
  * ============================================================================ */
 
-int ws_send_binary_frame(int fd, const uint8_t *data, size_t len, int timeout_ms) {
-    if (fd < 0 || (len > 0 && !data)) return RICO_NET_ERR_INVALID_ARG;
+int ws_send_binary_frame(rico_socket_t sock, const uint8_t *data, size_t len, int timeout_ms) {
+    if (sock == RICO_INVALID_SOCKET || (len > 0 && !data)) return RICO_NET_ERR_INVALID_ARG;
 
     uint8_t hdr[14];
     size_t hdr_len = 0;
@@ -268,7 +268,7 @@ int ws_send_binary_frame(int fd, const uint8_t *data, size_t len, int timeout_ms
     hdr_len += 4;
 
     /* Send WebSocket Header */
-    int rc = runner_socket_send_all(fd, hdr, hdr_len, timeout_ms);
+    int rc = runner_socket_send_all(sock, hdr, hdr_len, timeout_ms);
     if (rc != RICO_NET_OK) return rc;
 
     if (len == 0) return RICO_NET_OK;
@@ -281,16 +281,16 @@ int ws_send_binary_frame(int fd, const uint8_t *data, size_t len, int timeout_ms
         masked[i] = data[i] ^ mask_key[i % 4];
     }
 
-    rc = runner_socket_send_all(fd, masked, len, timeout_ms);
+    rc = runner_socket_send_all(sock, masked, len, timeout_ms);
     free(masked);
     return rc;
 }
 
-int ws_recv_binary_frame(int fd, uint8_t *out_buf, size_t max_len, size_t *out_len, int timeout_ms) {
-    if (fd < 0 || !out_buf || !out_len) return RICO_NET_ERR_INVALID_ARG;
+int ws_recv_binary_frame(rico_socket_t sock, uint8_t *out_buf, size_t max_len, size_t *out_len, int timeout_ms) {
+    if (sock == RICO_INVALID_SOCKET || !out_buf || !out_len) return RICO_NET_ERR_INVALID_ARG;
 
     uint8_t b1_b2[2];
-    int rc = runner_socket_recv_all(fd, b1_b2, 2, timeout_ms);
+    int rc = runner_socket_recv_all(sock, b1_b2, 2, timeout_ms);
     if (rc != RICO_NET_OK) return rc;
 
     bool is_masked = (b1_b2[1] & 0x80) != 0;
@@ -298,12 +298,12 @@ int ws_recv_binary_frame(int fd, uint8_t *out_buf, size_t max_len, size_t *out_l
 
     if (payload_len == 126) {
         uint8_t ext[2];
-        rc = runner_socket_recv_all(fd, ext, 2, timeout_ms);
+        rc = runner_socket_recv_all(sock, ext, 2, timeout_ms);
         if (rc != RICO_NET_OK) return rc;
         payload_len = ((uint64_t)ext[0] << 8) | (uint64_t)ext[1];
     } else if (payload_len == 127) {
         uint8_t ext[8];
-        rc = runner_socket_recv_all(fd, ext, 8, timeout_ms);
+        rc = runner_socket_recv_all(sock, ext, 8, timeout_ms);
         if (rc != RICO_NET_OK) return rc;
         payload_len = 0;
         for (int i = 0; i < 8; i++) {
@@ -317,12 +317,12 @@ int ws_recv_binary_frame(int fd, uint8_t *out_buf, size_t max_len, size_t *out_l
 
     uint8_t mask_key[4] = {0};
     if (is_masked) {
-        rc = runner_socket_recv_all(fd, mask_key, 4, timeout_ms);
+        rc = runner_socket_recv_all(sock, mask_key, 4, timeout_ms);
         if (rc != RICO_NET_OK) return rc;
     }
 
     if (payload_len > 0) {
-        rc = runner_socket_recv_all(fd, out_buf, (size_t)payload_len, timeout_ms);
+        rc = runner_socket_recv_all(sock, out_buf, (size_t)payload_len, timeout_ms);
         if (rc != RICO_NET_OK) return rc;
 
         if (is_masked) {
