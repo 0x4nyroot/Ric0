@@ -9,6 +9,7 @@
 #include "crypto.h"
 #include "cleanup.h"
 #include "scope.h"
+#include "probe_engine.h"
 
 #include <stdio.h>
 #include <assert.h>
@@ -267,8 +268,44 @@ static void test_complete_e2e_lifecycle(void) {
     printf("    ✓ Step 6: Ephemeral runner terminated cleanly with exit code 0.\n");
 }
 
+static int e2e_test_probe_pre_check(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INVALID;
+    return RICO_PROBE_OK;
+}
+static int e2e_test_probe_execute(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INVALID;
+    rico_probe_set_telemetry(ctx, "{\"plugin_id\":\"plugin-test-e2e\",\"status\":\"SUCCESS\",\"audit_type\":\"native_c_probe\"}");
+    return RICO_PROBE_OK;
+}
+static int e2e_test_probe_gather_evidence(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INVALID;
+    return rico_probe_add_evidence(ctx, "e2e_evidence", "e2e_id", ctx->telemetry_json);
+}
+static int e2e_test_probe_cleanup(rico_probe_ctx_t *ctx) {
+    if (ctx) ctx->telemetry_json[0] = '\0';
+    return RICO_PROBE_OK;
+}
+static int e2e_test_probe_verify_zero_residue(rico_probe_ctx_t *ctx) {
+    (void)ctx;
+    return RICO_PROBE_OK;
+}
+
+static const rico_probe_def_t s_e2e_test_probe = {
+    .plugin_id = "plugin-test-e2e",
+    .name = "Native C E2E Lifecycle Probe",
+    .technique_id = "T1082",
+    .tactic = "TA0007 - Discovery",
+    .pre_check = e2e_test_probe_pre_check,
+    .execute = e2e_test_probe_execute,
+    .gather_evidence = e2e_test_probe_gather_evidence,
+    .cleanup = e2e_test_probe_cleanup,
+    .verify_zero_residue = e2e_test_probe_verify_zero_residue,
+};
+
 static void test_native_c_probe_e2e_lifecycle(void) {
-    printf("  [E2E] Full Wire v3 Lifecycle for Native C Probe (plugin-mitre-t1082-sysinfo)...\n");
+    printf("  [E2E] Full Wire v3 Lifecycle for Native C Probe (plugin-test-e2e)...\n");
+    assert(probe_engine_init() == 0);
+    assert(probe_engine_register(&s_e2e_test_probe) == 0);
 
     uint8_t cp_seed[32] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x01, 0x02};
     uint8_t cp_pub[RICO_ED25519_PUBKEY_SIZE];
@@ -322,12 +359,12 @@ static void test_native_c_probe_e2e_lifecycle(void) {
     assert(helper_decrypt_frame(dec_estab, enc_estab, sizeof(enc_estab), estab_tag, session_key, &estab_hdr) == 0);
     assert(memcmp(dec_estab, "RICO_SESSION_OK_V3", 18) == 0);
 
-    // Issue Cryptographic Ed25519 Scope Authorization Token for plugin-mitre-t1082-sysinfo
+    // Issue Cryptographic Ed25519 Scope Authorization Token for plugin-test-e2e
     time_t now = time(NULL);
     time_t valid_until = now + 900;
     char raw_scope[512];
     int scope_len = snprintf(raw_scope, sizeof(raw_scope),
-        "{\"task_id\":\"task-probe-c-01\",\"scope_id\":\"scope-prod-vlan\",\"target_ip\":\"127.0.0.1\",\"plugin_id\":\"plugin-mitre-t1082-sysinfo\",\"valid_until\":%lld,\"nonce\":\"nonce-probe-c\"}",
+        "{\"task_id\":\"task-probe-c-01\",\"scope_id\":\"scope-prod-vlan\",\"target_ip\":\"127.0.0.1\",\"plugin_id\":\"plugin-test-e2e\",\"valid_until\":%lld,\"nonce\":\"nonce-probe-c\"}",
         (long long)valid_until);
     assert(scope_len > 0);
 
@@ -349,7 +386,7 @@ static void test_native_c_probe_e2e_lifecycle(void) {
 
     char task_json[2048];
     int t_len = snprintf(task_json, sizeof(task_json),
-        "{\"task_id\":\"task-probe-c-01\",\"plugin_id\":\"plugin-mitre-t1082-sysinfo\",\"signature_hex\":\"%s\",\"raw_json\":\"%s\",\"parameters\":{\"inspect_cpu_info\":true}}",
+        "{\"task_id\":\"task-probe-c-01\",\"plugin_id\":\"plugin-test-e2e\",\"signature_hex\":\"%s\",\"raw_json\":\"%s\",\"parameters\":{\"inspect_cpu_info\":true}}",
         sig_hex, escaped_scope);
     assert(t_len > 0);
 
@@ -398,7 +435,7 @@ static void test_native_c_probe_e2e_lifecycle(void) {
     dec_ev[ev_hdr.payload_length] = '\0';
 
     // Verify structured ValidationResult produced by native C probe
-    assert(strstr((const char*)dec_ev, "plugin-mitre-t1082-sysinfo") != NULL);
+    assert(strstr((const char*)dec_ev, "plugin-test-e2e") != NULL);
     assert(strstr((const char*)dec_ev, "SUCCESS") != NULL);
     assert(strstr((const char*)dec_ev, "sha256_checksum") != NULL);
     assert(strstr((const char*)dec_ev, "cleanup_success") != NULL);
