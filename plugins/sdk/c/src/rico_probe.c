@@ -244,6 +244,13 @@ int rico_probe_execute_lifecycle(rico_probe_ctx_t *ctx) {
 
     ctx->start_ms = rico_get_monotonic_ms();
 
+    /* 0. Host Platform & Privilege Enforcement (Fail-Closed) */
+    if (!rico_probe_is_supported_on_current_host(ctx->def)) {
+        ctx->status_str = RICO_PROBE_STATUS_PRECHECK_FAILED;
+        snprintf(ctx->message, sizeof(ctx->message), "Platform or privilege requirements not satisfied on current host");
+        goto perform_cleanup;
+    }
+
     /* 1. Pre-Check Phase */
     if (ctx->def->pre_check) {
         int pre_rc = ctx->def->pre_check(ctx);
@@ -365,6 +372,48 @@ void rico_probe_secure_cleanup(rico_probe_ctx_t *ctx) {
         rico_secure_wipe_internal(&ctx->evidence[i], sizeof(ctx->evidence[i]));
     }
     ctx->evidence_count = 0;
+}
+
+/* ============================================================================
+ * PLATFORM & PRIVILEGE DISCOVERY UTILITIES
+ * ============================================================================ */
+
+uint32_t rico_probe_get_current_platform(void) {
+#if defined(_WIN32)
+    return RICO_PLATFORM_WINDOWS;
+#elif defined(__APPLE__)
+    return RICO_PLATFORM_MACOS;
+#else
+    return RICO_PLATFORM_LINUX;
+#endif
+}
+
+bool rico_probe_is_current_user_elevated(void) {
+#if defined(_WIN32)
+    BOOL is_admin = FALSE;
+    PSID admin_group = NULL;
+    SID_IDENTIFIER_AUTHORITY nt_authority = SECURITY_NT_AUTHORITY;
+    if (AllocateAndInitializeSid(&nt_authority, 2, SECURITY_BUILTIN_DOMAIN_RID,
+                                 DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &admin_group)) {
+        CheckTokenMembership(NULL, admin_group, &is_admin);
+        FreeSid(admin_group);
+    }
+    return (is_admin != FALSE);
+#else
+    return (geteuid() == 0);
+#endif
+}
+
+bool rico_probe_is_supported_on_current_host(const rico_probe_def_t *def) {
+    if (!def) return false;
+    uint32_t current_plat = rico_probe_get_current_platform();
+    if (def->supported_platforms != 0 && (def->supported_platforms & current_plat) == 0) {
+        return false;
+    }
+    if (def->required_privilege == RICO_PRIVILEGE_ELEVATED && !rico_probe_is_current_user_elevated()) {
+        return false;
+    }
+    return true;
 }
 
 /* ============================================================================

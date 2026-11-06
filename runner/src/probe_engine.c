@@ -152,6 +152,144 @@ const rico_probe_def_t *probe_engine_get_by_index(size_t index) {
     return s_registry[index];
 }
 
+bool probe_engine_is_supported_on_current_host(const rico_probe_def_t *def) {
+    return rico_probe_is_supported_on_current_host(def);
+}
+
+size_t probe_engine_filter(const probe_engine_filter_t *filter,
+                           const rico_probe_def_t **out_probes,
+                           size_t max_results)
+{
+    if (!out_probes || max_results == 0) return 0;
+    if (!s_initialized) probe_engine_init();
+
+    size_t matched = 0;
+    for (size_t i = 0; i < s_registry_count && matched < max_results; i++) {
+        const rico_probe_def_t *probe = s_registry[i];
+        if (!probe) continue;
+
+        if (filter) {
+            if (filter->technique_id && filter->technique_id[0] != '\0') {
+                if (!probe->technique_id || strcasecmp(probe->technique_id, filter->technique_id) != 0) {
+                    continue;
+                }
+            }
+            if (filter->tactic && filter->tactic[0] != '\0') {
+                if (!probe->tactic || strcasecmp(probe->tactic, filter->tactic) != 0) {
+                    continue;
+                }
+            }
+            if (filter->platform_mask != 0) {
+                if (probe->supported_platforms != 0 && (probe->supported_platforms & filter->platform_mask) == 0) {
+                    continue;
+                }
+            }
+            if (filter->priv != RICO_PRIVILEGE_ANY) {
+                if (probe->required_privilege != RICO_PRIVILEGE_ANY && probe->required_privilege != filter->priv) {
+                    continue;
+                }
+            }
+            if (filter->host_supported_only) {
+                if (!rico_probe_is_supported_on_current_host(probe)) {
+                    continue;
+                }
+            }
+        }
+
+        out_probes[matched++] = probe;
+    }
+    return matched;
+}
+
+int probe_engine_export_catalog_json(const probe_engine_filter_t *filter,
+                                     memory_arena_t *arena,
+                                     char **out_json,
+                                     size_t *out_len)
+{
+    if (!arena || !out_json || !out_len) return -1;
+    if (!s_initialized) probe_engine_init();
+
+    size_t cap = 64 * 1024;
+    char *buf = (char *)arena_alloc(arena, cap);
+    if (!buf) return -2;
+
+    uint32_t current_plat = rico_probe_get_current_platform();
+    const char *plat_str = (current_plat == RICO_PLATFORM_WINDOWS) ? "windows" : "linux";
+    bool is_elevated = rico_probe_is_current_user_elevated();
+
+    size_t off = 0;
+    int n = snprintf(buf + off, cap - off,
+                     "{\"catalog_type\":\"native_c_probes\","
+                     "\"current_platform\":\"%s\","
+                     "\"is_elevated\":%s,"
+                     "\"total_registered\":%zu,"
+                     "\"probes\":[",
+                     plat_str,
+                     is_elevated ? "true" : "false",
+                     s_registry_count);
+    if (n < 0 || (size_t)n >= cap - off) return -3;
+    off += (size_t)n;
+
+    size_t written_probes = 0;
+    for (size_t i = 0; i < s_registry_count; i++) {
+        const rico_probe_def_t *p = s_registry[i];
+        if (!p) continue;
+
+        if (filter) {
+            if (filter->technique_id && filter->technique_id[0] != '\0') {
+                if (!p->technique_id || strcasecmp(p->technique_id, filter->technique_id) != 0) continue;
+            }
+            if (filter->tactic && filter->tactic[0] != '\0') {
+                if (!p->tactic || strcasecmp(p->tactic, filter->tactic) != 0) continue;
+            }
+            if (filter->platform_mask != 0) {
+                if (p->supported_platforms != 0 && (p->supported_platforms & filter->platform_mask) == 0) continue;
+            }
+            if (filter->priv != RICO_PRIVILEGE_ANY) {
+                if (p->required_privilege != RICO_PRIVILEGE_ANY && p->required_privilege != filter->priv) continue;
+            }
+            if (filter->host_supported_only) {
+                if (!rico_probe_is_supported_on_current_host(p)) continue;
+            }
+        }
+
+        bool supported_on_host = rico_probe_is_supported_on_current_host(p);
+        const char *priv_str = (p->required_privilege == RICO_PRIVILEGE_ELEVATED) ? "elevated" : "unprivileged";
+
+        n = snprintf(buf + off, cap - off,
+                     "%s{\"plugin_id\":\"%s\","
+                     "\"name\":\"%s\","
+                     "\"technique_id\":\"%s\","
+                     "\"tactic\":\"%s\","
+                     "\"description\":\"%s\","
+                     "\"version\":\"%s\","
+                     "\"supported_platforms\":%u,"
+                     "\"required_privilege\":\"%s\","
+                     "\"supported_on_host\":%s}",
+                     (written_probes > 0) ? "," : "",
+                     p->plugin_id ? p->plugin_id : "",
+                     p->name ? p->name : "",
+                     p->technique_id ? p->technique_id : "",
+                     p->tactic ? p->tactic : "",
+                     p->description ? p->description : "",
+                     p->version ? p->version : "1.0.0",
+                     p->supported_platforms,
+                     priv_str,
+                     supported_on_host ? "true" : "false");
+        if (n < 0 || (size_t)n >= cap - off) return -3;
+        off += (size_t)n;
+        written_probes++;
+    }
+
+    n = snprintf(buf + off, cap - off, "],\"filtered_count\":%zu}", written_probes);
+    if (n < 0 || (size_t)n >= cap - off) return -3;
+    off += (size_t)n;
+
+    *out_json = buf;
+    *out_len = off;
+    return 0;
+}
+
 int probe_engine_execute(const char *probe_id,
                          const char *params_json,
                          memory_arena_t *arena,
@@ -165,6 +303,10 @@ int probe_engine_execute(const char *probe_id,
     const rico_probe_def_t *probe = probe_engine_find(probe_id);
     if (!probe) {
         return -2; /* Probe not found in registry */
+    }
+
+    if (!rico_probe_is_supported_on_current_host(probe)) {
+        return -7; /* Incompatible host platform or insufficient privilege */
     }
 
     /* Allocate output buffer from arena for zero-residue in-memory guarantees */

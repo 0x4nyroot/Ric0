@@ -3,7 +3,8 @@
 #include "arena.h"
 #include "cleanup.h"
 #include "executor.h"
-#include "executor_python.h"
+#include "probe_engine.h"
+#include "rico_probe.h"
 #include "protocol.h"
 #include "crypto.h"
 
@@ -16,13 +17,55 @@
 /**
  * Valgrind / AddressSanitizer In-Situ Leak & Zero-Residue Stress Test
  *
- * Verifies that the C Ephemeral Runner executes multi-cycle in-memory Python
- * validation payloads via memfd, enforces zero disk footprint, reaps all processes,
+ * Verifies that the C Ephemeral Runner executes multi-cycle in-memory Native C
+ * validation probes, enforces zero disk footprint, reaps all processes,
  * securely wipes cryptographic buffers & memory arenas, and leaves ZERO heap leaks.
  */
 
-static void test_python_plugin_lifecycle_zero_leak(int iterations) {
-    printf("  [TEST] Python Plugin In-Situ Lifecycle Zero-Leak Stress Test (%d iterations)...\n", iterations);
+static int mock_probe_pre_check(rico_probe_ctx_t *ctx) {
+    (void)ctx;
+    return RICO_PROBE_OK;
+}
+
+static int mock_probe_execute(rico_probe_ctx_t *ctx) {
+    rico_probe_set_telemetry(ctx, "{\"probe_status\":\"executed_in_ram\"}");
+    rico_probe_add_evidence(ctx, "telemetry", "metric-system", "{\"cpu_load\":0.12}");
+    ctx->status_str = RICO_PROBE_STATUS_SUCCESS;
+    return RICO_PROBE_OK;
+}
+
+static int mock_probe_gather_evidence(rico_probe_ctx_t *ctx) {
+    (void)ctx;
+    return RICO_PROBE_OK;
+}
+
+static int mock_probe_cleanup(rico_probe_ctx_t *ctx) {
+    ctx->cleanup_success = true;
+    return RICO_PROBE_OK;
+}
+
+static int mock_probe_verify_zero_residue(rico_probe_ctx_t *ctx) {
+    ctx->system_residue_detected = false;
+    return RICO_PROBE_OK;
+}
+
+static const rico_probe_def_t s_mock_probe = {
+    .plugin_id = "plugin-valgrind-probe",
+    .name = "Valgrind Memory Leak Probe",
+    .technique_id = "T1082",
+    .tactic = "discovery",
+    .pre_check = mock_probe_pre_check,
+    .execute = mock_probe_execute,
+    .gather_evidence = mock_probe_gather_evidence,
+    .cleanup = mock_probe_cleanup,
+    .verify_zero_residue = mock_probe_verify_zero_residue
+};
+
+static void test_native_c_probe_lifecycle_zero_leak(int iterations) {
+    printf("  [TEST] Native C Probe In-Situ Lifecycle Zero-Leak Stress Test (%d iterations)...\n", iterations);
+
+    probe_engine_init();
+    assert(probe_engine_register(&s_mock_probe) == 0);
 
     for (int i = 0; i < iterations; i++) {
         // 1. Initialize dedicated memory arena
@@ -31,58 +74,31 @@ static void test_python_plugin_lifecycle_zero_leak(int iterations) {
         assert(ok == true);
         runner_register_arena(&arena);
 
-        // 2. Mock ephemeral Python validation script
-        const char *py_script =
-            "import sys, json, os\n"
-            "raw_params = sys.stdin.read()\n"
-            "params = json.loads(raw_params) if raw_params.strip() else {}\n"
-            "res = {\n"
-            "    'plugin_id': 'T1082-valgrind-probe',\n"
-            "    'status': 'SUCCESS',\n"
-            "    'iteration': params.get('iteration', 0),\n"
-            "    'pid': os.getpid(),\n"
-            "    'cleanup_success': True,\n"
-            "    'system_residue_detected': False\n"
-            "}\n"
-            "sys.stdout.write(json.dumps(res))\n"
-            "sys.stdout.flush()\n";
-
-        size_t script_len = strlen(py_script);
-
-        // 3. Prepare parameters JSON
+        // 2. Prepare parameters JSON
         char stdin_params[256];
         snprintf(stdin_params, sizeof(stdin_params), "{\"iteration\": %d, \"benchmark_mode\": true}", i + 1);
 
-        // 4. Execute python via in-memory memfd with 5-second watchdog
-        executor_result_t result;
-        memset(&result, 0, sizeof(result));
-
-        int exec_rc = runner_execute_python_plugin(
-            (const uint8_t *)py_script,
-            script_len,
-            stdin_params,
-            5,
-            &arena,
-            &result
-        );
+        // 3. Execute Native C probe in-memory with arena allocation
+        char *out_json = NULL;
+        size_t out_len = 0;
+        int exec_rc = probe_engine_execute("plugin-valgrind-probe", stdin_params, &arena, &out_json, &out_len);
 
         // Verify execution succeeded
         assert(exec_rc == 0);
-        assert(result.exit_code == 0);
-        assert(result.stdout_buf != NULL);
-        assert(strstr(result.stdout_buf, "T1082-valgrind-probe") != NULL);
-        assert(strstr(result.stdout_buf, "\"status\": \"SUCCESS\"") != NULL);
+        assert(out_json != NULL);
+        assert(out_len > 0);
+        assert(strstr(out_json, "SUCCESS") != NULL);
 
-        // 5. Enforce zero-residue cleanup and residual verification
+        // 4. Enforce zero-residue cleanup and residual verification
         int clean_rc = runner_cleanup_verify_residual();
         assert(clean_rc == 0);
 
-        // 6. Wipe and destroy memory arena
+        // 5. Wipe and destroy memory arena
         arena_destroy_and_wipe(&arena);
         runner_register_arena(NULL);
     }
 
-    printf("    ✓ %d cycles of memfd Python execution, cleanup, and arena wipes passed with 0 leaks.\n", iterations);
+    printf("    ✓ %d cycles of in-memory Native C probe execution, cleanup, and arena wipes passed with 0 leaks.\n", iterations);
 }
 
 static void test_crypto_wire_session_zero_leak(int iterations) {
@@ -145,11 +161,11 @@ static void test_crypto_wire_session_zero_leak(int iterations) {
 }
 
 int main(void) {
-    printf("[RUNNER VALGRIND] Starting Ephemeral Runner Python Lifecycle & Crypto Zero-Leak Suite...\n");
+    printf("[RUNNER VALGRIND] Starting Ephemeral Runner Native C Probe Lifecycle & Crypto Zero-Leak Suite...\n");
 
-    test_python_plugin_lifecycle_zero_leak(5);
+    test_native_c_probe_lifecycle_zero_leak(5);
     test_crypto_wire_session_zero_leak(10);
 
-    printf("✓ All Python plugin lifecycle and zero-leak verifications passed cleanly.\n");
+    printf("✓ All Native C probe lifecycle and zero-leak verifications passed cleanly.\n");
     return 0;
 }

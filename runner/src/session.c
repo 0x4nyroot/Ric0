@@ -5,7 +5,6 @@
 #include "cleanup.h"
 #include "crypto.h"
 #include "scope.h"
-#include "executor_python.h"
 #include "probe_engine.h"
 #include "reverse_tunnel.h"
 #include "hal/rico_hal.h"
@@ -321,7 +320,7 @@ static int verify_incoming_task_scope(
     return 0; // Verified OK!
 }
 
-static int runner_session_run_with_fd(int fd,
+static int runner_session_run_with_fd(rico_socket_t fd,
                                      uint32_t stream_id,
                                      const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
                                      unsigned int timeout_sec,
@@ -452,7 +451,6 @@ static int runner_session_run_with_fd(int fd,
         if (rx_frame.header.frame_type == FRAME_SCOPE_REVOKE) {
             fprintf(stderr, "[SECURITY] In-band FRAME_SCOPE_REVOKE received. Terminating task and cleaning up.\n");
             runner_terminate_tracked_child();
-            runner_cleanup_verify_python_artifacts();
             int residual_res = runner_cleanup_verify_residual();
 
             char revoke_task_id[RICO_SCOPE_MAX_ID_LEN] = {0};
@@ -720,61 +718,16 @@ static int runner_session_run_with_fd(int fd,
                     snprintf(exec_res.error_message, sizeof(exec_res.error_message),
                              "Native C probe execution failed (code: %d)", p_rc);
                 }
-            } else if (plugin_id[0] != '\0' && !is_bundle) {
-                // Fail-Closed: Requested plugin was not found in native C catalog and not provided as bundle
+            } else if (plugin_id[0] != '\0') {
+                // Fail-Closed: Requested plugin was not found in native C catalog
                 exec_res.execution_failed = true;
                 snprintf(exec_res.error_message, sizeof(exec_res.error_message),
-                         "Requested plugin '%s' not found in native probe catalog", plugin_id);
+                         "Requested plugin '%s' not found in native C probe catalog", plugin_id);
             } else if (is_bundle) {
-                // Eklenti Paketi (Plugin Bundle) memfd üzerinden Python ile çalıştırma
-                if (strcmp(entrypoint, "plugin.c") == 0) {
-                    // Native C bundle requested but not compiled into runner catalog
-                    exec_res.execution_failed = true;
-                    snprintf(exec_res.error_message, sizeof(exec_res.error_message),
-                             "Native C plugin '%s' (entrypoint plugin.c) is not registered in runner catalog",
-                             plugin_id[0] != '\0' ? plugin_id : "unknown");
-                } else {
-                    uint8_t plugin_code[32768];
-                    size_t plugin_code_len = 0;
-
-                    const char *p_files = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "files");
-                    if (p_files) {
-                        const char *p_file_val = runner_find_json_key(p_files, (size_t)(((const char *)decrypted + rx_frame.payload_len) - p_files), entrypoint);
-                        if (p_file_val) {
-                            char b64_code[32768];
-                            if (runner_extract_json_string(p_file_val, (const char *)decrypted + rx_frame.payload_len, b64_code, sizeof(b64_code)) == 0) {
-                                int dlen = base64_decode(b64_code, strlen(b64_code), plugin_code, sizeof(plugin_code) - 1);
-                                if (dlen > 0) {
-                                    plugin_code[dlen] = '\0';
-                                    plugin_code_len = (size_t)dlen;
-                                } else {
-                                    size_t blen = strlen(b64_code);
-                                    if (blen < sizeof(plugin_code)) {
-                                        memcpy(plugin_code, b64_code, blen + 1);
-                                        plugin_code_len = blen;
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    int64_t b_timeout = 0;
-                    const char *p_tm = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "timeout");
-                    if (p_tm) {
-                        runner_extract_json_int64(p_tm, (const char *)decrypted + rx_frame.payload_len, &b_timeout);
-                    }
-                    uint32_t eff_timeout = (b_timeout > 0) ? (uint32_t)b_timeout : timeout_sec;
-
-                    if (plugin_code_len > 0) {
-                        runner_execute_python_plugin(plugin_code, plugin_code_len,
-                                                     params_buf[0] != '\0' ? params_buf : NULL,
-                                                     eff_timeout, arena, &exec_res);
-                    } else {
-                        exec_res.execution_failed = true;
-                        snprintf(exec_res.error_message, sizeof(exec_res.error_message),
-                                 "Entrypoint '%s' not found in bundle files", entrypoint);
-                    }
-                }
+                // Fail-Closed: Runner executes native C probes only, arbitrary dynamic bundles rejected
+                exec_res.execution_failed = true;
+                snprintf(exec_res.error_message, sizeof(exec_res.error_message),
+                         "Dynamic plugin bundle execution rejected: Ephemeral runner executes native C probes only");
             } else {
                 // Ham komut veya betik yükü çalıştırma (Backward-compatible fallback)
                 const uint8_t *exec_payload = NULL;
@@ -983,10 +936,10 @@ int runner_session_run_client(const char *server_host,
     int timeout_ms = (int)(timeout_sec * 1000);
     if (timeout_ms <= 0) timeout_ms = RICO_DEFAULT_NET_TIMEOUT_MS;
 
-    int fd = runner_socket_connect(server_host, server_port, timeout_ms);
-    if (fd < 0) {
-        fprintf(stderr, "[ERROR] Failed to connect to Control Plane at %s:%u (code: %d)\n",
-                server_host, server_port, fd);
+    rico_socket_t fd = runner_socket_connect(server_host, server_port, timeout_ms);
+    if (fd == RICO_INVALID_SOCKET) {
+        fprintf(stderr, "[ERROR] Failed to connect to Control Plane at %s:%u\n",
+                server_host, server_port);
         return -1;
     }
 
@@ -1003,9 +956,9 @@ int runner_session_run_reverse_client(const reverse_tunnel_config_t *tunnel_cfg,
         return -1;
     }
 
-    int fd = reverse_tunnel_dial(tunnel_cfg);
-    if (fd < 0) {
-        fprintf(stderr, "[ERROR] Failed to establish reverse tunnel dial (code: %d)\n", fd);
+    rico_socket_t fd = reverse_tunnel_dial(tunnel_cfg);
+    if (fd == RICO_INVALID_SOCKET) {
+        fprintf(stderr, "[ERROR] Failed to establish reverse tunnel dial\n");
         return -1;
     }
 

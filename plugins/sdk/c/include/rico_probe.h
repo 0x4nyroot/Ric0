@@ -36,6 +36,23 @@ extern "C" {
 #define RICO_PROBE_SHA256_HEX_LEN 64
 
 /* ============================================================================
+ * PLATFORM & PRIVILEGE SPECIFICATIONS
+ * ============================================================================ */
+
+typedef enum {
+    RICO_PLATFORM_ANY     = 0,
+    RICO_PLATFORM_LINUX   = (1 << 0),
+    RICO_PLATFORM_WINDOWS = (1 << 1),
+    RICO_PLATFORM_MACOS   = (1 << 2)
+} rico_probe_platform_t;
+
+typedef enum {
+    RICO_PRIVILEGE_ANY            = 0,
+    RICO_PRIVILEGE_UNPRIVILEGED   = 1,
+    RICO_PRIVILEGE_ELEVATED       = 2 /* root on Linux, Administrator on Windows */
+} rico_probe_privilege_t;
+
+/* ============================================================================
  * DATA STRUCTURES
  * ============================================================================ */
 
@@ -63,6 +80,10 @@ typedef struct rico_probe_def {
     const char *name;
     const char *technique_id;
     const char *tactic;
+    const char *description;
+    const char *version;
+    uint32_t supported_platforms; /* Bitmask of rico_probe_platform_t */
+    rico_probe_privilege_t required_privilege;
 
     int (*pre_check)(rico_probe_ctx_t *ctx);
     int (*execute)(rico_probe_ctx_t *ctx);
@@ -139,6 +160,14 @@ int rico_probe_format_result_json(const rico_probe_ctx_t *ctx,
  * Wipes sensitive data, temporary buffers, and zeros out context memory.
  */
 void rico_probe_secure_cleanup(rico_probe_ctx_t *ctx);
+
+/* ============================================================================
+ * PLATFORM & PRIVILEGE DISCOVERY UTILITIES
+ * ============================================================================ */
+
+uint32_t rico_probe_get_current_platform(void);
+bool rico_probe_is_current_user_elevated(void);
+bool rico_probe_is_supported_on_current_host(const rico_probe_def_t *def);
 
 /* ============================================================================
  * PARAMETER EXTRACTION UTILITIES (Fail-Closed, Zero Alloc)
