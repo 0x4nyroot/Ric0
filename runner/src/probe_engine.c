@@ -71,6 +71,10 @@ int probe_engine_register(const rico_probe_def_t *def) {
         return -1;
     }
 
+    if (!s_initialized) {
+        probe_engine_init();
+    }
+
     /* Check for duplicate registration */
     for (size_t i = 0; i < s_registry_count; i++) {
         if (s_registry[i] && strcmp(s_registry[i]->plugin_id, def->plugin_id) == 0) {
