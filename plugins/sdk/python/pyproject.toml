@@ -42,13 +42,13 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "S", "UP"]
 ignore = [
-    "S101", "S603", "S607", "S608", "S108",
+    "E501", "S101", "S105", "S310", "S602", "S603", "S607", "S608", "S108",
     "S110", "S112", "S307", "B017", "E402",
 ]
 
 [tool.bandit]
 targets = ["plugins"]
-skips = ["B101", "B404", "B603", "B607", "B108", "B110", "B112", "B307"]
+skips = ["B101", "B105", "B310", "B404", "B602", "B603", "B607", "B108", "B110", "B112", "B307"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "plugins/tests"]

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,18 +15,44 @@ import (
 	"github.com/rric00/control-plane/internal/store/repository"
 )
 
+// findMigrationsDir locates the migrations directory containing up/down SQL scripts.
+func findMigrationsDir() string {
+	if p := os.Getenv("RICO_MIGRATIONS_PATH"); p != "" {
+		return p
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return "../../deployments/migrations"
+	}
+	for {
+		candidate := filepath.Join(dir, "deployments", "migrations")
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			return candidate
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "../../deployments/migrations"
+}
+
 func TestPhysicalPostgres_EndToEndLifecycle_Port5099(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	// 1. Strict GEMINI.md Port 5099 Configuration
-	cfg := store.Config{
-		Host:     "127.0.0.1",
-		Port:     5099, // Strict policy compliance
-		Database: "rric00_evidence_db",
-		User:     "rric00_admin",
-		Password: "rric00_secure_pass",
-		SSLMode:  "disable",
+	cfg, err := store.LoadConfigFromEnv()
+	if err != nil {
+		cfg = store.Config{
+			Host:     "127.0.0.1",
+			Port:     5099, // Strict policy compliance
+			Database: "rric00_evidence_db",
+			User:     "rric00_admin",
+			Password: "rric00_secure_pass",
+			SSLMode:  "disable",
+		}
 	}
 
 	if err := store.ValidateConfig(cfg); err != nil {
@@ -42,6 +70,13 @@ func TestPhysicalPostgres_EndToEndLifecycle_Port5099(t *testing.T) {
 	if err := pool.Ping(ctx); err != nil {
 		t.Skipf("skipping live PostgreSQL test: ping failed on port 5099 (%v)", err)
 		return
+	}
+
+	// 2.5 Ensure database migrations are applied
+	migrationsPath := findMigrationsDir()
+	migrator := store.NewMigrator(pool, migrationsPath)
+	if _, err := migrator.Up(); err != nil {
+		t.Fatalf("live PostgreSQL migration up failed with path '%s': %v", migrationsPath, err)
 	}
 
 	// 3. Initialize real domain repositories

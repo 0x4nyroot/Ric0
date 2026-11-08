@@ -4,7 +4,8 @@
 #include "cleanup.h"
 #include "crypto.h"
 #include "executor.h"
-#include "executor_python.h"
+#include "probe_engine.h"
+#include "rico_probe.h"
 #include "protocol.h"
 #include "scope.h"
 #include "hal/rico_hal.h"
@@ -134,48 +135,61 @@ static void test_protocol_framing_zero_leak(void) {
     printf("  ✓ Protocol framing zero-leak verified.\n");
 }
 
-static void test_python_memfd_execution_zero_leak(void) {
-    printf("[VALGRIND] Subsystem 4: In-Memory Python memfd Execution & Cleanup...\n");
+static int valgrind_test_pre_check(rico_probe_ctx_t *ctx) {
+    (void)ctx;
+    return RICO_PROBE_OK;
+}
+static int valgrind_test_execute(rico_probe_ctx_t *ctx) {
+    rico_probe_set_telemetry(ctx, "{\"valgrind_test\":\"pass\"}");
+    rico_probe_add_evidence(ctx, "telemetry", "test-metric", "{\"status\":\"OK\"}");
+    ctx->status_str = RICO_PROBE_STATUS_SUCCESS;
+    return RICO_PROBE_OK;
+}
+static int valgrind_test_gather_evidence(rico_probe_ctx_t *ctx) {
+    (void)ctx;
+    return RICO_PROBE_OK;
+}
+static int valgrind_test_cleanup(rico_probe_ctx_t *ctx) {
+    ctx->cleanup_success = true;
+    return RICO_PROBE_OK;
+}
+static int valgrind_test_verify_zero_residue(rico_probe_ctx_t *ctx) {
+    ctx->system_residue_detected = false;
+    return RICO_PROBE_OK;
+}
 
-    const char *py_code =
-        "import sys, json, os\n"
-        "stdin_data = sys.stdin.read().strip()\n"
-        "in_json = json.loads(stdin_data) if stdin_data else {}\n"
-        "out = {\n"
-        "    'status': 'SUCCESS',\n"
-        "    'cycle': in_json.get('cycle', -1),\n"
-        "    'zero_residue': True\n"
-        "}\n"
-        "sys.stdout.write(json.dumps(out))\n"
-        "sys.stdout.flush()\n";
+static const rico_probe_def_t s_valgrind_probe = {
+    .plugin_id = "test-probe-valgrind",
+    .name = "Valgrind Zero-Leak Test Probe",
+    .technique_id = "T1082",
+    .tactic = "discovery",
+    .pre_check = valgrind_test_pre_check,
+    .execute = valgrind_test_execute,
+    .gather_evidence = valgrind_test_gather_evidence,
+    .cleanup = valgrind_test_cleanup,
+    .verify_zero_residue = valgrind_test_verify_zero_residue
+};
 
-    size_t code_len = strlen(py_code);
+static void test_native_c_probe_execution_zero_leak(void) {
+    printf("[VALGRIND] Subsystem 4: In-Memory Native C Probe Lifecycle & Cleanup...\n");
 
-    for (int cycle = 0; cycle < 3; cycle++) {
+    probe_engine_init();
+    assert(probe_engine_register(&s_valgrind_probe) == 0);
+
+    for (int cycle = 0; cycle < 5; cycle++) {
         memory_arena_t arena;
         bool ok = arena_init_dynamic(&arena, 128 * 1024);
         assert(ok);
         runner_register_arena(&arena);
 
-        char stdin_params[128];
-        snprintf(stdin_params, sizeof(stdin_params), "{\"cycle\": %d}", cycle + 1);
-
-        executor_result_t res;
-        memset(&res, 0, sizeof(res));
-
-        int exec_rc = runner_execute_python_plugin(
-            (const uint8_t *)py_code,
-            code_len,
-            stdin_params,
-            5,
-            &arena,
-            &res
-        );
+        char *out_json = NULL;
+        size_t out_len = 0;
+        int exec_rc = probe_engine_execute("test-probe-valgrind", "{\"cycle\":1}", &arena, &out_json, &out_len);
 
         assert(exec_rc == 0);
-        assert(res.exit_code == 0);
-        assert(res.stdout_buf != NULL);
-        assert(strstr(res.stdout_buf, "\"status\": \"SUCCESS\"") != NULL);
+        assert(out_json != NULL);
+        assert(out_len > 0);
+        assert(strstr(out_json, "SUCCESS") != NULL);
 
         int clean_rc = runner_cleanup_verify_residual();
         assert(clean_rc == 0);
@@ -183,7 +197,7 @@ static void test_python_memfd_execution_zero_leak(void) {
         arena_destroy_and_wipe(&arena);
         runner_register_arena(NULL);
     }
-    printf("  ✓ Python memfd execution and zero-residue verified.\n");
+    printf("  ✓ Native C probe execution and zero-residue verified.\n");
 }
 
 static void test_hal_monotonic_and_memory_zero_leak(void) {
@@ -213,7 +227,7 @@ int main(void) {
     test_arena_lifecycle_zero_leak();
     test_crypto_lifecycle_zero_leak();
     test_protocol_framing_zero_leak();
-    test_python_memfd_execution_zero_leak();
+    test_native_c_probe_execution_zero_leak();
     test_hal_monotonic_and_memory_zero_leak();
 
     // Final global residual audit

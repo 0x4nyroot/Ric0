@@ -35,7 +35,7 @@ func runPluginCommand(args []string) error {
 
 	switch subcmd {
 	case "list":
-		return handlePluginList()
+		return handlePluginList(subArgs)
 	case "validate":
 		return handlePluginValidate(subArgs)
 	default:
@@ -52,7 +52,7 @@ Subcommands:
   validate <path>      Validate a plugin.yaml manifest against strict JSON schema and rules`)
 }
 
-func handlePluginList() error {
+func handlePluginList(args []string) error {
 	root := findProjectRoot()
 	pluginsDir := filepath.Join(root, "plugins")
 
@@ -67,6 +67,43 @@ func handlePluginList() error {
 	plugins := reg.List()
 	if len(plugins) == 0 {
 		fmt.Println("[INFO] No plugins found in catalog.")
+		return nil
+	}
+
+	summaryOnly := false
+	for _, arg := range args {
+		if arg == "--summary" || arg == "-s" {
+			summaryOnly = true
+		}
+	}
+
+	phase14ACount := 0
+	phase14BCount := 0
+	phase16Count := 0
+	phase17Count := 0
+	baselineCount := 0
+
+	for _, p := range plugins {
+		tech := p.Manifest.MitreAttack.TechniqueID
+		if p.Manifest.MitreAttack.SubtechniqueID != nil && *p.Manifest.MitreAttack.SubtechniqueID != "" {
+			tech = *p.Manifest.MitreAttack.SubtechniqueID
+		}
+		if manifest.IsPhase17Plugin(p.Manifest.Metadata.ID) {
+			phase17Count++
+		} else if manifest.IsPhase16Technique(tech) {
+			phase16Count++
+		} else if manifest.IsPhase14BTechnique(tech) {
+			phase14BCount++
+		} else if manifest.IsPhase14ATechnique(tech) {
+			phase14ACount++
+		} else {
+			baselineCount++
+		}
+	}
+
+	if summaryOnly {
+		fmt.Printf("[INFO] Unified Plugin Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d, Phase 16: %d, Phase 17: %d)\n",
+			count, baselineCount, phase14ACount, phase14BCount, phase16Count, phase17Count)
 		return nil
 	}
 
@@ -89,7 +126,50 @@ func handlePluginList() error {
 	}
 	_ = w.Flush()
 	fmt.Println()
+	fmt.Printf("[SUMMARY] Unified Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d, Phase 16: %d, Phase 17: %d) strictly verified.\n",
+		count, baselineCount, phase14ACount, phase14BCount, phase16Count, phase17Count)
 	return nil
+}
+
+// UnifiedCatalogStats summarizes plugin catalog counts across phases.
+type UnifiedCatalogStats struct {
+	Total    int
+	Baseline int
+	Phase14A int
+	Phase14B int
+	Phase16  int
+	Phase17  int
+}
+
+// GetUnifiedCatalogStats scans the plugins directory and computes phase statistics.
+func GetUnifiedCatalogStats(pluginsDir string) (UnifiedCatalogStats, error) {
+	reg := pluginengine.NewPluginRegistry()
+	loader := pluginengine.NewFilesystemLoader(pluginsDir)
+
+	count, err := loader.Load(reg)
+	if err != nil && count == 0 {
+		return UnifiedCatalogStats{}, err
+	}
+
+	stats := UnifiedCatalogStats{Total: count}
+	for _, p := range reg.List() {
+		tech := p.Manifest.MitreAttack.TechniqueID
+		if p.Manifest.MitreAttack.SubtechniqueID != nil && *p.Manifest.MitreAttack.SubtechniqueID != "" {
+			tech = *p.Manifest.MitreAttack.SubtechniqueID
+		}
+		if manifest.IsPhase17Plugin(p.Manifest.Metadata.ID) {
+			stats.Phase17++
+		} else if manifest.IsPhase16Technique(tech) {
+			stats.Phase16++
+		} else if manifest.IsPhase14BTechnique(tech) {
+			stats.Phase14B++
+		} else if manifest.IsPhase14ATechnique(tech) {
+			stats.Phase14A++
+		} else {
+			stats.Baseline++
+		}
+	}
+	return stats, nil
 }
 
 func handlePluginValidate(args []string) error {

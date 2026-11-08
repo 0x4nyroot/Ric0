@@ -8,6 +8,8 @@
 #include "handshake.h"
 #include "crypto.h"
 #include "cleanup.h"
+#include "probe_engine.h"
+#include "rico_probe.h"
 
 #include <stdio.h>
 #include <assert.h>
@@ -141,8 +143,8 @@ static void test_loopback_frame_roundtrip(void) {
 static void test_connection_refused(void) {
     printf("  [TEST] Connection refused handling (non-blocking)...\n");
 
-    int fd = runner_socket_connect("127.0.0.1", 59998, 500);
-    assert(fd == RICO_NET_ERR_CONNECT);
+    rico_socket_t fd = runner_socket_connect("127.0.0.1", 59998, 500);
+    assert(fd == RICO_INVALID_SOCKET);
 
     printf("    ✓ Refused connection handled cleanly without hanging.\n");
 }
@@ -689,8 +691,34 @@ static void test_e2e_signed_scope_validation_and_violation(void) {
     printf("    ✓ Valid signed scope token verified, evidence collected, cleanup verified.\n");
 }
 
+static int net_t1082_execute(rico_probe_ctx_t *ctx) {
+    char msg[128] = "NONE";
+    rico_probe_param_get_str(ctx->params_json, "msg", msg, sizeof(msg), "NONE");
+    char tele[256];
+    snprintf(tele, sizeof(tele), "{\"status\":\"SUCCESS\",\"output\":\"%s\"}", msg);
+    rico_probe_set_telemetry(ctx, tele);
+    rico_probe_add_evidence(ctx, "telemetry", "sysinfo", tele);
+    ctx->status_str = RICO_PROBE_STATUS_SUCCESS;
+    return RICO_PROBE_OK;
+}
+
+static const rico_probe_def_t s_net_t1082_probe = {
+    .plugin_id = "plugin-t1082",
+    .name = "Native T1082 Sysinfo Probe",
+    .technique_id = "T1082",
+    .tactic = "discovery",
+    .description = "Native C sysinfo discovery probe",
+    .version = "1.0.0",
+    .supported_platforms = RICO_PLATFORM_ANY,
+    .required_privilege = RICO_PRIVILEGE_UNPRIVILEGED,
+    .execute = net_t1082_execute
+};
+
 static void test_e2e_plugin_bundle_execution_and_hash_verification(void) {
-    printf("  [TEST] End-to-end plugin bundle dispatch, hash binding & memfd execution...\n");
+    printf("  [TEST] End-to-end native probe dispatch, hash binding & execution...\n");
+
+    probe_engine_init();
+    probe_engine_register(&s_net_t1082_probe);
 
     uint8_t cp_seed[32] = {0x55, 0x55, 0x55, 0x55, 0x11, 0x22, 0x33, 0x44};
     uint8_t cp_pub[RICO_ED25519_PUBKEY_SIZE];
@@ -807,13 +835,11 @@ static void test_e2e_plugin_bundle_execution_and_hash_verification(void) {
     assert(strstr((const char*)dec_tb_ack, "BUNDLE_HASH_MISMATCH") != NULL);
     printf("    ✓ Tampered bundle hash rejected cleanly with BUNDLE_HASH_MISMATCH.\n");
 
-    // 3. PART B: Valid Bundle with Matching Hash & Structured Parameters
-    const char *py_b64 = "aW1wb3J0IHN5cywganNvbgpkYXRhID0gc3lzLnN0ZGluLnJlYWQoKQpwID0ganNvbi5sb2FkcyhkYXRhKSBpZiBkYXRhIGVsc2Uge30KcHJpbnQoIlBZX1BMVUdJTl9PVVRQVVQ6IiArIHAuZ2V0KCJtc2ciLCAibm9uZSIpKQo=";
-
+    // 3. PART B: Valid Probe Dispatch with Matching Hash & Structured Parameters
     char valid_bundle_json[4096];
     int vb_n = snprintf(valid_bundle_json, sizeof(valid_bundle_json),
-                        "{\"task_id\":\"task-bundle-sec\",\"signature_hex\":\"%s\",\"raw_json\":\"%s\",\"bundle_sha256\":\"%s\",\"entrypoint\":\"plugin.py\",\"files\":{\"plugin.py\":\"%s\"},\"parameters\":{\"msg\":\"BUNDLE_EXEC_SUCCESS\"},\"timeout\":10}",
-                        sig_hex_a, escaped_raw, expected_bsha, py_b64);
+                        "{\"task_id\":\"task-bundle-sec\",\"signature_hex\":\"%s\",\"raw_json\":\"%s\",\"bundle_sha256\":\"%s\",\"plugin_id\":\"plugin-t1082\",\"parameters\":{\"msg\":\"NATIVE_C_PROBE_SUCCESS\"},\"timeout\":10}",
+                        sig_hex_a, escaped_raw, expected_bsha);
     assert(vb_n > 0);
     size_t vb_len = (size_t)vb_n;
 
@@ -851,7 +877,7 @@ static void test_e2e_plugin_bundle_execution_and_hash_verification(void) {
     dec_vb_ack[vb_ack_hdr.payload_length] = '\0';
     assert(strstr((const char*)dec_vb_ack, "\"status\":\"ACCEPTED\"") != NULL);
 
-    // Expect FRAME_EVIDENCE_STREAM with python memfd output
+    // Expect FRAME_EVIDENCE_STREAM with native C probe output
     frame_header_t ev_hdr;
     uint8_t ev_cipher[4096];
     uint8_t ev_tag[16];
@@ -862,8 +888,8 @@ static void test_e2e_plugin_bundle_execution_and_hash_verification(void) {
     assert(helper_decrypt_frame(dec_ev, ev_cipher, ev_hdr.payload_length,
                                 ev_tag, server_session_key, &ev_hdr) == 0);
     dec_ev[ev_hdr.payload_length] = '\0';
-    assert(strstr((const char*)dec_ev, "PY_PLUGIN_OUTPUT:BUNDLE_EXEC_SUCCESS") != NULL);
-    printf("    ✓ Python plugin executed in memfd and streamed evidence successfully.\n");
+    assert(strstr((const char*)dec_ev, "NATIVE_C_PROBE_SUCCESS") != NULL);
+    printf("    ✓ Native C probe executed with verified bundle hash and streamed evidence successfully.\n");
 
     // Clean termination
     uint8_t term_nonce[12];

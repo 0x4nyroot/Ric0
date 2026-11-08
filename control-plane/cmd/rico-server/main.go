@@ -241,7 +241,22 @@ func main() {
 		log.Fatalf("[FATAL] Failed to initialize validation orchestrator: %v", err)
 	}
 
-	// 8. Discover and catalog plugins
+	// 8. Initialize Bounded WorkerPool with Subnet Rate Limiting (Connecting Queue to Orchestrator)
+	rateLimiter := jobqueue.NewTargetLimiter(50.0, 10.0) // 50 burst capacity, 10 tokens/sec refill
+	workerPool, err := jobqueue.NewWorkerPool(jobqueue.WorkerPoolConfig{
+		NumWorkers: 16,
+		Queue:      jobQueue,
+		Limiter:    rateLimiter,
+		Handler:    orch,
+		MaxBackoff: 500 * time.Millisecond,
+	})
+	if err != nil {
+		log.Fatalf("[FATAL] Failed to initialize worker pool: %v", err)
+	}
+	workerPool.Start()
+	log.Println("[INFO] Worker pool initialized and started (16 concurrency workers)")
+
+	// 9. Discover and catalog plugins
 	pluginReg := pluginengine.NewPluginRegistry()
 	loader := pluginengine.NewFilesystemLoader(*pluginsPath)
 	if count, err := loader.Load(pluginReg); err != nil {
@@ -250,7 +265,24 @@ func main() {
 		log.Printf("[INFO] Loaded %d plugins into catalog registry from '%s'\n", count, *pluginsPath)
 	}
 
-	// 9. Start Wire Protocol v3 TCP Dispatcher
+	// 10. Initialize Plugin Validation Pipeline (Bundler + TokenBinder + Pipeline)
+	bundler := pluginengine.NewPluginBundler()
+	tokenBinder, err := pluginengine.NewPluginTokenBinder(tokenSigner)
+	if err != nil {
+		log.Fatalf("[FATAL] Failed to initialize plugin token binder: %v", err)
+	}
+	pluginPipeline, err := orchestrator.NewPluginValidationPipeline(orchestrator.PluginPipelineConfig{
+		Registry:     pluginReg,
+		Bundler:      bundler,
+		TokenBinder:  tokenBinder,
+		Orchestrator: orch,
+	})
+	if err != nil {
+		log.Fatalf("[FATAL] Failed to initialize plugin validation pipeline: %v", err)
+	}
+	log.Println("[INFO] Plugin validation pipeline initialized (in-memory bundling & token binding ready)")
+
+	// 11. Start Wire Protocol v3 TCP Dispatcher
 	if *wireAddr != "" {
 		if err := dispatcher.Start(); err != nil {
 			log.Printf("[WARN] Wire Protocol dispatcher failed to listen on %s: %v\n", *wireAddr, err)
@@ -259,18 +291,21 @@ func main() {
 		}
 	}
 
-	// 10. Mount /healthz, REST APIs, and start HTTP server
+	// 12. Mount /healthz, REST APIs, and start HTTP server
 	var httpServer *http.Server
 	if *httpAddr != "" {
 		mux := http.NewServeMux()
 		mux.Handle("/healthz", HealthHandler(pinger, verCheck, activePort))
 		RegisterProfilingRoutes(mux)
 
-		validationAPI := NewValidationAPI(orch, repos.ValidationRuns, repos.Evidence)
+		validationAPI := NewValidationAPI(orch, repos.ValidationRuns, repos.Evidence, pluginPipeline)
 		validationAPI.RegisterRoutes(mux)
 
-		pluginAPI := NewPluginAPI(pluginReg)
+		pluginAPI := NewPluginAPI(pluginReg, pluginPipeline)
 		pluginAPI.RegisterRoutes(mux)
+
+		detectionAPI := NewDetectionAPI(nil, repos.Detections)
+		detectionAPI.RegisterRoutes(mux)
 
 		httpServer = &http.Server{
 			Addr:              *httpAddr,
@@ -293,6 +328,11 @@ func main() {
 
 	if dispatcher != nil {
 		_ = dispatcher.Stop()
+	}
+
+	if workerPool != nil {
+		workerPool.Stop()
+		log.Println("[INFO] Worker pool successfully drained and stopped")
 	}
 
 	if httpServer != nil {

@@ -147,75 +147,41 @@ static void cleanup_scan_dir_prefix(const char *dir_path, const char *prefix) {
     }
     closedir(d);
 }
-
-static int cleanup_remove_pycache_dir(const char *dir_path) {
-    DIR *d = opendir(dir_path);
-    if (!d) return 0;
-    const struct dirent *entry;
-    int count = 0;
-    while ((entry = readdir(d)) != NULL) {
-        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
-        char filepath[512];
-        int n = snprintf(filepath, sizeof(filepath), "%s/%s", dir_path, entry->d_name);
-        if (n > 0 && (size_t)n < sizeof(filepath)) {
-            unlink(filepath);
-            count++;
-        }
-    }
-    closedir(d);
-    rmdir(dir_path);
-    return count;
-}
-
-static int cleanup_scan_pycache_recursive(const char *root_path, int depth) {
-    if (depth <= 0) return 0;
-    DIR *d = opendir(root_path);
-    if (!d) return 0;
-
-    const struct dirent *entry;
-    int cleaned = 0;
-    while ((entry = readdir(d)) != NULL) {
-        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
-        char subpath[512];
-        int n = snprintf(subpath, sizeof(subpath), "%s/%s", root_path, entry->d_name);
-        if (n <= 0 || (size_t)n >= sizeof(subpath)) continue;
-
-        if (strcmp(entry->d_name, "__pycache__") == 0) {
-            cleaned += cleanup_remove_pycache_dir(subpath) + 1;
-        } else {
-            size_t name_len = strlen(entry->d_name);
-            if (name_len > 4 && strcmp(entry->d_name + name_len - 4, ".pyc") == 0) {
-                unlink(subpath);
-                cleaned++;
-            } else {
-                DIR *sub_d = opendir(subpath);
-                if (sub_d) {
-                    closedir(sub_d);
-                    cleaned += cleanup_scan_pycache_recursive(subpath, depth - 1);
-                }
-            }
-        }
-    }
-    closedir(d);
-    return cleaned;
-}
-
-int runner_cleanup_verify_python_artifacts(void) {
-    int residual_count = 0;
-
-    // Scan and clean temporary Python / Rico residue in /tmp and /dev/shm
-    cleanup_scan_dir_prefix("/tmp", "rico_py_");
-    cleanup_scan_dir_prefix("/tmp", "py_rico_");
-    cleanup_scan_dir_prefix("/dev/shm", "rico_py_");
-
-    // Scan for any accidental .pyc or __pycache__ left in /tmp
-    residual_count += cleanup_scan_pycache_recursive("/tmp", 2);
-
-    return residual_count;
-}
 #else
-int runner_cleanup_verify_python_artifacts(void) {
-    return 0;
+static void cleanup_scan_dir_prefix_win(const wchar_t *dir_path, const wchar_t *prefix) {
+    if (!dir_path || !prefix) return;
+    size_t dlen = wcslen(dir_path);
+    bool has_slash = (dlen > 0 && (dir_path[dlen - 1] == L'\\' || dir_path[dlen - 1] == L'/'));
+
+    wchar_t search_pattern[MAX_PATH];
+    swprintf(search_pattern, MAX_PATH, has_slash ? L"%ls%ls*" : L"%ls\\%ls*", dir_path, prefix);
+
+    WIN32_FIND_DATAW fd;
+    HANDLE h_find = FindFirstFileW(search_pattern, &fd);
+    if (h_find == INVALID_HANDLE_VALUE) return;
+
+    do {
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        wchar_t filepath[MAX_PATH];
+        swprintf(filepath, MAX_PATH, has_slash ? L"%ls%ls" : L"%ls\\%ls", dir_path, fd.cFileName);
+
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            RemoveDirectoryW(filepath);
+        } else {
+            HANDLE h_f = CreateFileW(filepath, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+            if (h_f != INVALID_HANDLE_VALUE) {
+                uint8_t zero_buf[4096] = {0};
+                DWORD to_write = (fd.nFileSizeLow > sizeof(zero_buf)) ? (DWORD)sizeof(zero_buf) : fd.nFileSizeLow;
+                DWORD w = 0;
+                WriteFile(h_f, zero_buf, to_write, &w, NULL);
+                FlushFileBuffers(h_f);
+                CloseHandle(h_f);
+            }
+            DeleteFileW(filepath);
+        }
+    } while (FindNextFileW(h_find, &fd));
+
+    FindClose(h_find);
 }
 #endif
 
@@ -230,7 +196,28 @@ int runner_cleanup_verify_residual(void) {
 
 #if defined(_WIN32)
     if (g_tracked_child_pid != 0) {
-        residual_errors++;
+        HANDLE h_proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)g_tracked_child_pid);
+        if (h_proc != NULL) {
+            DWORD exit_code = 0;
+            if (GetExitCodeProcess(h_proc, &exit_code) && exit_code == STILL_ACTIVE) {
+                TerminateProcess(h_proc, 1);
+                residual_errors++;
+            }
+            CloseHandle(h_proc);
+        }
+        g_tracked_child_pid = 0;
+    }
+
+    /* Scan Windows temporary directory for ephemeral residue */
+    wchar_t temp_dir[MAX_PATH];
+    if (GetTempPathW(MAX_PATH, temp_dir) > 0) {
+        size_t len = wcslen(temp_dir);
+        if (len > 0 && (temp_dir[len - 1] == L'\\' || temp_dir[len - 1] == L'/')) {
+            temp_dir[len - 1] = L'\0';
+        }
+        cleanup_scan_dir_prefix_win(temp_dir, L"rric00_");
+        cleanup_scan_dir_prefix_win(temp_dir, L"rico_");
+        cleanup_scan_dir_prefix_win(temp_dir, L"rico_exec_");
     }
 #else
     // Reap all terminated child processes to prevent zombies
@@ -246,9 +233,6 @@ int runner_cleanup_verify_residual(void) {
     cleanup_scan_dir_prefix("/dev/shm", "rico_");
     cleanup_scan_dir_prefix("/tmp", "rric00_");
     cleanup_scan_dir_prefix("/tmp", "rico_");
-
-    // 3. Scan and remove python-specific artifacts and pycache
-    runner_cleanup_verify_python_artifacts();
 #endif
 
     // 4. Securely wipe arena memory if registered to erase residual task data

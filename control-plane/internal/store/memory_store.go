@@ -904,7 +904,60 @@ func (m *memoryScopeRevocationRepo) ListRecentRevocations(ctx context.Context, l
 // Repositories Aggregation Factory
 // ============================================================================
 
-// NewMemoryRepositories instantiates in-memory thread-safe repositories for all 9 domains.
+type memoryDetectionRepo struct {
+	mu   sync.RWMutex
+	data []DetectionRecord
+}
+
+func newMemoryDetectionRepo() *memoryDetectionRepo {
+	return &memoryDetectionRepo{data: make([]DetectionRecord, 0)}
+}
+
+func (m *memoryDetectionRepo) Create(ctx context.Context, record *DetectionRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if record == nil {
+		return ErrValidation
+	}
+	if err := record.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	if record.ID == "" {
+		record.ID = fmt.Sprintf("mem-det-%d", len(m.data)+1)
+	}
+	if record.CreatedAt.IsZero() {
+		record.CreatedAt = time.Now()
+	}
+	m.data = append(m.data, *record)
+	return nil
+}
+
+func (m *memoryDetectionRepo) CreateBatch(ctx context.Context, records []DetectionRecord) error {
+	for i := range records {
+		if err := m.Create(ctx, &records[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *memoryDetectionRepo) GetByRunID(ctx context.Context, runID string) ([]DetectionRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var res []DetectionRecord
+	for _, rec := range m.data {
+		if rec.RunID == runID {
+			res = append(res, rec)
+		}
+	}
+	return res, nil
+}
+
+func (m *memoryDetectionRepo) UpdateRunDetectionVerdict(ctx context.Context, runID string, verdict, dossierHash string, correlatedAt time.Time) error {
+	return nil
+}
+
+// NewMemoryRepositories instantiates in-memory thread-safe repositories for all domains.
 // This enables rapid local execution, testing, and zero-db development workflows.
 func NewMemoryRepositories() *Repositories {
 	return &Repositories{
@@ -917,5 +970,6 @@ func NewMemoryRepositories() *Repositories {
 		AuditLedger:      newMemoryAuditLedgerRepo(),
 		Plugins:          newMemoryPluginRepo(),
 		ScopeRevocations: newMemoryScopeRevocationRepo(),
+		Detections:       newMemoryDetectionRepo(),
 	}
 }

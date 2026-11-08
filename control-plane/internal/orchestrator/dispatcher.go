@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -28,6 +29,14 @@ var (
  * YAPILANDIRMA (CONFIG)
  * ============================================================================ */
 
+// HeartbeatConfig defines parameters for periodic runner liveness probing and dead-man switch.
+type HeartbeatConfig struct {
+	Enabled   bool          // Canlılık yoklaması aktif mi?
+	Interval  time.Duration // Yoklama periyodu (varsayılan: 10s)
+	Timeout   time.Duration // Yanıt zaman aşımı (varsayılan: 3s)
+	MaxMissed int           // Azami cevapsız sorgu (varsayılan: 3 -> dead-man's switch)
+}
+
 // DispatcherConfig, TCP Wire Protocol v3 sunucusunun çalışma parametrelerini belirler.
 type DispatcherConfig struct {
 	ListenAddr       string             // Dinleme adresi (örn: "127.0.0.1:8443" veya ":0")
@@ -35,6 +44,7 @@ type DispatcherConfig struct {
 	HandshakeTimeout time.Duration      // El sıkışma için azami süre (varsayılan: 5s)
 	ReadTimeout      time.Duration      // Soket okuma zaman aşımı (0 = sınırsız)
 	WriteTimeout     time.Duration      // Soket yazma zaman aşımı (varsayılan: 5s)
+	Heartbeat        HeartbeatConfig    // Canlılık yoklaması ve dead-man switch ayarları
 }
 
 func (c *DispatcherConfig) setDefaults() {
@@ -46,6 +56,15 @@ func (c *DispatcherConfig) setDefaults() {
 	}
 	if c.WriteTimeout <= 0 {
 		c.WriteTimeout = 5 * time.Second
+	}
+	if c.Heartbeat.Interval <= 0 {
+		c.Heartbeat.Interval = 10 * time.Second
+	}
+	if c.Heartbeat.Timeout <= 0 {
+		c.Heartbeat.Timeout = 3 * time.Second
+	}
+	if c.Heartbeat.MaxMissed <= 0 {
+		c.Heartbeat.MaxMissed = 3
 	}
 }
 
@@ -65,6 +84,10 @@ type WireSession struct {
 	readTimeout  time.Duration
 	writeTimeout time.Duration
 
+	lastHeartbeatAt  atomic.Int64 // Unix microsecond timestamp
+	lastRTTMicro     atomic.Int64 // Microsecond round-trip time
+	missedHeartbeats atomic.Int32
+
 	replayWindow *protocol.ReplayWindow
 	writeMu      sync.Mutex
 	readMu       sync.Mutex
@@ -75,7 +98,7 @@ type WireSession struct {
 }
 
 func newWireSession(id string, conn net.Conn, codec *protocol.StreamCodec, sessionKey []byte, streamID uint16, readTimeout, writeTimeout time.Duration) *WireSession {
-	return &WireSession{
+	s := &WireSession{
 		id:           id,
 		conn:         conn,
 		codec:        codec,
@@ -86,6 +109,8 @@ func newWireSession(id string, conn net.Conn, codec *protocol.StreamCodec, sessi
 		replayWindow: protocol.NewReplayWindow(),
 		closeChan:    make(chan struct{}),
 	}
+	s.lastHeartbeatAt.Store(time.Now().UnixMicro())
+	return s
 }
 
 // NewWireSession creates an active WireSession instance.
@@ -321,6 +346,59 @@ func (s *WireSession) ReceiveScopeRevokeAck() (*protocol.ScopeRevokeAckPayload, 
 	return protocol.DecodeJSON[protocol.ScopeRevokeAckPayload](plaintext)
 }
 
+// SendHeartbeat transmits an encrypted FRAME_HEARTBEAT frame (0x40) carrying monotonic timestamp.
+func (s *WireSession) SendHeartbeat() error {
+	var payload [8]byte
+	binary.BigEndian.PutUint64(payload[:], uint64(time.Now().UnixMicro()))
+	return s.SendEncrypted(protocol.FrameHeartbeat, payload[:], 0)
+}
+
+// ReceiveHeartbeatAck decodes the runner's FRAME_HEARTBEAT_ACK (0x41), computes the RTT, and updates metrics.
+func (s *WireSession) ReceiveHeartbeatAck() (time.Duration, error) {
+	frame, plaintext, err := s.ReceiveEncrypted()
+	if err != nil {
+		return 0, err
+	}
+	if frame.Header.FrameType != protocol.FrameHeartbeatAck {
+		return 0, fmt.Errorf("unexpected frame type 0x%02X (expected FRAME_HEARTBEAT_ACK)", frame.Header.FrameType)
+	}
+
+	rtt := time.Duration(0)
+	if len(plaintext) >= 8 {
+		sentMicro := int64(binary.BigEndian.Uint64(plaintext[:8]))
+		nowMicro := time.Now().UnixMicro()
+		if nowMicro >= sentMicro {
+			rtt = time.Duration(nowMicro-sentMicro) * time.Microsecond
+		}
+	}
+
+	s.lastRTTMicro.Store(int64(rtt / time.Microsecond))
+	s.lastHeartbeatAt.Store(time.Now().UnixMicro())
+	s.missedHeartbeats.Store(0)
+
+	return rtt, nil
+}
+
+// LastRTT returns the most recently measured round-trip latency with the runner.
+func (s *WireSession) LastRTT() time.Duration {
+	return time.Duration(s.lastRTTMicro.Load()) * time.Microsecond
+}
+
+// LastHeartbeat returns the time of the most recent heartbeat acknowledgment.
+func (s *WireSession) LastHeartbeat() time.Time {
+	return time.UnixMicro(s.lastHeartbeatAt.Load())
+}
+
+// MissedHeartbeats returns the count of consecutive unacknowledged heartbeats.
+func (s *WireSession) MissedHeartbeats() int {
+	return int(s.missedHeartbeats.Load())
+}
+
+// IncrementMissedHeartbeats increments the consecutive missed heartbeat counter.
+func (s *WireSession) IncrementMissedHeartbeats() int {
+	return int(s.missedHeartbeats.Add(1))
+}
+
 /* ============================================================================
  * WIRE PROTOCOL v3 TCP DİSPATCHER (DAĞITICI)
  * ============================================================================ */
@@ -380,7 +458,50 @@ func (d *WireDispatcher) Start() error {
 	d.wg.Add(1)
 	go d.acceptLoop()
 
+	if d.cfg.Heartbeat.Enabled {
+		d.wg.Add(1)
+		go d.heartbeatWatchdogLoop()
+	}
+
 	return nil
+}
+
+func (d *WireDispatcher) heartbeatWatchdogLoop() {
+	defer d.wg.Done()
+
+	ticker := time.NewTicker(d.cfg.Heartbeat.Interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-d.ctx.Done():
+			return
+		case <-ticker.C:
+			d.probeActiveSessions()
+		}
+	}
+}
+
+func (d *WireDispatcher) probeActiveSessions() {
+	d.mu.RLock()
+	sessions := make([]*WireSession, 0, len(d.sessions))
+	for _, s := range d.sessions {
+		sessions = append(sessions, s)
+	}
+	d.mu.RUnlock()
+
+	for _, s := range sessions {
+		if s.IsClosed() {
+			continue
+		}
+		if err := s.SendHeartbeat(); err != nil {
+			missed := s.IncrementMissedHeartbeats()
+			if missed >= d.cfg.Heartbeat.MaxMissed {
+				_ = s.SendAbortEmergency()
+				_ = s.Close()
+			}
+		}
+	}
 }
 
 // Addr, dinleyicinin yerel ağ adresini döner.
@@ -500,6 +621,20 @@ func (d *WireDispatcher) acceptLoop() {
 			d.handleIncomingConn(c)
 		}(conn)
 	}
+}
+
+// HandleConnection enables external connection managers, such as reverse tunneling,
+// HTTP CONNECT proxies, or WebSocket upgrade gateways, to hand off established
+// connections to the dispatcher.
+func (d *WireDispatcher) HandleConnection(conn net.Conn) {
+	if conn == nil {
+		return
+	}
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		d.handleIncomingConn(conn)
+	}()
 }
 
 func (d *WireDispatcher) handleIncomingConn(conn net.Conn) {

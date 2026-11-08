@@ -20,7 +20,8 @@ var (
 type RegisteredPlugin struct {
 	Manifest     *manifest.Manifest `json:"manifest"`
 	Dir          string             `json:"dir"`
-	PyPath       string             `json:"py_path"`
+	CPath        string             `json:"c_path,omitempty"`
+	PyPath       string             `json:"py_path,omitempty"`
 	YamlPath     string             `json:"yaml_path"`
 	Checksum     string             `json:"checksum"` // SHA-256 of plugin code + manifest
 	RegisteredAt time.Time          `json:"registered_at"`

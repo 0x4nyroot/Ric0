@@ -38,3 +38,8 @@ build/
 *.test
 *.prof
 
+# Graphify Knowledge Graph & Agent Config
+graphify-out/
+.graphify/
+.agents/
+

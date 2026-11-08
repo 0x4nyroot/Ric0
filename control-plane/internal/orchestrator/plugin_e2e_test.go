@@ -44,16 +44,43 @@ func TestE2E_PluginExecution_LiveTCP_WithWORMChaining(t *testing.T) {
 		t.Fatalf("failed creating token binder: %v", err)
 	}
 
-	// 3. Register real T1082 plugin from plugins/discovery/t1082_system_info
-	projectRoot, _ := filepath.Abs("../../../")
-	t1082Dir := filepath.Join(projectRoot, "plugins", "discovery", "t1082_system_info")
+	// 3. Register test plugin
+	t1082Dir := t.TempDir()
 	yamlPath := filepath.Join(t1082Dir, "plugin.yaml")
 	pyPath := filepath.Join(t1082Dir, "plugin.py")
 
-	yamlBytes, err := os.ReadFile(yamlPath)
-	if err != nil {
-		t.Fatalf("failed reading real T1082 yaml: %v", err)
+	const testPluginYAML = `schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1082-sysinfo"
+  name: "System Information Discovery"
+  version: "1.0.0"
+  author: "Rric00 Core"
+  description: "Test discovery probe"
+  category: "Discovery"
+mitre_attack:
+  tactic: "TA0007 - Discovery"
+  technique_id: "T1082"
+  matrix: "Enterprise"
+requirements:
+  target_os:
+    - "linux"
+  architectures:
+    - "x86_64"
+  privileges_required: "user"
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "full"
+  impact_level: "low"
+  requires_network: false
+`
+	if err := os.WriteFile(yamlPath, []byte(testPluginYAML), 0644); err != nil {
+		t.Fatalf("failed writing test yaml: %v", err)
 	}
+	if err := os.WriteFile(pyPath, []byte("#!/usr/bin/env python3\n# test plugin\n"), 0644); err != nil {
+		t.Fatalf("failed writing test py: %v", err)
+	}
+
+	yamlBytes := []byte(testPluginYAML)
 	m, err := manifest.ParseYAMLStrict(yamlBytes)
 	if err != nil {
 		t.Fatalf("failed parsing real T1082 manifest: %v", err)

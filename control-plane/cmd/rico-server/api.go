@@ -93,15 +93,26 @@ type ValidationAPI struct {
 	orch         *orchestrator.Orchestrator
 	runRepo      store.ValidationRunRepository
 	evidenceRepo store.EvidenceArtifactRepository
+	pipeline     *orchestrator.PluginValidationPipeline
 }
 
 // NewValidationAPI instantiates a new ValidationAPI.
-func NewValidationAPI(orch *orchestrator.Orchestrator, runRepo store.ValidationRunRepository, evidenceRepo store.EvidenceArtifactRepository) *ValidationAPI {
+func NewValidationAPI(orch *orchestrator.Orchestrator, runRepo store.ValidationRunRepository, evidenceRepo store.EvidenceArtifactRepository, pipeline ...*orchestrator.PluginValidationPipeline) *ValidationAPI {
+	var p *orchestrator.PluginValidationPipeline
+	if len(pipeline) > 0 {
+		p = pipeline[0]
+	}
 	return &ValidationAPI{
 		orch:         orch,
 		runRepo:      runRepo,
 		evidenceRepo: evidenceRepo,
+		pipeline:     p,
 	}
+}
+
+// SetPipeline sets or updates the plugin validation execution pipeline.
+func (api *ValidationAPI) SetPipeline(pipeline *orchestrator.PluginValidationPipeline) {
+	api.pipeline = pipeline
 }
 
 // RegisterRoutes mounts validation API endpoints onto the HTTP router.
@@ -146,7 +157,50 @@ func (api *ValidationAPI) HandleCreateValidation(w http.ResponseWriter, r *http.
 		timeout = 30 * time.Second
 	}
 
-	// 2. Delegate to Orchestrator Core
+	// 2. Delegate to PluginValidationPipeline if payload is empty and pipeline is configured
+	if len(req.Payload) == 0 && api.pipeline != nil {
+		pipeReq := orchestrator.PluginValidationRequest{
+			CampaignID: req.CampaignID,
+			TargetID:   req.TargetID,
+			ScopeID:    req.ScopeID,
+			TargetIP:   req.TargetIP,
+			PluginID:   req.PluginID,
+			Priority:   req.Priority,
+			Parameters: nil,
+			Timeout:    timeout,
+		}
+		pipeRes, err := api.pipeline.PrepareAndDispatch(r.Context(), pipeReq)
+		if err != nil {
+			if strings.Contains(err.Error(), "SCOPE_VIOLATION") {
+				writeError(w, http.StatusForbidden, "SCOPE_VIOLATION", err.Error())
+				return
+			}
+			if errors.Is(err, orchestrator.ErrInvalidRequest) {
+				writeError(w, http.StatusBadRequest, "INVALID_REQUEST", err.Error())
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", fmt.Sprintf("failed starting validation: %v", err))
+			return
+		}
+
+		var tokenResp *ScopeTokenResponse
+		if pipeRes.SignedScopeToken != nil {
+			tokenResp = &ScopeTokenResponse{
+				SignatureHex: hex.EncodeToString(pipeRes.SignedScopeToken.Signature[:]),
+				RawJSON:      string(pipeRes.SignedScopeToken.RawJSON),
+			}
+		}
+
+		writeJSON(w, http.StatusCreated, CreateValidationResponse{
+			RunID:            pipeRes.RunID,
+			CurrentState:     pipeRes.CurrentState,
+			SignedScopeToken: tokenResp,
+			CreatedAt:        pipeRes.CreatedAt,
+		})
+		return
+	}
+
+	// 3. Delegate to Orchestrator Core with raw payload
 	startReq := orchestrator.StartValidationRequest{
 		CampaignID: req.CampaignID,
 		TargetID:   req.TargetID,

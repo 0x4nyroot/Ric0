@@ -548,3 +548,116 @@ func TestWireSession_RejectUnencryptedFrame(t *testing.T) {
 	}
 }
 
+func TestWireSession_Heartbeat_EndToEnd(t *testing.T) {
+	pub, priv, err := protocol.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatalf("GenerateEd25519KeyPair failed: %v", err)
+	}
+
+	sessionEstChan := make(chan *orchestrator.WireSession, 1)
+
+	disp, err := orchestrator.NewWireDispatcher(orchestrator.DispatcherConfig{
+		ListenAddr:       "127.0.0.1:0",
+		MasterPrivKey:    priv,
+		HandshakeTimeout: 2 * time.Second,
+		Heartbeat: orchestrator.HeartbeatConfig{
+			Enabled:  false, // manually driven in test
+			Interval: 1 * time.Second,
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewWireDispatcher failed: %v", err)
+	}
+
+	disp.SetHooks(func(s *orchestrator.WireSession) {
+		sessionEstChan <- s
+	}, nil)
+
+	if err := disp.Start(); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer disp.Stop()
+
+	conn, err := net.Dial("tcp", disp.Addr().String())
+	if err != nil {
+		t.Fatalf("Dial failed: %v", err)
+	}
+	defer conn.Close()
+
+	codec := protocol.NewStreamCodec(conn)
+	client, err := protocol.NewClientHandshakeSession(pub)
+	if err != nil {
+		t.Fatalf("NewClientHandshakeSession failed: %v", err)
+	}
+
+	initFrame, _ := client.BuildInitFrame(1)
+	_ = codec.WriteFrame(initFrame)
+	respFrame, _ := codec.ReadFrame()
+	_ = client.HandleResp(respFrame)
+	estabFrame, _ := client.BuildEstablishedFrame(1)
+	_ = codec.WriteFrame(estabFrame)
+
+	serverSession := <-sessionEstChan
+
+	// 1. Server sends encrypted heartbeat
+	if err := serverSession.SendHeartbeat(); err != nil {
+		t.Fatalf("SendHeartbeat failed: %v", err)
+	}
+
+	// 2. Client receives and decrypts heartbeat
+	pingFrame, err := codec.ReadFrame()
+	if err != nil {
+		t.Fatalf("Client failed reading ping frame: %v", err)
+	}
+	if pingFrame.Header.FrameType != protocol.FrameHeartbeat {
+		t.Fatalf("Expected FrameHeartbeat, got 0x%02X", pingFrame.Header.FrameType)
+	}
+
+	aad := pingFrame.Header.SerializeAAD()
+	pingPlain, err := protocol.DecryptPayload(client.SessionKey(), pingFrame.Header.Nonce[:], pingFrame.Payload, pingFrame.Tag[:], aad)
+	if err != nil {
+		t.Fatalf("Client failed decrypting heartbeat ping: %v", err)
+	}
+
+	// 3. Client echoes back FRAME_HEARTBEAT_ACK
+	ackNonce := protocol.ConstructRFC8439Nonce(1, true, 42)
+	ackHdr := protocol.Header{
+		Magic:          protocol.Magic,
+		Version:        protocol.Version,
+		FrameType:      protocol.FrameHeartbeatAck,
+		Flags:          protocol.FlagEncrypted,
+		StreamID:       1,
+		SequenceNumber: 42,
+		Nonce:          ackNonce,
+		PayloadLength:  uint32(len(pingPlain)),
+	}
+	ackAAD := ackHdr.SerializeAAD()
+	ackCipher, ackTag, err := protocol.EncryptPayload(client.SessionKey(), ackNonce[:], pingPlain, ackAAD)
+	if err != nil {
+		t.Fatalf("Client failed encrypting heartbeat ack: %v", err)
+	}
+	ackFrame := protocol.NewEncryptedFrame(protocol.FrameHeartbeatAck, 1, 42, ackNonce, ackCipher, ackTag, protocol.FlagEncrypted)
+	if err := codec.WriteFrame(ackFrame); err != nil {
+		t.Fatalf("Client failed writing ack frame: %v", err)
+	}
+
+	// 4. Server receives ack, computes RTT and updates metrics
+	rtt, err := serverSession.ReceiveHeartbeatAck()
+	if err != nil {
+		t.Fatalf("ReceiveHeartbeatAck failed: %v", err)
+	}
+
+	if serverSession.MissedHeartbeats() != 0 {
+		t.Errorf("Expected 0 missed heartbeats, got %d", serverSession.MissedHeartbeats())
+	}
+	if rtt < 0 {
+		t.Errorf("Expected positive RTT, got %v", rtt)
+	}
+	if serverSession.LastRTT() < 0 {
+		t.Errorf("Expected positive LastRTT(), got %v", serverSession.LastRTT())
+	}
+	if serverSession.LastHeartbeat().IsZero() {
+		t.Error("Expected non-zero LastHeartbeat()")
+	}
+}
+

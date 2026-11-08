@@ -122,6 +122,14 @@ type ScopeRevocationRepository interface {
 	ListRecentRevocations(ctx context.Context, limit int) ([]ScopeRevocation, error)
 }
 
+// DetectionRepository defines operations for closed-loop EDR/SIEM detection persistence.
+type DetectionRepository interface {
+	Create(ctx context.Context, record *DetectionRecord) error
+	CreateBatch(ctx context.Context, records []DetectionRecord) error
+	GetByRunID(ctx context.Context, runID string) ([]DetectionRecord, error)
+	UpdateRunDetectionVerdict(ctx context.Context, runID string, verdict, dossierHash string, correlatedAt time.Time) error
+}
+
 // Repositories aggregates all table repository contracts into a unified access container.
 type Repositories struct {
 	Workspaces       WorkspaceRepository
@@ -133,5 +141,6 @@ type Repositories struct {
 	AuditLedger      AuditLedgerRepository
 	Plugins          PluginRepository
 	ScopeRevocations ScopeRevocationRepository
+	Detections       DetectionRepository
 }
 

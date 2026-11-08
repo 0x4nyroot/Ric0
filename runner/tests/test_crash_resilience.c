@@ -81,7 +81,6 @@ static void test_tcp_drop_and_timeout_resilience(void) {
 
     // Verify zero residual state after network drop
     assert(runner_cleanup_verify_residual() == 0);
-    assert(runner_cleanup_verify_python_artifacts() == 0);
 
     printf("  ✓ Scenario A passed: Dropped connection handled cleanly, zero residue.\n");
 }
@@ -167,7 +166,6 @@ static void test_runner_sigkill_crash_resilience(void) {
 
     // Verify system residue is zero
     assert(runner_cleanup_verify_residual() == 0);
-    assert(runner_cleanup_verify_python_artifacts() == 0);
 
     printf("  ✓ Scenario C passed: Abrupt SIGKILL produced zero orphaned processes/files.\n");
 }
@@ -204,7 +202,6 @@ static void test_runner_sigterm_emergency_cleanup(void) {
 
     // Emergency cleanup exits with status or terminates
     assert(runner_cleanup_verify_residual() == 0);
-    assert(runner_cleanup_verify_python_artifacts() == 0);
 
     printf("  ✓ Scenario D passed: Emergency signal cleanup verified with zero residual.\n");
 }

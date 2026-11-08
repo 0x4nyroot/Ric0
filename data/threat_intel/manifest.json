@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0.0",
+  "snapshot_id": "intel-snap-20261101-v1",
+  "generated_at": "2026-11-01T12:00:00Z",
+  "offline_mode_enforced": true,
+  "components": {
+    "nvd_cve": {
+      "file": "nvd_cve.sqlite",
+      "sha256": "ec48633e34d296c131e569e62c74c185efc032e0e33f7e39a9b35aa76fc69960",
+      "records": 12
+    },
+    "epss": {
+      "file": "epss.sqlite",
+      "sha256": "a8d3a79f71ae4c658f614ab7a85787588573dcb9da2365f939df8123e3ea73e1",
+      "records": 12
+    },
+    "mitre_map": {
+      "file": "mitre_attack_map.json",
+      "sha256": "d25bb243b392f6e7e7bebe04868c10cf57ecfc2a3a3a8a063900025b24ba79a7"
+    }
+  }
+}

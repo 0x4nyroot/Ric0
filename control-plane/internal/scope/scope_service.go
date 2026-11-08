@@ -70,7 +70,38 @@ func (s *ScopeService) EvaluateTarget(ctx context.Context, scopeID string, targe
 	}
 
 	policy := ScopeToPolicy(scopeModel)
+
+	if targetIPStr == "" {
+		return s.gatekeeper.Evaluate(policy, "", now)
+	}
+
+	spec, err := ParseTargetSpecification(targetIPStr)
+	if err == nil {
+		return s.gatekeeper.EvaluateTarget(policy, spec, now)
+	}
+
 	return s.gatekeeper.Evaluate(policy, targetIPStr, now)
+}
+
+// EvaluateTargetSpec retrieves the authorized scope policy and evaluates the multi-dimensional target specification.
+func (s *ScopeService) EvaluateTargetSpec(ctx context.Context, scopeID string, target TargetSpecification, now time.Time) error {
+	if scopeID == "" {
+		return fmt.Errorf("SCOPE_VIOLATION: scope ID cannot be empty (fail-closed)")
+	}
+	if s.repo == nil {
+		return fmt.Errorf("SCOPE_VIOLATION: %w (fail-closed)", ErrNilScopeRepository)
+	}
+
+	scopeModel, err := s.repo.GetByID(ctx, scopeID)
+	if err != nil {
+		return fmt.Errorf("SCOPE_VIOLATION: failed to lookup scope policy for id %s: %w", scopeID, err)
+	}
+	if scopeModel == nil {
+		return fmt.Errorf("SCOPE_VIOLATION: scope %s not found (fail-closed)", scopeID)
+	}
+
+	policy := ScopeToPolicy(scopeModel)
+	return s.gatekeeper.EvaluateTarget(policy, target, now)
 }
 
 // Gatekeeper returns the underlying Gatekeeper instance.

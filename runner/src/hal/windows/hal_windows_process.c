@@ -20,13 +20,15 @@ static void (*g_hal_emergency_cleanup_cb)(void) = NULL;
  * - JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: When the runner process terminates or closes
  *   the job handle, the Windows NT kernel immediately kills all processes in the job.
  * - JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION: Prevents unhandled crash dialogs.
+ * - JOB_OBJECT_UILIMIT_ALL: Enforces strict sandboxing against GUI, clipboard, and desktop access.
  */
 static HANDLE hal_windows_create_job_object(void) {
-    HANDLE h_job = CreateJobObjectA(NULL, NULL);
+    HANDLE h_job = CreateJobObjectW(NULL, NULL);
     if (!h_job) {
         return NULL;
     }
 
+    /* 1. Extended Limit Information: Kill all children on handle close, die on exception */
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli;
     memset(&jeli, 0, sizeof(jeli));
     jeli.BasicLimitInformation.LimitFlags =
@@ -37,6 +39,22 @@ static HANDLE hal_windows_create_job_object(void) {
         CloseHandle(h_job);
         return NULL;
     }
+
+    /* 2. UI Restrictions: Complete isolation from windows desktop and clipboards */
+    JOBOBJECT_BASIC_UI_RESTRICTIONS jbur;
+    memset(&jbur, 0, sizeof(jbur));
+    jbur.UIRestrictionsClass =
+        JOB_OBJECT_UILIMIT_HANDLES |
+        JOB_OBJECT_UILIMIT_READCLIPBOARD |
+        JOB_OBJECT_UILIMIT_WRITECLIPBOARD |
+        JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS |
+        JOB_OBJECT_UILIMIT_DISPLAYSETTINGS |
+        JOB_OBJECT_UILIMIT_GLOBALATOMS |
+        JOB_OBJECT_UILIMIT_DESKTOP |
+        JOB_OBJECT_UILIMIT_EXITWINDOWS;
+
+    /* If UI restrictions fail on non-desktop systems (e.g. Server Core), do not treat as fatal */
+    SetInformationJobObject(h_job, JobObjectBasicUIRestrictions, &jbur, sizeof(jbur));
 
     return h_job;
 }
@@ -104,6 +122,19 @@ static void hal_windows_build_cmdline(const rico_hal_process_params_t *params, c
     }
 }
 
+static wchar_t *hal_windows_utf8_to_wide(const char *utf8_str) {
+    if (!utf8_str) return NULL;
+    int len = MultiByteToWideChar(CP_UTF8, 0, utf8_str, -1, NULL, 0);
+    if (len <= 0) return NULL;
+    wchar_t *wide_buf = (wchar_t *)malloc(len * sizeof(wchar_t));
+    if (!wide_buf) return NULL;
+    if (MultiByteToWideChar(CP_UTF8, 0, utf8_str, -1, wide_buf, len) <= 0) {
+        free(wide_buf);
+        return NULL;
+    }
+    return wide_buf;
+}
+
 int rico_hal_process_spawn_sandboxed(
     const rico_hal_process_params_t *params,
     rico_hal_process_result_t *out_result)
@@ -166,7 +197,7 @@ int rico_hal_process_spawn_sandboxed(
         }
         SetHandleInformation(h_stdin_write, HANDLE_FLAG_INHERIT, 0);
     } else {
-        h_stdin_read = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ, &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        h_stdin_read = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ, &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     }
 
     HANDLE h_job = hal_windows_create_job_object();
@@ -183,10 +214,13 @@ int rico_hal_process_spawn_sandboxed(
         return -1;
     }
 
-    char cmdline[32768];
-    hal_windows_build_cmdline(params, cmdline, sizeof(cmdline));
+    char cmdline_utf8[32768];
+    hal_windows_build_cmdline(params, cmdline_utf8, sizeof(cmdline_utf8));
 
-    STARTUPINFOA si;
+    wchar_t *cmdline_w = hal_windows_utf8_to_wide(cmdline_utf8);
+    wchar_t *exe_w = hal_windows_utf8_to_wide(params->executable);
+
+    STARTUPINFOW si;
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);
     si.dwFlags |= STARTF_USESTDHANDLES;
@@ -199,9 +233,9 @@ int rico_hal_process_spawn_sandboxed(
 
     DWORD creation_flags = CREATE_SUSPENDED | CREATE_NO_WINDOW;
 
-    BOOL ok = CreateProcessA(
-        params->executable,
-        cmdline[0] != '\0' ? cmdline : NULL,
+    BOOL ok = CreateProcessW(
+        exe_w,
+        (cmdline_w && cmdline_w[0] != L'\0') ? cmdline_w : NULL,
         NULL,
         NULL,
         TRUE,
@@ -219,10 +253,13 @@ int rico_hal_process_spawn_sandboxed(
         CloseHandle(h_stdin_read);
     }
 
+    if (cmdline_w) free(cmdline_w);
+    if (exe_w) free(exe_w);
+
     if (!ok) {
         snprintf(out_result->error_message, sizeof(out_result->error_message),
-                 "CreateProcessA failed for '%s' (Error: %lu)",
-                 params->executable ? params->executable : cmdline, GetLastError());
+                 "CreateProcessW failed for '%s' (Error: %lu)",
+                 params->executable ? params->executable : cmdline_utf8, GetLastError());
         out_result->execution_failed = true;
         CloseHandle(h_stdout_read);
         CloseHandle(h_stderr_read);
@@ -233,7 +270,7 @@ int rico_hal_process_spawn_sandboxed(
         return -1;
     }
 
-    /* Alt süreç henüz çalışmadan önce Job Object'e dahil edilir */
+    /* Alt süreç henüz tek bir komut dahi icra etmeden Job Object'e hapsedilir */
     if (!AssignProcessToJobObject(h_job, pi.hProcess)) {
         snprintf(out_result->error_message, sizeof(out_result->error_message),
                  "AssignProcessToJobObject failed (Error: %lu)", GetLastError());
@@ -278,7 +315,7 @@ int rico_hal_process_spawn_sandboxed(
             out_result->timed_out = true;
             out_result->execution_failed = true;
             snprintf(out_result->error_message, sizeof(out_result->error_message),
-                     "Process timed out after %u seconds (watchdog enforced)", timeout_sec);
+                     "Process timed out after %u seconds (Win32 watchdog enforced)", timeout_sec);
             TerminateJobObject(h_job, 142);
             WaitForSingleObject(pi.hProcess, 1000);
             break;

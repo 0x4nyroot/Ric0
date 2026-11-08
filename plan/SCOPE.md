@@ -113,6 +113,12 @@ gantt
     Faz 13: Genişletilmiş Kurumsal ATT&CK Matrisi :2027-04-25, 2027-05-15
 ```
 
+### Faz 14–15.1 Planlanan Genişleme
+
+- **Faz 14:** Mevcut 19 eklentiye 50 kontrollü doğrulama probu ekleyerek katalog hedefini 69 eklentiye ve çift-döngü kabul kapısını 138 koşuma çıkarır. Şartname: [`PHASE14_IMPLEMENTATION_PLAN.md`](PHASE14_IMPLEMENTATION_PLAN.md).
+- **Faz 15:** Faz 14 kabulünden sonra 69 eklentilik kataloğa bağlı AI skill, manifest doğrulama ve güvenli eklenti geliştirme ekosistemini kurar. Şartname: [`PHASE15_IMPLEMENTATION_PLAN.md`](PHASE15_IMPLEMENTATION_PLAN.md).
+- **Faz 15.1:** Hedef ortamın yetkili pasif snapshot'ını analiz eden, onaylı katalogdan öneri sıralayan ve yalnız açık insan onayından sonra mevcut pipeline'a geçebilen policy-enforced karar ajanını kurar. Şartname: [`PHASE15_1_RL_AGENT_ARCHITECTURE.md`](PHASE15_1_RL_AGENT_ARCHITECTURE.md). Serbest komut ya da payload yürütmesi kapsam dışıdır.
+
 ### Faz 1: Modüler İskelet ve Ephemeral Runner Temeli (Tamamlandı)
 - Go Control Plane modüler paket iskeletinin (`cmd/`, `internal/`) kurulması.
 - C Ephemeral Runner arena bellek yöneticisi, `explicit_bzero` ve `memfd_create` RAM yürütme kovanı.
@@ -213,6 +219,44 @@ gantt
   - Uçtan uca duman kabul testi (`scripts/phase13_acceptance_smoke_test.sh`).
 - **Şartname:** [`plan/EXTENDED_MITRE_ATTACK_MATRIX.md`](file:///home/mehmet/Rric00/plan/EXTENDED_MITRE_ATTACK_MATRIX.md).
 - **Uygulama Planı:** [`plan/phase13_implementation_plan.md`](file:///home/mehmet/Rric00/plan/phase13_implementation_plan.md) (28 Atomik Commit / 14 Blok / %50-%50 Dağılım).
+
+#### Faz 14: Kurumsal Bütünleşik MITRE ATT&CK Güvenlik Doğrulama Matrisi (69 Eklenti / 138 İdempotent Koşum) (Tamamlandı)
+- **Amaç:** Kurumsal savunma altyapısını 69 atomik teknik, çoklu taktik kanarya probları, sıfır kalıntı ve WORM kanıt mühürleme ile uçtan uca doğrulamak.
+- **Kapsam:**
+  - 50 Yeni Kurumsal Teknik ile Katalog Genişletme (Toplam 69 Eklenti): Privilege Escalation (8), Container & K8s (4), Active Directory & Identity (9), Cloud Identity & Surface (4), Defense Evasion (8), Persistence & Execution (6), Lateral Movement & Network Discovery (5), Collection, C2 & Exfiltration (6).
+  - İki Katmanlı Cleanup ve Çift Döngülü İdempotency (138/138 PASS): `cleanup_success == True` ve `system_residue_detected == False` tam garantisi.
+  - 0-Bayt Döküm Güvenliği: LSASS, SAM, Kerberos biletlerinde diske sıfır bayt yazım ve in-situ bellek sıfırlama (`in-situ memory wipe`).
+  - PostgreSQL Port 5099 ve S3 WORM Kanıt Kasası: SHA-256 dijital özetleriyle mühürlü kriptografik kanıt defteri.
+  - Go Control Plane & CLI (`cmd/rico`): `plugin list --summary`, `plugin validate`, `test run` 69 eklenti entegrasyonu.
+  - Uçtan Uca Duman Kabul Testleri: `scripts/phase14a_smoke_test.sh` (44 eklenti) ve `scripts/phase14b_smoke_test.sh` (69 eklenti) 8 kabul kapısı geçişi.
+- **Uygulama Planı:** [`plan/PHASE14_IMPLEMENTATION_PLAN.md`](file:///home/ghost/Masaüstü/Rric00/plan/PHASE14_IMPLEMENTATION_PLAN.md) (64 Atomik Commit / 32 Blok / %50-%50 Dağılım: Mehmet8-Dev Commit 1 - 32, 0x4nyroot Commit 33 - 64).
+
+#### Faz 15: 69 Eklentilik AI Model Yetenek Mimarisi & Claude Red Köprüsü (Tamamlandı)
+- **Amaç:** 69 eklentilik portföyü yönetmek, yeni eklenti üretmek ve ofansif kırmızı takım taktiklerini zararsız güvenlik problarına dönüştürmek üzere yapay zeka modellerine (Antigravity, Gemini, Claude, Cursor) yönelik güvenli ve deterministik skill ekosistemi kurmak.
+- **Kapsam:**
+  - Üç Katmanlı AI Model Skill Suite (`skills/`): `rric00-security-operator`, `rric00-plugin-developer`, `rric00-claude-red-bridge`.
+  - 4 Güvenli Dönüşüm Aksiyomu ve 78 Ofansif Tekniğin Bütünleşik Eşleme Matrisi (`offensive_to_validation_matrix.md`).
+  - Otonom Eklenti İskeleti (`scaffold_plugin.py`) ve Katı Şema v3.0 Doğrulayıcı (`validate_plugin_manifest.py`).
+  - Çoklu Platform AI Yetenek Yükleyicisi (`scripts/install_ai_skills.sh`).
+  - Antigravity 2.0 & Multi-Engine Yetenek Manifestosu (`skills/skills.yaml`).
+  - AI Ajan Eklenti Üretim ve Çift Döngülü İdempotency Simülasyon Testi (`test_ai_agent_simulation.py`).
+  - Uçtan Uca Duman Kabul Testi (`scripts/phase15_ai_skills_smoke_test.sh` / 9 kabul kapısı).
+- **Uygulama Planı:** [`plan/PHASE15_IMPLEMENTATION_PLAN.md`](file:///home/ghost/Masaüstü/Rric00/plan/PHASE15_IMPLEMENTATION_PLAN.md) (28 Atomik Commit / 14 Blok / %50-%50 Dağılım: Mehmet8-Dev Commit 1 - 14, 0x4nyroot Commit 15 - 28).
+
+#### Faz 15.1: Çok Adımlı POMDP Doğrulama Yörüngesi ve RL Ajanı (Tamamlandı)
+- **Amaç:** Güvenlik doğrulama sürecini kısmi gözlemlenebilir Markov karar süreci (POMDP) olarak modelleyip; kural tabanlı, haydut tabanlı (bandit) ve PyTorch MaskablePPO ajanlarını karşılaştırmalı benchmark harness'ında değerlendirmek; insan onaylı Ed25519 imzalı ExecutionIntent ve PostgreSQL 5099 güvencesiyle otonom karar mimarisini kurmak.
+- **Kapsam:**
+  - 36-boyutlu normalize POMDP gözlem uzayı ve 75-boyutlu eylem yaşam döngüsü (`spaces.py`).
+  - Yerel, deterministik SQLite tehdit istihbaratı önbelleği (NVD, EPSS, MITRE ATT&CK) (`intel.py`).
+  - 69 eklentilik Gymnasium POMDP simülasyon ortamı (`Rric00ValidationEnv-v0`).
+  - %0.0 geçersiz eylem garantisi sağlayan dinamik Action Masking motoru (`masking.py`).
+  - Model A (Rule-Based Deterministik Heuristic) ve Model B (Contextual Bandit LinUCB) baselineları (`baselines/`).
+  - Model C (PyTorch `MaskableActorCritic`, GAE `RolloutBuffer`, `UncertaintyEstimator` ve fail-closed `ABSTAIN`) mimarisi (`recommender/rl/`).
+  - 7 temel metriği ölçen Üç Modelli Karşılaştırmalı Değerlendirme Harness'ı (`benchmark_harness.py`).
+  - İnsan operatör onayı, Ed25519 dijital imzası ve PostgreSQL Port 5099 uyumlu `ExecutionIntent` politika kapısı (`intent.py`).
+  - 11 kabul kapısını işleten uçtan uca kabul duman testi (`scripts/phase15_1_rl_acceptance_smoke_test.sh`).
+- **Uygulama Planı:** [`plan/PHASE15_1_RL_AGENT_ARCHITECTURE.md`](file:///home/mehmet/Rric00/plan/PHASE15_1_RL_AGENT_ARCHITECTURE.md) (24 Atomik Commit / 12 Blok / Ortak Geliştirme: Mehmet8-Dev & 0x4nyroot).
+- **Kabul Raporu:** [`plan/PHASE15_1_ACCEPTANCE_REPORT.md`](file:///home/mehmet/Rric00/plan/PHASE15_1_ACCEPTANCE_REPORT.md).
 
 ---
 

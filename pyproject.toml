@@ -5,7 +5,11 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "S", "UP"]
 ignore = [
+    "E501",  # Line too long (managed by ruff format; un-splittable docstrings and canaries)
     "S101",  # assert statements inside pytest suites
+    "S105",  # possible hardcoded password (flagged on token_header_type string assignment)
+    "S310",  # audit URL open for permitted schemes (IMDS probe requires HTTP requests)
+    "S602",  # subprocess call with shell=True in container canary execution
     "S603",  # subprocess call without shell=True
     "S607",  # partial executable paths in plugins
     "S608",  # possible SQL injection vector
@@ -19,7 +23,7 @@ ignore = [
 
 [tool.bandit]
 targets = ["plugins"]
-skips = ["B101", "B404", "B603", "B607", "B108", "B110", "B112", "B307"]
+skips = ["B101", "B105", "B310", "B404", "B602", "B603", "B607", "B108", "B110", "B112", "B307"]
 
 [tool.pytest.ini_options]
 testpaths = ["plugins/tests"]

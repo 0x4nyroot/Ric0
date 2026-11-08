@@ -15,7 +15,7 @@ LIBS = ws2_32.lib iphlpapi.lib advapi32.lib user32.lib
 CRYPTO_SRC = src\crypto\monocypher.c src\crypto\monocypher-ed25519.c src\crypto.c
 HAL_WIN_SRC = src\hal\windows\hal_windows_process.c src\hal\windows\hal_windows_net.c src\hal\windows\hal_windows_memory.c src\hal\windows\hal_windows_time.c src\hal\windows\hal_windows_interface.c
 
-COMMON_WIN_SRC = src\arena.c src\cleanup.c src\scope.c src\protocol.c src\handshake.c src\network.c src\session.c src\executor.c src\executor_python.c $(CRYPTO_SRC) $(HAL_WIN_SRC)
+COMMON_WIN_SRC = src\arena.c src\cleanup.c src\scope.c src\protocol.c src\handshake.c src\network.c src\session.c src\executor.c src\probe_engine.c src\rico_probe.c src\probe_catalog_all.c $(CRYPTO_SRC) $(HAL_WIN_SRC)
 
 RUNNER_BIN = bin\rico_runner_msvc.exe
 TEST_HAL_BIN = bin\test_hal_windows_msvc.exe
@@ -39,7 +39,7 @@ $(RUNNER_BIN): src\main.c $(COMMON_WIN_SRC)
 	@if not exist bin mkdir bin
 	$(CC) $(CFLAGS) $** /Fe:$@ $(LIBS)
 
-$(TEST_HAL_BIN): tests\test_hal_windows_mock.c $(HAL_WIN_SRC)
+$(TEST_HAL_BIN): tests\test_hal_windows_mock.c src\arena.c src\cleanup.c src\executor.c $(HAL_WIN_SRC)
 	@if not exist bin mkdir bin
 	$(CC) $(ASAN_CFLAGS) $** /Fe:$@ $(LIBS)
 

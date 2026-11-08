@@ -1,0 +1,33 @@
+# Rric00 Windows HAL & Win32 Job Object Validation Target (Wine64 Environment)
+FROM debian:bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    WINEDEBUG=-all
+
+RUN dpkg --add-architecture i386 && \
+    apt-get update && apt-get install -y --no-install-recommends \
+    wine \
+    wine64 \
+    gcc-mingw-w64-x86-64 \
+    make \
+    curl \
+    netcat-traditional \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Initialize Wine prefix
+RUN wineboot -i
+
+# Copy runner source & C plugins SDK
+COPY runner/ /app/runner/
+COPY plugins/sdk/c/ /app/plugins/sdk/c/
+
+# Cross-compile Windows Runner executable
+RUN make -C /app/runner clean && make -C /app/runner windows
+
+ENV RICO_SERVER_HOST=rico-control-plane \
+    RICO_SERVER_PORT=8443
+
+CMD ["/bin/bash", "-c", "echo 'Rric00 Windows Wine Target Ready' && tail -f /dev/null"]

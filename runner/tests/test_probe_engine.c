@@ -1,0 +1,346 @@
+#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
+
+#include "probe_engine.h"
+#include "arena.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <assert.h>
+
+static int mock_probe_pre_check(rico_probe_ctx_t *ctx) {
+    if (ctx && ctx->params_json && strstr(ctx->params_json, "fail_precheck")) {
+        return RICO_PROBE_ERR_PRECHECK;
+    }
+    return RICO_PROBE_OK;
+}
+
+static int mock_probe_execute(rico_probe_ctx_t *ctx) {
+    if (ctx && ctx->params_json && strstr(ctx->params_json, "block_defense")) {
+        return RICO_PROBE_ERR_BLOCKED;
+    }
+    rico_probe_set_telemetry(ctx, "{\"mock_key\":\"mock_value\",\"audited\":true}");
+    return RICO_PROBE_OK;
+}
+
+static int mock_probe_gather_evidence(rico_probe_ctx_t *ctx) {
+    return rico_probe_add_evidence(ctx, "mock_artifact", "mock_id", ctx->telemetry_json);
+}
+
+static int mock_probe_cleanup(rico_probe_ctx_t *ctx) {
+    if (ctx) {
+        ctx->telemetry_json[0] = '\0';
+    }
+    return RICO_PROBE_OK;
+}
+
+static int mock_probe_verify_zero_residue(rico_probe_ctx_t *ctx) {
+    (void)ctx;
+    return RICO_PROBE_OK;
+}
+
+static const rico_probe_def_t s_mock_probe = {
+    .plugin_id = "plugin-mock-test-01",
+    .name = "Mock Security Validation Probe",
+    .technique_id = "T9999",
+    .tactic = "TA9999 - Testing",
+    .description = "Mock validation probe for test harness",
+    .version = "1.0.0",
+    .supported_platforms = RICO_PLATFORM_ANY,
+    .required_privilege = RICO_PRIVILEGE_UNPRIVILEGED,
+    .pre_check = mock_probe_pre_check,
+    .execute = mock_probe_execute,
+    .gather_evidence = mock_probe_gather_evidence,
+    .cleanup = mock_probe_cleanup,
+    .verify_zero_residue = mock_probe_verify_zero_residue,
+};
+
+static const rico_probe_def_t s_win_elevated_probe = {
+    .plugin_id = "plugin-win-elevated-probe",
+    .name = "Windows Elevated Test Probe",
+    .technique_id = "T1003",
+    .tactic = "credential-access",
+    .description = "Test probe targeting Windows LSASS memory",
+    .version = "1.0.0",
+    .supported_platforms = RICO_PLATFORM_WINDOWS,
+    .required_privilege = RICO_PRIVILEGE_ELEVATED,
+    .pre_check = mock_probe_pre_check,
+    .execute = mock_probe_execute,
+    .gather_evidence = mock_probe_gather_evidence,
+    .cleanup = mock_probe_cleanup,
+    .verify_zero_residue = mock_probe_verify_zero_residue,
+};
+
+static const rico_probe_def_t s_linux_probe = {
+    .plugin_id = "plugin-linux-test-probe",
+    .name = "Linux Test Probe",
+    .technique_id = "T1082",
+    .tactic = "discovery",
+    .description = "Test probe targeting Linux uname and sysinfo",
+    .version = "1.0.0",
+    .supported_platforms = RICO_PLATFORM_LINUX,
+    .required_privilege = RICO_PRIVILEGE_UNPRIVILEGED,
+    .pre_check = mock_probe_pre_check,
+    .execute = mock_probe_execute,
+    .gather_evidence = mock_probe_gather_evidence,
+    .cleanup = mock_probe_cleanup,
+    .verify_zero_residue = mock_probe_verify_zero_residue,
+};
+
+static void test_engine_init_and_catalog_count(void) {
+    printf("  [TEST] Probe engine init and catalog count...\n");
+    assert(probe_engine_init() == 0);
+    assert(probe_engine_register(&s_mock_probe) == 0);
+    size_t count = probe_engine_count();
+    printf("    -> Found %zu registered probes in engine catalog\n", count);
+    assert(count >= 1);
+    printf("    ✓ Engine loaded successfully.\n");
+}
+
+static void test_probe_lookup(void) {
+    printf("  [TEST] Probe lookup by plugin_id and technique_id...\n");
+    const rico_probe_def_t *p1 = probe_engine_find("plugin-mock-test-01");
+    assert(p1 != NULL);
+    assert(strcmp(p1->plugin_id, "plugin-mock-test-01") == 0);
+
+    /* Technique ID lookup */
+    const rico_probe_def_t *p2 = probe_engine_find("T9999");
+    assert(p2 != NULL);
+
+    /* Case-insensitive lookup */
+    const rico_probe_def_t *p3 = probe_engine_find("PLUGIN-MOCK-TEST-01");
+    assert(p3 != NULL);
+
+    /* Normalized directory / prefix-stripped lookup */
+    const rico_probe_def_t *p_norm = probe_engine_find("mock-test-01");
+    assert(p_norm != NULL);
+    assert(strcmp(p_norm->plugin_id, "plugin-mock-test-01") == 0);
+
+    const rico_probe_def_t *p_norm2 = probe_engine_find("mock_test_01");
+    assert(p_norm2 != NULL);
+    assert(strcmp(p_norm2->plugin_id, "plugin-mock-test-01") == 0);
+
+    /* Fail-closed rejection: Partial substrings MUST NOT match */
+    assert(probe_engine_find("plugin") == NULL);
+    assert(probe_engine_find("t10") == NULL);
+    assert(probe_engine_find("-001") == NULL);
+    assert(probe_engine_find("sysinfo") == NULL);
+    assert(probe_engine_find("plugin-non-existent-xyz") == NULL);
+
+    /* Robust parameter extraction with decoy key strings */
+    char buf[64];
+    const char *decoy_json = "{\"comment\": \"do not use \\\"target_host\\\" here\", \"target_host\": \"192.168.1.55\"}";
+    assert(rico_probe_param_get_str(decoy_json, "target_host", buf, sizeof(buf), "default") == RICO_PROBE_OK);
+    assert(strcmp(buf, "192.168.1.55") == 0);
+
+    printf("    ✓ Probe lookups and fail-closed rejection verified.\n");
+}
+
+static void test_probe_lifecycle_execution(void) {
+    printf("  [TEST] Probe lifecycle execution within bounded memory arena...\n");
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 1024 * 1024));
+
+    char *out_json = NULL;
+    size_t out_len = 0;
+    int rc = probe_engine_execute("plugin-mock-test-01",
+                                 "{\"inspect_cpu_info\":true}",
+                                 &arena,
+                                 &out_json,
+                                 &out_len);
+    assert(rc == 0);
+    assert(out_json != NULL);
+    assert(out_len > 0);
+
+    /* Check JSON structure */
+    assert(strstr(out_json, "\"plugin_id\": \"plugin-mock-test-01\"") != NULL);
+    assert(strstr(out_json, "\"status\": \"SUCCESS\"") != NULL);
+    assert(strstr(out_json, "\"cleanup_success\": true") != NULL);
+    assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+    assert(strstr(out_json, "\"sha256\":") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    printf("    ✓ In-memory arena execution & structured JSON verified.\n");
+}
+
+static void test_custom_probe_registration_and_errors(void) {
+    printf("  [TEST] Custom probe registration & error handling...\n");
+    assert(probe_engine_register(&s_mock_probe) == 0);
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+
+    /* A. Successful execution */
+    char *out_json = NULL;
+    size_t out_len = 0;
+    int rc = probe_engine_execute("plugin-mock-test-01", "{}", &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"status\": \"SUCCESS\"") != NULL);
+    assert(strstr(out_json, "mock_artifact") != NULL);
+
+    /* B. Pre-check failure */
+    rc = probe_engine_execute("plugin-mock-test-01", "{\"fail_precheck\":true}", &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"status\": \"PRECHECK_FAILED\"") != NULL);
+
+    /* C. Defense blocking */
+    rc = probe_engine_execute("plugin-mock-test-01", "{\"block_defense\":true}", &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"status\": \"BLOCKED_BY_DEFENSE\"") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    printf("    ✓ Custom probe registration and error lifecycle states verified.\n");
+}
+
+static void test_back_to_back_stress_and_zero_leak(void) {
+    printf("  [TEST] Back-to-back stress and zero-leak verification (50 iterations)...\n");
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 2 * 1024 * 1024));
+
+    for (int i = 0; i < 50; i++) {
+        arena.offset = 0; /* Reset arena for new task cycle */
+        char *out_json = NULL;
+        size_t out_len = 0;
+        int rc = probe_engine_execute("plugin-mock-test-01", "{}", &arena, &out_json, &out_len);
+        assert(rc == 0);
+        assert(out_json != NULL);
+        assert(out_len > 0);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    printf("    ✓ 50 iterations executed cleanly with zero residue.\n");
+}
+
+static void test_probe_engine_filtering(void) {
+    printf("  [TEST] C Probe Engine Discovery & Multi-Criteria Filtering...\n");
+    assert(probe_engine_register(&s_win_elevated_probe) == 0);
+    assert(probe_engine_register(&s_linux_probe) == 0);
+
+    /* 1. Filter by Technique ID */
+    probe_engine_filter_t f_tech = { .technique_id = "T1003" };
+    const rico_probe_def_t *matches[8];
+    size_t count = probe_engine_filter(&f_tech, matches, 8);
+    assert(count == 1);
+    assert(strcmp(matches[0]->plugin_id, "plugin-win-elevated-probe") == 0);
+
+    /* 2. Filter by Platform (Windows) */
+    probe_engine_filter_t f_win = { .platform_mask = RICO_PLATFORM_WINDOWS };
+    count = probe_engine_filter(&f_win, matches, 8);
+    assert(count >= 1);
+    for (size_t i = 0; i < count; i++) {
+        assert((matches[i]->supported_platforms & RICO_PLATFORM_WINDOWS) != 0 || matches[i]->supported_platforms == RICO_PLATFORM_ANY);
+    }
+
+    /* 3. Filter by Platform (Linux) */
+    probe_engine_filter_t f_lin = { .platform_mask = RICO_PLATFORM_LINUX };
+    count = probe_engine_filter(&f_lin, matches, 8);
+    assert(count >= 1);
+    for (size_t i = 0; i < count; i++) {
+        assert((matches[i]->supported_platforms & RICO_PLATFORM_LINUX) != 0 || matches[i]->supported_platforms == RICO_PLATFORM_ANY);
+    }
+
+    /* 4. Filter by Privilege (Elevated) */
+    probe_engine_filter_t f_priv = { .priv = RICO_PRIVILEGE_ELEVATED };
+    count = probe_engine_filter(&f_priv, matches, 8);
+    assert(count >= 1);
+    assert(strcmp(matches[0]->plugin_id, "plugin-win-elevated-probe") == 0);
+
+    /* 5. Filter Host-Supported Only */
+    probe_engine_filter_t f_host = { .host_supported_only = true };
+    count = probe_engine_filter(&f_host, matches, 8);
+    assert(count >= 1);
+    for (size_t i = 0; i < count; i++) {
+        assert(probe_engine_is_supported_on_current_host(matches[i]) == true);
+    }
+
+    printf("    ✓ Probe discovery and multi-criteria filtering verified.\n");
+}
+
+static void test_probe_engine_catalog_export(void) {
+    printf("  [TEST] Dynamic C Probe Catalog JSON Export...\n");
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 128 * 1024));
+
+    char *json_out = NULL;
+    size_t json_len = 0;
+    int rc = probe_engine_export_catalog_json(NULL, &arena, &json_out, &json_len);
+    assert(rc == 0);
+    assert(json_out != NULL);
+    assert(json_len > 0);
+
+    /* Verify JSON schema keys */
+    assert(strstr(json_out, "\"catalog_type\":\"native_c_probes\"") != NULL);
+    assert(strstr(json_out, "\"current_platform\":") != NULL);
+    assert(strstr(json_out, "\"is_elevated\":") != NULL);
+    assert(strstr(json_out, "\"total_registered\":") != NULL);
+    assert(strstr(json_out, "\"plugin_id\":\"plugin-mock-test-01\"") != NULL);
+    assert(strstr(json_out, "\"plugin_id\":\"plugin-win-elevated-probe\"") != NULL);
+    assert(strstr(json_out, "\"plugin_id\":\"plugin-linux-test-probe\"") != NULL);
+
+    /* Verify filtered catalog export */
+    probe_engine_filter_t f_tech = { .technique_id = "T1082" };
+    char *filtered_json = NULL;
+    size_t filtered_len = 0;
+    rc = probe_engine_export_catalog_json(&f_tech, &arena, &filtered_json, &filtered_len);
+    assert(rc == 0);
+    assert(strstr(filtered_json, "\"filtered_count\":1") != NULL);
+    assert(strstr(filtered_json, "plugin-linux-test-probe") != NULL);
+    assert(strstr(filtered_json, "plugin-win-elevated-probe") == NULL);
+
+    arena_destroy_and_wipe(&arena);
+    printf("    ✓ Dynamic catalog JSON serialization and filtering verified.\n");
+}
+
+static void test_all_probes_lifecycle(void) {
+    printf("  [TEST] Full lifecycle execution across registered native probes...\n");
+    size_t count = probe_engine_count();
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 2 * 1024 * 1024));
+
+    size_t executed = 0;
+    for (size_t i = 0; i < count; i++) {
+        const rico_probe_def_t *probe = probe_engine_get_by_index(i);
+        assert(probe != NULL);
+        assert(probe->plugin_id != NULL);
+        assert(probe->technique_id != NULL);
+        assert(probe->execute != NULL);
+
+        arena.offset = 0; /* Reset bounded arena offset for each probe */
+        char *out_json = NULL;
+        size_t out_len = 0;
+
+        bool runnable = probe_engine_is_supported_on_current_host(probe);
+        int rc = probe_engine_execute(probe->plugin_id, "{}", &arena, &out_json, &out_len);
+        if (runnable) {
+            assert(rc == 0);
+            assert(out_json != NULL);
+            assert(out_len > 0);
+            assert(strstr(out_json, "\"status\":") != NULL);
+            assert(strstr(out_json, "\"cleanup_success\": true") != NULL);
+            assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+            assert(strstr(out_json, "\"sha256\":") != NULL);
+            executed++;
+        } else {
+            /* Fail-Closed: host incompatible or insufficient privilege */
+            assert(rc == -7);
+        }
+    }
+
+    arena_destroy_and_wipe(&arena);
+    printf("    ✓ Verified %zu host-compatible native C probes executed cleanly with zero residue!\n", executed);
+}
+
+int main(void) {
+    printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
+    test_engine_init_and_catalog_count();
+    test_probe_lookup();
+    test_probe_engine_filtering();
+    test_probe_engine_catalog_export();
+    test_probe_lifecycle_execution();
+    test_all_probes_lifecycle();
+    test_custom_probe_registration_and_errors();
+    test_back_to_back_stress_and_zero_leak();
+    printf("✓ All C Probe Engine and native plugin tests passed successfully.\n");
+    return 0;
+}
