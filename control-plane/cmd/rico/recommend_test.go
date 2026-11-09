@@ -6,7 +6,14 @@ import (
 	"testing"
 )
 
+func resetRootCmd() {
+	rootCmd.SetArgs(nil)
+	rootCmd.Flags().Set("help", "false")
+	recommendCmd.Flags().Set("help", "false")
+}
+
 func TestRecommendCommand_Help(t *testing.T) {
+	defer resetRootCmd()
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
 	rootCmd.SetErr(buf)
@@ -18,20 +25,68 @@ func TestRecommendCommand_Help(t *testing.T) {
 	}
 
 	out := buf.String()
-	// Since recommend uses DisableFlagParsing: true, help message is printed to stdout
-	if !strings.Contains(out, "recommend") && !strings.Contains(out, "run") {
-		// Verify through printRecommendHelp
-		printRecommendHelp()
+	if !strings.Contains(out, "recommend") && !strings.Contains(out, "MITRE") {
+		t.Fatalf("expected help output to mention recommend, got: %s", out)
 	}
 }
 
-func TestRecommendCommand_UnknownSubcmd(t *testing.T) {
-	rootCmd.SetArgs([]string{"recommend", "invalid-subcmd-xyz"})
+func TestRecommendCommand_Execute(t *testing.T) {
+	defer resetRootCmd()
+	buf := new(bytes.Buffer)
+	rootCmd.SetOut(buf)
+	rootCmd.SetErr(buf)
+	rootCmd.SetArgs([]string{"recommend", "--os", "linux", "--limit", "5"})
+
+	err := rootCmd.Execute()
+	if err != nil {
+		t.Fatalf("expected nil error for 'rico recommend', got: %v", err)
+	}
+}
+
+func TestRecommendCommand_JSONOutput(t *testing.T) {
+	defer resetRootCmd()
+	buf := new(bytes.Buffer)
+	rootCmd.SetOut(buf)
+	rootCmd.SetErr(buf)
+	rootCmd.SetArgs([]string{"recommend", "--os", "linux", "--json", "--limit", "3"})
+
+	err := rootCmd.Execute()
+	if err != nil {
+		t.Fatalf("expected nil error for 'rico recommend --json', got: %v", err)
+	}
+}
+
+func TestRecommendCommand_RemovedRLCommands(t *testing.T) {
+	defer resetRootCmd()
+	rootCmd.SetArgs([]string{"recommend", "train"})
 	err := rootCmd.Execute()
 	if err == nil {
-		t.Fatal("expected error for unknown recommend subcommand, got nil")
+		t.Fatal("expected error for removed 'train' command, got nil")
 	}
-	if !strings.Contains(err.Error(), "unknown recommend subcommand") {
+	if !strings.Contains(err.Error(), "RL agent training and benchmark subcommands have been removed") {
 		t.Fatalf("unexpected error message: %v", err)
+	}
+
+	rootCmd.SetArgs([]string{"recommend", "benchmark"})
+	err = rootCmd.Execute()
+	if err == nil {
+		t.Fatal("expected error for removed 'benchmark' command, got nil")
+	}
+}
+
+func TestRecommendCommand_UnifiedCatalogFiltering(t *testing.T) {
+	defer resetRootCmd()
+	buf := new(bytes.Buffer)
+	rootCmd.SetOut(buf)
+	rootCmd.SetErr(buf)
+	rootCmd.SetArgs([]string{"recommend", "--technique", "T1059.001", "--json"})
+
+	err := rootCmd.Execute()
+	if err != nil {
+		t.Fatalf("expected nil error for technique T1059.001, got: %v", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "T1059.001") {
+		t.Fatalf("expected output to contain T1059.001 recommendation from Phase 14B, got: %s", out)
 	}
 }
