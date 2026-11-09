@@ -1,5 +1,7 @@
 package manifest
 
+import "sync"
+
 // MitreTechniqueCatalogEntry defines the metadata and constraints for a registered MITRE technique.
 type MitreTechniqueCatalogEntry struct {
 	TechniqueID          string `json:"technique_id"`
@@ -1389,3 +1391,37 @@ func GetPhase16Technique(techniqueID string) (MitreTechniqueCatalogEntry, bool) 
 	entry, ok := Phase16Catalog[techniqueID]
 	return entry, ok
 }
+
+var (
+	unifiedCatalog     map[string]MitreTechniqueCatalogEntry
+	unifiedCatalogOnce sync.Once
+)
+
+// GetUnifiedCatalog returns the merged enterprise MITRE ATT&CK catalog (350 techniques)
+// spanning Phase 14A, Phase 14B, Phase 16, and Phase 17.
+func GetUnifiedCatalog() map[string]MitreTechniqueCatalogEntry {
+	unifiedCatalogOnce.Do(func() {
+		unifiedCatalog = make(map[string]MitreTechniqueCatalogEntry, 350)
+		for k, v := range Phase14ACatalog {
+			unifiedCatalog[k] = v
+		}
+		for k, v := range Phase14BCatalog {
+			unifiedCatalog[k] = v
+		}
+		for k, v := range Phase16Catalog {
+			unifiedCatalog[k] = v
+		}
+		for k, v := range Phase17Catalog {
+			unifiedCatalog[k] = v
+		}
+	})
+	return unifiedCatalog
+}
+
+// GetCatalogTechnique searches across all catalog phases for a technique ID.
+func GetCatalogTechnique(techniqueID string) (MitreTechniqueCatalogEntry, bool) {
+	catalog := GetUnifiedCatalog()
+	entry, ok := catalog[techniqueID]
+	return entry, ok
+}
+
