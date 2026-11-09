@@ -17,6 +17,7 @@
 #include "protocol.h"
 #include "scope.h"
 #include "session.h"
+#include "probe_engine.h"
 
 /* Rric00 Ephemeral Runner Sürüm Bilgisi */
 #define RICO_RUNNER_VERSION "3.0.0-phase4"
@@ -69,6 +70,9 @@ static void print_usage(const char *prog) {
     printf("  --websocket              Enable RFC 6455 WebSocket transport encapsulation\n");
     printf("  --ws-path <path>         WebSocket endpoint URI path (default: /wire/v3)\n\n");
     printf("Local Execution Mode:\n");
+    printf("  --probe <id_or_tech>     Execute an atomic native C validation probe in memory\n");
+    printf("  --params <json>          Runtime parameters JSON string for native C probe\n");
+    printf("  --catalog                Export registered native C probe catalog as JSON\n");
     printf("  --exec <cmd> [args...]   Execute a command or plugin directly in memory harness\n");
     printf("  --timeout <seconds>      Execution timeout in seconds (default: 30)\n");
     printf("  --task-id <id>           Assigned task ID\n");
@@ -122,6 +126,9 @@ int main(int argc, char *argv[]) {
     bool use_reverse_tunnel = false;
 
     int exec_index = -1;
+    const char *probe_target = NULL;
+    const char *probe_params = NULL;
+    bool is_catalog = false;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
@@ -178,6 +185,12 @@ int main(int argc, char *argv[]) {
             arena_destroy_and_wipe(&arena);
             rico_hal_net_cleanup();
             return 0;
+        } else if (strcmp(argv[i], "--probe") == 0 && i + 1 < argc) {
+            probe_target = argv[++i];
+        } else if (strcmp(argv[i], "--params") == 0 && i + 1 < argc) {
+            probe_params = argv[++i];
+        } else if (strcmp(argv[i], "--catalog") == 0) {
+            is_catalog = true;
         } else if (strcmp(argv[i], "--exec") == 0 && i + 1 < argc) {
             exec_index = i + 1;
             break;
@@ -186,6 +199,43 @@ int main(int argc, char *argv[]) {
 
     /* 5. Acil Sinyal/Watchdog Yakalayıcıların Kurulması */
     runner_setup_watchdog(0);
+
+    /* 5.1. Dinamik C Eklenti Kataloğu JSON Dışa Aktarma */
+    if (is_catalog) {
+        probe_engine_init();
+        char *catalog_json = NULL;
+        size_t catalog_len = 0;
+        int rc = probe_engine_export_catalog_json(NULL, &arena, &catalog_json, &catalog_len);
+        if (rc == 0 && catalog_json) {
+            printf("%s\n", catalog_json);
+        } else {
+            fprintf(stderr, "[ERROR] Failed to export probe catalog (rc=%d)\n", rc);
+        }
+        arena_destroy_and_wipe(&arena);
+        rico_hal_net_cleanup();
+        return (rc == 0) ? 0 : 1;
+    }
+
+    /* 5.2. Yerel Bounded Arena İçinde Doğrudan C Probu Yürütme */
+    if (probe_target != NULL) {
+        runner_setup_watchdog(timeout_seconds + 5);
+        probe_engine_init();
+        char *result_json = NULL;
+        size_t result_len = 0;
+        const char *p_args = probe_params ? probe_params : "{}";
+        int rc = probe_engine_execute(probe_target, p_args, &arena, &result_json, &result_len);
+        if (result_json && result_len > 0) {
+            printf("%s\n", result_json);
+        } else {
+            fprintf(stderr, "[ERROR] Probe execution failed or probe '%s' not registered (rc=%d)\n", probe_target, rc);
+        }
+#if defined(__linux__) || !defined(_WIN32)
+        alarm(0);
+#endif
+        arena_destroy_and_wipe(&arena);
+        rico_hal_net_cleanup();
+        return (rc == 0) ? 0 : 1;
+    }
 
     /* 6. Ağ Kipi: Control Plane ile Şifreli Wire Protocol v3 Oturumu */
     if (server_host != NULL) {
