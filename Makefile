@@ -3,7 +3,7 @@
 
 .PHONY: all clean test test_control_plane test_runner test_runner_asan test_plugins test_all db_up db_down db_migrate db_status proto legacy_all
 
-all: bin/rico-server bin/rico-runner bin/rico
+all: bin/rico-server bin/rico-runner bin/rico bin/rico-mcp
 
 bin:
 	mkdir -p bin
@@ -22,6 +22,9 @@ bin/rico: | bin
 		echo "[INFO] cmd/rico not yet present; skipping until scaffolded"; \
 	fi
 
+bin/rico-mcp: | bin
+	cd control-plane && go build -o ../bin/rico-mcp ./cmd/rico-mcp
+
 # Unified Test Suites
 test: test_control_plane test_runner test_plugins
 
@@ -35,7 +38,12 @@ test_runner_asan:
 	$(MAKE) -C runner test_asan
 
 test_plugins:
-	PYTHONPATH=plugins/sdk/python pytest plugins/tests
+	$(MAKE) -C plugins/sdk/c
+	@if [ -d plugins/tests ]; then \
+		PYTHONPATH=plugins/sdk/python pytest plugins/tests; \
+	elif [ -d skills/tests ]; then \
+		pytest skills/tests; \
+	fi
 
 test_all: test
 
