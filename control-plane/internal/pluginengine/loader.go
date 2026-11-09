@@ -80,17 +80,22 @@ func (l *FilesystemLoader) Load(registry *PluginRegistry) (int, error) {
 			return fmt.Errorf("invalid manifest at '%s': %w", path, err)
 		}
 
-		// Verify plugin.c or plugin.py exists in same directory
-		cPath := filepath.Join(dir, "plugin.c")
+		// Verify probe.c, plugin.c, or plugin.py exists in same directory
+		probeCPath := filepath.Join(dir, "probe.c")
+		pluginCPath := filepath.Join(dir, "plugin.c")
 		pyPath := filepath.Join(dir, "plugin.py")
 
 		var resolvedCPath, resolvedPyPath string
 		var targetCodePath string
 
-		if _, err := os.Stat(cPath); err == nil {
-			resolvedCPath = cPath
-			targetCodePath = cPath
+		if _, err := os.Stat(probeCPath); err == nil {
+			resolvedCPath = probeCPath
+			targetCodePath = probeCPath
+		} else if _, err := os.Stat(pluginCPath); err == nil {
+			resolvedCPath = pluginCPath
+			targetCodePath = pluginCPath
 		}
+
 		if _, err := os.Stat(pyPath); err == nil {
 			resolvedPyPath = pyPath
 			if targetCodePath == "" {
@@ -99,7 +104,7 @@ func (l *FilesystemLoader) Load(registry *PluginRegistry) (int, error) {
 		}
 
 		if targetCodePath == "" {
-			return fmt.Errorf("%w: neither 'plugin.c' nor 'plugin.py' found for plugin '%s'", ErrMissingPythonEntrypoint, parsedManifest.Metadata.ID)
+			return fmt.Errorf("%w: neither 'probe.c' / 'plugin.c' nor 'plugin.py' found for plugin '%s'", ErrMissingPythonEntrypoint, parsedManifest.Metadata.ID)
 		}
 
 		// Compute cryptographic SHA-256 for code integrity
