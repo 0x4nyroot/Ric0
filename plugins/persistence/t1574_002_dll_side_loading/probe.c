@@ -50,6 +50,7 @@ static int probe_t1574_002_execute(rico_probe_ctx_t *ctx) {
             }
             token = strtok(NULL, ":;");
         }
+        memset(path_copy, 0, sizeof(path_copy));
     }
 
     const char *verdict = (writable_dirs == 0) ? "PATH_DIRS_WRITE_PROTECTED" : "WRITABLE_PATH_DIR_DETECTED";

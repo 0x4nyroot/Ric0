@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <errno.h>
 
 #include "rico_probe.h"
 
@@ -68,11 +69,13 @@ static int probe_t1053_005_gather_evidence(rico_probe_ctx_t *ctx) {
 static int probe_t1053_005_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
     if (s_t1053_005_canary_created && s_t1053_005_canary_path[0] != '\0') {
-        if (unlink(s_t1053_005_canary_path) == 0) {
+        if (unlink(s_t1053_005_canary_path) == 0 || errno == ENOENT) {
             s_t1053_005_canary_created = false;
             ctx->cleanup_success = true;
+            return RICO_PROBE_OK;
         } else {
             ctx->cleanup_success = false;
+            return RICO_PROBE_ERR_FAILED;
         }
     } else {
         ctx->cleanup_success = true;
@@ -88,6 +91,7 @@ static int probe_t1053_005_verify_zero_residue(rico_probe_ctx_t *ctx) {
             ctx->system_residue_detected = true;
             return RICO_PROBE_ERR_FAILED;
         }
+        memset(s_t1053_005_canary_path, 0, sizeof(s_t1053_005_canary_path));
     }
     ctx->system_residue_detected = false;
     return RICO_PROBE_OK;
