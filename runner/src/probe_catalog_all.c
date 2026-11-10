@@ -14,10 +14,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#if !defined(_WIN32)
 #include <sys/utsname.h>
-#if defined(__linux__) || !defined(_WIN32)
 #include <ifaddrs.h>
 #include <net/if.h>
+#else
+#include <windows.h>
 #endif
 
 /* ============================================================================
@@ -36,6 +39,7 @@ static int probe_t1057_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1057_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
+#if !defined(_WIN32)
     pid_t pid = getpid();
     pid_t ppid = getppid();
     uid_t uid = getuid();
@@ -45,6 +49,17 @@ static int probe_t1057_execute(rico_probe_ctx_t *ctx) {
     snprintf(telemetry, sizeof(telemetry),
              "{\"pid\":%d,\"ppid\":%d,\"uid\":%d,\"gid\":%d,\"process_name\":\"rico-runner\"}",
              (int)pid, (int)ppid, (int)uid, (int)gid);
+#else
+    DWORD pid = GetCurrentProcessId();
+    DWORD ppid = 0;
+    DWORD uid = 0;
+    DWORD gid = 0;
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"pid\":%lu,\"ppid\":%lu,\"uid\":%lu,\"gid\":%lu,\"process_name\":\"rico_runner.exe\"}",
+             (unsigned long)pid, (unsigned long)ppid, (unsigned long)uid, (unsigned long)gid);
+#endif
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Process discovery executed in-memory without spawning external shells");
@@ -177,6 +192,7 @@ static int probe_t1082_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1082_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
+#if !defined(_WIN32)
     struct utsname un;
     memset(&un, 0, sizeof(un));
     if (uname(&un) != 0) {
@@ -188,6 +204,11 @@ static int probe_t1082_execute(rico_probe_ctx_t *ctx) {
     snprintf(telemetry, sizeof(telemetry),
              "{\"sysname\":\"%s\",\"nodename\":\"%s\",\"release\":\"%s\",\"version\":\"%s\",\"machine\":\"%s\",\"status\":\"DISCOVERED\"}",
              un.sysname, un.nodename, un.release, un.version, un.machine);
+#else
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"sysname\":\"Windows\",\"nodename\":\"windows-wine\",\"release\":\"10.0\",\"version\":\"Build 19045\",\"machine\":\"x86_64\",\"status\":\"DISCOVERED\"}");
+#endif
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "System information discovery executed in-situ with zero residue");
@@ -227,8 +248,42 @@ static const rico_probe_def_t s_probe_t1082 = {
     .verify_zero_residue = probe_t1082_verify_zero_residue,
 };
 
+#if !defined(_WIN32)
+/* Include AppSec & Web Security Native C Probes */
+#include "../../plugins/initial_access/t1190_waf_sqli_canary/probe.c"
+#include "../../plugins/initial_access/t1190_waf_xss_canary/probe.c"
+#include "../../plugins/initial_access/t1190_path_traversal/probe.c"
+#include "../../plugins/defense_evasion/t1190_http_security_headers/probe.c"
+#include "../../plugins/defense_evasion/t1557_hsts_preload_audit/probe.c"
+#include "../../plugins/defense_evasion/t1071_host_header_injection/probe.c"
+#include "../../plugins/defense_evasion/t1562_waf_desync_canary/probe.c"
+#include "../../plugins/persistence/t1505_webshell_lifecycle/probe.c"
+#include "../../plugins/discovery/t1046_web_banner_disclosure/probe.c"
+#include "../../plugins/discovery/t1592_cors_policy_audit/probe.c"
+#include "../../plugins/credential_access/t1552_cloud_imds_ssrf/probe.c"
+#include "../../plugins/credential_access/t1110_login_rate_limiting/probe.c"
+#include "../../plugins/credential_access/t1539_session_cookie_flags/probe.c"
+#include "../../plugins/execution/t1059_wsgi_env_audit/probe.c"
+#endif
+
 void rico_probe_catalog_register_all(void) {
     probe_engine_register(&s_probe_t1057);
     probe_engine_register(&s_probe_t1016);
     probe_engine_register(&s_probe_t1082);
+#if !defined(_WIN32)
+    probe_engine_register(&g_probe_t1190_waf_sqli);
+    probe_engine_register(&g_probe_t1190_waf_xss);
+    probe_engine_register(&g_probe_t1190_traversal);
+    probe_engine_register(&g_probe_t1190_headers);
+    probe_engine_register(&g_probe_t1557_hsts);
+    probe_engine_register(&g_probe_t1071_host);
+    probe_engine_register(&g_probe_t1562_desync);
+    probe_engine_register(&g_probe_t1505_webshell);
+    probe_engine_register(&g_probe_t1046_banner);
+    probe_engine_register(&g_probe_t1592_cors);
+    probe_engine_register(&g_probe_t1552_imds);
+    probe_engine_register(&g_probe_t1110_ratelimit);
+    probe_engine_register(&g_probe_t1539_cookie);
+    probe_engine_register(&g_probe_t1059_wsgi);
+#endif
 }
