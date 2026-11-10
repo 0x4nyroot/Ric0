@@ -67,7 +67,10 @@ static int probe_t1570_gather_evidence(rico_probe_ctx_t *ctx) {
 static int probe_t1570_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
     if (access(s_t1570_canary_path, F_OK) == 0) {
-        unlink(s_t1570_canary_path);
+        if (unlink(s_t1570_canary_path) != 0) {
+            ctx->cleanup_success = false;
+            return RICO_PROBE_ERR_FAILED;
+        }
     }
     ctx->cleanup_success = true;
     return RICO_PROBE_OK;

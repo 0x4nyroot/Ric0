@@ -78,8 +78,14 @@ static int probe_t1021_004_execute(rico_probe_ctx_t *ctx) {
                 ssize_t n = recv(sock, banner, sizeof(banner) - 1, 0);
                 if (n > 0) {
                     banner[n] = '\0';
-                    /* Trim trailing CRLF */
-                    while (n > 0 && (banner[n - 1] == '\r' || banner[n - 1] == '\n')) {
+                    /* Sanitize quotes and control characters for JSON safety */
+                    for (ssize_t i = 0; i < n; i++) {
+                        if (banner[i] == '"' || banner[i] == '\\' || (unsigned char)banner[i] < 32) {
+                            banner[i] = ' ';
+                        }
+                    }
+                    /* Trim trailing spaces and CRLF */
+                    while (n > 0 && (banner[n - 1] == ' ' || banner[n - 1] == '\r' || banner[n - 1] == '\n')) {
                         banner[n - 1] = '\0';
                         n--;
                     }

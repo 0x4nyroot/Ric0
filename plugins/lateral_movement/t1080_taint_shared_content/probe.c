@@ -69,7 +69,10 @@ static int probe_t1080_gather_evidence(rico_probe_ctx_t *ctx) {
 static int probe_t1080_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
     if (access(s_t1080_canary_file, F_OK) == 0) {
-        unlink(s_t1080_canary_file);
+        if (unlink(s_t1080_canary_file) != 0) {
+            ctx->cleanup_success = false;
+            return RICO_PROBE_ERR_FAILED;
+        }
     }
     ctx->cleanup_success = true;
     return RICO_PROBE_OK;
