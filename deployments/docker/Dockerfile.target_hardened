@@ -16,7 +16,7 @@ WORKDIR /app
 
 # Copy runner source & C plugins SDK
 COPY runner/ /app/runner/
-COPY plugins/sdk/c/ /app/plugins/sdk/c/
+COPY plugins/ /app/plugins/
 
 # Compile the native C ephemeral runner with musl-libc
 RUN make -C /app/runner clean && make -C /app/runner

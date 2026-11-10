@@ -22,7 +22,7 @@ RUN wineboot -i
 
 # Copy runner source & C plugins SDK
 COPY runner/ /app/runner/
-COPY plugins/sdk/c/ /app/plugins/sdk/c/
+COPY plugins/ /app/plugins/
 
 # Cross-compile Windows Runner executable
 RUN make -C /app/runner clean && make -C /app/runner windows
