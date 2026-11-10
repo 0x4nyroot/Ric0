@@ -192,6 +192,16 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/lateral_movement/t1021_003_dcom_rpc/probe.c"
 #include "../../plugins/lateral_movement/t1563_002_rdp_session_hijack/probe.c"
 #include "../../plugins/lateral_movement/t1080_taint_shared_content/probe.c"
+
+/* Parti 2 Collection Native C Probes */
+#include "../../plugins/collection/t1005_data_local_system/probe.c"
+#include "../../plugins/collection/t1039_data_network_share/probe.c"
+#include "../../plugins/collection/t1056_001_keylogging_hook/probe.c"
+#include "../../plugins/collection/t1113_screen_capture/probe.c"
+#include "../../plugins/collection/t1115_clipboard_data/probe.c"
+#include "../../plugins/collection/t1119_automated_collection/probe.c"
+#include "../../plugins/collection/t1125_video_capture/probe.c"
+#include "../../plugins/collection/t1123_audio_capture/probe.c"
 #endif
 
 void rico_probe_catalog_register_all(void) {
@@ -281,5 +291,13 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1021_003);
     probe_engine_register(&g_probe_t1563_002);
     probe_engine_register(&g_probe_t1080);
+    probe_engine_register(&g_probe_t1005);
+    probe_engine_register(&g_probe_t1039);
+    probe_engine_register(&g_probe_t1056_001);
+    probe_engine_register(&g_probe_t1113);
+    probe_engine_register(&g_probe_t1115);
+    probe_engine_register(&g_probe_t1119);
+    probe_engine_register(&g_probe_t1125);
+    probe_engine_register(&g_probe_t1123);
 #endif
 }
