@@ -75,3 +75,29 @@ func TestUnifiedCatalog_Registration(t *testing.T) {
 		t.Errorf("expected T1498.001 (Phase 17) in unified catalog")
 	}
 }
+
+func TestBatch1Catalog_Registration(t *testing.T) {
+	if len(Batch1Catalog) != 50 {
+		t.Fatalf("expected exactly 50 Batch 1 techniques, got %d", len(Batch1Catalog))
+	}
+	for techID, entry := range Batch1Catalog {
+		if techID != entry.TechniqueID {
+			t.Errorf("mismatched key %s != %s", techID, entry.TechniqueID)
+		}
+		if entry.Tactic == "" || entry.TacticName == "" || entry.Name == "" || entry.Category == "" {
+			t.Errorf("incomplete catalog entry for Batch 1 technique %s", techID)
+		}
+		if entry.Phase != "Batch1" {
+			t.Errorf("expected Phase 'Batch1' for technique %s, got %s", techID, entry.Phase)
+		}
+		if !IsBatch1Technique(techID) {
+			t.Errorf("expected IsBatch1Technique(%s) to be true", techID)
+		}
+		if _, ok := GetCatalogTechnique(techID); !ok {
+			t.Errorf("expected Batch 1 technique %s to be present in UnifiedCatalog", techID)
+		}
+	}
+	if IsBatch1Technique("T9999") {
+		t.Errorf("expected IsBatch1Technique(T9999) to be false")
+	}
+}
