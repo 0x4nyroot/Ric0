@@ -212,6 +212,22 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/initial_access/t1189_drive_by_compromise/probe.c"
 #include "../../plugins/initial_access/t1195_002_supply_chain_integrity/probe.c"
 #include "../../plugins/initial_access/t1200_hardware_additions/probe.c"
+
+/* Parti 2 Defense Evasion Native C Probes */
+#include "../../plugins/defense_evasion/t1055_001_dll_injection/probe.c"
+#include "../../plugins/defense_evasion/t1055_002_process_hollowing/probe.c"
+#include "../../plugins/defense_evasion/t1055_012_argument_spoofing/probe.c"
+#include "../../plugins/defense_evasion/t1027_004_compile_after_delivery/probe.c"
+#include "../../plugins/defense_evasion/t1027_005_indicator_removal_tools/probe.c"
+#include "../../plugins/defense_evasion/t1140_deobfuscate_decode/probe.c"
+#include "../../plugins/defense_evasion/t1218_005_mshta_execution/probe.c"
+#include "../../plugins/defense_evasion/t1218_010_regsvr32_execution/probe.c"
+#include "../../plugins/defense_evasion/t1218_011_rundll32_execution/probe.c"
+#include "../../plugins/defense_evasion/t1216_signed_binary_proxy/probe.c"
+#include "../../plugins/defense_evasion/t1220_xsl_script_processing/probe.c"
+#include "../../plugins/defense_evasion/t1014_rootkit_kernel_module/probe.c"
+#include "../../plugins/defense_evasion/t1562_002_disable_windows_event_logging/probe.c"
+#include "../../plugins/defense_evasion/t1562_009_safe_mode_persistence/probe.c"
 #endif
 
 void rico_probe_catalog_register_all(void) {
@@ -317,5 +333,19 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1189);
     probe_engine_register(&g_probe_t1195_002);
     probe_engine_register(&g_probe_t1200);
+    probe_engine_register(&g_probe_t1055_001);
+    probe_engine_register(&g_probe_t1055_002);
+    probe_engine_register(&g_probe_t1055_012);
+    probe_engine_register(&g_probe_t1027_004);
+    probe_engine_register(&g_probe_t1027_005);
+    probe_engine_register(&g_probe_t1140);
+    probe_engine_register(&g_probe_t1218_005);
+    probe_engine_register(&g_probe_t1218_010);
+    probe_engine_register(&g_probe_t1218_011);
+    probe_engine_register(&g_probe_t1216);
+    probe_engine_register(&g_probe_t1220);
+    probe_engine_register(&g_probe_t1014);
+    probe_engine_register(&g_probe_t1562_002);
+    probe_engine_register(&g_probe_t1562_009);
 #endif
 }
