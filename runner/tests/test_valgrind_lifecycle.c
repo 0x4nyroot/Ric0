@@ -219,6 +219,42 @@ static void test_hal_monotonic_and_memory_zero_leak(void) {
     printf("  ✓ HAL monotonic time & secure zero zero-leak verified.\n");
 }
 
+
+static void test_batch1_catalog_probes_zero_leak(void) {
+    printf("[VALGRIND] Subsystem 6: Batch 1 (65 Native C Probes) Full Catalog Zero-Leak Audit...\n");
+
+    probe_engine_init();
+    size_t total = probe_engine_count();
+    printf("  -> Auditing %zu registered native C probes under Valgrind...\n", total);
+    assert(total >= 65);
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 256 * 1024));
+    runner_register_arena(&arena);
+
+    for (size_t i = 0; i < total; i++) {
+        const rico_probe_def_t *def = probe_engine_get_by_index(i);
+        assert(def != NULL);
+        if (!probe_engine_is_supported_on_current_host(def)) {
+            continue;
+        }
+        arena.offset = 0;
+        char *out_json = NULL;
+        size_t out_len = 0;
+        int rc = probe_engine_execute(def->plugin_id, "{}", &arena, &out_json, &out_len);
+        assert(rc == 0);
+        assert(out_json != NULL);
+        assert(out_len > 0);
+        assert(strstr(out_json, "\"cleanup_success\": true") != NULL);
+        assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+    }
+
+    assert(runner_cleanup_verify_residual() == 0);
+    arena_destroy_and_wipe(&arena);
+    runner_register_arena(NULL);
+    printf("  ✓ All %zu native C probes executed with 0 bytes leaked and 0 residue.\n", total);
+}
+
 int main(void) {
     printf("=================================================================\n");
     printf("  Rric00 Phase 12 Valgrind Comprehensive Lifecycle Verification\n");
@@ -229,6 +265,7 @@ int main(void) {
     test_protocol_framing_zero_leak();
     test_native_c_probe_execution_zero_leak();
     test_hal_monotonic_and_memory_zero_leak();
+    test_batch1_catalog_probes_zero_leak();
 
     // Final global residual audit
     int final_cleanup = runner_cleanup_verify_residual();
