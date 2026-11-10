@@ -168,6 +168,20 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/execution/t1106_native_api_execution/probe.c"
 #include "../../plugins/execution/t1569_002_service_execution/probe.c"
 #include "../../plugins/execution/t1059_006_python_interactive/probe.c"
+
+/* Parti 2 Persistence Native C Probes */
+#include "../../plugins/persistence/t1547_001_registry_run_keys/probe.c"
+#include "../../plugins/persistence/t1053_005_scheduled_tasks/probe.c"
+#include "../../plugins/persistence/t1543_003_windows_service/probe.c"
+#include "../../plugins/persistence/t1546_004_unix_shell_config/probe.c"
+#include "../../plugins/persistence/t1136_001_local_account_creation/probe.c"
+#include "../../plugins/persistence/t1546_015_com_hijacking/probe.c"
+#include "../../plugins/persistence/t1547_009_shortcut_modification/probe.c"
+#include "../../plugins/persistence/t1547_004_winlogon_helper_dll/probe.c"
+#include "../../plugins/persistence/t1574_002_dll_side_loading/probe.c"
+#include "../../plugins/persistence/t1546_008_accessibility_features/probe.c"
+#include "../../plugins/persistence/t1546_002_screensaver_persistence/probe.c"
+#include "../../plugins/persistence/t1546_012_ifeo_debugger/probe.c"
 #endif
 
 void rico_probe_catalog_register_all(void) {
@@ -237,5 +251,17 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1106);
     probe_engine_register(&g_probe_t1569_002);
     probe_engine_register(&g_probe_t1059_006);
+    probe_engine_register(&g_probe_t1547_001);
+    probe_engine_register(&g_probe_t1053_005);
+    probe_engine_register(&g_probe_t1543_003);
+    probe_engine_register(&g_probe_t1546_004);
+    probe_engine_register(&g_probe_t1136_001);
+    probe_engine_register(&g_probe_t1546_015);
+    probe_engine_register(&g_probe_t1547_009);
+    probe_engine_register(&g_probe_t1547_004);
+    probe_engine_register(&g_probe_t1574_002);
+    probe_engine_register(&g_probe_t1546_008);
+    probe_engine_register(&g_probe_t1546_002);
+    probe_engine_register(&g_probe_t1546_012);
 #endif
 }
