@@ -202,6 +202,16 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/collection/t1119_automated_collection/probe.c"
 #include "../../plugins/collection/t1125_video_capture/probe.c"
 #include "../../plugins/collection/t1123_audio_capture/probe.c"
+
+/* Parti 2 Initial Access Native C Probes */
+#include "../../plugins/initial_access/t1190_001_waf_sqli_bypass/probe.c"
+#include "../../plugins/initial_access/t1190_002_waf_xss_context/probe.c"
+#include "../../plugins/initial_access/t1190_003_traversal_canonicalization/probe.c"
+#include "../../plugins/initial_access/t1566_001_phishing_attachment/probe.c"
+#include "../../plugins/initial_access/t1566_002_spearphishing_link/probe.c"
+#include "../../plugins/initial_access/t1189_drive_by_compromise/probe.c"
+#include "../../plugins/initial_access/t1195_002_supply_chain_integrity/probe.c"
+#include "../../plugins/initial_access/t1200_hardware_additions/probe.c"
 #endif
 
 void rico_probe_catalog_register_all(void) {
@@ -299,5 +309,13 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1119);
     probe_engine_register(&g_probe_t1125);
     probe_engine_register(&g_probe_t1123);
+    probe_engine_register(&g_probe_t1190_001);
+    probe_engine_register(&g_probe_t1190_002);
+    probe_engine_register(&g_probe_t1190_003);
+    probe_engine_register(&g_probe_t1566_001);
+    probe_engine_register(&g_probe_t1566_002);
+    probe_engine_register(&g_probe_t1189);
+    probe_engine_register(&g_probe_t1195_002);
+    probe_engine_register(&g_probe_t1200);
 #endif
 }
