@@ -112,8 +112,8 @@ $$\sum \text{Mevcut} (15) + \sum \text{Parti 1-5} (360) = \mathbf{375 \text{ Saf
 
 ---
 
-### 🟡 PARTİ 2: Persistence, Lateral Movement, Collection, Initial Access (50 Prob | 58 Commit)
-*Hedef:* **100+ Saf C Probu Eşiğinin Aşılması (Milestone).** Kalıcılık, yanal hareket ve veri toplama alanlarında 50 yeni prob eklenerek toplam **115 proba** ulaşılır.
+### 🟢 PARTİ 2: Persistence, Lateral Movement, Collection, Initial Access (50 Prob | 58 Commit) - [TAMAMLANDI]
+*Hedef:* **100+ Saf C Probu Eşiğinin Aşılması (Milestone - Tamamlandı).** Kalıcılık, yanal hareket ve veri toplama alanlarında 50 yeni prob eklenerek toplam **115 proba** ulaşıldı. ASan/UBSan sıfır hata ve Valgrind sıfır bellek sızıntısı ile doğrulandı.
 
 #### A. Kapsanan 50 MITRE Tekniği:
 51. `T1547.001` - Registry Run Keys Canary (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`)
