@@ -596,6 +596,63 @@ func TestMCP_ServeStdio(t *testing.T) {
 	}
 }
 
+
+func TestMCP_Batch1Probes_ExecuteAndCatalog(t *testing.T) {
+	s := newTestServer()
+	ctx := context.Background()
+
+	batch1SampleProbes := []string{
+		"T1033",
+		"T1057",
+		"T1016",
+		"T1018",
+		"T1083",
+		"T1003.008",
+		"T1070.004",
+		"T1222.001",
+		"T1059.004",
+		"T1548.001",
+		"T1068",
+		"T1106",
+	}
+
+	for i, techID := range batch1SampleProbes {
+		reqJSON := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"%s","target_host":"127.0.0.1"}}}`, 700+i, techID)
+		respBytes, err := s.HandleMessage(ctx, []byte(reqJSON))
+		if err != nil {
+			t.Fatalf("unexpected error executing Batch 1 probe %s: %v", techID, err)
+		}
+
+		var resp Response
+		if err := json.Unmarshal(respBytes, &resp); err != nil {
+			t.Fatalf("failed unmarshaling response for %s: %v", techID, err)
+		}
+		resMap := resp.Result.(map[string]any)
+		content := resMap["content"].([]any)[0].(map[string]any)["text"].(string)
+
+		if !strings.Contains(content, `"status": "SUCCESS"`) {
+			t.Errorf("expected SUCCESS for Batch 1 probe %s, got: %s", techID, content)
+		}
+		if !strings.Contains(content, `"cleanup_success": true`) || !strings.Contains(content, `"system_residue_detected": false`) {
+			t.Errorf("expected zero-residue cleanup for Batch 1 probe %s, got: %s", techID, content)
+		}
+
+		infoReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"%s"}}}`, 800+i, techID)
+		infoBytes, err := s.HandleMessage(ctx, []byte(infoReq))
+		if err != nil {
+			t.Fatalf("unexpected error querying plugin info for %s: %v", techID, err)
+		}
+		var infoResp Response
+		if err := json.Unmarshal(infoBytes, &infoResp); err != nil {
+			t.Fatalf("failed unmarshaling plugin info for %s: %v", techID, err)
+		}
+		infoContent := infoResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !strings.Contains(infoContent, techID) || !strings.Contains(infoContent, "Pure Native C") {
+			t.Errorf("expected Batch 1 plugin info for %s, got: %s", techID, infoContent)
+		}
+	}
+}
+
 func mustMarshalRaw(v any) json.RawMessage {
 	b, err := json.Marshal(v)
 	if err != nil {
