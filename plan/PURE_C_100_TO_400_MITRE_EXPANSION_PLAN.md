@@ -5,7 +5,7 @@
 > **MCP Entegrasyonu:** Native Go Model Context Protocol (MCP 2024-11-05 / JSON-RPC 2.0) ile tam uyumluluk (`rico_execute_probe`, `rico_plugin_catalog`, `rico_recommend_probes`).  
 > **Bağlayıcı Standart:** [`GEMINI.md`](file:///home/ghost/Masaüstü/Rric00/GEMINI.md) — Mühendislik Dürüstlüğü, Sıfır Harici Bağımlılık, Sıfır Kalıntı (`explicit_bzero`), Fail-Closed Kapsam Denetimi, PostgreSQL Port `5099`.  
 > **Toplam Commit Hacmi:** 5 Partide Toplam **408 Atomik Commit**.  
-> **Mevcut Durum:** 15 Saf C Probu (`plugins/`) | Nihai Hedef: 375+ Saf C Probu.
+> **Mevcut Durum:** 65 Saf C Probu (`plugins/` — Parti 1 Tamamlandı ✅) | Nihai Hedef: 375+ Saf C Probu.
 
 ---
 
@@ -31,7 +31,7 @@ Arkadaşımızın geliştirdiği Native Go MCP Server (`control-plane/internal/m
 | Parti | Taktik Odakları | Yeni Prob | Kümülatif Prob | Commit Sayısı | Ana Başarı Kriteri |
 | :---: | :--- | :---: | :---: | :---: | :--- |
 | **Mevcut** | Web Canaries, Headers, T1082 | — | **15** | — | Temel C prob altyapısının doğrulanması |
-| **Parti 1** | Discovery, Credential Access, Defense Evasion, Execution | **+50** | **65** | **58 Commit** | Sıfır riskli çekirdek endpoint denetimlerinin tamamlanması |
+| **Parti 1 ✅** | Discovery, Credential Access, Defense Evasion, Execution | **+50** | **65** | **58 Commit (Tamamlandı)** | Sıfır riskli çekirdek endpoint denetimlerinin tamamlanması ✅ |
 | **Parti 2** | Persistence, Lateral Movement, Collection, Initial Access | **+50** | **115** | **58 Commit** | **100+ Saf C Probu Eşiğinin Aşılması** (Milestone) |
 | **Parti 3** | Privilege Escalation, Windows DACL/Token, Linux PAM/Caps | **+75** | **190** | **85 Commit** | Derin işletim sistemi yetki ve kimlik denetimleri |
 | **Parti 4** | Active Directory, Kerberos, Egress C2, Network Segmentation | **+85** | **275** | **95 Commit** | Kurumsal ağ, AD ve domain kontrol mekanizmaları |
@@ -46,7 +46,7 @@ $$\sum \text{Mevcut} (15) + \sum \text{Parti 1-5} (360) = \mathbf{375 \text{ Saf
 
 ---
 
-### 🟢 PARTİ 1: Discovery, Credential Access, Defense Evasion, Execution (50 Prob | 58 Commit)
+### ✅ PARTİ 1: Discovery, Credential Access, Defense Evasion, Execution (50 Prob | 58 Commit) — TAMAMLANDI
 *Hedef:* Sıfır sistem riski taşıyan, yüksek adli kanıt değerli çekirdek endpoint keşif ve denetim probları. Mevcut 15 probun üzerine 50 yeni prob eklenerek toplam sayı **65'e** çıkarılır.
 
 #### A. Kapsanan 50 MITRE Tekniği:
