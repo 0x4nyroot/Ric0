@@ -22,7 +22,7 @@ requirements:
 
 safety_contract:
   timeout_seconds: 15
-  reversibility: "fully_reversible"
+  reversibility: "full"
   impact_level: "low"
   requires_network: false
 

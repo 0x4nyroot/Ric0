@@ -151,7 +151,9 @@ func (v *Validator) validateSafetyContract(safety *SafetyContract) error {
 	}
 
 	switch safety.Reversibility {
-	case "full", "partial", "read_only":
+	case "full", "fully_reversible":
+		safety.Reversibility = "full"
+	case "partial", "read_only":
 	default:
 		return fmt.Errorf("%w: got '%s'", ErrInvalidReversibility, safety.Reversibility)
 	}
@@ -172,7 +174,7 @@ func (v *Validator) validateCleanup(cleanup *Cleanup) error {
 	}
 
 	switch cleanup.ActionType {
-	case "in_situ", "scripted", "reboot":
+	case "in_situ", "scripted", "reboot", "command":
 	default:
 		return fmt.Errorf("%w: got '%s'", ErrInvalidCleanupAction, cleanup.ActionType)
 	}
