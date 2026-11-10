@@ -93,7 +93,7 @@ static void test_engine_init_and_catalog_count(void) {
     assert(probe_engine_register(&s_mock_probe) == 0);
     size_t count = probe_engine_count();
     printf("    -> Found %zu registered probes in engine catalog\n", count);
-    assert(count >= 65);
+    assert(count >= 115);
     printf("    ✓ Engine loaded successfully.\n");
 }
 

@@ -128,10 +128,10 @@ bin:
 	mkdir -p bin
 
 $(RUNNER_BIN): src/main.c $(COMMON_OBJS) | bin
-	$(CC) $(CFLAGS) $< $(COMMON_OBJS) -o $@
+	$(CC) $(CFLAGS) $< $(COMMON_OBJS) $(LDFLAGS) -o $@
 
 bin/%: tests/%.c $(COMMON_OBJS) | bin
-	$(CC) $(CFLAGS) $< $(COMMON_OBJS) -o $@
+	$(CC) $(CFLAGS) $< $(COMMON_OBJS) $(LDFLAGS) -o $@
 
 benchmark: bin/benchmark_startup bin/benchmark_memory
 	./bin/benchmark_startup
@@ -157,8 +157,9 @@ test: $(TEST_BINS)
 	./bin/test_crash_resilience
 	./bin/test_probe_engine
 
-test_asan: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto
-test_asan: clean test
+test_asan: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
+test_asan: LDFLAGS = -fsanitize=address,undefined
+test_asan: clean test $(RUNNER_BIN)
 
 test_asan_strict: check_toolchain $(ASAN_TEST_BINS)
 	@echo "================================================================="

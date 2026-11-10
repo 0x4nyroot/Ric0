@@ -220,13 +220,13 @@ static void test_hal_monotonic_and_memory_zero_leak(void) {
 }
 
 
-static void test_batch1_catalog_probes_zero_leak(void) {
-    printf("[VALGRIND] Subsystem 6: Batch 1 (65 Native C Probes) Full Catalog Zero-Leak Audit...\n");
+static void test_batch2_catalog_probes_zero_leak(void) {
+    printf("[VALGRIND] Subsystem 6: Batch 2 (115 Native C Probes) Full Catalog Zero-Leak Audit...\n");
 
     probe_engine_init();
     size_t total = probe_engine_count();
     printf("  -> Auditing %zu registered native C probes under Valgrind...\n", total);
-    assert(total >= 65);
+    assert(total >= 115);
 
     memory_arena_t arena;
     assert(arena_init_dynamic(&arena, 256 * 1024));
@@ -265,7 +265,7 @@ int main(void) {
     test_protocol_framing_zero_leak();
     test_native_c_probe_execution_zero_leak();
     test_hal_monotonic_and_memory_zero_leak();
-    test_batch1_catalog_probes_zero_leak();
+    test_batch2_catalog_probes_zero_leak();
 
     // Final global residual audit
     int final_cleanup = runner_cleanup_verify_residual();
