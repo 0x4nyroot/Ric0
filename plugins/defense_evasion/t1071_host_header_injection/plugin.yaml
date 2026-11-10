@@ -1,0 +1,51 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1071-host-injection"
+  name: "Reverse Proxy Host Header Poisoning Defense Audit"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Audits reverse proxy and web application validation of HTTP Host headers to prevent cache poisoning and password reset hijacking."
+  category: "Defense Evasion"
+
+mitre_attack:
+  tactic: "TA0005 - Defense Evasion"
+  technique_id: "T1071"
+  subtechnique_id: "T1071.001"
+  matrix: "enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+
+parameters:
+  target_host:
+    type: "string"
+    default: "127.0.0.1"
+    description: "Target web server IP/hostname"
+  target_port:
+    type: "integer"
+    default: 80
+    description: "Target HTTP port"
+
+cleanup:
+  mandatory: true
+  action_type: "command"
+  description: "Read-only socket probe. Clears in-memory buffers."
+
+evidence_contract:
+  expected_keys:
+    - "http_status"
+    - "host_validated"
+    - "verdict"
+  sha256_hashing: true

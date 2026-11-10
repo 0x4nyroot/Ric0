@@ -213,10 +213,11 @@ func main() {
 
 	jobQueue := jobqueue.NewPriorityJobQueue(1000)
 
-	_, privKey, err := protocol.GenerateEd25519KeyPair()
+	pubKey, privKey, err := protocol.GenerateEd25519KeyPair()
 	if err != nil {
 		log.Fatalf("[FATAL] Failed to generate master Ed25519 wire key: %v", err)
 	}
+	log.Printf("[INFO] Master Ed25519 wire public key: %x\n", pubKey)
 
 	dispatcher, err := orchestrator.NewWireDispatcher(orchestrator.DispatcherConfig{
 		ListenAddr:    *wireAddr,
@@ -295,7 +296,9 @@ func main() {
 	var httpServer *http.Server
 	if *httpAddr != "" {
 		mux := http.NewServeMux()
-		mux.Handle("/healthz", HealthHandler(pinger, verCheck, activePort))
+		healthH := HealthHandler(pinger, verCheck, activePort)
+		mux.Handle("/healthz", healthH)
+		mux.Handle("/health", healthH)
 		RegisterProfilingRoutes(mux)
 
 		validationAPI := NewValidationAPI(orch, repos.ValidationRuns, repos.Evidence, pluginPipeline)

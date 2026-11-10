@@ -1,0 +1,145 @@
+package detection
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestWazuhProvider_AuthAndPing(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/security/user/authenticate":
+			user, pass, ok := r.BasicAuth()
+			if !ok || user != "wazuh-wui" || pass != "Secret123" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"data": map[string]string{
+					"token": "wazuh_jwt_sample_token_12345",
+				},
+				"error": 0,
+			})
+		case "/manager/status":
+			auth := r.Header.Get("Authorization")
+			if auth != "Bearer wazuh_jwt_sample_token_12345" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"data":{"status":"running"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	provider, err := NewWazuhProvider(WazuhConfig{
+		BaseURL:  server.URL,
+		Username: "wazuh-wui",
+		Password: "Secret123",
+	})
+	if err != nil {
+		t.Fatalf("unexpected NewWazuhProvider error: %v", err)
+	}
+
+	if provider.Name() != SourceWazuh {
+		t.Errorf("expected SourceWazuh, got %s", provider.Name())
+	}
+
+	ctx := context.Background()
+	if err := provider.Ping(ctx); err != nil {
+		t.Errorf("expected successful ping, got %v", err)
+	}
+}
+
+func TestWazuhProvider_QueryDetections(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/security/user/authenticate":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"data": map[string]string{
+					"token": "valid_token",
+				},
+				"error": 0,
+			})
+		case "/alerts":
+			if r.Header.Get("Authorization") != "Bearer valid_token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"data": map[string]interface{}{
+					"affected_items": []map[string]interface{}{
+						{
+							"id":        "wazuh-alert-99182",
+							"timestamp": time.Now().Format(time.RFC3339),
+							"rule": map[string]interface{}{
+								"id":          5501,
+								"level":       7,
+								"description": "PAM authentication failure detected on target",
+								"mitre": map[string]interface{}{
+									"id": []string{"T1110.001"},
+								},
+							},
+							"agent": map[string]interface{}{
+								"id":   "001",
+								"name": "rico-target-linux-standard",
+								"ip":   "172.38.0.20",
+							},
+							"full_log": "pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0",
+						},
+					},
+					"total_affected_items": 1,
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	provider, err := NewWazuhProvider(WazuhConfig{
+		BaseURL:  server.URL,
+		Username: "admin",
+		Password: "password",
+	})
+	if err != nil {
+		t.Fatalf("unexpected NewWazuhProvider error: %v", err)
+	}
+
+	query := DetectionQuery{
+		RunID:       "run-test-123",
+		TargetIP:    "172.38.0.20",
+		TechniqueID: "T1110.001",
+		StartTime:   time.Now().Add(-5 * time.Second),
+		EndTime:     time.Now(),
+	}
+
+	records, err := provider.QueryDetections(context.Background(), query)
+	if err != nil {
+		t.Fatalf("QueryDetections failed: %v", err)
+	}
+
+	if len(records) != 1 {
+		t.Fatalf("expected 1 record, got %d", len(records))
+	}
+
+	rec := records[0]
+	if rec.AlertID != "wazuh-alert-99182" {
+		t.Errorf("expected wazuh-alert-99182, got %s", rec.AlertID)
+	}
+	if rec.Source != SourceWazuh {
+		t.Errorf("expected SourceWazuh, got %s", rec.Source)
+	}
+	if rec.Verdict != VerdictDetected {
+		t.Errorf("expected VerdictDetected, got %s", rec.Verdict)
+	}
+}

@@ -1,0 +1,51 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1110-rate-limit"
+  name: "Web Authentication Rate Limiting & 429 Throttle Audit"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Audits login endpoint anti-automation by dispatching a strictly bounded batch of 3 synthetic requests to test 429/throttle triggers without service degradation."
+  category: "Credential Access"
+
+mitre_attack:
+  tactic: "TA0006 - Credential Access"
+  technique_id: "T1110"
+  subtechnique_id: "T1110.001"
+  matrix: "enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+
+parameters:
+  target_host:
+    type: "string"
+    default: "127.0.0.1"
+    description: "Target login endpoint host"
+  target_port:
+    type: "integer"
+    default: 80
+    description: "Target HTTP port"
+
+cleanup:
+  mandatory: true
+  action_type: "command"
+  description: "Read-only socket probe. Clears in-memory buffers."
+
+evidence_contract:
+  expected_keys:
+    - "probes_sent"
+    - "rate_limit_triggered"
+    - "verdict"
+  sha256_hashing: true

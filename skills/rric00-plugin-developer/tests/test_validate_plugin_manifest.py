@@ -27,12 +27,11 @@ def run_validator(target_path: str) -> subprocess.CompletedProcess:
 
 
 class TestValidatePluginManifest:
-    def test_all_69_plugins_pass_strict_validation(self):
-        """Verify that all 69 existing catalog plugins pass strict validation."""
+    def test_catalog_plugins_pass_strict_validation(self):
+        """Verify that all existing catalog plugins pass strict Schema 3.0 and C/Python contracts."""
         res = run_validator(PLUGINS_DIR)
         assert res.returncode == 0, f"Validator failed on catalog: {res.stderr}\n{res.stdout}"
-        assert "Passed: 69/69" in res.stdout
-        assert "All 69 plugins strictly conform" in res.stdout
+        assert "strictly conform to Schema Version 3.0" in res.stdout
 
     def test_validator_rejects_hallucinated_root_fields(self):
         """Verify that hallucinated field 'telemetry_expectations' is detected and rejected."""

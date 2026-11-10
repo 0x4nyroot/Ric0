@@ -93,6 +93,22 @@ MANDATORY_LIFECYCLE_METHODS = {
     "cleanup",
 }
 
+MANDATORY_C_LIFECYCLE_METHODS = {
+    "pre_check",
+    "execute",
+    "gather_evidence",
+    "cleanup",
+    "verify_zero_residue",
+}
+
+FORBIDDEN_C_CALLS = {
+    "system(": "Raw shell execution via system() is strictly forbidden per GEMINI.md",
+    "popen(": "Raw shell pipeline via popen() is strictly forbidden per GEMINI.md",
+    "execvp(": "Spawning external process via execvp() is strictly forbidden per GEMINI.md",
+    "execl(": "Spawning external process via execl() is strictly forbidden per GEMINI.md",
+    "execv(": "Spawning external process via execv() is strictly forbidden per GEMINI.md",
+}
+
 
 class ValidationError(Exception):
     """Raised when a manifest or plugin violates strict schema rules."""
@@ -224,8 +240,39 @@ def validate_python_file(file_path: str) -> tuple[bool, list[str]]:
     return len(errors) == 0, errors
 
 
+def validate_c_file(file_path: str) -> tuple[bool, list[str]]:
+    """Validate a companion native C probe against forbidden shell calls and 5-phase lifecycle contracts."""
+    errors: list[str] = []
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+
+        content = "".join(lines)
+
+        # 1. Check for forbidden shell/process invocation
+        for forbidden_call, reason in FORBIDDEN_C_CALLS.items():
+            if forbidden_call in content:
+                for line_num, line in enumerate(lines, 1):
+                    if forbidden_call in line:
+                        errors.append(f"Line {line_num}: Forbidden call '{forbidden_call}' detected: {reason}")
+
+        # 2. Check for inclusion of rico_probe.h
+        if "rico_probe.h" not in content:
+            errors.append("Missing mandatory inclusion of 'rico_probe.h' SDK header")
+
+        # 3. Check for 5 mandatory lifecycle functions
+        for method in MANDATORY_C_LIFECYCLE_METHODS:
+            if method not in content:
+                errors.append(f"Missing mandatory 5-phase lifecycle implementation: '{method}'")
+
+    except Exception as ex:
+        errors.append(f"C source reading error: {ex}")
+
+    return len(errors) == 0, errors
+
+
 def scan_directory(base_dir: str) -> tuple[int, int, list[str]]:
-    """Scan directory recursively for plugin.yaml and plugin.py files."""
+    """Scan directory recursively for plugin.yaml and companion C/Python probe files."""
     total_manifests = 0
     passed_manifests = 0
     all_errors: list[str] = []
@@ -236,26 +283,37 @@ def scan_directory(base_dir: str) -> tuple[int, int, list[str]]:
             yaml_path = os.path.join(root, "plugin.yaml")
             ok_yaml, errs_yaml = validate_manifest_file(yaml_path)
 
-            ok_py = True
-            errs_py: list[str] = []
-            py_path = os.path.join(root, "plugin.py")
-            if os.path.isfile(py_path):
-                ok_py, errs_py = validate_python_file(py_path)
+            ok_code = True
+            errs_code: list[str] = []
 
-            if ok_yaml and ok_py:
+            probe_c = os.path.join(root, "probe.c")
+            plugin_c = os.path.join(root, "plugin.c")
+            plugin_py = os.path.join(root, "plugin.py")
+
+            if os.path.isfile(probe_c):
+                ok_code, errs_code = validate_c_file(probe_c)
+            elif os.path.isfile(plugin_c):
+                ok_code, errs_code = validate_c_file(plugin_c)
+            elif os.path.isfile(plugin_py):
+                ok_code, errs_code = validate_python_file(plugin_py)
+            else:
+                ok_code = False
+                errs_code.append("Missing code entrypoint: no 'probe.c', 'plugin.c', or 'plugin.py' found in plugin directory")
+
+            if ok_yaml and ok_code:
                 passed_manifests += 1
             else:
                 for err in errs_yaml:
                     all_errors.append(f"[{yaml_path}] {err}")
-                for err in errs_py:
-                    all_errors.append(f"[{py_path}] {err}")
+                for err in errs_code:
+                    all_errors.append(f"[{root}] {err}")
 
     return total_manifests, passed_manifests, all_errors
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Rric00 Strict Manifest and Code Schema Validator (Schema v3.0)"
+        description="Rric00 Strict Manifest and Code Schema Validator (Schema v3.0 & Pure C/Python Contracts)"
     )
     parser.add_argument("path", nargs="?", default="plugins", help="File or directory to validate")
     parser.add_argument("--all", action="store_true", help="Recursively validate all plugins in target directory")
@@ -264,7 +322,17 @@ def main():
     target_path = os.path.abspath(args.path)
 
     if os.path.isfile(target_path):
-        if target_path.endswith(".py"):
+        if target_path.endswith(".c"):
+            ok, errs = validate_c_file(target_path)
+            if ok:
+                print(f"[+] VALID: {target_path} strictly conforms to Native C Probe 5-phase lifecycle contracts.")
+                sys.exit(0)
+            else:
+                print(f"[-] FAILED: {target_path} violates Native C probe rules:")
+                for e in errs:
+                    print(f"    - {e}")
+                sys.exit(1)
+        elif target_path.endswith(".py"):
             ok, errs = validate_python_file(target_path)
             if ok:
                 print(f"[+] VALID: {target_path} strictly conforms to Python SDK lifecycle contracts.")
@@ -276,11 +344,25 @@ def main():
                 sys.exit(1)
         else:
             ok, errs = validate_manifest_file(target_path)
-            companion_py = os.path.join(os.path.dirname(target_path), "plugin.py")
-            if os.path.isfile(companion_py):
-                py_ok, py_errs = validate_python_file(companion_py)
-                ok = ok and py_ok
-                errs.extend(py_errs)
+            companion_dir = os.path.dirname(target_path)
+            probe_c = os.path.join(companion_dir, "probe.c")
+            plugin_c = os.path.join(companion_dir, "plugin.c")
+            companion_py = os.path.join(companion_dir, "plugin.py")
+
+            code_ok = True
+            code_errs: list[str] = []
+            if os.path.isfile(probe_c):
+                code_ok, code_errs = validate_c_file(probe_c)
+            elif os.path.isfile(plugin_c):
+                code_ok, code_errs = validate_c_file(plugin_c)
+            elif os.path.isfile(companion_py):
+                code_ok, code_errs = validate_python_file(companion_py)
+            else:
+                code_ok = False
+                code_errs.append("No companion 'probe.c', 'plugin.c', or 'plugin.py' found")
+
+            ok = ok and code_ok
+            errs.extend(code_errs)
 
             if ok:
                 print(f"[+] VALID: {target_path} strictly conforms to Schema Version 3.0.")

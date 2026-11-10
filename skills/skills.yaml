@@ -33,7 +33,7 @@ skills:
     version: "1.0.0"
     path: "skills/rric00-plugin-developer"
     entrypoint: "SKILL.md"
-    description: "Autonomous Rric00 security validation plugin developer skill. Guides AI models and developers in authoring deterministic, zero-residue MITRE ATT&CK validation plugins adhering to Schema Version 3.0 and the 5-phase Python SDK lifecycle without hallucinations."
+    description: "Autonomous Rric00 security validation plugin developer skill. Guides AI models and developers in authoring deterministic, zero-residue MITRE ATT&CK native C validation probes adhering to Schema Version 3.0 and the 5-phase C SDK lifecycle (rico_probe.h) without hallucinations."
     runtimes:
       - "antigravity-2.0"
       - "gemini-cli"
@@ -43,6 +43,7 @@ skills:
       scaffolder: "skills/rric00-plugin-developer/scripts/scaffold_plugin.py"
       manifest_validator: "skills/rric00-plugin-developer/scripts/validate_plugin_manifest.py"
     templates:
+      c_probe: "skills/rric00-plugin-developer/templates/template_probe.c"
       python_sdk: "skills/rric00-plugin-developer/templates/template_plugin.py"
       yaml_manifest: "skills/rric00-plugin-developer/templates/template_plugin.yaml"
     enforced_policies:

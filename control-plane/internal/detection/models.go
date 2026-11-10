@@ -17,6 +17,7 @@ const (
 	SourceDefender    SourceType = "defender"
 	SourceSplunk      SourceType = "splunk"
 	SourceSentinel    SourceType = "sentinel"
+	SourceWazuh       SourceType = "wazuh"
 	SourceSimulated   SourceType = "simulated"
 )
 

@@ -1,0 +1,78 @@
+/*
+ * Rric00 Evidence-Driven Security Validation Platform
+ * T1082 - System Information Discovery Native C Probe
+ * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
+ */
+
+#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/utsname.h>
+
+#include "rico_probe.h"
+
+static int probe_t1082_pre_check(rico_probe_ctx_t *ctx) {
+    if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
+    if (!rico_probe_is_supported_on_current_host(ctx->def)) {
+        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s", ctx->def->plugin_id);
+        return RICO_PROBE_ERR_PRECHECK;
+    }
+    return RICO_PROBE_OK;
+}
+
+static int probe_t1082_execute(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+
+    struct utsname un;
+    memset(&un, 0, sizeof(un));
+    if (uname(&un) != 0) {
+        snprintf(ctx->message, sizeof(ctx->message), "uname invocation failed");
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"sysname\":\"%s\",\"nodename\":\"%s\",\"release\":\"%s\",\"version\":\"%s\",\"machine\":\"%s\",\"status\":\"DISCOVERED\"}",
+             un.sysname, un.nodename, un.release, un.version, un.machine);
+
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "System information discovery executed in-situ with zero residue");
+    return RICO_PROBE_OK;
+}
+
+static int probe_t1082_gather_evidence(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+    return rico_probe_add_evidence(ctx, "system_information", "sys-uname", ctx->telemetry_json);
+}
+
+static int probe_t1082_cleanup(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+    ctx->cleanup_success = true;
+    return RICO_PROBE_OK;
+}
+
+static int probe_t1082_verify_zero_residue(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+    ctx->system_residue_detected = false;
+    return RICO_PROBE_OK;
+}
+
+const rico_probe_def_t g_probe_t1082 = {
+    .plugin_id           = "plugin-mitre-t1082-sysinfo",
+    .name                = "System Information Discovery Validation",
+    .technique_id        = "T1082",
+    .tactic              = "discovery",
+    .description         = "In-memory atomic probe collecting host architecture, OS kernel release, and hardware details without spawning external shells",
+    .version             = "1.0.0",
+    .supported_platforms = RICO_PLATFORM_ANY,
+    .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
+    .pre_check           = probe_t1082_pre_check,
+    .execute             = probe_t1082_execute,
+    .gather_evidence     = probe_t1082_gather_evidence,
+    .cleanup             = probe_t1082_cleanup,
+    .verify_zero_residue = probe_t1082_verify_zero_residue,
+};

@@ -56,13 +56,13 @@ int probe_engine_init(void) {
 
     memset(s_registry, 0, sizeof(s_registry));
     s_registry_count = 0;
+    s_initialized = true;
 
     /* Call auto-generated catalog registration if linked */
     if (rico_probe_catalog_register_all) {
         rico_probe_catalog_register_all();
     }
 
-    s_initialized = true;
     return 0;
 }
 

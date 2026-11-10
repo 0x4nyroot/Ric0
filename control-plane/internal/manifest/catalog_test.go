@@ -54,3 +54,24 @@ func TestPhase14BCatalog_Registration(t *testing.T) {
 		t.Errorf("expected IsPhase14BTechnique(T9999) to be false")
 	}
 }
+
+func TestUnifiedCatalog_Registration(t *testing.T) {
+	catalog := GetUnifiedCatalog()
+	if len(catalog) < 300 {
+		t.Fatalf("expected at least 300 techniques in unified catalog, got %d", len(catalog))
+	}
+
+	// Verify lookups across phases
+	if _, ok := GetCatalogTechnique("T1548.003"); !ok {
+		t.Errorf("expected T1548.003 (Phase 14A) in unified catalog")
+	}
+	if _, ok := GetCatalogTechnique("T1059.001"); !ok {
+		t.Errorf("expected T1059.001 (Phase 14B) in unified catalog")
+	}
+	if _, ok := GetCatalogTechnique("T1574.002"); !ok {
+		t.Errorf("expected T1574.002 (Phase 16) in unified catalog")
+	}
+	if _, ok := GetCatalogTechnique("T1498.001"); !ok {
+		t.Errorf("expected T1498.001 (Phase 17) in unified catalog")
+	}
+}

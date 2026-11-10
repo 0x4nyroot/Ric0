@@ -1,0 +1,182 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// ResourceHandler loads and returns resource content.
+type ResourceHandler func(ctx context.Context, s *Server, uri string) (*ResourceContent, error)
+
+// RegisteredResource wraps Resource metadata with content retriever.
+type RegisteredResource struct {
+	Resource Resource
+	Handler  ResourceHandler
+}
+
+// BuiltinResources returns all static and dynamic resources exposed by Rico MCP.
+func BuiltinResources() []RegisteredResource {
+	return []RegisteredResource{
+		{
+			Resource: Resource{
+				URI:         "rico://rules/gemini",
+				Name:        "Rric00 Architectural Principles & Rules (GEMINI.md)",
+				Description: "Mandatory project rules: Port 5099, fail-closed scope, ephemeral C runner, zero residue, and engineering honesty.",
+				MimeType:    "text/markdown",
+			},
+			Handler: handleResourceGeminiRules,
+		},
+		{
+			Resource: Resource{
+				URI:         "rico://skills/security-operator",
+				Name:        "Rric00 Security Operator Skill (Purple-Team)",
+				Description: "Enterprise purple-team operator workflows for orchestrating atomic validation runs, managing fail-closed scope tokens, and inspecting forensic evidence.",
+				MimeType:    "text/markdown",
+			},
+			Handler: handleResourceSecurityOperatorSkill,
+		},
+		{
+			Resource: Resource{
+				URI:         "rico://skills/plugin-developer",
+				Name:        "Rric00 Pure C Plugin Developer Skill",
+				Description: "Guidelines for developing deterministic, zero-residue MITRE ATT&CK native C validation probes adhering to rico_probe.h and the 5-phase lifecycle.",
+				MimeType:    "text/markdown",
+			},
+			Handler: handleResourcePluginDeveloperSkill,
+		},
+		{
+			Resource: Resource{
+				URI:         "rico://skills/claude-red-bridge",
+				Name:        "Claude Red Offensive Intelligence Bridge & Safety Axioms",
+				Description: "Offensive-to-validation transformation rules adhering to the 4 Safety Axioms: Inspection over Exploitation, Canary over Credential Stealing, Ephemeral Rollback, Bounded Probe.",
+				MimeType:    "text/markdown",
+			},
+			Handler: handleResourceClaudeRedBridgeSkill,
+		},
+		{
+			Resource: Resource{
+				URI:         "rico://plugins/catalog",
+				Name:        "MITRE ATT&CK C Probe Catalog Overview",
+				Description: "Summary of the 350+ atomic C validation probes catalog across 12 MITRE enterprise tactics.",
+				MimeType:    "text/markdown",
+			},
+			Handler: handleResourcePluginCatalog,
+		},
+		{
+			Resource: Resource{
+				URI:         "rico://scope/active",
+				Name:        "Active Scope Policy & Boundary Constraints",
+				Description: "Fail-closed scope boundaries, allowed private CIDRs, prohibited port list (port 5432 strictly banned; 5099 mandatory).",
+				MimeType:    "text/markdown",
+			},
+			Handler: handleResourceActiveScope,
+		},
+	}
+}
+
+func handleResourceGeminiRules(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
+	geminiPath := filepath.Join(s.projectRoot, "GEMINI.md")
+	content, err := os.ReadFile(geminiPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed reading GEMINI.md: %w", err)
+	}
+
+	return &ResourceContent{
+		URI:      uri,
+		MimeType: "text/markdown",
+		Text:     string(content),
+	}, nil
+}
+
+func handleResourceSecurityOperatorSkill(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
+	skillPath := filepath.Join(s.projectRoot, "skills", "rric00-security-operator", "SKILL.md")
+	content, err := os.ReadFile(skillPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed reading security-operator SKILL.md: %w", err)
+	}
+
+	return &ResourceContent{
+		URI:      uri,
+		MimeType: "text/markdown",
+		Text:     string(content),
+	}, nil
+}
+
+func handleResourcePluginDeveloperSkill(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
+	skillPath := filepath.Join(s.projectRoot, "skills", "rric00-plugin-developer", "SKILL.md")
+	content, err := os.ReadFile(skillPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed reading plugin-developer SKILL.md: %w", err)
+	}
+
+	return &ResourceContent{
+		URI:      uri,
+		MimeType: "text/markdown",
+		Text:     string(content),
+	}, nil
+}
+
+func handleResourceClaudeRedBridgeSkill(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
+	skillPath := filepath.Join(s.projectRoot, "skills", "rric00-claude-red-bridge", "SKILL.md")
+	content, err := os.ReadFile(skillPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed reading claude-red-bridge SKILL.md: %w", err)
+	}
+
+	return &ResourceContent{
+		URI:      uri,
+		MimeType: "text/markdown",
+		Text:     string(content),
+	}, nil
+}
+
+func handleResourcePluginCatalog(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
+	text := `# 🛡️ Rric00 Native C Validation Probes Catalog
+
+The catalog consists of 350 atomic security validation probes written in pure C adhering to the 5-phase lifecycle:
+1. pre_check
+2. execute
+3. gather_evidence
+4. cleanup
+5. verify_zero_residue
+
+## Tactics Covered (12 Enterprise Tactics):
+- TA0001: Initial Access
+- TA0002: Execution
+- TA0003: Persistence
+- TA0004: Privilege Escalation
+- TA0005: Defense Evasion
+- TA0006: Credential Access
+- TA0007: Discovery
+- TA0008: Lateral Movement
+- TA0009: Collection
+- TA0010: Exfiltration
+- TA0011: Command and Control
+- TA0040: Impact
+
+Each probe links against plugins/sdk/c/include/rico_probe.h and executes in memory within the Ephemeral Runner with bounded arena allocation.
+`
+	return &ResourceContent{
+		URI:      uri,
+		MimeType: "text/markdown",
+		Text:     text,
+	}, nil
+}
+
+func handleResourceActiveScope(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
+	text := `# 🛡️ Rric00 Active Execution Scope & Policies
+
+- Policy Mode: FAIL-CLOSED (Unsigned or out-of-scope executions are strictly aborted)
+- Allowed Target Ranges: RFC 1918 Private CIDRs (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) and Loopback (127.0.0.1)
+- Prohibited Ports: Port 5432 (PostgreSQL MUST ALWAYS use port 5099 per GEMINI.md)
+- Cryptographic Signature: Ed25519 signed Scope Tokens required for remote targets
+- Residue Policy: ZERO-RESIDUE MANDATORY (Every test must verify 0 files, 0 persistent processes, 0 registry keys left behind)
+`
+	return &ResourceContent{
+		URI:      uri,
+		MimeType: "text/markdown",
+		Text:     text,
+	}, nil
+}
