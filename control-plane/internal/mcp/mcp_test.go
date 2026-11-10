@@ -653,6 +653,122 @@ func TestMCP_Batch1Probes_ExecuteAndCatalog(t *testing.T) {
 	}
 }
 
+func TestMCP_Batch2Probes_ExecuteAndCatalog(t *testing.T) {
+	s := newTestServer()
+	ctx := context.Background()
+
+	batch2SampleProbes := []string{
+		"T1547.001",
+		"T1053.005",
+		"T1546.004",
+		"T1021.001",
+		"T1021.004",
+		"T1570",
+		"T1080",
+		"T1005",
+		"T1056.001",
+		"T1113",
+		"T1115",
+		"T1119",
+		"T1123",
+		"T1125",
+		"T1190.001",
+		"T1190.002",
+		"T1190.003",
+		"T1566.001",
+		"T1200",
+		"T1055.001",
+		"T1055.002",
+		"T1055.012",
+		"T1027.004",
+		"T1027.005",
+		"T1140",
+		"T1014",
+		"T1562.002",
+		"T1562.009",
+	}
+
+	for i, techID := range batch2SampleProbes {
+		reqJSON := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"%s","target_host":"127.0.0.1"}}}`, 900+i, techID)
+		respBytes, err := s.HandleMessage(ctx, []byte(reqJSON))
+		if err != nil {
+			t.Fatalf("unexpected error executing Batch 2 probe %s: %v", techID, err)
+		}
+
+		var resp Response
+		if err := json.Unmarshal(respBytes, &resp); err != nil {
+			t.Fatalf("failed unmarshaling response for %s: %v", techID, err)
+		}
+		resMap, ok := resp.Result.(map[string]any)
+		if !ok || resMap["content"] == nil {
+			t.Fatalf("invalid result structure for %s: %v", techID, resp.Result)
+		}
+		content := resMap["content"].([]any)[0].(map[string]any)["text"].(string)
+
+		if !strings.Contains(content, `"status": "SUCCESS"`) {
+			t.Errorf("expected SUCCESS for Batch 2 probe %s, got: %s", techID, content)
+		}
+		if !strings.Contains(content, `"cleanup_success": true`) || !strings.Contains(content, `"system_residue_detected": false`) {
+			t.Errorf("expected zero-residue cleanup for Batch 2 probe %s, got: %s", techID, content)
+		}
+
+		infoReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"%s"}}}`, 1000+i, techID)
+		infoBytes, err := s.HandleMessage(ctx, []byte(infoReq))
+		if err != nil {
+			t.Fatalf("unexpected error querying plugin info for %s: %v", techID, err)
+		}
+		var infoResp Response
+		if err := json.Unmarshal(infoBytes, &infoResp); err != nil {
+			t.Fatalf("failed unmarshaling plugin info for %s: %v", techID, err)
+		}
+		infoContent := infoResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !strings.Contains(infoContent, techID) || !strings.Contains(infoContent, "Pure Native C") {
+			t.Errorf("expected Batch 2 plugin info for %s, got: %s", techID, infoContent)
+		}
+	}
+}
+
+func TestMCP_100ProbeMilestone_Verification(t *testing.T) {
+	s := newTestServer()
+	ctx := context.Background()
+
+	// 1. Query unified catalog via MCP tool rico_plugin_catalog
+	catReq := `{"jsonrpc":"2.0","id":1100,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":400}}}`
+	catBytes, err := s.HandleMessage(ctx, []byte(catReq))
+	if err != nil {
+		t.Fatalf("failed executing rico_plugin_catalog: %v", err)
+	}
+	var catResp Response
+	if err := json.Unmarshal(catBytes, &catResp); err != nil {
+		t.Fatalf("failed unmarshaling catalog response: %v", err)
+	}
+	catContent := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+
+	var catData map[string]any
+	if err := json.Unmarshal([]byte(catContent), &catData); err != nil {
+		t.Fatalf("failed parsing catalog data JSON: %v", err)
+	}
+	count, _ := catData["count"].(float64)
+	if count < 100 {
+		t.Fatalf("expected 100+ milestone in unified catalog, got %v", count)
+	}
+
+	// 2. Test rico_recommend_probes targeting linux
+	recReq := `{"jsonrpc":"2.0","id":1101,"method":"tools/call","params":{"name":"rico_recommend_probes","arguments":{"target_os":"linux","tactic":"lateral_movement","limit":10}}}`
+	recBytes, err := s.HandleMessage(ctx, []byte(recReq))
+	if err != nil {
+		t.Fatalf("failed executing rico_recommend_probes: %v", err)
+	}
+	var recResp Response
+	if err := json.Unmarshal(recBytes, &recResp); err != nil {
+		t.Fatalf("failed unmarshaling recommend response: %v", err)
+	}
+	recContent := recResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(recContent, "pure_c_probe") || !strings.Contains(recContent, "T1021") {
+		t.Errorf("expected pure C lateral movement recommendations, got: %s", recContent)
+	}
+}
+
 func mustMarshalRaw(v any) json.RawMessage {
 	b, err := json.Marshal(v)
 	if err != nil {
