@@ -103,8 +103,8 @@ func TestBatch1Catalog_Registration(t *testing.T) {
 }
 
 func TestBatch2Catalog_Registration(t *testing.T) {
-	if len(Batch2Catalog) < 12 {
-		t.Fatalf("expected at least 12 Batch 2 techniques, got %d", len(Batch2Catalog))
+	if len(Batch2Catalog) != 50 {
+		t.Fatalf("expected exactly 50 Batch 2 techniques, got %d", len(Batch2Catalog))
 	}
 	for techID, entry := range Batch2Catalog {
 		if techID != entry.TechniqueID {
