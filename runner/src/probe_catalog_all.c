@@ -182,6 +182,16 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/persistence/t1546_008_accessibility_features/probe.c"
 #include "../../plugins/persistence/t1546_002_screensaver_persistence/probe.c"
 #include "../../plugins/persistence/t1546_012_ifeo_debugger/probe.c"
+
+/* Parti 2 Lateral Movement Native C Probes */
+#include "../../plugins/lateral_movement/t1021_001_rdp_rst/probe.c"
+#include "../../plugins/lateral_movement/t1021_002_smb_connectivity/probe.c"
+#include "../../plugins/lateral_movement/t1021_004_ssh_banner/probe.c"
+#include "../../plugins/lateral_movement/t1021_006_winrm_http/probe.c"
+#include "../../plugins/lateral_movement/t1570_tool_transfer_canary/probe.c"
+#include "../../plugins/lateral_movement/t1021_003_dcom_rpc/probe.c"
+#include "../../plugins/lateral_movement/t1563_002_rdp_session_hijack/probe.c"
+#include "../../plugins/lateral_movement/t1080_taint_shared_content/probe.c"
 #endif
 
 void rico_probe_catalog_register_all(void) {
@@ -263,5 +273,13 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1546_008);
     probe_engine_register(&g_probe_t1546_002);
     probe_engine_register(&g_probe_t1546_012);
+    probe_engine_register(&g_probe_t1021_001);
+    probe_engine_register(&g_probe_t1021_002);
+    probe_engine_register(&g_probe_t1021_004);
+    probe_engine_register(&g_probe_t1021_006);
+    probe_engine_register(&g_probe_t1570);
+    probe_engine_register(&g_probe_t1021_003);
+    probe_engine_register(&g_probe_t1563_002);
+    probe_engine_register(&g_probe_t1080);
 #endif
 }
