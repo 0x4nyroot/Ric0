@@ -133,6 +133,28 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/discovery/t1518_software_discovery/probe.c"
 #include "../../plugins/discovery/t1614_system_location_discovery/probe.c"
 #include "../../plugins/discovery/t1082_001_virtualization_detection/probe.c"
+#include "../../plugins/credential_access/t1003_001_lsass_access/probe.c"
+#include "../../plugins/credential_access/t1003_008_shadow_access/probe.c"
+#include "../../plugins/credential_access/t1555_003_browser_vault/probe.c"
+#include "../../plugins/credential_access/t1552_001_cloud_credentials_files/probe.c"
+#include "../../plugins/credential_access/t1552_004_private_key_discovery/probe.c"
+#include "../../plugins/credential_access/t1552_003_command_history_audit/probe.c"
+#include "../../plugins/credential_access/t1003_002_sam_registry_audit/probe.c"
+#include "../../plugins/credential_access/t1555_004_windows_credential_manager/probe.c"
+#include "../../plugins/credential_access/t1558_003_kerberoasting_canary/probe.c"
+#include "../../plugins/credential_access/t1606_002_saml_token_replay_audit/probe.c"
+#include "../../plugins/credential_access/t1110_001_password_guessing_canary/probe.c"
+#include "../../plugins/defense_evasion/t1070_004_file_deletion/probe.c"
+#include "../../plugins/defense_evasion/t1070_003_clear_command_history/probe.c"
+#include "../../plugins/defense_evasion/t1562_001_impair_defenses/probe.c"
+#include "../../plugins/defense_evasion/t1036_005_masquerading/probe.c"
+#include "../../plugins/defense_evasion/t1222_001_file_permissions_modification/probe.c"
+#include "../../plugins/defense_evasion/t1027_obfuscated_information_canary/probe.c"
+#include "../../plugins/defense_evasion/t1112_modify_registry_canary/probe.c"
+#include "../../plugins/defense_evasion/t1564_001_hidden_files_canary/probe.c"
+#include "../../plugins/defense_evasion/t1070_006_timestomping_canary/probe.c"
+#include "../../plugins/defense_evasion/t1202_indirect_command_execution/probe.c"
+#include "../../plugins/defense_evasion/t1562_004_firewall_rule/probe.c"
 #endif
 
 void rico_probe_catalog_register_all(void) {
@@ -167,5 +189,27 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1518);
     probe_engine_register(&g_probe_t1614);
     probe_engine_register(&g_probe_t1082_001);
+    probe_engine_register(&g_probe_t1003_001);
+    probe_engine_register(&g_probe_t1003_008);
+    probe_engine_register(&g_probe_t1555_003);
+    probe_engine_register(&g_probe_t1552_001);
+    probe_engine_register(&g_probe_t1552_004);
+    probe_engine_register(&g_probe_t1552_003);
+    probe_engine_register(&g_probe_t1003_002);
+    probe_engine_register(&g_probe_t1555_004);
+    probe_engine_register(&g_probe_t1558_003);
+    probe_engine_register(&g_probe_t1606_002);
+    probe_engine_register(&g_probe_t1110_001);
+    probe_engine_register(&g_probe_t1070_004);
+    probe_engine_register(&g_probe_t1070_003);
+    probe_engine_register(&g_probe_t1562_001);
+    probe_engine_register(&g_probe_t1036_005);
+    probe_engine_register(&g_probe_t1222_001);
+    probe_engine_register(&g_probe_t1027);
+    probe_engine_register(&g_probe_t1112);
+    probe_engine_register(&g_probe_t1564_001);
+    probe_engine_register(&g_probe_t1070_006);
+    probe_engine_register(&g_probe_t1202);
+    probe_engine_register(&g_probe_t1562_004);
 #endif
 }
