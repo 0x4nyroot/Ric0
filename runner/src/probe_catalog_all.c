@@ -155,6 +155,19 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/defense_evasion/t1070_006_timestomping_canary/probe.c"
 #include "../../plugins/defense_evasion/t1202_indirect_command_execution/probe.c"
 #include "../../plugins/defense_evasion/t1562_004_firewall_rule/probe.c"
+#include "../../plugins/execution/t1059_004_unix_shell/probe.c"
+#include "../../plugins/execution/t1059_003_windows_command_shell/probe.c"
+#include "../../plugins/privilege_escalation/t1548_001_linux_capabilities/probe.c"
+#include "../../plugins/privilege_escalation/t1548_003_sudo_rights/probe.c"
+#include "../../plugins/execution/t1053_003_cron/probe.c"
+#include "../../plugins/persistence/t1543_002_systemd_service/probe.c"
+#include "../../plugins/privilege_escalation/t1068_kernel_vuln_audit/probe.c"
+#include "../../plugins/privilege_escalation/t1611_container_escape_audit/probe.c"
+#include "../../plugins/execution/t1059_001_powershell_scriptblock/probe.c"
+#include "../../plugins/execution/t1204_002_user_execution_canary/probe.c"
+#include "../../plugins/execution/t1106_native_api_execution/probe.c"
+#include "../../plugins/execution/t1569_002_service_execution/probe.c"
+#include "../../plugins/execution/t1059_006_python_interactive/probe.c"
 #endif
 
 void rico_probe_catalog_register_all(void) {
@@ -211,5 +224,18 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1070_006);
     probe_engine_register(&g_probe_t1202);
     probe_engine_register(&g_probe_t1562_004);
+    probe_engine_register(&g_probe_t1059_004);
+    probe_engine_register(&g_probe_t1059_003);
+    probe_engine_register(&g_probe_t1548_001);
+    probe_engine_register(&g_probe_t1548_003);
+    probe_engine_register(&g_probe_t1053_003);
+    probe_engine_register(&g_probe_t1543_002);
+    probe_engine_register(&g_probe_t1068);
+    probe_engine_register(&g_probe_t1611);
+    probe_engine_register(&g_probe_t1059_001);
+    probe_engine_register(&g_probe_t1204_002);
+    probe_engine_register(&g_probe_t1106);
+    probe_engine_register(&g_probe_t1569_002);
+    probe_engine_register(&g_probe_t1059_006);
 #endif
 }
