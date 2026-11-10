@@ -1,0 +1,47 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1552-imds-ssrf"
+  name: "Cloud IMDSv1 vs IMDSv2 SSRF Vulnerability Defense Audit"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Audits Cloud Instance Metadata Service (IMDS) endpoints to verify whether IMDSv2 session token enforcement blocks SSRF credential exfiltration."
+  category: "Credential Access"
+
+mitre_attack:
+  tactic: "TA0006 - Credential Access"
+  technique_id: "T1552"
+  subtechnique_id: "T1552.005"
+  matrix: "enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+
+parameters:
+  imds_ip:
+    type: "string"
+    default: "169.254.169.254"
+    description: "Cloud IMDS IP address"
+
+cleanup:
+  mandatory: true
+  action_type: "command"
+  description: "Read-only socket probe. Clears in-memory buffers."
+
+evidence_contract:
+  expected_keys:
+    - "imds_v2_required"
+    - "imdsv1_blocked"
+    - "verdict"
+  sha256_hashing: true
