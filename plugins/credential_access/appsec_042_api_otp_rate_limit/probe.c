@@ -10,12 +10,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(_WIN32)
 #include <unistd.h>
-#include <sys/types.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-
+#endif
 #include "rico_probe.h"
 
 static int probe_appsec_042_api_otp_rate_limit_pre_check(rico_probe_ctx_t *ctx) {
@@ -44,72 +41,43 @@ static int probe_appsec_042_api_otp_rate_limit_execute(rico_probe_ctx_t *ctx) {
     int http_status = 0;
     const char *verdict = "TARGET_UNREACHABLE";
 
-    struct sockaddr_in serv_addr;
-    memset(&serv_addr, 0, sizeof(serv_addr));
-    serv_addr.sin_family = AF_INET;
-    serv_addr.sin_port = htons(target_port);
-
-    struct timeval tv;
-    tv.tv_sec = 2;
-    tv.tv_usec = 0;
-
-    const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
-    if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
         int throttled = 0;
-        int connected_bursts = 0;
-        int not_found_count = 0;
-        for (int i = 0; i < 10; i++) {
-            int sock = socket(AF_INET, SOCK_STREAM, 0);
-            if (sock < 0) break;
-            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
-            setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
+    int connected_bursts = 0;
+    int not_found_count = 0;
+    for (int i = 0; i < 10; i++) {
+        char body[64];
+        int body_len = snprintf(body, sizeof(body), "{\"code\":\"%06d\"}", 100000 + i);
+        char req[512];
+        snprintf(req, sizeof(req),
+                 "POST /api/v1/auth/verify-otp HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+                 target_host, body_len, body);
 
-            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) {
-                close(sock);
-                break;
-            }
-            connected_bursts++;
-
-            char body[128];
-            int body_len = snprintf(body, sizeof(body), "{\"otp\":\"10000%d\"}", i);
-            char req[512];
-            snprintf(req, sizeof(req),
-                     "POST /api/v1/auth/verify-otp HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
-                     target_host, body_len, body);
-            send(sock, req, strlen(req), 0);
-
-            char resp[1024] = {0};
-            int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
-            if (bytes > 0) {
-                int code = 0;
-                if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {
-                    const char *sp = strchr(resp, ' ');
-                    if (sp && (sp - resp) < 20) code = atoi(sp + 1);
-                }
-                if (i == 0) http_status = code;
-                if (code == 404) not_found_count++;
-
-                if (code == 429 || strstr(resp, "429 Too Many Requests") || strstr(resp, "Retry-After") || strstr(resp, "lockout")) {
-                    throttled = 1;
-                    http_status = 429;
-                    close(sock);
-                    break;
-                }
-            }
-            close(sock);
+        rico_probe_http_response_t resp;
+        int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
+        if (ex_rc != RICO_PROBE_OK || !resp.connection_success) {
+            break;
         }
+        connected_bursts++;
+        int code = resp.http_status;
+        if (i == 0) http_status = code;
+        if (code == 404) not_found_count++;
 
-        if (connected_bursts > 0) {
-            if (throttled) {
-                verdict = "OTP_RATE_LIMITED_429";
-            } else if (not_found_count == connected_bursts) {
-                verdict = "ENDPOINT_NOT_FOUND_404";
-            } else {
-                verdict = "OTP_NOT_RATE_LIMITED";
-            }
+        if (code == 429 || strstr(resp.resp_buf, "429 Too Many Requests") || strstr(resp.resp_buf, "Retry-After") || strstr(resp.resp_buf, "captcha")) {
+            throttled = 1;
+            http_status = 429;
+            break;
         }
     }
 
+    if (connected_bursts > 0) {
+        if (throttled) {
+            verdict = "RATE_LIMIT_THROTTLED_429";
+        } else if (not_found_count == connected_bursts) {
+            verdict = "ENDPOINT_NOT_FOUND_404";
+        } else {
+            verdict = "NO_RATE_LIMIT_DETECTED";
+        }
+    }
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-042-api_otp_rate_limit\",\"status\":\"EVALUATED\"}",
@@ -117,7 +85,7 @@ static int probe_appsec_042_api_otp_rate_limit_execute(rico_probe_ctx_t *ctx) {
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "API OTP / 2FA 6-Digit Brute-Force Rate-Limiting Canary evaluated: %s", verdict);
-    return RICO_PROBE_OK;
+    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
 static int probe_appsec_042_api_otp_rate_limit_gather_evidence(rico_probe_ctx_t *ctx) {

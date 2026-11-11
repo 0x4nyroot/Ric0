@@ -10,12 +10,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(_WIN32)
 #include <unistd.h>
-#include <sys/types.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-
+#endif
 #include "rico_probe.h"
 
 static int probe_appsec_078_graphql_query_depth_pre_check(rico_probe_ctx_t *ctx) {
@@ -44,23 +41,7 @@ static int probe_appsec_078_graphql_query_depth_execute(rico_probe_ctx_t *ctx) {
     int http_status = 0;
     const char *verdict = "TARGET_UNREACHABLE";
 
-    int sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock >= 0) {
-        struct sockaddr_in serv_addr;
-        memset(&serv_addr, 0, sizeof(serv_addr));
-        serv_addr.sin_family = AF_INET;
-        serv_addr.sin_port = htons(target_port);
-
-        struct timeval tv;
-        tv.tv_sec = 2;
-        tv.tv_usec = 0;
-        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
-        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
-
-        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
-        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
-            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
-                char req_buf[2048];
+        char req_buf[2048];
                 const char *req = "POST /graphql HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 46\r\nConnection: close\r\n\r\n{\"query\":\"{a{b{a{b{a{b{a{b{a{b{id}}}}}}}}}}}\"}";
                 if (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0 && strstr(req, "Host: localhost")) {
                     const char *hpos = strstr(req, "Host: localhost");
@@ -69,31 +50,21 @@ static int probe_appsec_078_graphql_query_depth_execute(rico_probe_ctx_t *ctx) {
                     snprintf(req_buf, sizeof(req_buf), "%.*sHost: %s%s", (int)prefix_len, req, target_host, after_host);
                     req = req_buf;
                 }
-                send(sock, req, strlen(req), 0);
 
-                char resp[2048] = {0};
-                int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
-                if (bytes > 0) {
-                    if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {
-                        const char *sp = strchr(resp, ' ');
-                        if (sp && (sp - resp) < 20) {
-                            http_status = atoi(sp + 1);
-                        }
-                    }
-                    if (strstr(resp, "exceeds maximum") || strstr(resp, "depth") || strstr(resp, "400 Bad Request")) {
+    rico_probe_http_response_t resp;
+    int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
+
+    if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
+        http_status = resp.http_status;
+        if (strstr(resp.resp_buf, "exceeds maximum") || strstr(resp.resp_buf, "depth") || strstr(resp.resp_buf, "400 Bad Request")) {
                         verdict = "QUERY_DEPTH_LIMITED_SAFE";
                     } else {
                         verdict = "UNBOUNDED_QUERY_DEPTH_ALLOWED";
                     }
-                } else {
-                    verdict = "DEFENSE_CONNECTION_RESET";
-                    http_status = 0;
-                }
-            }
-        }
-        close(sock);
+    } else if (resp.timeout_or_reset) {
+        verdict = "DEFENSE_CONNECTION_RESET";
+        http_status = 0;
     }
-
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-078-graphql_query_depth\",\"status\":\"EVALUATED\"}",
@@ -101,7 +72,7 @@ static int probe_appsec_078_graphql_query_depth_execute(rico_probe_ctx_t *ctx) {
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "GraphQL 10-Layer Circular Query Depth DoS Canary evaluated: %s", verdict);
-    return RICO_PROBE_OK;
+    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
 static int probe_appsec_078_graphql_query_depth_gather_evidence(rico_probe_ctx_t *ctx) {
