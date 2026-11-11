@@ -55,9 +55,21 @@ static int probe_t1082_execute(rico_probe_ctx_t *ctx) {
              "{\"sysname\":\"%s\",\"nodename\":\"%s\",\"release\":\"%s\",\"version\":\"%s\",\"machine\":\"%s\",\"status\":\"DISCOVERED\"}",
              un.sysname, un.nodename, un.release, un.version, un.machine);
 #else
+    char comp_name[MAX_COMPUTERNAME_LENGTH + 1] = "WINDOWS-HOST";
+    DWORD comp_len = sizeof(comp_name);
+    GetComputerNameA(comp_name, &comp_len);
+
+    SYSTEM_INFO si;
+    GetNativeSystemInfo(&si);
+    const char *arch = "x86_64";
+    if (si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL) arch = "x86";
+    else if (si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64) arch = "arm64";
+    else if (si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM) arch = "arm";
+
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"sysname\":\"Windows\",\"nodename\":\"windows-wine\",\"release\":\"10.0\",\"version\":\"Build 19045\",\"machine\":\"x86_64\",\"status\":\"DISCOVERED\"}");
+             "{\"sysname\":\"Windows\",\"nodename\":\"%s\",\"release\":\"Windows NT\",\"version\":\"Native Win32\",\"machine\":\"%s\",\"status\":\"DISCOVERED\"}",
+             comp_name, arch);
 #endif
 
     rico_probe_set_telemetry(ctx, telemetry);
@@ -98,7 +110,6 @@ static const rico_probe_def_t s_probe_t1082 = {
     .verify_zero_residue = probe_t1082_verify_zero_residue,
 };
 
-#if !defined(_WIN32)
 #undef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 /* Include Baseline AppSec & Web Security Native C Probes (14 Probes) */
@@ -229,13 +240,11 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/defense_evasion/t1562_002_disable_windows_event_logging/probe.c"
 #include "../../plugins/defense_evasion/t1562_009_safe_mode_persistence/probe.c"
 
-/* 100 Native C AppSec, Web, Backend & API Probes */
+/* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
-#endif
 
 void rico_probe_catalog_register_all(void) {
     probe_engine_register(&s_probe_t1082);
-#if !defined(_WIN32)
     register_appsec_probes();
     probe_engine_register(&g_probe_t1190_waf_sqli);
     probe_engine_register(&g_probe_t1190_waf_xss);
@@ -351,5 +360,4 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1014);
     probe_engine_register(&g_probe_t1562_002);
     probe_engine_register(&g_probe_t1562_009);
-#endif
 }
