@@ -291,6 +291,8 @@ func (b *PluginBundler) BundlePluginStandalone(p *RegisteredPlugin, params map[s
 		"rico_validation_sdk/__init__.py",
 		"rico_validation_sdk/base.py",
 		"rico_validation_sdk/cleanup.py",
+		"rico_validation_sdk/evidence.py",
+		"rico_validation_sdk/sandbox.py",
 		"rico_validation_sdk/telemetry.py",
 	}
 

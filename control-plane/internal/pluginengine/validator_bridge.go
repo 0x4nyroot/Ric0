@@ -66,10 +66,16 @@ func (b *ValidatorBridge) ValidateAndEnrich(p *RegisteredPlugin) error {
 	}
 
 	// 2. Cryptographic Code and Manifest Checksum Verification
-	if p.PyPath != "" {
+	if p.CPath != "" {
+		cDigest, err := fileHash(p.CPath)
+		if err != nil {
+			return fmt.Errorf("%w: failed computing C code checksum: %v", ErrPluginRejected, err)
+		}
+		p.Checksum = cDigest
+	} else if p.PyPath != "" {
 		pyDigest, err := fileHash(p.PyPath)
 		if err != nil {
-			return fmt.Errorf("%w: failed computing code checksum: %v", ErrPluginRejected, err)
+			return fmt.Errorf("%w: failed computing Python code checksum: %v", ErrPluginRejected, err)
 		}
 		p.Checksum = pyDigest
 	}
