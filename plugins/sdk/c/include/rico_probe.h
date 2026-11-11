@@ -4,6 +4,93 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <errno.h>
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <io.h>
+#include <ctype.h>
+
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
+
+#ifndef S_ISUID
+#define S_ISUID 0004000
+#endif
+
+#ifndef S_ISGID
+#define S_ISGID 0002000
+#endif
+
+#ifndef S_ISVTX
+#define S_ISVTX 0001000
+#endif
+
+#ifndef explicit_bzero
+#define explicit_bzero(buf, len) SecureZeroMemory((buf), (len))
+#endif
+
+#ifndef close
+#define close closesocket
+#endif
+
+#ifndef F_GETFL
+#define F_GETFL 0
+#endif
+#ifndef F_SETFL
+#define F_SETFL 1
+#endif
+#ifndef O_NONBLOCK
+#define O_NONBLOCK 1
+#endif
+
+static inline int rico_win32_fcntl(int fd, int cmd, ...) {
+    if (cmd == F_GETFL) return 0;
+    if (cmd == F_SETFL) {
+        u_long mode = 1;
+        return ioctlsocket((SOCKET)fd, FIONBIO, &mode);
+    }
+    return -1;
+}
+#ifndef fcntl
+#define fcntl rico_win32_fcntl
+#endif
+
+#ifndef EINPROGRESS
+#define EINPROGRESS WSAEWOULDBLOCK
+#endif
+
+static inline int rico_win32_sock_connect(SOCKET s, const struct sockaddr *name, int namelen) {
+    int res = connect(s, name, namelen);
+    if (res != 0) {
+        errno = WSAGetLastError();
+    }
+    return res;
+}
+#define connect rico_win32_sock_connect
+
+static inline char *rico_win32_strcasestr(const char *h, const char *n) {
+    if (!h || !n) return NULL;
+    if (!*n) return (char *)(uintptr_t)h;
+    for (; *h; h++) {
+        const char *h_p = h;
+        const char *n_p = n;
+        while (*h_p && *n_p && tolower((unsigned char)*h_p) == tolower((unsigned char)*n_p)) {
+            h_p++; n_p++;
+        }
+        if (!*n_p) return (char *)(uintptr_t)h;
+    }
+    return NULL;
+}
+#ifndef strcasestr
+#define strcasestr rico_win32_strcasestr
+#endif
+
+#endif /* _WIN32 */
 
 #ifdef __cplusplus
 extern "C" {
@@ -168,10 +255,13 @@ void rico_probe_secure_cleanup(rico_probe_ctx_t *ctx);
 uint32_t rico_probe_get_current_platform(void);
 bool rico_probe_is_current_user_elevated(void);
 bool rico_probe_is_supported_on_current_host(const rico_probe_def_t *def);
+uint64_t rico_probe_now_ms(void);
 
 /* ============================================================================
- * PARAMETER EXTRACTION UTILITIES (Fail-Closed, Zero Alloc)
+ * PARAMETER EXTRACTION & JSON UTILITIES (Fail-Closed, Zero Alloc)
  * ============================================================================ */
+
+size_t rico_probe_json_escape(const char *in, size_t in_len, char *out, size_t out_max);
 
 int rico_probe_param_get_str(const char *json,
                              const char *key,
@@ -186,6 +276,38 @@ bool rico_probe_param_get_bool(const char *json,
 int64_t rico_probe_param_get_int(const char *json,
                                  const char *key,
                                  int64_t default_val);
+
+/* ============================================================================
+ * BOUNDED ZERO-DEPENDENCY NETWORK & HTTP HELPERS
+ * ============================================================================ */
+
+typedef struct {
+    int http_status;
+    char resp_buf[RICO_PROBE_MAX_DATA_LEN];
+    size_t resp_len;
+    bool connection_success;
+    bool timeout_or_reset;
+    bool tls_established;
+    char tls_version[16];
+    char tls_cipher[64];
+    char error_msg[128];
+} rico_probe_http_response_t;
+
+int rico_probe_http_exchange(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    uint32_t timeout_sec,
+    rico_probe_http_response_t *out_resp
+);
+
+int rico_probe_https_exchange(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    uint32_t timeout_sec,
+    rico_probe_http_response_t *out_resp
+);
 
 /* ============================================================================
  * STANDALONE PROBE HARNESS
