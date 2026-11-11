@@ -38,9 +38,9 @@ static size_t simple_b64_decode(const char *in, unsigned char *out, size_t out_m
         int v3 = (in[i+3] == '=') ? 0 : b64_char_val(in[i+3]);
         if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) break;
 
-        out[out_idx++] = (v0 << 2) | (v1 >> 4);
-        if (in[i+2] != '=') out[out_idx++] = ((v1 & 0x0f) << 4) | (v2 >> 2);
-        if (in[i+3] != '=') out[out_idx++] = ((v2 & 0x03) << 6) | v3;
+        out[out_idx++] = (unsigned char)((v0 << 2) | (v1 >> 4));
+        if (in[i+2] != '=') out[out_idx++] = (unsigned char)(((v1 & 0x0f) << 4) | (v2 >> 2));
+        if (in[i+3] != '=') out[out_idx++] = (unsigned char)(((v2 & 0x03) << 6) | v3);
     }
     return out_idx;
 }
@@ -57,7 +57,10 @@ static int probe_t1140_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1140_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    /* "UlJJQzAwX1RFU1RfREVPUkZVU0NBVEVfSU5fTUVNT1JZ" -> "RRIC00_TEST_DEOBFUSCATE_IN_MEMORY" */
+    bool has_base64_bin = (access("/usr/bin/base64", X_OK) == 0 || access("/bin/base64", X_OK) == 0);
+    bool has_openssl_bin = (access("/usr/bin/openssl", X_OK) == 0);
+    bool has_xxd_bin = (access("/usr/bin/xxd", X_OK) == 0);
+
     const char *encoded = "UlJJQzAwX1RFU1RfREVPUkZVU0NBVEVfSU5fTUVNT1JZ";
     unsigned char decoded[128];
     memset(decoded, 0, sizeof(decoded));
@@ -66,18 +69,21 @@ static int probe_t1140_execute(rico_probe_ctx_t *ctx) {
     decoded[decoded_len] = '\0';
 
     bool match = (decoded_len > 0 && strstr((char *)decoded, "RRIC00_TEST") != NULL);
-    const char *verdict = match ? "DEOBFUSCATE_IN_MEMORY_VERIFIED" : "DEOBFUSCATION_FAILED";
+    const char *verdict = match ? "DEOBFUSCATION_AUDITED_WITH_LOLBINS" : "DEOBFUSCATION_FAILED";
 
-    /* Secure zeroing of decoded secret buffer */
     explicit_bzero(decoded, sizeof(decoded));
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"decoded_bytes\":%zu,\"pattern_verified\":%s,\"buffer_wiped\":true,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             decoded_len, match ? "true" : "false", verdict);
+             "{\"decoded_bytes\":%zu,\"pattern_verified\":%s,\"has_base64\":%s,\"has_openssl\":%s,\"has_xxd\":%s,\"buffer_wiped\":true,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             decoded_len, match ? "true" : "false",
+             has_base64_bin ? "true" : "false",
+             has_openssl_bin ? "true" : "false",
+             has_xxd_bin ? "true" : "false",
+             verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "In-memory deobfuscation test evaluated: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "In-memory deobfuscation and LOLBin decoder audit evaluated: %s", verdict);
     return RICO_PROBE_OK;
 }
 
@@ -103,8 +109,8 @@ const rico_probe_def_t g_probe_t1140 = {
     .name                = "Deobfuscate or Decode Files In-Memory Test Probe",
     .technique_id        = "T1140",
     .tactic              = "defense_evasion",
-    .description         = "In-memory atomic probe verifying Base64 deobfuscation accuracy and explicit_bzero memory purge",
-    .version             = "1.0.0",
+    .description         = "Audits system LOLBin decoders and executes in-memory base64 transform with secure zeroization",
+    .version             = "1.1.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1140_pre_check,

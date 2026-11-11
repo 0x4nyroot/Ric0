@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1564.001 - Hidden Dotfile Artifact Creation and Zero-Residue Canary Probe
+ * T1564.001 - Hidden Dotfile Canary Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -18,11 +18,14 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <stdbool.h>
 
 #include "rico_probe.h"
 
-static char s_probe_t1564_001_path[256] = {0};
-static bool s_probe_t1564_001_created = false;
+static void get_t1564_001_canary_path(char *buf, size_t max) {
+    snprintf(buf, max, "/tmp/.rico_t1564_001_canary_%d", (int)getpid());
+}
+
 static int probe_t1564_001_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
@@ -34,19 +37,23 @@ static int probe_t1564_001_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1564_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-snprintf(s_probe_t1564_001_path, sizeof(s_probe_t1564_001_path), "/tmp/.rico_t1564_001_canary_%d", (int)getpid());
-    int fd = open(s_probe_t1564_001_path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+
+    char canary_path[256];
+    get_t1564_001_canary_path(canary_path, sizeof(canary_path));
+
+    unlink(canary_path);
+
+    int fd = open(canary_path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);
     if (fd < 0) return RICO_PROBE_ERR_FAILED;
     close(fd);
-    s_probe_t1564_001_created = true;
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"hidden_canary_path\":\"%s\",\"verdict\":\"HIDDEN_ARTIFACT_CANARY_CREATED\",\"status\":\"EVALUATED\"}",
-             s_probe_t1564_001_path);
+             canary_path);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "Hidden dotfile canary created for FIM validation");
+    snprintf(ctx->message, sizeof(ctx->message), "Hidden dotfile canary created with O_NOFOLLOW symlink immunity");
     return RICO_PROBE_OK;
 }
 
@@ -57,40 +64,35 @@ static int probe_t1564_001_gather_evidence(rico_probe_ctx_t *ctx) {
 
 static int probe_t1564_001_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    if (s_probe_t1564_001_created && s_probe_t1564_001_path[0] != '\0') {
-        if (unlink(s_probe_t1564_001_path) == 0) {
-            ctx->cleanup_success = true;
-            s_probe_t1564_001_created = false;
-        } else {
-            ctx->cleanup_success = false;
-        }
-    } else {
-        ctx->cleanup_success = true;
-    }
+    char canary_path[256];
+    get_t1564_001_canary_path(canary_path, sizeof(canary_path));
+    unlink(canary_path);
+    ctx->cleanup_success = true;
     return RICO_PROBE_OK;
 }
 
 static int probe_t1564_001_verify_zero_residue(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    if (s_probe_t1564_001_path[0] != '\0') {
-        struct stat st;
-        if (stat(s_probe_t1564_001_path, &st) == 0) {
-            ctx->system_residue_detected = true;
-            return RICO_PROBE_ERR_FAILED;
-        }
+    char canary_path[256];
+    get_t1564_001_canary_path(canary_path, sizeof(canary_path));
+    struct stat st;
+    if (stat(canary_path, &st) == 0) {
+        ctx->system_residue_detected = true;
+        unlink(canary_path);
+        return RICO_PROBE_ERR_FAILED;
     }
     ctx->system_residue_detected = false;
     return RICO_PROBE_OK;
 }
 
 const rico_probe_def_t g_probe_t1564_001 = {
-    .plugin_id           = "plugin-mitre-t1564-001-hidden-file-canary",
-    .name                = "Hidden Dotfile Artifact Creation and Zero-Residue Canary Probe",
+    .plugin_id           = "plugin-mitre-t1564-001-hidden-canary",
+    .name                = "Hidden Dotfile Artifact Canary Staging Probe",
     .technique_id        = "T1564.001",
     .tactic              = "defense_evasion",
-    .description         = "In-situ creation of dot-prefixed hidden canary file in /tmp with immediate unlink rollback",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "In-situ creation of dot-prefixed hidden canary file with O_NOFOLLOW symlink immunity and immediate rollback",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1564_001_pre_check,
     .execute             = probe_t1564_001_execute,

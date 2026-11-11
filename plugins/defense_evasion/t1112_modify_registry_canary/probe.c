@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1112 - Modify Configuration Registry Canary and Rollback Probe
+ * T1112 - Registry Modification Canary Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -18,11 +18,20 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <stdbool.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 #include "rico_probe.h"
 
-static char s_probe_t1112_path[256] = {0};
-static bool s_probe_t1112_created = false;
+#if !defined(_WIN32)
+static void get_t1112_canary_path(char *buf, size_t max) {
+    snprintf(buf, max, "/tmp/rico_t1112_reg_canary_%d.conf", (int)getpid());
+}
+#endif
+
 static int probe_t1112_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
@@ -34,22 +43,44 @@ static int probe_t1112_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1112_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-snprintf(s_probe_t1112_path, sizeof(s_probe_t1112_path), "/tmp/rico_t1112_reg_canary_%d.conf", (int)getpid());
-    int fd = open(s_probe_t1112_path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+
+#if defined(_WIN32)
+    HKEY hkey = NULL;
+    LONG res = RegOpenKeyExA(HKEY_CURRENT_USER, "Software", 0, KEY_READ, &hkey);
+    bool reg_ok = (res == ERROR_SUCCESS);
+    if (reg_ok) RegCloseKey(hkey);
+    const char *verdict = reg_ok ? "REGISTRY_USER_HIVE_ACCESSIBLE" : "REGISTRY_ACCESS_DENIED";
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"registry_accessible\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             reg_ok ? "true" : "false", verdict);
+
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "Windows Registry modification evaluated: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    char canary_path[256];
+    get_t1112_canary_path(canary_path, sizeof(canary_path));
+
+    unlink(canary_path);
+
+    int fd = open(canary_path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);
     if (fd < 0) return RICO_PROBE_ERR_FAILED;
     const char *entry = "[HKCU\\Software\\Rric00Test]\nCanary=1\n";
     ssize_t w = write(fd, entry, strlen(entry));
+    (void)w;
     close(fd);
-    s_probe_t1112_created = (w > 0);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"canary_key_file\":\"%s\",\"verdict\":\"REGISTRY_CANARY_STAGED\",\"status\":\"EVALUATED\"}",
-             s_probe_t1112_path);
+             canary_path);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "Registry configuration canary staged for immediate rollback");
+    snprintf(ctx->message, sizeof(ctx->message), "Registry configuration canary staged with O_NOFOLLOW immunity");
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1112_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -59,40 +90,39 @@ static int probe_t1112_gather_evidence(rico_probe_ctx_t *ctx) {
 
 static int probe_t1112_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    if (s_probe_t1112_created && s_probe_t1112_path[0] != '\0') {
-        if (unlink(s_probe_t1112_path) == 0) {
-            ctx->cleanup_success = true;
-            s_probe_t1112_created = false;
-        } else {
-            ctx->cleanup_success = false;
-        }
-    } else {
-        ctx->cleanup_success = true;
-    }
+#if !defined(_WIN32)
+    char canary_path[256];
+    get_t1112_canary_path(canary_path, sizeof(canary_path));
+    unlink(canary_path);
+#endif
+    ctx->cleanup_success = true;
     return RICO_PROBE_OK;
 }
 
 static int probe_t1112_verify_zero_residue(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    if (s_probe_t1112_path[0] != '\0') {
-        struct stat st;
-        if (stat(s_probe_t1112_path, &st) == 0) {
-            ctx->system_residue_detected = true;
-            return RICO_PROBE_ERR_FAILED;
-        }
+#if !defined(_WIN32)
+    char canary_path[256];
+    get_t1112_canary_path(canary_path, sizeof(canary_path));
+    struct stat st;
+    if (stat(canary_path, &st) == 0) {
+        ctx->system_residue_detected = true;
+        unlink(canary_path);
+        return RICO_PROBE_ERR_FAILED;
     }
+#endif
     ctx->system_residue_detected = false;
     return RICO_PROBE_OK;
 }
 
 const rico_probe_def_t g_probe_t1112 = {
-    .plugin_id           = "plugin-mitre-t1112-registry-canary",
-    .name                = "Modify Configuration Registry Canary and Rollback Probe",
+    .plugin_id           = "plugin-mitre-t1112-modify-registry",
+    .name                = "Registry Modification Canary Probe",
     .technique_id        = "T1112",
     .tactic              = "defense_evasion",
-    .description         = "In-situ temporary configuration key canary creation and immediate LIFO rollback",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "Audits user registry hive on Windows, or stages canary with O_NOFOLLOW symlink immunity on Linux",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1112_pre_check,
     .execute             = probe_t1112_execute,

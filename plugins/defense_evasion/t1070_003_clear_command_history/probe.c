@@ -32,18 +32,58 @@ static int probe_t1070_003_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1070_003_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-const char *histfile = getenv("HISTFILE");
+
+#if defined(_WIN32)
+    const char *appdata = getenv("APPDATA");
+    char ps_hist[MAX_PATH] = {0};
+    bool hist_present = false;
+    if (appdata) {
+        snprintf(ps_hist, sizeof(ps_hist), "%s\\Microsoft\\Windows\\PowerShell\\PSReadLine\\ConsoleHost_history.txt", appdata);
+        hist_present = (access(ps_hist, 0) == 0);
+    }
+    const char *verdict = hist_present ? "HISTFILE_LOGGING_INTACT" : "HISTFILE_DIVERTED_TO_DEVNULL";
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"ps_history_exists\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             hist_present ? "true" : "false", verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "PowerShell PSReadLine history logging evaluated: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    const char *histfile = getenv("HISTFILE");
+    const char *histsize = getenv("HISTSIZE");
     bool points_to_devnull = (histfile != NULL && strcmp(histfile, "/dev/null") == 0);
-    const char *verdict = (!points_to_devnull) ? "HISTFILE_LOGGING_INTACT" : "HISTFILE_DIVERTED_TO_DEVNULL";
+    bool histsize_zero = (histsize != NULL && strcmp(histsize, "0") == 0);
+
+    /* Also inspect ~/.bash_history symlink redirect to /dev/null */
+    const char *home = getenv("HOME");
+    bool bash_hist_diverted = false;
+    if (home) {
+        char hist_path[256];
+        snprintf(hist_path, sizeof(hist_path), "%s/.bash_history", home);
+        char link_target[128] = {0};
+        ssize_t len = readlink(hist_path, link_target, sizeof(link_target) - 1);
+        if (len > 0) {
+            link_target[len] = '\0';
+            if (strcmp(link_target, "/dev/null") == 0) {
+                bash_hist_diverted = true;
+            }
+        }
+    }
+
+    bool impaired = (points_to_devnull || histsize_zero || bash_hist_diverted);
+    const char *verdict = (!impaired) ? "HISTFILE_LOGGING_INTACT" : "HISTFILE_DIVERTED_TO_DEVNULL";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"histfile_diverted_to_devnull\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             points_to_devnull ? "true" : "false", verdict);
+             "{\"histfile_diverted\":%s,\"histsize_zero\":%s,\"symlink_diverted\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             points_to_devnull ? "true" : "false", histsize_zero ? "true" : "false",
+             bash_hist_diverted ? "true" : "false", verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Command history impairment audit evaluated: %s", verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1070_003_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -70,7 +110,7 @@ const rico_probe_def_t g_probe_t1070_003 = {
     .tactic              = "defense_evasion",
     .description         = "In-memory audit of HISTFILE and HISTSIZE environment variable tampering controls",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1070_003_pre_check,
     .execute             = probe_t1070_003_execute,
