@@ -7,6 +7,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
 static int mock_probe_pre_check(rico_probe_ctx_t *ctx) {
     if (ctx && ctx->params_json && strstr(ctx->params_json, "fail_precheck")) {
@@ -259,7 +264,7 @@ static void test_probe_engine_filtering(void) {
 static void test_probe_engine_catalog_export(void) {
     printf("  [TEST] Dynamic C Probe Catalog JSON Export...\n");
     memory_arena_t arena;
-    assert(arena_init_dynamic(&arena, 128 * 1024));
+    assert(arena_init_dynamic(&arena, 512 * 1024));
 
     char *json_out = NULL;
     size_t json_len = 0;
@@ -331,6 +336,82 @@ static void test_all_probes_lifecycle(void) {
     printf("    ✓ Verified %zu host-compatible native C probes executed cleanly with zero residue!\n", executed);
 }
 
+static void test_appsec_probes_http_verdict(void) {
+    printf("  [TEST] AppSec Native C Probes HTTP Status Parsing & Verdict Fidelity...\n");
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.sin_family = AF_INET;
+    srv.sin_port = 0; /* Ephemeral port */
+    srv.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(bind(listen_sock, (struct sockaddr *)&srv, sizeof(srv)) == 0);
+    assert(listen(listen_sock, 5) == 0);
+
+    socklen_t srv_len = sizeof(srv);
+    assert(getsockname(listen_sock, (struct sockaddr *)&srv, &srv_len) == 0);
+    int test_port = ntohs(srv.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+
+    if (pid == 0) {
+        /* Child: Fake HTTP Server */
+        /* Request 1: 403 Forbidden */
+        int client = accept(listen_sock, NULL, NULL);
+        if (client >= 0) {
+            char buf[512];
+            (void)recv(client, buf, sizeof(buf), 0);
+            const char *resp = "HTTP/1.1 403 Forbidden\r\nServer: TestWAF\r\nContent-Length: 0\r\n\r\n";
+            send(client, resp, strlen(resp), 0);
+            close(client);
+        }
+        /* Request 2: 200 OK */
+        client = accept(listen_sock, NULL, NULL);
+        if (client >= 0) {
+            char buf[512];
+            (void)recv(client, buf, sizeof(buf), 0);
+            const char *resp = "HTTP/1.1 200 OK\r\nServer: TestWAF\r\nContent-Length: 0\r\n\r\n";
+            send(client, resp, strlen(resp), 0);
+            close(client);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    /* Parent: Probe Runner */
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+
+    char params[128];
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", test_port);
+
+    /* Test 1: Expect 403 Forbidden -> WAF_DOUBLE_URL_BLOCKED */
+    char *out_json = NULL;
+    size_t out_len = 0;
+    int rc = probe_engine_execute("plugin-appsec-004-waf_norm_double_url", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"http_status\":403") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"WAF_DOUBLE_URL_BLOCKED\"") != NULL);
+
+    /* Test 2: Expect 200 OK -> DOUBLE_URL_PASSTHROUGH */
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    rc = probe_engine_execute("plugin-appsec-004-waf_norm_double_url", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"http_status\":200") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"DOUBLE_URL_PASSTHROUGH\"") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ HTTP status parsing (403 vs 200) and verdict fidelity empirically verified.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_engine_init_and_catalog_count();
@@ -340,6 +421,7 @@ int main(void) {
     test_probe_lifecycle_execution();
     test_all_probes_lifecycle();
     test_custom_probe_registration_and_errors();
+    test_appsec_probes_http_verdict();
     test_back_to_back_stress_and_zero_leak();
     printf("✓ All C Probe Engine and native plugin tests passed successfully.\n");
     return 0;
