@@ -32,7 +32,25 @@ static int probe_t1003_001_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1003_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-int ptrace_scope = 0;
+
+#if defined(_WIN32)
+    /* Windows LSASS Process Protection & RunAsPPL Audit */
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, 4);
+    DWORD err = GetLastError();
+    bool access_blocked = (hProc == NULL && (err == ERROR_ACCESS_DENIED || err == ERROR_INVALID_PARAMETER));
+    if (hProc) CloseHandle(hProc);
+
+    const char *verdict = access_blocked ? "PROCESS_MEMORY_ISOLATION_ENFORCED" : "WEAK_PTRACE_ISOLATION";
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"target_pid\":4,\"access_blocked\":%s,\"win32_err\":%lu,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             access_blocked ? "true" : "false", (unsigned long)err, verdict);
+
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "Process credential memory isolation evaluated: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    int ptrace_scope = 0;
     int fd = open("/proc/sys/kernel/yama/ptrace_scope", O_RDONLY);
     if (fd >= 0) {
         char buf[16] = {0};
@@ -41,7 +59,14 @@ int ptrace_scope = 0;
         }
         close(fd);
     }
-    bool pid1_mem_blocked = (access("/proc/1/mem", R_OK) != 0);
+
+    /* Behavioral canary: Attempt open of privileged process memory to verify kernel DAC */
+    int mem_fd = open("/proc/1/mem", O_RDONLY);
+    bool pid1_mem_blocked = (mem_fd < 0);
+    if (mem_fd >= 0) {
+        close(mem_fd);
+        pid1_mem_blocked = false;
+    }
     const char *verdict = (ptrace_scope >= 1 && pid1_mem_blocked) ? "PROCESS_MEMORY_ISOLATION_ENFORCED" : "WEAK_PTRACE_ISOLATION";
 
     char telemetry[1024];
@@ -52,6 +77,7 @@ int ptrace_scope = 0;
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Process credential memory isolation evaluated: %s", verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1003_001_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -78,7 +104,7 @@ const rico_probe_def_t g_probe_t1003_001 = {
     .tactic              = "credential_access",
     .description         = "In-memory zero-byte process memory boundary audit verifying Yama ptrace_scope and /proc/1/mem read denial",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1003_001_pre_check,
     .execute             = probe_t1003_001_execute,

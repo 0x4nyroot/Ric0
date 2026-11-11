@@ -32,18 +32,41 @@ static int probe_t1003_002_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1003_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-bool passdb_locked = (access("/var/lib/samba/private/passdb.tdb", R_OK) != 0);
-    bool opasswd_locked = (access("/etc/security/opasswd", R_OK) != 0);
-    const char *verdict = (passdb_locked && opasswd_locked) ? "CREDENTIAL_HIVE_LOCKED" : "CREDENTIAL_ARCHIVE_READABLE";
+
+#if defined(_WIN32)
+    HKEY hkey = NULL;
+    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SAM\\SAM\\Domains\\Account", 0, KEY_READ, &hkey);
+    bool access_blocked = (res == ERROR_ACCESS_DENIED);
+    if (res == ERROR_SUCCESS) RegCloseKey(hkey);
+    const char *verdict = access_blocked ? "CREDENTIAL_HIVE_LOCKED" : "CREDENTIAL_ARCHIVE_READABLE";
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"sam_domains_blocked\":%s,\"win32_err\":%ld,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             access_blocked ? "true" : "false", (long)res, verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "SAM registry hive security boundary evaluated: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    int fd_samba = open("/var/lib/samba/private/passdb.tdb", O_RDONLY | O_NOFOLLOW);
+    bool samba_blocked = (fd_samba < 0);
+    if (fd_samba >= 0) close(fd_samba);
+
+    int fd_opasswd = open("/etc/security/opasswd", O_RDONLY | O_NOFOLLOW);
+    bool opasswd_blocked = (fd_opasswd < 0);
+    if (fd_opasswd >= 0) close(fd_opasswd);
+
+    const char *verdict = (samba_blocked && opasswd_blocked) ? "CREDENTIAL_HIVE_LOCKED" : "CREDENTIAL_ARCHIVE_READABLE";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"samba_passdb_blocked\":%s,\"opasswd_blocked\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             passdb_locked ? "true" : "false", opasswd_locked ? "true" : "false", verdict);
+             samba_blocked ? "true" : "false", opasswd_blocked ? "true" : "false", verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "SAM and credential hive access audit evaluated: %s", verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1003_002_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -70,7 +93,7 @@ const rico_probe_def_t g_probe_t1003_002 = {
     .tactic              = "credential_access",
     .description         = "In-memory atomic probe auditing local SAM/passdb credential database lock and unprivileged access denial",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1003_002_pre_check,
     .execute             = probe_t1003_002_execute,

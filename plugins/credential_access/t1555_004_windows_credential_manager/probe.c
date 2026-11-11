@@ -18,6 +18,12 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <stdbool.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#include <wincred.h>
+#endif
 
 #include "rico_probe.h"
 
@@ -32,7 +38,26 @@ static int probe_t1555_004_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1555_004_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-char run_user_dir[128] = {0};
+
+#if defined(_WIN32)
+    DWORD count = 0;
+    PCREDENTIALA *creds = NULL;
+    BOOL ok = CredEnumerateA(NULL, 0, &count, &creds);
+    if (ok && creds) {
+        CredFree(creds);
+    }
+    const char *verdict = ok ? "CREDENTIAL_MANAGER_ENUMERATED" : "CREDENTIAL_MANAGER_RESTRICTED";
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"credential_count\":%lu,\"enumerated\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             (unsigned long)count, ok ? "true" : "false", verdict);
+
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "Windows Credential Manager audit evaluated: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    char run_user_dir[128] = {0};
     snprintf(run_user_dir, sizeof(run_user_dir), "/run/user/%d", (int)getuid());
     struct stat st;
     bool keyring_isolated = true;
@@ -43,12 +68,13 @@ char run_user_dir[128] = {0};
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"runtime_keyring_0700\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             "{\"target_os\":\"linux\",\"runtime_keyring_0700\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
              keyring_isolated ? "true" : "false", verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "Credential manager keyring isolation evaluated: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "Credential manager / user keyring isolation evaluated: %s", verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1555_004_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -73,8 +99,8 @@ const rico_probe_def_t g_probe_t1555_004 = {
     .name                = "OS Credential Manager and Keyring Isolation Audit",
     .technique_id        = "T1555.004",
     .tactic              = "credential_access",
-    .description         = "In-memory atomic probe auditing runtime user keyring directory permissions (0700 enforcement)",
-    .version             = "1.0.0",
+    .description         = "Audits Windows Credential Manager on Windows, or runtime user keyring 0700 isolation on Linux",
+    .version             = "1.1.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1555_004_pre_check,

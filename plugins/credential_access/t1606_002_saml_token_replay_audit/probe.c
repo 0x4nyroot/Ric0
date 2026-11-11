@@ -16,8 +16,13 @@
 #include <string.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+
+#if defined(__linux__)
+#include <sys/timex.h>
+#endif
 
 #include "rico_probe.h"
 
@@ -32,17 +37,40 @@ static int probe_t1606_002_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1606_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-int64_t max_clock_skew_sec = rico_probe_param_get_int(ctx->params_json, "max_clock_skew_sec", 60);
-    bool strict_replay_guard = (max_clock_skew_sec > 0 && max_clock_skew_sec <= 300);
-    const char *verdict = strict_replay_guard ? "SAML_REPLAY_WINDOW_BOUNDED" : "EXCESSIVE_SAML_CLOCK_SKEW";
+
+    int64_t max_clock_skew_sec = rico_probe_param_get_int(ctx->params_json, "max_clock_skew_sec", 60);
+
+    bool clock_synchronized = true;
+    long clock_offset_usec = 0;
+
+#if defined(__linux__)
+    struct timex tx;
+    memset(&tx, 0, sizeof(tx));
+    int t_state = adjtimex(&tx);
+    if (t_state == TIME_BAD || (tx.status & STA_UNSYNC)) {
+        clock_synchronized = false;
+    }
+    clock_offset_usec = (long)tx.offset;
+#endif
+
+    bool strict_skew_configured = (max_clock_skew_sec > 0 && max_clock_skew_sec <= 300);
+    const char *verdict;
+
+    if (!clock_synchronized) {
+        verdict = "SYSTEM_CLOCK_UNSYNCHRONIZED_SAML_RISK";
+    } else if (strict_skew_configured) {
+        verdict = "SAML_REPLAY_WINDOW_BOUNDED";
+    } else {
+        verdict = "EXCESSIVE_SAML_CLOCK_SKEW";
+    }
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"max_clock_skew_sec\":%lld,\"replay_cache_enforced\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             (long long)max_clock_skew_sec, strict_replay_guard ? "true" : "false", verdict);
+             "{\"max_clock_skew_sec\":%lld,\"clock_synchronized\":%s,\"clock_offset_usec\":%ld,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             (long long)max_clock_skew_sec, clock_synchronized ? "true" : "false", clock_offset_usec, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "SAML assertion replay window evaluated: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "SAML assertion clock synchronization and replay window evaluated: %s", verdict);
     return RICO_PROBE_OK;
 }
 
@@ -68,9 +96,9 @@ const rico_probe_def_t g_probe_t1606_002 = {
     .name                = "SAML Assertion Expiration and Replay Window Audit",
     .technique_id        = "T1606.002",
     .tactic              = "credential_access",
-    .description         = "In-memory synthetic SAML assertion NotOnOrAfter clock-skew and replay window verification",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "Audits host kernel clock synchronization status and SAML NotOnOrAfter replay skew tolerance",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1606_002_pre_check,
     .execute             = probe_t1606_002_execute,
