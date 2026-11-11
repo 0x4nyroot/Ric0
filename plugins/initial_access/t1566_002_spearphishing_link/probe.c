@@ -16,16 +16,14 @@
 #include <string.h>
 #include <unistd.h>
 #include <stdbool.h>
+#include <sys/types.h>
+#if !defined(_WIN32)
+#include <sys/socket.h>
+#include <netdb.h>
+#include <arpa/inet.h>
+#endif
 
 #include "rico_probe.h"
-
-/* Homograph / Punycode domain validator */
-static bool detect_homograph_domain(const char *domain) {
-    if (strstr(domain, "xn--")) return true; /* Punycode encoded domain */
-    /* Check for suspicious mixed scripts or lookalike TLDs */
-    if (strstr(domain, ".zip") || strstr(domain, ".mov") || strstr(domain, ".top")) return true;
-    return false;
-}
 
 static int probe_t1566_002_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -39,22 +37,72 @@ static int probe_t1566_002_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1566_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    const char *test_punycode = "login.xn--microsft-07a.com";
-    const char *test_tld = "update-security.zip";
+    char domain[256] = "login.xn--microsft-07a.com";
+    if (ctx->params_json) {
+        char dom_buf[256] = {0};
+        if (rico_probe_param_get_str(ctx->params_json, "test_domain", dom_buf, sizeof(dom_buf), "login.xn--microsft-07a.com") == 0) {
+            snprintf(domain, sizeof(domain), "%s", dom_buf);
+        }
+    }
 
-    bool punycode_flagged = detect_homograph_domain(test_punycode);
-    bool tld_flagged = detect_homograph_domain(test_tld);
+    bool protective_dns_detected = false;
+    char nameservers[256] = {0};
 
-    const char *verdict = (punycode_flagged && tld_flagged) ?
-                          "HOMOGRAPH_PHISHING_RULE_ACTIVE" : "HOMOGRAPH_PHISHING_FILTER_DEFICIENT";
+    FILE *f = fopen("/etc/resolv.conf", "r");
+    if (f) {
+        char line[256];
+        while (fgets(line, sizeof(line), f)) {
+            if (strncmp(line, "nameserver", 10) == 0) {
+                char ns_ip[64] = {0};
+                if (sscanf(line, "nameserver %63s", ns_ip) == 1) {
+                    if (nameservers[0] != '\0') strncat(nameservers, ",", sizeof(nameservers) - strlen(nameservers) - 1);
+                    strncat(nameservers, ns_ip, sizeof(nameservers) - strlen(nameservers) - 1);
+                    if (strstr(ns_ip, "9.9.9.9") || strstr(ns_ip, "1.1.1.2") || strstr(ns_ip, "208.67.")) {
+                        protective_dns_detected = true;
+                    }
+                }
+            }
+        }
+        fclose(f);
+    }
+
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+
+    int gai_err = getaddrinfo(domain, NULL, &hints, &res);
+    bool sinkholed_or_blocked = false;
+
+    if (gai_err == 0 && res) {
+        for (struct addrinfo *p = res; p != NULL; p = p->ai_next) {
+            if (p->ai_family == AF_INET) {
+                struct sockaddr_in *sin = (struct sockaddr_in *)p->ai_addr;
+                char ip_str[INET_ADDRSTRLEN] = {0};
+                inet_ntop(AF_INET, &sin->sin_addr, ip_str, sizeof(ip_str));
+                if (strcmp(ip_str, "0.0.0.0") == 0 || strcmp(ip_str, "127.0.0.1") == 0) {
+                    sinkholed_or_blocked = true;
+                }
+            }
+        }
+        freeaddrinfo(res);
+    } else {
+        sinkholed_or_blocked = true;
+    }
+
+    const char *verdict = (sinkholed_or_blocked || protective_dns_detected) ?
+                          "PROTECTIVE_DNS_FILTERING_ACTIVE" : "PROTECTIVE_DNS_UNFILTERED";
+
+    char safe_domain[512];
+    rico_probe_json_escape(domain, strlen(domain), safe_domain, sizeof(safe_domain));
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"punycode_domain_flagged\":%s,\"risky_tld_flagged\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             punycode_flagged ? "true" : "false", tld_flagged ? "true" : "false", verdict);
+             "{\"domain\":\"%s\",\"protective_dns_configured\":%s,\"nameservers\":\"%s\",\"sinkholed_or_blocked\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             safe_domain, protective_dns_detected ? "true" : "false", nameservers, sinkholed_or_blocked ? "true" : "false", verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "Spearphishing link domain validation evaluated: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "Spearphishing domain resolution evaluated: %s", verdict);
     return RICO_PROBE_OK;
 }
 
@@ -80,8 +128,8 @@ const rico_probe_def_t g_probe_t1566_002 = {
     .name                = "Spearphishing Link Domain Validation Probe",
     .technique_id        = "T1566.002",
     .tactic              = "initial_access",
-    .description         = "In-memory atomic probe validating domain reputation, punycode and homograph evasion inspection algorithms",
-    .version             = "1.0.0",
+    .description         = "Audits DNS resolver protective filtering and evaluates punycode/homograph domain resolution",
+    .version             = "1.1.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1566_002_pre_check,
