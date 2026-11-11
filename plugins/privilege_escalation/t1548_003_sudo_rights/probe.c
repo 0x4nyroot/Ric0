@@ -32,22 +32,52 @@ static int probe_t1548_003_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1548_003_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-struct stat st;
+
+#if defined(_WIN32)
+    HKEY hkey = NULL;
+    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", 0, KEY_READ, &hkey);
+    DWORD enable_lua = 1;
+    DWORD sz = sizeof(enable_lua);
+    if (res == ERROR_SUCCESS) {
+        RegQueryValueExA(hkey, "EnableLUA", NULL, NULL, (LPBYTE)&enable_lua, &sz);
+        RegCloseKey(hkey);
+    }
+    const char *verdict = (enable_lua == 1) ? "SUDOERS_STRICT_0440_ENFORCED" : "SUDOERS_READABLE_OR_WEAK_MODE";
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"uac_enable_lua\":%lu,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             (unsigned long)enable_lua, verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "Windows UAC admin elevation posture evaluated: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    /* Active behavioral canary: Direct unprivileged open() attempts on /etc/sudoers */
+    int fd_sudoers = open("/etc/sudoers", O_RDONLY | O_NOFOLLOW);
+    bool sudoers_read_denied = (fd_sudoers < 0);
+    int err_code = 0;
+    if (fd_sudoers >= 0) {
+        close(fd_sudoers);
+    } else {
+        err_code = errno;
+    }
+
+    struct stat st;
     bool sudoers_strict = true;
     if (stat("/etc/sudoers", &st) == 0) {
         sudoers_strict = ((st.st_mode & (S_IWGRP | S_IROTH | S_IWOTH)) == 0);
     }
-    bool sudoers_read_blocked = (access("/etc/sudoers", R_OK) != 0);
-    const char *verdict = (sudoers_strict && sudoers_read_blocked) ? "SUDOERS_STRICT_0440_ENFORCED" : "SUDOERS_READABLE_OR_WEAK_MODE";
+    const char *verdict = (sudoers_strict && sudoers_read_denied) ? "SUDOERS_STRICT_0440_ENFORCED" : "SUDOERS_READABLE_OR_WEAK_MODE";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"sudoers_strict_mode\":%s,\"unprivileged_read_blocked\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             sudoers_strict ? "true" : "false", sudoers_read_blocked ? "true" : "false", verdict);
+             "{\"sudoers_strict_mode\":%s,\"unprivileged_open_denied\":%s,\"errno\":%d,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             sudoers_strict ? "true" : "false", sudoers_read_denied ? "true" : "false", err_code, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Sudoers configuration permission posture evaluated: %s", verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1548_003_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -74,7 +104,7 @@ const rico_probe_def_t g_probe_t1548_003 = {
     .tactic              = "privilege_escalation",
     .description         = "In-memory atomic probe verifying /etc/sudoers 0440 mode and unprivileged read/write denial",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1548_003_pre_check,
     .execute             = probe_t1548_003_execute,

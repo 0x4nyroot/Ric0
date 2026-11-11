@@ -32,8 +32,35 @@ static int probe_t1562_001_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1562_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-bool audit_conf_protected = (access("/etc/audit/auditd.conf", W_OK) != 0);
-    bool ossec_conf_protected = (access("/var/ossec/etc/ossec.conf", W_OK) != 0);
+
+#if defined(_WIN32)
+    HKEY hkey = NULL;
+    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows Defender\\Features", 0, KEY_READ, &hkey);
+    DWORD tamper_prot = 0;
+    DWORD sz = sizeof(tamper_prot);
+    if (res == ERROR_SUCCESS) {
+        RegQueryValueExA(hkey, "TamperProtection", NULL, NULL, (LPBYTE)&tamper_prot, &sz);
+        RegCloseKey(hkey);
+    }
+    bool tamper_enforced = (tamper_prot == 5 || tamper_prot == 1);
+    const char *verdict = tamper_enforced ? "TAMPER_GUARD_ENFORCED" : "SECURITY_CONFIG_WRITABLE";
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"defender_tamper_protection\":%lu,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             (unsigned long)tamper_prot, verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "Windows Defender tamper protection evaluated: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    int fd_audit = open("/etc/audit/auditd.conf", O_WRONLY | O_NOFOLLOW);
+    bool audit_conf_protected = (fd_audit < 0);
+    if (fd_audit >= 0) close(fd_audit);
+
+    int fd_ossec = open("/var/ossec/etc/ossec.conf", O_WRONLY | O_NOFOLLOW);
+    bool ossec_conf_protected = (fd_ossec < 0);
+    if (fd_ossec >= 0) close(fd_ossec);
+
     const char *verdict = (audit_conf_protected && ossec_conf_protected) ? "TAMPER_GUARD_ENFORCED" : "SECURITY_CONFIG_WRITABLE";
 
     char telemetry[1024];
@@ -44,6 +71,7 @@ bool audit_conf_protected = (access("/etc/audit/auditd.conf", W_OK) != 0);
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Security tool tamper guard evaluated: %s", verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1562_001_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -70,7 +98,7 @@ const rico_probe_def_t g_probe_t1562_001 = {
     .tactic              = "defense_evasion",
     .description         = "In-memory atomic probe verifying unprivileged write denial on auditd and EDR configuration files",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1562_001_pre_check,
     .execute             = probe_t1562_001_execute,

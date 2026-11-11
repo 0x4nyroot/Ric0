@@ -32,19 +32,54 @@ static int probe_t1611_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1611_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-struct stat st_env;
-    bool dockerenv_present = (stat("/.dockerenv", &st_env) == 0);
-    bool docker_sock_writable = (access("/var/run/docker.sock", W_OK) == 0);
-    const char *verdict = (!docker_sock_writable) ? "CONTAINER_SOCKET_ISOLATED" : "CRITICAL_DOCKER_SOCKET_MOUNTED";
+
+#if defined(_WIN32)
+    HKEY hkey = NULL;
+    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Services\\cexecsvc", 0, KEY_READ, &hkey);
+    bool container_svc = (res == ERROR_SUCCESS);
+    if (container_svc) RegCloseKey(hkey);
+    const char *verdict = !container_svc ? "CONTAINER_SOCKET_ISOLATED" : "CONTAINER_HOST_SERVICES_DETECTED";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"dockerenv_present\":%s,\"docker_sock_writable\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             dockerenv_present ? "true" : "false", docker_sock_writable ? "true" : "false", verdict);
+             "{\"target_os\":\"windows\",\"cexecsvc_present\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             container_svc ? "true" : "false", verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "Windows container host service evaluated: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    struct stat st_env;
+    bool dockerenv_present = (stat("/.dockerenv", &st_env) == 0);
+
+    /* Active socket canary: Attempt open on /var/run/docker.sock to test breakout vector */
+    int sock_fd = open("/var/run/docker.sock", O_RDWR | O_NOFOLLOW);
+    bool docker_sock_writable = false;
+    if (sock_fd >= 0) {
+        docker_sock_writable = true;
+        close(sock_fd);
+    }
+
+    /* Check cgroup v1 release_agent breakout susceptibility */
+    int cgroup_ra_fd = open("/sys/fs/cgroup/release_agent", O_WRONLY | O_NOFOLLOW);
+    bool release_agent_writable = false;
+    if (cgroup_ra_fd >= 0) {
+        release_agent_writable = true;
+        close(cgroup_ra_fd);
+    }
+
+    const char *verdict = (!docker_sock_writable && !release_agent_writable) ?
+                          "CONTAINER_SOCKET_ISOLATED" : "CRITICAL_DOCKER_SOCKET_MOUNTED";
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"dockerenv_present\":%s,\"docker_sock_writable\":%s,\"release_agent_writable\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             dockerenv_present ? "true" : "false", docker_sock_writable ? "true" : "false",
+             release_agent_writable ? "true" : "false", verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Container breakout boundary audit evaluated: %s", verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1611_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -71,7 +106,7 @@ const rico_probe_def_t g_probe_t1611 = {
     .tactic              = "privilege_escalation",
     .description         = "In-memory atomic probe inspecting /proc/1/cgroup and /var/run/docker.sock exposure for container escape vectors",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1611_pre_check,
     .execute             = probe_t1611_execute,

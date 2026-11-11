@@ -32,19 +32,50 @@ static int probe_t1562_004_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1562_004_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-struct stat st_ipt;
-    bool ip_tables_present = (stat("/proc/net/ip_tables_names", &st_ipt) == 0);
-    bool nft_write_blocked = (access("/etc/nftables.conf", W_OK) != 0);
-    const char *verdict = nft_write_blocked ? "FIREWALL_CONFIG_WRITE_PROTECTED" : "FIREWALL_CONFIG_WRITABLE";
+
+#if defined(_WIN32)
+    HKEY hkey = NULL;
+    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\StandardProfile", 0, KEY_READ, &hkey);
+    DWORD fw_enabled = 1;
+    DWORD sz = sizeof(fw_enabled);
+    if (res == ERROR_SUCCESS) {
+        RegQueryValueExA(hkey, "EnableFirewall", NULL, NULL, (LPBYTE)&fw_enabled, &sz);
+        RegCloseKey(hkey);
+    }
+    const char *verdict = (fw_enabled == 1) ? "FIREWALL_CONFIG_WRITE_PROTECTED" : "FIREWALL_CONFIG_WRITABLE";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"ip_tables_active\":%s,\"nftables_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             ip_tables_present ? "true" : "false", nft_write_blocked ? "true" : "false", verdict);
+             "{\"target_os\":\"windows\",\"firewall_enabled\":%lu,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             (unsigned long)fw_enabled, verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "Windows Firewall profile posture evaluated: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    /* Active behavioral canary: attempt netfilter socket creation (requires CAP_NET_ADMIN) */
+    int raw_sock = socket(AF_NETLINK, SOCK_RAW, 12 /* NETLINK_NETFILTER */);
+    bool netfilter_sock_denied = (raw_sock < 0);
+    if (raw_sock >= 0) close(raw_sock);
+
+    struct stat st_ipt;
+    bool ip_tables_present = (stat("/proc/net/ip_tables_names", &st_ipt) == 0);
+    int fd_nft = open("/etc/nftables.conf", O_WRONLY | O_NOFOLLOW);
+    bool nft_write_blocked = (fd_nft < 0);
+    if (fd_nft >= 0) close(fd_nft);
+
+    const char *verdict = (netfilter_sock_denied && nft_write_blocked) ?
+                          "FIREWALL_CONFIG_WRITE_PROTECTED" : "FIREWALL_CONFIG_WRITABLE";
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"ip_tables_active\":%s,\"netfilter_denied\":%s,\"nftables_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             ip_tables_present ? "true" : "false", netfilter_sock_denied ? "true" : "false",
+             nft_write_blocked ? "true" : "false", verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "System firewall tamper protection evaluated: %s", verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1562_004_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -71,7 +102,7 @@ const rico_probe_def_t g_probe_t1562_004 = {
     .tactic              = "defense_evasion",
     .description         = "In-memory atomic probe auditing netfilter/nftables/ufw configuration write restrictions",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1562_004_pre_check,
     .execute             = probe_t1562_004_execute,
