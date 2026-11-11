@@ -1,0 +1,50 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-appsec-031-jwt_kid_traversal"
+  name: "JWT Key ID (kid) Header Path Traversal Canary"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Audits JWT header kid parameter sanitization against directory traversal injection"
+  category: "Modern API & Auth"
+
+mitre_attack:
+  tactic: "TA0005 - Defense Evasion"
+  technique_id: "T1606.002"
+  matrix: "enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+
+parameters:
+  target_host:
+    type: "string"
+    default: "127.0.0.1"
+    description: "Target web server or API host"
+  target_port:
+    type: "integer"
+    default: 80
+    description: "Target HTTP/API service port"
+
+cleanup:
+  mandatory: true
+  action_type: "command"
+  description: "Read-only socket probe. Clears in-memory buffers."
+
+evidence_contract:
+  expected_keys:
+    - "http_status"
+    - "verdict"
+    - "probe_id"
+  sha256_hashing: true
