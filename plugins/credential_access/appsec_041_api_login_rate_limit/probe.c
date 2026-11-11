@@ -53,9 +53,11 @@ static int probe_appsec_041_api_login_rate_limit_execute(rico_probe_ctx_t *ctx) 
     tv.tv_sec = 2;
     tv.tv_usec = 0;
 
-    if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+    const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+    if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
         int throttled = 0;
         int connected_bursts = 0;
+        int not_found_count = 0;
         for (int i = 0; i < 10; i++) {
             int sock = socket(AF_INET, SOCK_STREAM, 0);
             if (sock < 0) break;
@@ -68,10 +70,12 @@ static int probe_appsec_041_api_login_rate_limit_execute(rico_probe_ctx_t *ctx) 
             }
             connected_bursts++;
 
+            char body[128];
+            int body_len = snprintf(body, sizeof(body), "{\"username\":\"canary_%d\",\"password\":\"test\"}", i);
             char req[512];
             snprintf(req, sizeof(req),
-                     "POST /api/v1/auth/login HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: 39\r\nConnection: close\r\n\r\n{\"username\":\"canary_%d\",\"password\":\"test\"}",
-                     target_host, i);
+                     "POST /api/v1/auth/login HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+                     target_host, body_len, body);
             send(sock, req, strlen(req), 0);
 
             char resp[1024] = {0};
@@ -83,6 +87,7 @@ static int probe_appsec_041_api_login_rate_limit_execute(rico_probe_ctx_t *ctx) 
                     if (sp && (sp - resp) < 20) code = atoi(sp + 1);
                 }
                 if (i == 0) http_status = code;
+                if (code == 404) not_found_count++;
 
                 if (code == 429 || strstr(resp, "429 Too Many Requests") || strstr(resp, "Retry-After") || strstr(resp, "captcha")) {
                     throttled = 1;
@@ -97,6 +102,8 @@ static int probe_appsec_041_api_login_rate_limit_execute(rico_probe_ctx_t *ctx) 
         if (connected_bursts > 0) {
             if (throttled) {
                 verdict = "RATE_LIMIT_THROTTLED_429";
+            } else if (not_found_count == connected_bursts) {
+                verdict = "ENDPOINT_NOT_FOUND_404";
             } else {
                 verdict = "NO_RATE_LIMIT_DETECTED";
             }
@@ -137,7 +144,7 @@ const rico_probe_def_t g_probe_appsec_041_api_login_rate_limit = {
     .tactic              = "credential_access",
     .description         = "Measures login endpoint throttling response under a synthetic burst of 10 rapid authentication attempts",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_041_api_login_rate_limit_pre_check,
     .execute             = probe_appsec_041_api_login_rate_limit_execute,

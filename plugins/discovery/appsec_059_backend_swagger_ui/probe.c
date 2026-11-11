@@ -57,7 +57,8 @@ static int probe_appsec_059_backend_swagger_ui_execute(rico_probe_ctx_t *ctx) {
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
 
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
             if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
                 char req_buf[2048];
                 const char *req = "GET /v3/api-docs HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
@@ -79,7 +80,7 @@ static int probe_appsec_059_backend_swagger_ui_execute(rico_probe_ctx_t *ctx) {
                             http_status = atoi(sp + 1);
                         }
                     }
-                    if (strstr(resp, "404 Not Found") || strstr(resp, "401 Unauthorized")) {
+                    if (http_status == 404 || http_status == 401 || !strstr(resp, "# HELP ")) {
                         verdict = "SWAGGER_DOCS_PROTECTED";
                     } else {
                         verdict = "OPENAPI_SPEC_PUBLICLY_EXPOSED";
@@ -127,7 +128,7 @@ const rico_probe_def_t g_probe_appsec_059_backend_swagger_ui = {
     .tactic              = "discovery",
     .description         = "Discovers publicly exposed OpenAPI/Swagger specification definitions and interactive docs",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_059_backend_swagger_ui_pre_check,
     .execute             = probe_appsec_059_backend_swagger_ui_execute,

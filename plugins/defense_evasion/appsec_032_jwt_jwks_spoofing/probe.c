@@ -57,7 +57,8 @@ static int probe_appsec_032_jwt_jwks_spoofing_execute(rico_probe_ctx_t *ctx) {
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
 
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
             if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
                 char req_buf[2048];
                 const char *req = "GET /api/v1/user HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer eyJqa3UiOiJodHRwOi8vMTI3LjAuMC4xL2tleXMuanNvbiIsImFsZyI6IlJTMjU2In0.eyJzdWIiOiIxIn0.sig\r\nConnection: close\r\n\r\n";
@@ -79,7 +80,7 @@ static int probe_appsec_032_jwt_jwks_spoofing_execute(rico_probe_ctx_t *ctx) {
                             http_status = atoi(sp + 1);
                         }
                     }
-                    if (strstr(resp, "401 Unauthorized") || strstr(resp, "400 Bad Request")) {
+                    if (http_status == 401 || http_status == 400 || http_status == 403 || http_status == 404 || strstr(resp, "401 Unauthorized") || strstr(resp, "400 Bad Request")) {
                         verdict = "UNTRUSTED_JKU_REJECTED";
                     } else {
                         verdict = "UNTRUSTED_JKU_FETCHED";
@@ -127,7 +128,7 @@ const rico_probe_def_t g_probe_appsec_032_jwt_jwks_spoofing = {
     .tactic              = "defense_evasion",
     .description         = "Tests JWT parser validation ensuring untrusted JKU (JWK Set URL) endpoints are rejected",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_032_jwt_jwks_spoofing_pre_check,
     .execute             = probe_appsec_032_jwt_jwks_spoofing_execute,

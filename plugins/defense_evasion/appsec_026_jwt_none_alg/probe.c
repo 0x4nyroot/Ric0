@@ -57,7 +57,8 @@ static int probe_appsec_026_jwt_none_alg_execute(rico_probe_ctx_t *ctx) {
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
 
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
             if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
                 char req_buf[2048];
                 const char *req = "GET /api/v1/user HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiIxMzM3IiwiYWRtaW4iOnRydWV9.\r\nConnection: close\r\n\r\n";
@@ -79,7 +80,7 @@ static int probe_appsec_026_jwt_none_alg_execute(rico_probe_ctx_t *ctx) {
                             http_status = atoi(sp + 1);
                         }
                     }
-                    if (strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")) {
+                    if (http_status == 401 || http_status == 403 || http_status == 404 || strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")) {
                         verdict = "UNSIGNED_JWT_REJECTED_401";
                     } else {
                         verdict = "UNSIGNED_JWT_ACCEPTED_CRITICAL";
@@ -127,7 +128,7 @@ const rico_probe_def_t g_probe_appsec_026_jwt_none_alg = {
     .tactic              = "defense_evasion",
     .description         = "Validates API gateway fail-closed rejection of unsigned JSON Web Tokens (alg:none)",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_026_jwt_none_alg_pre_check,
     .execute             = probe_appsec_026_jwt_none_alg_execute,

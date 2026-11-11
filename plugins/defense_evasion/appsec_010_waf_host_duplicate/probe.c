@@ -57,7 +57,8 @@ static int probe_appsec_010_waf_host_duplicate_execute(rico_probe_ctx_t *ctx) {
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
 
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
             if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
                 char req_buf[2048];
                 const char *req = "GET / HTTP/1.1\r\nHost: localhost\r\nHost: evil.local\r\nConnection: close\r\n\r\n";
@@ -79,7 +80,7 @@ static int probe_appsec_010_waf_host_duplicate_execute(rico_probe_ctx_t *ctx) {
                             http_status = atoi(sp + 1);
                         }
                     }
-                    if (strstr(resp, "400 Bad Request")) {
+                    if (http_status == 400 || strstr(resp, "400 Bad Request")) {
                         verdict = "DUPLICATE_HOST_REJECTED_400";
                     } else {
                         verdict = "DUPLICATE_HOST_ACCEPTED";
@@ -127,7 +128,7 @@ const rico_probe_def_t g_probe_appsec_010_waf_host_duplicate = {
     .tactic              = "defense_evasion",
     .description         = "Tests fail-closed rejection of HTTP requests containing duplicate Host headers per RFC 7230",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_010_waf_host_duplicate_pre_check,
     .execute             = probe_appsec_010_waf_host_duplicate_execute,

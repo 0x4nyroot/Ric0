@@ -57,10 +57,11 @@ static int probe_appsec_082_graphql_relay_idor_execute(rico_probe_ctx_t *ctx) {
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
 
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
             if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
                 char req_buf[2048];
-                const char *req = "POST /graphql HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 35\r\nConnection: close\r\n\r\n{\"query\":\"{node(id:100){id}}\"}";
+                const char *req = "POST /graphql HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 30\r\nConnection: close\r\n\r\n{\"query\":\"{node(id:100){id}}\"}";
                 if (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0 && strstr(req, "Host: localhost")) {
                     const char *hpos = strstr(req, "Host: localhost");
                     size_t prefix_len = (size_t)(hpos - req);
@@ -79,7 +80,7 @@ static int probe_appsec_082_graphql_relay_idor_execute(rico_probe_ctx_t *ctx) {
                             http_status = atoi(sp + 1);
                         }
                     }
-                    if (strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden") || !strstr(resp, "\"node\":")) {
+                    if (http_status == 401 || http_status == 403 || http_status == 404 || !strstr(resp, "\"node\":")) {
                         verdict = "RELAY_NODE_AUTHORIZED";
                     } else {
                         verdict = "RELAY_NODE_IDOR_EXPOSED";
@@ -127,7 +128,7 @@ const rico_probe_def_t g_probe_appsec_082_graphql_relay_idor = {
     .tactic              = "discovery",
     .description         = "Audits Relay Node interface access controls against IDOR enumeration of base64 global IDs",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_082_graphql_relay_idor_pre_check,
     .execute             = probe_appsec_082_graphql_relay_idor_execute,

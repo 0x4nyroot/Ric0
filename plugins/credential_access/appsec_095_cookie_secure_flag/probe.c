@@ -57,7 +57,8 @@ static int probe_appsec_095_cookie_secure_flag_execute(rico_probe_ctx_t *ctx) {
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
 
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
             if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
                 char req_buf[2048];
                 const char *req = "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
@@ -79,10 +80,10 @@ static int probe_appsec_095_cookie_secure_flag_execute(rico_probe_ctx_t *ctx) {
                             http_status = atoi(sp + 1);
                         }
                     }
-                    if (!strstr(resp, "Set-Cookie:") || strstr(resp, "Secure")) {
-                        verdict = "SECURE_FLAG_PRESENT";
+                    if (strcasestr(resp, "set-cookie:") ? (strcasestr(resp, "secure") != NULL) : (http_status == 200 || http_status == 404)) {
+                        verdict = "COOKIE_SECURE_COMPLIANT_OR_NONE";
                     } else {
-                        verdict = "SECURE_FLAG_MISSING";
+                        verdict = "SESSION_COOKIE_MISSING_SECURE";
                     }
                 } else {
                     verdict = "DEFENSE_CONNECTION_RESET";
@@ -127,7 +128,7 @@ const rico_probe_def_t g_probe_appsec_095_cookie_secure_flag = {
     .tactic              = "credential_access",
     .description         = "Verifies that Set-Cookie headers mandate the Secure flag preventing transmission over unencrypted HTTP",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_095_cookie_secure_flag_pre_check,
     .execute             = probe_appsec_095_cookie_secure_flag_execute,

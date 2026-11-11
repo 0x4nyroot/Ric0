@@ -57,7 +57,8 @@ static int probe_appsec_087_grpc_max_message_sz_execute(rico_probe_ctx_t *ctx) {
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
 
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
             if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
                 char req_buf[2048];
                 const char *req = "POST /proto.Service/Upload HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/grpc\r\nContent-Length: 16777216\r\nConnection: close\r\n\r\n";
@@ -127,7 +128,7 @@ const rico_probe_def_t g_probe_appsec_087_grpc_max_message_sz = {
     .tactic              = "impact",
     .description         = "Tests gRPC server enforcement of maximum inbound message size (max_receive_message_length)",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_087_grpc_max_message_sz_pre_check,
     .execute             = probe_appsec_087_grpc_max_message_sz_execute,

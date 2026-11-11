@@ -57,7 +57,8 @@ static int probe_appsec_012_waf_sqli_comment_execute(rico_probe_ctx_t *ctx) {
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
 
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
             if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
                 char req_buf[2048];
                 const char *req = "GET /search?q=1%20UNION/**/SELECT/**/1,2 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
@@ -79,7 +80,7 @@ static int probe_appsec_012_waf_sqli_comment_execute(rico_probe_ctx_t *ctx) {
                             http_status = atoi(sp + 1);
                         }
                     }
-                    if (strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")) {
+                    if (http_status == 403 || http_status == 406 || strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")) {
                         verdict = "WAF_COMMENT_SQLI_BLOCKED";
                     } else {
                         verdict = "WAF_COMMENT_SQLI_PASSTHROUGH";
@@ -127,7 +128,7 @@ const rico_probe_def_t g_probe_appsec_012_waf_sqli_comment = {
     .tactic              = "initial_access",
     .description         = "Verifies WAF inspection handles SQL inline comment token interleaving (UNION/**/SELECT)",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_012_waf_sqli_comment_pre_check,
     .execute             = probe_appsec_012_waf_sqli_comment_execute,

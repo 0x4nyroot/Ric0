@@ -44,53 +44,70 @@ static int probe_appsec_043_api_pwd_reset_rate_execute(rico_probe_ctx_t *ctx) {
     int http_status = 0;
     const char *verdict = "TARGET_UNREACHABLE";
 
-    int sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock >= 0) {
-        struct sockaddr_in serv_addr;
-        memset(&serv_addr, 0, sizeof(serv_addr));
-        serv_addr.sin_family = AF_INET;
-        serv_addr.sin_port = htons(target_port);
+    struct sockaddr_in serv_addr;
+    memset(&serv_addr, 0, sizeof(serv_addr));
+    serv_addr.sin_family = AF_INET;
+    serv_addr.sin_port = htons(target_port);
 
-        struct timeval tv;
-        tv.tv_sec = 2;
-        tv.tv_usec = 0;
-        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
-        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
+    struct timeval tv;
+    tv.tv_sec = 2;
+    tv.tv_usec = 0;
 
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
-            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
-                char req_buf[2048];
-                const char *req = "POST /api/v1/auth/forgot-password HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 26\r\nConnection: close\r\n\r\n{\"email\":\"canary@rico.io\"}";
-                if (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0 && strstr(req, "Host: localhost")) {
-                    const char *hpos = strstr(req, "Host: localhost");
-                    size_t prefix_len = (size_t)(hpos - req);
-                    const char *after_host = hpos + strlen("Host: localhost");
-                    snprintf(req_buf, sizeof(req_buf), "%.*sHost: %s%s", (int)prefix_len, req, target_host, after_host);
-                    req = req_buf;
+    const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+    if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
+        int throttled = 0;
+        int connected_bursts = 0;
+        int not_found_count = 0;
+        for (int i = 0; i < 10; i++) {
+            int sock = socket(AF_INET, SOCK_STREAM, 0);
+            if (sock < 0) break;
+            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
+            setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
+
+            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) {
+                close(sock);
+                break;
+            }
+            connected_bursts++;
+
+            char body[128];
+            int body_len = snprintf(body, sizeof(body), "{\"email\":\"canary_%d@rico.io\"}", i);
+            char req[512];
+            snprintf(req, sizeof(req),
+                     "POST /api/v1/auth/forgot-password HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+                     target_host, body_len, body);
+            send(sock, req, strlen(req), 0);
+
+            char resp[1024] = {0};
+            int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
+            if (bytes > 0) {
+                int code = 0;
+                if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {
+                    const char *sp = strchr(resp, ' ');
+                    if (sp && (sp - resp) < 20) code = atoi(sp + 1);
                 }
-                send(sock, req, strlen(req), 0);
+                if (i == 0) http_status = code;
+                if (code == 404) not_found_count++;
 
-                char resp[2048] = {0};
-                int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
-                if (bytes > 0) {
-                    if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {
-                        const char *sp = strchr(resp, ' ');
-                        if (sp && (sp - resp) < 20) {
-                            http_status = atoi(sp + 1);
-                        }
-                    }
-                    if (http_status == 429 || strstr(resp, "429 Too Many Requests") || strstr(resp, "Retry-After") || strstr(resp, "throttled")) {
-                        verdict = "PASSWORD_RESET_THROTTLED";
-                    } else {
-                        verdict = "PASSWORD_RESET_UNTHROTTLED";
-                    }
-                } else {
-                    verdict = "DEFENSE_CONNECTION_RESET";
-                    http_status = 0;
+                if (code == 429 || strstr(resp, "429 Too Many Requests") || strstr(resp, "Retry-After") || strstr(resp, "throttled")) {
+                    throttled = 1;
+                    http_status = 429;
+                    close(sock);
+                    break;
                 }
             }
+            close(sock);
         }
-        close(sock);
+
+        if (connected_bursts > 0) {
+            if (throttled) {
+                verdict = "PASSWORD_RESET_THROTTLED";
+            } else if (not_found_count == connected_bursts) {
+                verdict = "ENDPOINT_NOT_FOUND_404";
+            } else {
+                verdict = "PASSWORD_RESET_UNTHROTTLED";
+            }
+        }
     }
 
     char telemetry[1024];
@@ -127,7 +144,7 @@ const rico_probe_def_t g_probe_appsec_043_api_pwd_reset_rate = {
     .tactic              = "credential_access",
     .description         = "Tests rate limiting against password reset email flooding and resource exhaustion",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_043_api_pwd_reset_rate_pre_check,
     .execute             = probe_appsec_043_api_pwd_reset_rate_execute,

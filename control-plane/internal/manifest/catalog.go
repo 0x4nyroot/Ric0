@@ -1397,11 +1397,11 @@ var (
 	unifiedCatalogOnce sync.Once
 )
 
-// GetUnifiedCatalog returns the merged enterprise MITRE ATT&CK catalog (350 techniques)
-// spanning Phase 14A, Phase 14B, Phase 16, and Phase 17.
+// GetUnifiedCatalog returns the merged enterprise MITRE ATT&CK catalog (450 techniques)
+// spanning Phase 14A, Phase 14B, Phase 16, Phase 17, Batch 1, Batch 2, and AppSec100.
 func GetUnifiedCatalog() map[string]MitreTechniqueCatalogEntry {
 	unifiedCatalogOnce.Do(func() {
-		unifiedCatalog = make(map[string]MitreTechniqueCatalogEntry, 350)
+		unifiedCatalog = make(map[string]MitreTechniqueCatalogEntry, 450)
 		for k, v := range Phase14ACatalog {
 			unifiedCatalog[k] = v
 		}
@@ -1420,6 +1420,11 @@ func GetUnifiedCatalog() map[string]MitreTechniqueCatalogEntry {
 			}
 		}
 		for k, v := range Batch2Catalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range AppSecCatalog {
 			if _, exists := unifiedCatalog[k]; !exists {
 				unifiedCatalog[k] = v
 			}

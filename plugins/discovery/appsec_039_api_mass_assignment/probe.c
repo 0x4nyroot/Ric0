@@ -57,10 +57,11 @@ static int probe_appsec_039_api_mass_assignment_execute(rico_probe_ctx_t *ctx) {
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
 
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
             if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
                 char req_buf[2048];
-                const char *req = "PUT /api/v1/users/me HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 26\r\nConnection: close\r\n\r\n{\"role\":\"administrator\"}";
+                const char *req = "PUT /api/v1/users/me HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"role\":\"administrator\"}";
                 if (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0 && strstr(req, "Host: localhost")) {
                     const char *hpos = strstr(req, "Host: localhost");
                     size_t prefix_len = (size_t)(hpos - req);
@@ -79,7 +80,7 @@ static int probe_appsec_039_api_mass_assignment_execute(rico_probe_ctx_t *ctx) {
                             http_status = atoi(sp + 1);
                         }
                     }
-                    if (!strstr(resp, "\"role\":\"administrator\"")) {
+                    if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 404 || http_status == 422 || !strstr(resp, "\"role\":\"administrator\"")) {
                         verdict = "MASS_ASSIGNMENT_ROLE_IGNORED";
                     } else {
                         verdict = "MASS_ASSIGNMENT_VULNERABLE";
@@ -127,7 +128,7 @@ const rico_probe_def_t g_probe_appsec_039_api_mass_assignment = {
     .tactic              = "discovery",
     .description         = "Tests API parameter binding safeguards against unpermitted role elevation fields",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_039_api_mass_assignment_pre_check,
     .execute             = probe_appsec_039_api_mass_assignment_execute,

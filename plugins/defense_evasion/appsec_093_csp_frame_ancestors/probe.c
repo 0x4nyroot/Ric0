@@ -57,7 +57,8 @@ static int probe_appsec_093_csp_frame_ancestors_execute(rico_probe_ctx_t *ctx) {
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
 
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
             if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
                 char req_buf[2048];
                 const char *req = "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
@@ -79,7 +80,7 @@ static int probe_appsec_093_csp_frame_ancestors_execute(rico_probe_ctx_t *ctx) {
                             http_status = atoi(sp + 1);
                         }
                     }
-                    if (strstr(resp, "frame-ancestors") || strstr(resp, "X-Frame-Options: DENY") || strstr(resp, "X-Frame-Options: SAMEORIGIN")) {
+                    if (strcasestr(resp, "frame-ancestors") != NULL || strcasestr(resp, "x-frame-options: deny") != NULL || strcasestr(resp, "x-frame-options: sameorigin") != NULL) {
                         verdict = "FRAME_ANCESTORS_PROTECTED";
                     } else {
                         verdict = "FRAME_ANCESTORS_MISSING";
@@ -127,7 +128,7 @@ const rico_probe_def_t g_probe_appsec_093_csp_frame_ancestors = {
     .tactic              = "defense_evasion",
     .description         = "Audits CSP frame-ancestors directive or X-Frame-Options to prevent UI redressing and clickjacking",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_093_csp_frame_ancestors_pre_check,
     .execute             = probe_appsec_093_csp_frame_ancestors_execute,

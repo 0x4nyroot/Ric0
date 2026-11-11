@@ -74,6 +74,12 @@ func TestUnifiedCatalog_Registration(t *testing.T) {
 	if _, ok := GetCatalogTechnique("T1498.001"); !ok {
 		t.Errorf("expected T1498.001 (Phase 17) in unified catalog")
 	}
+	if _, ok := GetCatalogTechnique("plugin-appsec-001-waf_smuggling_clte"); !ok {
+		t.Errorf("expected plugin-appsec-001-waf_smuggling_clte (AppSec100) in unified catalog")
+	}
+	if _, ok := GetCatalogTechnique("plugin-appsec-100-open_redirect"); !ok {
+		t.Errorf("expected plugin-appsec-100-open_redirect (AppSec100) in unified catalog")
+	}
 }
 
 func TestBatch1Catalog_Registration(t *testing.T) {

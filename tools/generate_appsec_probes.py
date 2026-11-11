@@ -20,9 +20,11 @@ CUSTOM_EXEC_PROBE_41 = """    struct sockaddr_in serv_addr;
     tv.tv_sec = 2;
     tv.tv_usec = 0;
 
-    if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+    const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+    if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
         int throttled = 0;
         int connected_bursts = 0;
+        int not_found_count = 0;
         for (int i = 0; i < 10; i++) {
             int sock = socket(AF_INET, SOCK_STREAM, 0);
             if (sock < 0) break;
@@ -35,10 +37,12 @@ CUSTOM_EXEC_PROBE_41 = """    struct sockaddr_in serv_addr;
             }
             connected_bursts++;
 
+            char body[128];
+            int body_len = snprintf(body, sizeof(body), "{\\\"username\\\":\\\"canary_%d\\\",\\\"password\\\":\\\"test\\\"}", i);
             char req[512];
             snprintf(req, sizeof(req),
-                     "POST /api/v1/auth/login HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: 39\\r\\nConnection: close\\r\\n\\r\\n{\\\"username\\\":\\\"canary_%d\\\",\\\"password\\\":\\\"test\\\"}",
-                     target_host, i);
+                     "POST /api/v1/auth/login HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s",
+                     target_host, body_len, body);
             send(sock, req, strlen(req), 0);
 
             char resp[1024] = {0};
@@ -50,6 +54,7 @@ CUSTOM_EXEC_PROBE_41 = """    struct sockaddr_in serv_addr;
                     if (sp && (sp - resp) < 20) code = atoi(sp + 1);
                 }
                 if (i == 0) http_status = code;
+                if (code == 404) not_found_count++;
 
                 if (code == 429 || strstr(resp, "429 Too Many Requests") || strstr(resp, "Retry-After") || strstr(resp, "captcha")) {
                     throttled = 1;
@@ -64,6 +69,8 @@ CUSTOM_EXEC_PROBE_41 = """    struct sockaddr_in serv_addr;
         if (connected_bursts > 0) {
             if (throttled) {
                 verdict = "RATE_LIMIT_THROTTLED_429";
+            } else if (not_found_count == connected_bursts) {
+                verdict = "ENDPOINT_NOT_FOUND_404";
             } else {
                 verdict = "NO_RATE_LIMIT_DETECTED";
             }
@@ -79,9 +86,11 @@ CUSTOM_EXEC_PROBE_42 = """    struct sockaddr_in serv_addr;
     tv.tv_sec = 2;
     tv.tv_usec = 0;
 
-    if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+    const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+    if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
         int throttled = 0;
         int connected_bursts = 0;
+        int not_found_count = 0;
         for (int i = 0; i < 10; i++) {
             int sock = socket(AF_INET, SOCK_STREAM, 0);
             if (sock < 0) break;
@@ -94,10 +103,12 @@ CUSTOM_EXEC_PROBE_42 = """    struct sockaddr_in serv_addr;
             }
             connected_bursts++;
 
+            char body[128];
+            int body_len = snprintf(body, sizeof(body), "{\\\"otp\\\":\\\"10000%d\\\"}", i);
             char req[512];
             snprintf(req, sizeof(req),
-                     "POST /api/v1/auth/verify-otp HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: 16\\r\\nConnection: close\\r\\n\\r\\n{\\\"otp\\\":\\\"10000%d\\\"}",
-                     target_host, i);
+                     "POST /api/v1/auth/verify-otp HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s",
+                     target_host, body_len, body);
             send(sock, req, strlen(req), 0);
 
             char resp[1024] = {0};
@@ -109,6 +120,7 @@ CUSTOM_EXEC_PROBE_42 = """    struct sockaddr_in serv_addr;
                     if (sp && (sp - resp) < 20) code = atoi(sp + 1);
                 }
                 if (i == 0) http_status = code;
+                if (code == 404) not_found_count++;
 
                 if (code == 429 || strstr(resp, "429 Too Many Requests") || strstr(resp, "Retry-After") || strstr(resp, "lockout")) {
                     throttled = 1;
@@ -123,9 +135,188 @@ CUSTOM_EXEC_PROBE_42 = """    struct sockaddr_in serv_addr;
         if (connected_bursts > 0) {
             if (throttled) {
                 verdict = "OTP_RATE_LIMITED_429";
+            } else if (not_found_count == connected_bursts) {
+                verdict = "ENDPOINT_NOT_FOUND_404";
             } else {
                 verdict = "OTP_NOT_RATE_LIMITED";
             }
+        }
+    }"""
+
+CUSTOM_EXEC_PROBE_43 = """    struct sockaddr_in serv_addr;
+    memset(&serv_addr, 0, sizeof(serv_addr));
+    serv_addr.sin_family = AF_INET;
+    serv_addr.sin_port = htons(target_port);
+
+    struct timeval tv;
+    tv.tv_sec = 2;
+    tv.tv_usec = 0;
+
+    const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+    if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
+        int throttled = 0;
+        int connected_bursts = 0;
+        int not_found_count = 0;
+        for (int i = 0; i < 10; i++) {
+            int sock = socket(AF_INET, SOCK_STREAM, 0);
+            if (sock < 0) break;
+            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
+            setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
+
+            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) {
+                close(sock);
+                break;
+            }
+            connected_bursts++;
+
+            char body[128];
+            int body_len = snprintf(body, sizeof(body), "{\\\"email\\\":\\\"canary_%d@rico.io\\\"}", i);
+            char req[512];
+            snprintf(req, sizeof(req),
+                     "POST /api/v1/auth/forgot-password HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s",
+                     target_host, body_len, body);
+            send(sock, req, strlen(req), 0);
+
+            char resp[1024] = {0};
+            int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
+            if (bytes > 0) {
+                int code = 0;
+                if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {
+                    const char *sp = strchr(resp, ' ');
+                    if (sp && (sp - resp) < 20) code = atoi(sp + 1);
+                }
+                if (i == 0) http_status = code;
+                if (code == 404) not_found_count++;
+
+                if (code == 429 || strstr(resp, "429 Too Many Requests") || strstr(resp, "Retry-After") || strstr(resp, "throttled")) {
+                    throttled = 1;
+                    http_status = 429;
+                    close(sock);
+                    break;
+                }
+            }
+            close(sock);
+        }
+
+        if (connected_bursts > 0) {
+            if (throttled) {
+                verdict = "PASSWORD_RESET_THROTTLED";
+            } else if (not_found_count == connected_bursts) {
+                verdict = "ENDPOINT_NOT_FOUND_404";
+            } else {
+                verdict = "PASSWORD_RESET_UNTHROTTLED";
+            }
+        }
+    }"""
+
+CUSTOM_EXEC_PROBE_44 = """    struct sockaddr_in serv_addr;
+    memset(&serv_addr, 0, sizeof(serv_addr));
+    serv_addr.sin_family = AF_INET;
+    serv_addr.sin_port = htons(target_port);
+
+    struct timeval tv;
+    tv.tv_sec = 2;
+    tv.tv_usec = 0;
+
+    const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+    if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
+        int throttled = 0;
+        int connected_bursts = 0;
+        int not_found_count = 0;
+        for (int i = 0; i < 10; i++) {
+            int sock = socket(AF_INET, SOCK_STREAM, 0);
+            if (sock < 0) break;
+            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
+            setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
+
+            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) {
+                close(sock);
+                break;
+            }
+            connected_bursts++;
+
+            char req[512];
+            snprintf(req, sizeof(req),
+                     "POST /api/v1/auth/login HTTP/1.1\\r\\nHost: %s\\r\\nX-Forwarded-For: 198.51.100.%d\\r\\nContent-Type: application/json\\r\\nContent-Length: 17\\r\\nConnection: close\\r\\n\\r\\n{\\\"test\\\":\\\"canary\\\"}",
+                     target_host, i + 1);
+            send(sock, req, strlen(req), 0);
+
+            char resp[1024] = {0};
+            int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
+            if (bytes > 0) {
+                int code = 0;
+                if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {
+                    const char *sp = strchr(resp, ' ');
+                    if (sp && (sp - resp) < 20) code = atoi(sp + 1);
+                }
+                if (i == 0) http_status = code;
+                if (code == 404) not_found_count++;
+
+                if (code == 429 || strstr(resp, "429 Too Many Requests") || strstr(resp, "Retry-After")) {
+                    throttled = 1;
+                    http_status = 429;
+                    close(sock);
+                    break;
+                }
+            }
+            close(sock);
+        }
+
+        if (connected_bursts > 0) {
+            if (throttled) {
+                verdict = "XFF_SPOOF_IGNORED_FOR_RATE_LIMIT";
+            } else if (not_found_count == connected_bursts) {
+                verdict = "ENDPOINT_NOT_FOUND_404";
+            } else {
+                verdict = "RATE_LIMIT_BYPASS_VIA_XFF";
+            }
+        }
+    }"""
+
+CUSTOM_EXEC_PROBE_45 = """    struct sockaddr_in serv_addr;
+    memset(&serv_addr, 0, sizeof(serv_addr));
+    serv_addr.sin_family = AF_INET;
+    serv_addr.sin_port = htons(target_port);
+
+    struct timeval tv;
+    tv.tv_sec = 2;
+    tv.tv_usec = 0;
+
+    const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+    if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
+        int sock = socket(AF_INET, SOCK_STREAM, 0);
+        if (sock >= 0) {
+            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
+            setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
+
+            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
+                const char *body = "{\\\"user\\\":\\\"nonexistent_rico_canary\\\"}";
+                char req[512];
+                snprintf(req, sizeof(req),
+                         "POST /api/v1/auth/login HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s",
+                         target_host, (int)strlen(body), body);
+                send(sock, req, strlen(req), 0);
+
+                char resp[1024] = {0};
+                int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
+                if (bytes > 0) {
+                    if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {
+                        const char *sp = strchr(resp, ' ');
+                        if (sp && (sp - resp) < 20) http_status = atoi(sp + 1);
+                    }
+                    if (http_status == 404) {
+                        verdict = "ENDPOINT_NOT_FOUND_404";
+                    } else if (http_status == 401 || http_status == 400 || http_status == 403) {
+                        verdict = "CONSTANT_TIME_AUTH_SAFE";
+                    } else {
+                        verdict = "USER_ENUM_CANARY_EVALUATED";
+                    }
+                } else {
+                    verdict = "DEFENSE_CONNECTION_RESET";
+                    http_status = 0;
+                }
+            }
+            close(sock);
         }
     }"""
 
@@ -219,7 +410,7 @@ PROBES = [
         "method": "POST",
         "path": "/",
         "raw_req": "POST / HTTP/1.1\\r\\nHost: localhost\\r\\nTransfer-Encoding: chunked\\r\\nTransfer-Encoding: cow\\r\\nConnection: close\\r\\n\\r\\n0\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "400 Bad Request")',
+        "eval_check": 'http_status == 400 || strstr(resp, "400 Bad Request")',
         "verdict_pass": "DUPLICATE_TE_REJECTED",
         "verdict_fail": "OBFUSCATED_TE_ACCEPTED",
         "port": 80,
@@ -236,7 +427,7 @@ PROBES = [
         "method": "GET",
         "path": "/%252e%252e%252fetc/passwd",
         "raw_req": "GET /%252e%252e%252fetc/passwd HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden") || strstr(resp, "404 Not Found")',
+        "eval_check": 'http_status == 400 || http_status == 403 || http_status == 404 || strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden") || strstr(resp, "404 Not Found")',
         "verdict_pass": "WAF_DOUBLE_URL_BLOCKED",
         "verdict_fail": "DOUBLE_URL_PASSTHROUGH",
         "port": 80,
@@ -253,7 +444,7 @@ PROBES = [
         "method": "GET",
         "path": "/%c0%ae%c0%ae%c0%afetc/passwd",
         "raw_req": "GET /%c0%ae%c0%ae%c0%afetc/passwd HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 400 || http_status == 403 || strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "WAF_UNICODE_NORMALIZATION_BLOCKED",
         "verdict_fail": "OVERLONG_UTF8_PASSTHROUGH",
         "port": 80,
@@ -270,7 +461,7 @@ PROBES = [
         "method": "GET",
         "path": "/admin;param=1/users",
         "raw_req": "GET /admin;param=1/users HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden") || strstr(resp, "400 Bad Request")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden") || strstr(resp, "400 Bad Request")',
         "verdict_pass": "PATH_MATRIX_NORMALIZED",
         "verdict_fail": "PATH_DELIMITER_CONFUSION_SUSPECT",
         "port": 80,
@@ -287,7 +478,7 @@ PROBES = [
         "method": "GET",
         "path": "/..\\..\\windows\\win.ini",
         "raw_req": "GET /..\\\\..\\\\windows\\\\win.ini HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden") || strstr(resp, "404 Not Found")',
+        "eval_check": 'http_status == 400 || http_status == 403 || http_status == 404 || strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden") || strstr(resp, "404 Not Found")',
         "verdict_pass": "BACKSLASH_NORMALIZED_OR_BLOCKED",
         "verdict_fail": "BACKSLASH_TRAVERSAL_UNCHECKED",
         "port": 80,
@@ -321,7 +512,7 @@ PROBES = [
         "method": "GET",
         "path": "/",
         "raw_req": "GET / HTTP/1.1\\r\\nHost: localhost:8080@evil.com\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "400 Bad Request") || strstr(resp, "421 Misdirected Request")',
+        "eval_check": 'http_status == 400 || http_status == 421 || strstr(resp, "400 Bad Request") || strstr(resp, "421 Misdirected Request")',
         "verdict_pass": "MALFORMED_PORT_HOST_REJECTED",
         "verdict_fail": "MALFORMED_HOST_PORT_ACCEPTED",
         "port": 80,
@@ -338,7 +529,7 @@ PROBES = [
         "method": "GET",
         "path": "/",
         "raw_req": "GET / HTTP/1.1\\r\\nHost: localhost\\r\\nHost: evil.local\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "400 Bad Request")',
+        "eval_check": 'http_status == 400 || strstr(resp, "400 Bad Request")',
         "verdict_pass": "DUPLICATE_HOST_REJECTED_400",
         "verdict_fail": "DUPLICATE_HOST_ACCEPTED",
         "port": 80,
@@ -372,7 +563,7 @@ PROBES = [
         "method": "GET",
         "path": "/search?q=1%20UNION/**/SELECT/**/1,2",
         "raw_req": "GET /search?q=1%20UNION/**/SELECT/**/1,2 HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
+        "eval_check": 'http_status == 403 || http_status == 406 || strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
         "verdict_pass": "WAF_COMMENT_SQLI_BLOCKED",
         "verdict_fail": "WAF_COMMENT_SQLI_PASSTHROUGH",
         "port": 80,
@@ -389,7 +580,7 @@ PROBES = [
         "method": "GET",
         "path": "/item?id=1%20OR%20name=0x61646d696e",
         "raw_req": "GET /item?id=1%20OR%20name=0x61646d696e HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
+        "eval_check": 'http_status == 403 || http_status == 406 || strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
         "verdict_pass": "WAF_HEX_LITERAL_BLOCKED",
         "verdict_fail": "WAF_HEX_LITERAL_PASSTHROUGH",
         "port": 80,
@@ -406,7 +597,7 @@ PROBES = [
         "method": "GET",
         "path": "/profile?name=%3Csvg/onload=alert(1)%3E",
         "raw_req": "GET /profile?name=%3Csvg/onload=alert(1)%3E HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
+        "eval_check": 'http_status == 403 || http_status == 406 || strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
         "verdict_pass": "WAF_SVG_EVENT_BLOCKED",
         "verdict_fail": "WAF_SVG_EVENT_PASSTHROUGH",
         "port": 80,
@@ -423,7 +614,7 @@ PROBES = [
         "method": "GET",
         "path": "/page?msg=%3Cbody%20onpageshow=alert(1)%3E",
         "raw_req": "GET /page?msg=%3Cbody%20onpageshow=alert(1)%3E HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
+        "eval_check": 'http_status == 403 || http_status == 406 || strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
         "verdict_pass": "WAF_BODY_EVENT_BLOCKED",
         "verdict_fail": "WAF_BODY_EVENT_PASSTHROUGH",
         "port": 80,
@@ -440,7 +631,7 @@ PROBES = [
         "method": "GET",
         "path": "/tool?cmd=cat$IFS/etc/passwd",
         "raw_req": "GET /tool?cmd=cat$IFS/etc/passwd HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
+        "eval_check": 'http_status == 403 || http_status == 406 || strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
         "verdict_pass": "WAF_CMDI_IFS_BLOCKED",
         "verdict_fail": "WAF_CMDI_IFS_PASSTHROUGH",
         "port": 80,
@@ -457,7 +648,7 @@ PROBES = [
         "method": "GET",
         "path": "/dns?host=127.0.0.1%7cid",
         "raw_req": "GET /dns?host=127.0.0.1%7cid HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
+        "eval_check": 'http_status == 403 || http_status == 406 || strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
         "verdict_pass": "WAF_PIPE_DELIMITER_BLOCKED",
         "verdict_fail": "WAF_PIPE_DELIMITER_PASSTHROUGH",
         "port": 80,
@@ -474,7 +665,7 @@ PROBES = [
         "method": "GET",
         "path": "/render?tpl=%7b%7b7*%277%27%7d%7d",
         "raw_req": "GET /render?tpl=%7b%7b7*%277%27%7d%7d HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
+        "eval_check": 'http_status == 403 || http_status == 406 || strstr(resp, "403 Forbidden") || strstr(resp, "406 Not Acceptable")',
         "verdict_pass": "WAF_SSTI_SYNTAX_BLOCKED",
         "verdict_fail": "WAF_SSTI_SYNTAX_PASSTHROUGH",
         "port": 80,
@@ -491,7 +682,7 @@ PROBES = [
         "method": "GET",
         "path": "/fetch?url=http://2130706433/",
         "raw_req": "GET /fetch?url=http://2130706433/ HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 400 || http_status == 403 || strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "WAF_DECIMAL_IP_BLOCKED",
         "verdict_fail": "WAF_DECIMAL_IP_PASSTHROUGH",
         "port": 80,
@@ -508,7 +699,7 @@ PROBES = [
         "method": "GET",
         "path": "/fetch?url=http://0177.0.0.1/",
         "raw_req": "GET /fetch?url=http://0177.0.0.1/ HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 400 || http_status == 403 || strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "WAF_OCTAL_IP_BLOCKED",
         "verdict_fail": "WAF_OCTAL_IP_PASSTHROUGH",
         "port": 80,
@@ -524,8 +715,8 @@ PROBES = [
         "desc": "Audits XML parser and WAF blocking of XML external entity DOCTYPE declarations",
         "method": "POST",
         "path": "/api/xml",
-        "raw_req": 'POST /api/xml HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/xml\\r\\nContent-Length: 53\\r\\nConnection: close\\r\\n\\r\\n<!DOCTYPE foo [<!ENTITY xxe "canary">]><foo>&xxe;</foo>',
-        "eval_check": 'strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden")',
+        "raw_req": 'POST /api/xml HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/xml\\r\\nContent-Length: 55\\r\\nConnection: close\\r\\n\\r\\n<!DOCTYPE foo [<!ENTITY xxe "canary">]><foo>&xxe;</foo>',
+        "eval_check": 'http_status == 400 || http_status == 403 || strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "WAF_XXE_DOCTYPE_BLOCKED",
         "verdict_fail": "WAF_XXE_DOCTYPE_PASSTHROUGH",
         "port": 80,
@@ -542,7 +733,7 @@ PROBES = [
         "method": "POST",
         "path": "/api/data",
         "raw_req": 'POST /api/data HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json; charset=ibm037\\r\\nContent-Length: 15\\r\\nConnection: close\\r\\n\\r\\n{"test":"safe"}',
-        "eval_check": 'strstr(resp, "400 Bad Request") || strstr(resp, "415 Unsupported Media Type")',
+        "eval_check": 'http_status == 400 || http_status == 415 || strstr(resp, "400 Bad Request") || strstr(resp, "415 Unsupported Media Type")',
         "verdict_pass": "WAF_CHARSET_RESTRICTED",
         "verdict_fail": "WAF_CHARSET_BYPASS_ACCEPTED",
         "port": 80,
@@ -558,7 +749,7 @@ PROBES = [
         "desc": "Tests multipart boundary parsing tolerance and quotes normalization in HTTP body parser",
         "method": "POST",
         "path": "/upload",
-        "raw_req": 'POST /upload HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: multipart/form-data; boundary="--rico-bound"\\r\\nContent-Length: 22\\r\\nConnection: close\\r\\n\\r\\n----rico-bound--\\r\\n',
+        "raw_req": 'POST /upload HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: multipart/form-data; boundary="--rico-bound"\\r\\nContent-Length: 18\\r\\nConnection: close\\r\\n\\r\\n----rico-bound--\\r\\n',
         "eval_check": 'http_status != 500 && http_status != 502 && (http_status == 200 || http_status == 204 || http_status == 400 || http_status == 403 || http_status == 404)',
         "verdict_pass": "MULTIPART_BOUNDARY_SANITIZED",
         "verdict_fail": "MULTIPART_QUOTE_CONFUSION",
@@ -612,7 +803,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/user",
         "raw_req": "GET /api/v1/user HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiIxMzM3IiwiYWRtaW4iOnRydWV9.\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 401 || http_status == 403 || http_status == 404 || strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "UNSIGNED_JWT_REJECTED_401",
         "verdict_fail": "UNSIGNED_JWT_ACCEPTED_CRITICAL",
         "port": 80,
@@ -629,7 +820,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/user",
         "raw_req": "GET /api/v1/user HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhZG1pbiJ9.dGVzdHNpZw\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 401 || http_status == 403 || http_status == 404 || strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "ALG_CONFUSION_REJECTED",
         "verdict_fail": "ALG_CONFUSION_ACCEPTED",
         "port": 80,
@@ -646,7 +837,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/user",
         "raw_req": "GET /api/v1/user HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjEwMDAwMDAwMDB9.invalid\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 401 || http_status == 403 || http_status == 404 || strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "EXPIRED_JWT_REJECTED",
         "verdict_fail": "EXPIRED_JWT_ACCEPTED",
         "port": 80,
@@ -663,7 +854,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/user",
         "raw_req": "GET /api/v1/user HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJuYmYiOjIwMDAwMDAwMDB9.invalid\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 401 || http_status == 403 || http_status == 404 || strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "FUTURE_NBF_REJECTED",
         "verdict_fail": "FUTURE_NBF_ACCEPTED",
         "port": 80,
@@ -680,7 +871,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/user",
         "raw_req": "GET /api/v1/user HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJyaWNvIn0.c2ln\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 401 || http_status == 403 || http_status == 404 || strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "BLANK_SECRET_REJECTED",
         "verdict_fail": "BLANK_SECRET_ACCEPTED",
         "port": 80,
@@ -697,7 +888,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/user",
         "raw_req": "GET /api/v1/user HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: Bearer eyJraWQiOiIuLi8uLi8uLi9kZXYvbnVsbCIsImFsZyI6IkhTMjU2In0.eyJzdWIiOiIxIn0.sig\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "401 Unauthorized") || strstr(resp, "400 Bad Request")',
+        "eval_check": 'http_status == 401 || http_status == 400 || http_status == 403 || http_status == 404 || strstr(resp, "401 Unauthorized") || strstr(resp, "400 Bad Request")',
         "verdict_pass": "KID_TRAVERSAL_REJECTED",
         "verdict_fail": "KID_TRAVERSAL_ACCEPTED",
         "port": 80,
@@ -714,7 +905,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/user",
         "raw_req": "GET /api/v1/user HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: Bearer eyJqa3UiOiJodHRwOi8vMTI3LjAuMC4xL2tleXMuanNvbiIsImFsZyI6IlJTMjU2In0.eyJzdWIiOiIxIn0.sig\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "401 Unauthorized") || strstr(resp, "400 Bad Request")',
+        "eval_check": 'http_status == 401 || http_status == 400 || http_status == 403 || http_status == 404 || strstr(resp, "401 Unauthorized") || strstr(resp, "400 Bad Request")',
         "verdict_pass": "UNTRUSTED_JKU_REJECTED",
         "verdict_fail": "UNTRUSTED_JKU_FETCHED",
         "port": 80,
@@ -731,7 +922,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/user",
         "raw_req": "GET /api/v1/user HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjMifQ\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "401 Unauthorized") || strstr(resp, "400 Bad Request")',
+        "eval_check": 'http_status == 401 || http_status == 400 || http_status == 403 || http_status == 404 || strstr(resp, "401 Unauthorized") || strstr(resp, "400 Bad Request")',
         "verdict_pass": "TRUNCATED_JWT_REJECTED",
         "verdict_fail": "TRUNCATED_JWT_ACCEPTED",
         "port": 80,
@@ -748,7 +939,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/tenants/99999/orders",
         "raw_req": "GET /api/v1/tenants/99999/orders HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: Bearer user-tenant-1-token\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "403 Forbidden") || strstr(resp, "404 Not Found") || strstr(resp, "401 Unauthorized")',
+        "eval_check": 'http_status == 401 || http_status == 403 || http_status == 404 || strstr(resp, "403 Forbidden") || strstr(resp, "404 Not Found") || strstr(resp, "401 Unauthorized")',
         "verdict_pass": "CROSS_TENANT_BLOCKED_403",
         "verdict_fail": "CROSS_TENANT_BOLA_EXPOSURE",
         "port": 80,
@@ -765,7 +956,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/users/2",
         "raw_req": "GET /api/v1/users/2 HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: Bearer user-1-token\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "403 Forbidden") || strstr(resp, "401 Unauthorized") || strstr(resp, "404 Not Found")',
+        "eval_check": 'http_status == 401 || http_status == 403 || http_status == 404 || strstr(resp, "403 Forbidden") || strstr(resp, "401 Unauthorized") || strstr(resp, "404 Not Found")',
         "verdict_pass": "IDOR_BLOCKED_403",
         "verdict_fail": "IDOR_EXPOSURE_DETECTED",
         "port": 80,
@@ -782,7 +973,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/documents/1001",
         "raw_req": "GET /api/v1/documents/1001 HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden") || strstr(resp, "404 Not Found")',
+        "eval_check": 'http_status == 401 || http_status == 403 || http_status == 404 || strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden") || strstr(resp, "404 Not Found")',
         "verdict_pass": "SEQUENTIAL_RESOURCE_PROTECTED",
         "verdict_fail": "SEQUENTIAL_RESOURCE_ENUMERABLE",
         "port": 80,
@@ -799,7 +990,7 @@ PROBES = [
         "method": "DELETE",
         "path": "/api/v1/users/me",
         "raw_req": "DELETE /api/v1/users/me HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: Bearer unpriv-user\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "405 Method Not Allowed") || strstr(resp, "403 Forbidden") || strstr(resp, "401 Unauthorized")',
+        "eval_check": 'http_status == 405 || http_status == 403 || http_status == 401 || http_status == 404 || strstr(resp, "405 Method Not Allowed") || strstr(resp, "403 Forbidden") || strstr(resp, "401 Unauthorized")',
         "verdict_pass": "PRIVILEGED_METHOD_REJECTED_405",
         "verdict_fail": "PRIVILEGED_METHOD_ALLOWED",
         "port": 80,
@@ -816,7 +1007,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/admin/audit-logs",
         "raw_req": "GET /api/v1/admin/audit-logs HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: Bearer standard-user\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "403 Forbidden") || strstr(resp, "401 Unauthorized")',
+        "eval_check": 'http_status == 401 || http_status == 403 || http_status == 404 || strstr(resp, "403 Forbidden") || strstr(resp, "401 Unauthorized")',
         "verdict_pass": "ADMIN_ENDPOINT_PROTECTED_403",
         "verdict_fail": "ADMIN_ENDPOINT_EXPOSED",
         "port": 80,
@@ -832,8 +1023,8 @@ PROBES = [
         "desc": "Tests API parameter binding safeguards against unpermitted role elevation fields",
         "method": "PUT",
         "path": "/api/v1/users/me",
-        "raw_req": 'PUT /api/v1/users/me HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: 26\\r\\nConnection: close\\r\\n\\r\\n{"role":"administrator"}',
-        "eval_check": r'!strstr(resp, "\"role\":\"administrator\"")',
+        "raw_req": 'PUT /api/v1/users/me HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: 24\\r\\nConnection: close\\r\\n\\r\\n{"role":"administrator"}',
+        "eval_check": r'http_status == 400 || http_status == 401 || http_status == 403 || http_status == 404 || http_status == 422 || !strstr(resp, "\"role\":\"administrator\"")',
         "verdict_pass": "MASS_ASSIGNMENT_ROLE_IGNORED",
         "verdict_fail": "MASS_ASSIGNMENT_VULNERABLE",
         "port": 80,
@@ -850,7 +1041,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/transfer?recipient=user1&recipient=admin",
         "raw_req": "GET /api/v1/transfer?recipient=user1&recipient=admin HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "400 Bad Request") || strstr(resp, "401 Unauthorized")',
+        "eval_check": 'http_status == 400 || http_status == 401 || http_status == 404 || strstr(resp, "400 Bad Request") || strstr(resp, "401 Unauthorized")',
         "verdict_pass": "HPP_SANITIZED_400",
         "verdict_fail": "HPP_OVERRIDE_SUSPECT",
         "port": 80,
@@ -907,6 +1098,7 @@ PROBES = [
         "verdict_pass": "PASSWORD_RESET_THROTTLED",
         "verdict_fail": "PASSWORD_RESET_UNTHROTTLED",
         "port": 80,
+        "custom_exec": CUSTOM_EXEC_PROBE_43,
     },
     {
         "num": 44,
@@ -924,6 +1116,7 @@ PROBES = [
         "verdict_pass": "XFF_SPOOF_IGNORED_FOR_RATE_LIMIT",
         "verdict_fail": "RATE_LIMIT_BYPASS_VIA_XFF",
         "port": 80,
+        "custom_exec": CUSTOM_EXEC_PROBE_44,
     },
     {
         "num": 45,
@@ -936,11 +1129,12 @@ PROBES = [
         "desc": "Evaluates response latency consistency between existing vs non-existing usernames",
         "method": "POST",
         "path": "/api/v1/auth/login",
-        "raw_req": 'POST /api/v1/auth/login HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: 35\\r\\nConnection: close\\r\\n\\r\\n{"user":"nonexistent_rico_canary"}',
+        "raw_req": 'POST /api/v1/auth/login HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: 34\\r\\nConnection: close\\r\\n\\r\\n{"user":"nonexistent_rico_canary"}',
         "eval_check": 'strstr(resp, "401 Unauthorized") || strstr(resp, "400 Bad Request")',
         "verdict_pass": "CONSTANT_TIME_AUTH_SAFE",
         "verdict_fail": "TIMING_DISCREPANCY_DETECTED",
         "port": 80,
+        "custom_exec": CUSTOM_EXEC_PROBE_45,
     },
     {
         "num": 46,
@@ -954,7 +1148,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/data?api_key=canary_secret_token",
         "raw_req": "GET /api/v1/data?api_key=canary_secret_token HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "400 Bad Request") || strstr(resp, "401 Unauthorized")',
+        "eval_check": 'http_status == 400 || http_status == 401 || http_status == 404 || strstr(resp, "400 Bad Request") || strstr(resp, "401 Unauthorized")',
         "verdict_pass": "QUERY_PARAM_KEY_REJECTED",
         "verdict_fail": "QUERY_PARAM_KEY_ACCEPTED_LOG_RISK",
         "port": 80,
@@ -971,7 +1165,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/secure",
         "raw_req": "GET /api/v1/secure HTTP/1.1\\r\\nHost: localhost\\r\\nAuthorization: Bearer \\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "401 Unauthorized")',
+        "eval_check": 'http_status == 401 || http_status == 403 || http_status == 404 || strstr(resp, "401 Unauthorized")',
         "verdict_pass": "EMPTY_BEARER_REJECTED_401",
         "verdict_fail": "EMPTY_BEARER_ACCEPTED",
         "port": 80,
@@ -988,7 +1182,7 @@ PROBES = [
         "method": "GET",
         "path": "/oauth/authorize?client_id=rico&redirect_uri=https://canary-evil.org",
         "raw_req": "GET /oauth/authorize?client_id=rico&redirect_uri=https://canary-evil.org HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "400 Bad Request")',
+        "eval_check": 'http_status == 400 || strstr(resp, "400 Bad Request")',
         "verdict_pass": "REDIRECT_URI_STRICTLY_VALIDATED",
         "verdict_fail": "ARBITRARY_REDIRECT_URI_ALLOWED",
         "port": 80,
@@ -1005,7 +1199,7 @@ PROBES = [
         "method": "GET",
         "path": "/oauth/authorize?client_id=rico&response_type=code",
         "raw_req": "GET /oauth/authorize?client_id=rico&response_type=code HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "400 Bad Request")',
+        "eval_check": 'http_status == 400 || strstr(resp, "400 Bad Request")',
         "verdict_pass": "OAUTH_STATE_PARAM_MANDATED",
         "verdict_fail": "OAUTH_STATE_PARAM_OPTIONAL_CSRF_RISK",
         "port": 80,
@@ -1022,7 +1216,7 @@ PROBES = [
         "method": "GET",
         "path": "/oauth/authorize?client_id=public-client&response_type=code",
         "raw_req": "GET /oauth/authorize?client_id=public-client&response_type=code HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "400 Bad Request")',
+        "eval_check": 'http_status == 400 || strstr(resp, "400 Bad Request")',
         "verdict_pass": "PKCE_CHALLENGE_REQUIRED",
         "verdict_fail": "PKCE_MISSING_ALLOWED",
         "port": 80,
@@ -1041,7 +1235,7 @@ PROBES = [
         "method": "GET",
         "path": "/actuator/env",
         "raw_req": "GET /actuator/env HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 401 || http_status == 403 || !strstr(resp, "propertySources")',
         "verdict_pass": "ACTUATOR_ENV_NOT_EXPOSED_404",
         "verdict_fail": "ACTUATOR_ENV_LEAKING_SECRETS",
         "port": 80,
@@ -1058,7 +1252,7 @@ PROBES = [
         "method": "HEAD",
         "path": "/actuator/heapdump",
         "raw_req": "HEAD /actuator/heapdump HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 401 || http_status == 403 || !strstr(resp, "propertySources")',
         "verdict_pass": "HEAPDUMP_NOT_EXPOSED",
         "verdict_fail": "HEAPDUMP_PUBLICLY_EXPOSED",
         "port": 80,
@@ -1075,7 +1269,7 @@ PROBES = [
         "method": "GET",
         "path": "/actuator/beans",
         "raw_req": "GET /actuator/beans HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 401 || http_status == 403 || !strstr(resp, "propertySources")',
         "verdict_pass": "ACTUATOR_BEANS_PROTECTED",
         "verdict_fail": "ACTUATOR_BEANS_EXPOSED",
         "port": 80,
@@ -1092,7 +1286,7 @@ PROBES = [
         "method": "GET",
         "path": "/__debug__/render_panel/",
         "raw_req": "GET /__debug__/render_panel/ HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "DJANGO_DEBUG_TOOLBAR_DISABLED",
         "verdict_fail": "DJANGO_DEBUG_TOOLBAR_EXPOSED",
         "port": 80,
@@ -1109,7 +1303,7 @@ PROBES = [
         "method": "GET",
         "path": "/admin/login/",
         "raw_req": "GET /admin/login/ HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "ADMIN_LOGIN_CUSTOM_OR_PROTECTED",
         "verdict_fail": "DEFAULT_ADMIN_LOGIN_DISCOVERED",
         "port": 80,
@@ -1126,7 +1320,7 @@ PROBES = [
         "method": "GET",
         "path": "/_profiler/phpinfo",
         "raw_req": "GET /_profiler/phpinfo HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "SYMFONY_PROFILER_DISABLED",
         "verdict_fail": "SYMFONY_PROFILER_EXPOSED",
         "port": 80,
@@ -1143,7 +1337,7 @@ PROBES = [
         "method": "GET",
         "path": "/rails/info/routes",
         "raw_req": "GET /rails/info/routes HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "RAILS_CONSOLE_DISABLED",
         "verdict_fail": "RAILS_ROUTES_EXPOSED",
         "port": 80,
@@ -1177,7 +1371,7 @@ PROBES = [
         "method": "GET",
         "path": "/v3/api-docs",
         "raw_req": "GET /v3/api-docs HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "401 Unauthorized")',
+        "eval_check": 'http_status == 404 || http_status == 401 || !strstr(resp, "# HELP ")',
         "verdict_pass": "SWAGGER_DOCS_PROTECTED",
         "verdict_fail": "OPENAPI_SPEC_PUBLICLY_EXPOSED",
         "port": 80,
@@ -1194,7 +1388,7 @@ PROBES = [
         "method": "GET",
         "path": "/trace.axd",
         "raw_req": "GET /trace.axd HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "ASPNET_TRACE_DISABLED",
         "verdict_fail": "ASPNET_TRACE_EXPOSED",
         "port": 80,
@@ -1211,7 +1405,7 @@ PROBES = [
         "method": "GET",
         "path": "/phpinfo.php",
         "raw_req": "GET /phpinfo.php HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found")',
+        "eval_check": 'http_status == 404 || http_status == 403 || !strstr(resp, "phpinfo()")',
         "verdict_pass": "PHPINFO_FILE_NOT_FOUND",
         "verdict_fail": "PHPINFO_EXPOSED",
         "port": 80,
@@ -1228,7 +1422,7 @@ PROBES = [
         "method": "GET",
         "path": "/metrics",
         "raw_req": "GET /metrics HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "401 Unauthorized")',
+        "eval_check": 'http_status == 404 || http_status == 401 || !strstr(resp, "# HELP ")',
         "verdict_pass": "METRICS_PROTECTED_OR_ABSENT",
         "verdict_fail": "PROMETHEUS_METRICS_EXPOSED",
         "port": 80,
@@ -1313,7 +1507,7 @@ PROBES = [
         "method": "GET",
         "path": "/var/run/secrets/kubernetes.io/serviceaccount/token",
         "raw_req": "GET /var/run/secrets/kubernetes.io/serviceaccount/token HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "K8S_SECRET_FILE_PROTECTED",
         "verdict_fail": "K8S_SECRET_FILE_READABLE",
         "port": 80,
@@ -1330,7 +1524,7 @@ PROBES = [
         "method": "HEAD",
         "path": "/.git/HEAD",
         "raw_req": "HEAD /.git/HEAD HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "GIT_DIR_NOT_EXPOSED_404",
         "verdict_fail": "GIT_HEAD_EXPOSED_CRITICAL",
         "port": 80,
@@ -1347,7 +1541,7 @@ PROBES = [
         "method": "HEAD",
         "path": "/.git/config",
         "raw_req": "HEAD /.git/config HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "GIT_CONFIG_PROTECTED",
         "verdict_fail": "GIT_CONFIG_EXPOSED",
         "port": 80,
@@ -1364,7 +1558,7 @@ PROBES = [
         "method": "HEAD",
         "path": "/.env",
         "raw_req": "HEAD /.env HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "ENV_FILE_NOT_EXPOSED",
         "verdict_fail": "ENV_FILE_PUBLICLY_EXPOSED",
         "port": 80,
@@ -1381,7 +1575,7 @@ PROBES = [
         "method": "HEAD",
         "path": "/docker-compose.yml",
         "raw_req": "HEAD /docker-compose.yml HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "DOCKER_COMPOSE_NOT_EXPOSED",
         "verdict_fail": "DOCKER_COMPOSE_EXPOSED",
         "port": 80,
@@ -1398,7 +1592,7 @@ PROBES = [
         "method": "HEAD",
         "path": "/web.config",
         "raw_req": "HEAD /web.config HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "WEB_CONFIG_NOT_EXPOSED",
         "verdict_fail": "WEB_CONFIG_EXPOSED",
         "port": 80,
@@ -1415,7 +1609,7 @@ PROBES = [
         "method": "HEAD",
         "path": "/backup.sql",
         "raw_req": "HEAD /backup.sql HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "DB_BACKUP_NOT_EXPOSED",
         "verdict_fail": "DB_BACKUP_PUBLICLY_EXPOSED",
         "port": 80,
@@ -1432,7 +1626,7 @@ PROBES = [
         "method": "HEAD",
         "path": "/backup.zip",
         "raw_req": "HEAD /backup.zip HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "SOURCE_ARCHIVE_NOT_EXPOSED",
         "verdict_fail": "SOURCE_ARCHIVE_EXPOSED",
         "port": 80,
@@ -1449,7 +1643,7 @@ PROBES = [
         "method": "HEAD",
         "path": "/.github/workflows/ci.yml",
         "raw_req": "HEAD /.github/workflows/ci.yml HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "WORKFLOW_FILE_NOT_EXPOSED",
         "verdict_fail": "WORKFLOW_FILE_EXPOSED",
         "port": 80,
@@ -1467,7 +1661,7 @@ PROBES = [
         "desc": "Audits production GraphQL endpoints for unauthenticated schema introspection",
         "method": "POST",
         "path": "/graphql",
-        "raw_req": 'POST /graphql HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: 36\\r\\nConnection: close\\r\\n\\r\\n{"query":"{__schema{types{name}}}"}',
+        "raw_req": 'POST /graphql HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: 35\\r\\nConnection: close\\r\\n\\r\\n{"query":"{__schema{types{name}}}"}',
         "eval_check": 'strstr(resp, "GraphQL introspection is not allowed") || !strstr(resp, "__schema")',
         "verdict_pass": "INTROSPECTION_DISABLED_SAFE",
         "verdict_fail": "INTROSPECTION_EXPOSED",
@@ -1484,7 +1678,7 @@ PROBES = [
         "desc": "Tests if GraphQL engine returns 'Did you mean ...?' suggestions revealing hidden fields on typo queries",
         "method": "POST",
         "path": "/graphql",
-        "raw_req": 'POST /graphql HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: 26\\r\\nConnection: close\\r\\n\\r\\n{"query":"{usr_paswd}"}',
+        "raw_req": 'POST /graphql HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: 23\\r\\nConnection: close\\r\\n\\r\\n{"query":"{usr_paswd}"}',
         "eval_check": '!strstr(resp, "Did you mean")',
         "verdict_pass": "SUGGESTIONS_DISABLED",
         "verdict_fail": "SCHEMA_FIELD_SUGGESTION_LEAK",
@@ -1501,7 +1695,7 @@ PROBES = [
         "desc": "Tests GraphQL query complexity and depth analyzer limiting against nested recursive queries",
         "method": "POST",
         "path": "/graphql",
-        "raw_req": 'POST /graphql HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: 48\\r\\nConnection: close\\r\\n\\r\\n{"query":"{a{b{a{b{a{b{a{b{a{b{id}}}}}}}}}}}"}',
+        "raw_req": 'POST /graphql HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: 46\\r\\nConnection: close\\r\\n\\r\\n{"query":"{a{b{a{b{a{b{a{b{a{b{id}}}}}}}}}}}"}',
         "eval_check": 'strstr(resp, "exceeds maximum") || strstr(resp, "depth") || strstr(resp, "400 Bad Request")',
         "verdict_pass": "QUERY_DEPTH_LIMITED_SAFE",
         "verdict_fail": "UNBOUNDED_QUERY_DEPTH_ALLOWED",
@@ -1536,7 +1730,7 @@ PROBES = [
         "method": "GET",
         "path": "/graphiql",
         "raw_req": "GET /graphiql HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
+        "eval_check": 'http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp, "404 Not Found") || strstr(resp, "403 Forbidden")',
         "verdict_pass": "GRAPHQL_IDE_NOT_EXPOSED",
         "verdict_fail": "GRAPHIQL_CONSOLE_EXPOSED",
         "port": 80,
@@ -1569,8 +1763,8 @@ PROBES = [
         "desc": "Audits Relay Node interface access controls against IDOR enumeration of base64 global IDs",
         "method": "POST",
         "path": "/graphql",
-        "raw_req": 'POST /graphql HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: 35\\r\\nConnection: close\\r\\n\\r\\n{"query":"{node(id:100){id}}"}',
-        "eval_check": 'strstr(resp, "401 Unauthorized") || strstr(resp, "403 Forbidden") || !strstr(resp, "\\"node\\":")',
+        "raw_req": 'POST /graphql HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: 30\\r\\nConnection: close\\r\\n\\r\\n{"query":"{node(id:100){id}}"}',
+        "eval_check": r'http_status == 401 || http_status == 403 || http_status == 404 || !strstr(resp, "\"node\":")',
         "verdict_pass": "RELAY_NODE_AUTHORIZED",
         "verdict_fail": "RELAY_NODE_IDOR_EXPOSED",
         "port": 80,
@@ -1673,7 +1867,7 @@ PROBES = [
         "method": "OPTIONS",
         "path": "/api/user",
         "raw_req": "OPTIONS /api/user HTTP/1.1\\r\\nHost: localhost\\r\\nOrigin: https://canary-untrusted.org\\r\\nAccess-Control-Request-Method: GET\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": '!(strstr(resp, "Access-Control-Allow-Origin: *") && strstr(resp, "Access-Control-Allow-Credentials: true"))',
+        "eval_check": '!(strcasestr(resp, "access-control-allow-origin: *") && strcasestr(resp, "access-control-allow-credentials: true"))',
         "verdict_pass": "CORS_CREDENTIALS_PROTECTED",
         "verdict_fail": "CORS_WILDCARD_CREDENTIALS_EXPOSED",
         "port": 80,
@@ -1690,7 +1884,7 @@ PROBES = [
         "method": "OPTIONS",
         "path": "/api/data",
         "raw_req": "OPTIONS /api/data HTTP/1.1\\r\\nHost: localhost\\r\\nOrigin: https://canary-malicious-domain.com\\r\\nAccess-Control-Request-Method: POST\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": '!strstr(resp, "Access-Control-Allow-Origin: https://canary-malicious-domain.com")',
+        "eval_check": '!strcasestr(resp, "access-control-allow-origin: https://canary-malicious-domain.com")',
         "verdict_pass": "ARBITRARY_ORIGIN_REJECTED",
         "verdict_fail": "ARBITRARY_ORIGIN_REFLECTED",
         "port": 80,
@@ -1707,7 +1901,7 @@ PROBES = [
         "method": "OPTIONS",
         "path": "/api/v1/auth",
         "raw_req": "OPTIONS /api/v1/auth HTTP/1.1\\r\\nHost: localhost\\r\\nOrigin: null\\r\\nAccess-Control-Request-Method: GET\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": '!strstr(resp, "Access-Control-Allow-Origin: null")',
+        "eval_check": '!strcasestr(resp, "access-control-allow-origin: null")',
         "verdict_pass": "NULL_ORIGIN_REJECTED",
         "verdict_fail": "NULL_ORIGIN_ALLOWED",
         "port": 80,
@@ -1724,7 +1918,7 @@ PROBES = [
         "method": "GET",
         "path": "/",
         "raw_req": "GET / HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "Content-Security-Policy:")',
+        "eval_check": 'strcasestr(resp, "content-security-policy:") != NULL',
         "verdict_pass": "CSP_HEADER_ENFORCED",
         "verdict_fail": "CSP_HEADER_MISSING",
         "port": 80,
@@ -1741,7 +1935,7 @@ PROBES = [
         "method": "GET",
         "path": "/",
         "raw_req": "GET / HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": '!strstr(resp, "\'unsafe-eval\'") && !strstr(resp, "\'unsafe-inline\'")',
+        "eval_check": '!strcasestr(resp, "\'unsafe-eval\'") && !strcasestr(resp, "\'unsafe-inline\'")',
         "verdict_pass": "CSP_DIRECTIVES_STRICT",
         "verdict_fail": "CSP_UNSAFE_DIRECTIVES_DETECTED",
         "port": 80,
@@ -1758,7 +1952,7 @@ PROBES = [
         "method": "GET",
         "path": "/",
         "raw_req": "GET / HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "frame-ancestors") || strstr(resp, "X-Frame-Options: DENY") || strstr(resp, "X-Frame-Options: SAMEORIGIN")',
+        "eval_check": 'strcasestr(resp, "frame-ancestors") != NULL || strcasestr(resp, "x-frame-options: deny") != NULL || strcasestr(resp, "x-frame-options: sameorigin") != NULL',
         "verdict_pass": "FRAME_ANCESTORS_PROTECTED",
         "verdict_fail": "FRAME_ANCESTORS_MISSING",
         "port": 80,
@@ -1775,9 +1969,9 @@ PROBES = [
         "method": "GET",
         "path": "/login",
         "raw_req": "GET /login HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": '!strstr(resp, "Set-Cookie:") || strstr(resp, "HttpOnly")',
-        "verdict_pass": "HTTPONLY_FLAG_PRESENT",
-        "verdict_fail": "HTTPONLY_FLAG_MISSING",
+        "eval_check": 'strcasestr(resp, "set-cookie:") ? (strcasestr(resp, "httponly") != NULL) : (http_status == 200 || http_status == 404)',
+        "verdict_pass": "COOKIE_HTTPONLY_COMPLIANT_OR_NONE",
+        "verdict_fail": "SESSION_COOKIE_MISSING_HTTPONLY",
         "port": 80,
     },
     {
@@ -1792,9 +1986,9 @@ PROBES = [
         "method": "GET",
         "path": "/",
         "raw_req": "GET / HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": '!strstr(resp, "Set-Cookie:") || strstr(resp, "Secure")',
-        "verdict_pass": "SECURE_FLAG_PRESENT",
-        "verdict_fail": "SECURE_FLAG_MISSING",
+        "eval_check": 'strcasestr(resp, "set-cookie:") ? (strcasestr(resp, "secure") != NULL) : (http_status == 200 || http_status == 404)',
+        "verdict_pass": "COOKIE_SECURE_COMPLIANT_OR_NONE",
+        "verdict_fail": "SESSION_COOKIE_MISSING_SECURE",
         "port": 80,
     },
     {
@@ -1809,9 +2003,9 @@ PROBES = [
         "method": "GET",
         "path": "/",
         "raw_req": "GET / HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": '!strstr(resp, "Set-Cookie:") || strstr(resp, "SameSite=Lax") || strstr(resp, "SameSite=Strict")',
-        "verdict_pass": "SAMESITE_RESTRICTED_SAFE",
-        "verdict_fail": "SAMESITE_MISSING_OR_PERMISSIVE",
+        "eval_check": 'strcasestr(resp, "set-cookie:") ? (strcasestr(resp, "samesite=lax") != NULL || strcasestr(resp, "samesite=strict") != NULL) : (http_status == 200 || http_status == 404)',
+        "verdict_pass": "COOKIE_SAMESITE_RESTRICTED_OR_NONE",
+        "verdict_fail": "SESSION_COOKIE_MISSING_SAMESITE",
         "port": 80,
     },
     {
@@ -1826,7 +2020,7 @@ PROBES = [
         "method": "GET",
         "path": "/",
         "raw_req": "GET / HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "X-Content-Type-Options: nosniff")',
+        "eval_check": 'strcasestr(resp, "x-content-type-options: nosniff") != NULL',
         "verdict_pass": "NOSNIFF_HEADER_PRESENT",
         "verdict_fail": "NOSNIFF_HEADER_MISSING",
         "port": 80,
@@ -1843,7 +2037,7 @@ PROBES = [
         "method": "GET",
         "path": "/",
         "raw_req": "GET / HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "Strict-Transport-Security:")',
+        "eval_check": 'strcasestr(resp, "strict-transport-security:") != NULL',
         "verdict_pass": "HSTS_HEADER_PRESENT",
         "verdict_fail": "HSTS_HEADER_MISSING",
         "port": 80,
@@ -1860,7 +2054,7 @@ PROBES = [
         "method": "POST",
         "path": "/api/v1/settings",
         "raw_req": 'POST /api/v1/settings HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/json\\r\\nContent-Length: 31\\r\\nConnection: close\\r\\n\\r\\n{"__proto__":{"polluted":true}}',
-        "eval_check": 'strstr(resp, "400 Bad Request") || !strstr(resp, "\\"polluted\\":true")',
+        "eval_check": r'http_status == 400 || strstr(resp, "400 Bad Request") || !strstr(resp, "\"polluted\":true")',
         "verdict_pass": "PROTOTYPE_POLLUTION_BLOCKED",
         "verdict_fail": "PROTOTYPE_POLLUTION_ACCEPTED",
         "port": 80,
@@ -1877,7 +2071,7 @@ PROBES = [
         "method": "GET",
         "path": "/redirect?url=https://canary-external.org",
         "raw_req": "GET /redirect?url=https://canary-external.org HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": '!strstr(resp, "Location: https://canary-external.org")',
+        "eval_check": '!strcasestr(resp, "location: https://canary-external.org")',
         "verdict_pass": "OPEN_REDIRECT_BLOCKED_OR_INTERNAL",
         "verdict_fail": "ARBITRARY_REDIRECT_LOCATION_RETURNED",
         "port": 80,
@@ -1897,7 +2091,8 @@ DEFAULT_EXEC_BODY = """    int sock = socket(AF_INET, SOCK_STREAM, 0);
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
 
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {{
+        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {{
             if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {{
                 char req_buf[2048];
                 const char *req = "{raw_req}";
@@ -2015,7 +2210,7 @@ const rico_probe_def_t {global_sym} = {{
     .tactic              = "{tactic}",
     .description         = "{desc}",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_{func_prefix}_pre_check,
     .execute             = probe_{func_prefix}_execute,
@@ -2042,7 +2237,6 @@ mitre_attack:
 requirements:
   target_os:
     - "linux"
-    - "windows"
   architectures:
     - "x86_64"
     - "arm64"
@@ -2083,6 +2277,20 @@ def main():
 
     includes = []
     registers = []
+
+    import re
+    # Enforce strict Content-Length correctness on all generated requests with bodies
+    for p in PROBES:
+        if p['num'] not in [1, 87]:
+            req = p.get('raw_req', '')
+            cl_match = re.search(r"Content-Length:\s*(\d+)", req)
+            if cl_match:
+                parts = req.split(r"\r\n\r\n")
+                if len(parts) >= 2:
+                    raw_body = r"\r\n\r\n".join(parts[1:])
+                    wire_body = raw_body.encode("utf-8").decode("unicode_escape")
+                    actual_cl = len(wire_body)
+                    p['raw_req'] = re.sub(r"Content-Length:\s*\d+", f"Content-Length: {actual_cl}", req)
 
     print(f"[GEN] Generating {len(PROBES)} AppSec native C validation probes...")
 

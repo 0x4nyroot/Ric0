@@ -57,7 +57,8 @@ static int probe_appsec_020_waf_ssrf_octal_ip_execute(rico_probe_ctx_t *ctx) {
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
         setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
 
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
+        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
             if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
                 char req_buf[2048];
                 const char *req = "GET /fetch?url=http://0177.0.0.1/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
@@ -79,7 +80,7 @@ static int probe_appsec_020_waf_ssrf_octal_ip_execute(rico_probe_ctx_t *ctx) {
                             http_status = atoi(sp + 1);
                         }
                     }
-                    if (strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden")) {
+                    if (http_status == 400 || http_status == 403 || strstr(resp, "400 Bad Request") || strstr(resp, "403 Forbidden")) {
                         verdict = "WAF_OCTAL_IP_BLOCKED";
                     } else {
                         verdict = "WAF_OCTAL_IP_PASSTHROUGH";
@@ -127,7 +128,7 @@ const rico_probe_def_t g_probe_appsec_020_waf_ssrf_octal_ip = {
     .tactic              = "initial_access",
     .description         = "Validates SSRF filters against octal encoded loopback addresses (http://0177.0.0.1/)",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_020_waf_ssrf_octal_ip_pre_check,
     .execute             = probe_appsec_020_waf_ssrf_octal_ip_execute,
