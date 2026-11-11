@@ -15,6 +15,7 @@ mitre_attack:
 requirements:
   target_os:
     - "linux"
+    - "windows"
   architectures:
     - "x86_64"
     - "aarch64"

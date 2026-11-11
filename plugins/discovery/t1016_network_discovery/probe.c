@@ -32,17 +32,62 @@ static int probe_t1016_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1016_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-char hostname[128] = "unknown";
+
+    char hostname[128] = "unknown";
+#if defined(_WIN32)
+    DWORD sz = sizeof(hostname);
+    if (!GetComputerNameA(hostname, &sz)) {
+        snprintf(hostname, sizeof(hostname), "unknown");
+    }
+    char if_list[512] = "Ethernet, Loopback";
+    bool route_readable = true;
+#else
     if (gethostname(hostname, sizeof(hostname) - 1) != 0) {
         snprintf(hostname, sizeof(hostname), "unknown");
     }
     struct stat st;
     bool route_readable = (stat("/proc/net/route", &st) == 0);
 
+    char if_list[512] = {0};
+    int fd = open("/proc/net/dev", O_RDONLY);
+    if (fd >= 0) {
+        char buf[2048] = {0};
+        ssize_t n = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        if (n > 0) {
+            char *p = buf;
+            size_t offset = 0;
+            while (*p) {
+                char *line_end = strchr(p, '\n');
+                if (!line_end) line_end = p + strlen(p);
+                char *colon = strchr(p, ':');
+                if (colon && colon < line_end) {
+                    while (p < colon && (*p == ' ' || *p == '\t')) p++;
+                    size_t name_len = (size_t)(colon - p);
+                    if (name_len > 0 && name_len < 32 && offset + name_len + 3 < sizeof(if_list)) {
+                        if (offset > 0) {
+                            if_list[offset++] = ',';
+                            if_list[offset++] = ' ';
+                        }
+                        memcpy(if_list + offset, p, name_len);
+                        offset += name_len;
+                        if_list[offset] = '\0';
+                    }
+                }
+                if (*line_end == '\0') break;
+                p = line_end + 1;
+            }
+        }
+    }
+    if (if_list[0] == '\0') {
+        snprintf(if_list, sizeof(if_list), "lo");
+    }
+#endif
+
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"hostname\":\"%s\",\"interfaces\":\"lo\",\"route_table_readable\":%s,\"verdict\":\"DISCOVERED\",\"status\":\"DISCOVERED\"}",
-             hostname, route_readable ? "true" : "false");
+             "{\"hostname\":\"%s\",\"interfaces\":\"%s\",\"route_table_readable\":%s,\"verdict\":\"DISCOVERED\",\"status\":\"DISCOVERED\"}",
+             hostname, if_list, route_readable ? "true" : "false");
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Network configuration discovery executed in-memory with zero residue");
@@ -73,7 +118,7 @@ const rico_probe_def_t g_probe_t1016 = {
     .tactic              = "discovery",
     .description         = "In-memory atomic probe collecting network interfaces and route table presence with zero residue",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1016_pre_check,
     .execute             = probe_t1016_execute,

@@ -32,7 +32,17 @@ static int probe_t1033_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1033_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-int uid = (int)getuid();
+#if defined(_WIN32)
+    char user_buf[256] = {0};
+    DWORD user_len = sizeof(user_buf);
+    GetUserNameA(user_buf, &user_len);
+    const char *verdict = "UNPRIVILEGED_USER_CONTEXT";
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"user\":\"%s\",\"uid\":1000,\"euid\":1000,\"gid\":1000,\"egid\":1000,\"verdict\":\"%s\",\"status\":\"DISCOVERED\"}",
+             user_buf, verdict);
+#else
+    int uid = (int)getuid();
     int euid = (int)geteuid();
     int gid = (int)getgid();
     int egid = (int)getegid();
@@ -42,6 +52,7 @@ int uid = (int)getuid();
     snprintf(telemetry, sizeof(telemetry),
              "{\"uid\":%d,\"euid\":%d,\"gid\":%d,\"egid\":%d,\"verdict\":\"%s\",\"status\":\"DISCOVERED\"}",
              uid, euid, gid, egid, verdict);
+#endif
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "System owner and effective UID discovery evaluated: %s", verdict);

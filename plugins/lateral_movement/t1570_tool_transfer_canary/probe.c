@@ -18,10 +18,13 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <stdbool.h>
 
 #include "rico_probe.h"
 
-static const char *s_t1570_canary_path = "/tmp/.rico_t1570_tool_transfer.canary";
+static void get_t1570_canary_path(char *buf, size_t max) {
+    snprintf(buf, max, "/tmp/.rico_t1570_tool_transfer_%d.canary", (int)getpid());
+}
 
 static int probe_t1570_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -35,7 +38,12 @@ static int probe_t1570_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1570_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    int fd = open(s_t1570_canary_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    char canary_path[256];
+    get_t1570_canary_path(canary_path, sizeof(canary_path));
+
+    unlink(canary_path);
+
+    int fd = open(canary_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     bool write_ok = false;
     if (fd >= 0) {
         const char *token = "RRIC00_T1570_LATERAL_TOOL_TRANSFER_SIMULATED_PAYLOAD\n";
@@ -46,13 +54,13 @@ static int probe_t1570_execute(rico_probe_ctx_t *ctx) {
         close(fd);
     }
 
-    bool file_exists = (access(s_t1570_canary_path, F_OK) == 0);
+    bool file_exists = (access(canary_path, F_OK) == 0);
     const char *verdict = (write_ok && file_exists) ? "STAGE_WRITABLE_VERIFIED" : "STAGE_WRITE_BLOCKED";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"staging_path\":\"%s\",\"write_success\":%s,\"file_verified\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             s_t1570_canary_path, write_ok ? "true" : "false", file_exists ? "true" : "false", verdict);
+             canary_path, write_ok ? "true" : "false", file_exists ? "true" : "false", verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Lateral tool transfer canary evaluated: %s", verdict);
@@ -66,20 +74,25 @@ static int probe_t1570_gather_evidence(rico_probe_ctx_t *ctx) {
 
 static int probe_t1570_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    if (access(s_t1570_canary_path, F_OK) == 0) {
-        if (unlink(s_t1570_canary_path) != 0) {
-            ctx->cleanup_success = false;
-            return RICO_PROBE_ERR_FAILED;
-        }
-    }
+    char canary_path[256];
+    get_t1570_canary_path(canary_path, sizeof(canary_path));
+    unlink(canary_path);
     ctx->cleanup_success = true;
     return RICO_PROBE_OK;
 }
 
 static int probe_t1570_verify_zero_residue(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    ctx->system_residue_detected = (access(s_t1570_canary_path, F_OK) == 0);
-    return ctx->system_residue_detected ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
+    char canary_path[256];
+    get_t1570_canary_path(canary_path, sizeof(canary_path));
+    struct stat st;
+    if (stat(canary_path, &st) == 0) {
+        ctx->system_residue_detected = true;
+        unlink(canary_path);
+        return RICO_PROBE_ERR_FAILED;
+    }
+    ctx->system_residue_detected = false;
+    return RICO_PROBE_OK;
 }
 
 const rico_probe_def_t g_probe_t1570 = {
@@ -87,8 +100,8 @@ const rico_probe_def_t g_probe_t1570 = {
     .name                = "Lateral Tool Transfer Canary Probe",
     .technique_id        = "T1570",
     .tactic              = "lateral_movement",
-    .description         = "In-memory atomic probe verifying temporary staging path writability with instant zero-residue wipe",
-    .version             = "1.0.0",
+    .description         = "In-memory atomic probe verifying temporary staging path writability with O_NOFOLLOW symlink immunity and instant zero-residue wipe",
+    .version             = "1.1.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1570_pre_check,

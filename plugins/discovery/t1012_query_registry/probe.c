@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1012 - System Security Policy and Kernel Registry Audit Probe
+ * T1012 - System Security Policy and Registry Query Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -18,6 +18,11 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <stdbool.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 #include "rico_probe.h"
 
@@ -32,25 +37,56 @@ static int probe_t1012_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1012_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-int kptr_restrict = 0;
-    int fd = open("/proc/sys/kernel/kptr_restrict", O_RDONLY);
-    if (fd >= 0) {
-        char buf[16] = {0};
-        if (read(fd, buf, sizeof(buf) - 1) > 0 && buf[0] >= '1' && buf[0] <= '9') {
-            kptr_restrict = (int)(buf[0] - '0');
-        }
-        close(fd);
-    }
-    const char *verdict = (kptr_restrict >= 1) ? "KERNEL_POINTER_POLICY_HARDENED" : "KERNEL_POINTER_EXPOSED";
+
+#if defined(_WIN32)
+    HKEY hkey = NULL;
+    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control", 0, KEY_READ, &hkey);
+    bool reg_query_ok = (res == ERROR_SUCCESS);
+    if (reg_query_ok) RegCloseKey(hkey);
+    const char *verdict = reg_query_ok ? "WINDOWS_REGISTRY_QUERY_SUCCESS" : "WINDOWS_REGISTRY_ACCESS_DENIED";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"kptr_restrict\":%d,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             kptr_restrict, verdict);
+             "{\"target_os\":\"windows\",\"registry_accessible\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             reg_query_ok ? "true" : "false", verdict);
+
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "Windows Registry query policy evaluated: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    int kptr_restrict = 0;
+    int dmesg_restrict = 0;
+
+    int fd_kptr = open("/proc/sys/kernel/kptr_restrict", O_RDONLY);
+    if (fd_kptr >= 0) {
+        char buf[16] = {0};
+        if (read(fd_kptr, buf, sizeof(buf) - 1) > 0 && buf[0] >= "0"[0] && buf[0] <= "9"[0]) {
+            kptr_restrict = (int)(buf[0] - "0"[0]);
+        }
+        close(fd_kptr);
+    }
+
+    int fd_dmesg = open("/proc/sys/kernel/dmesg_restrict", O_RDONLY);
+    if (fd_dmesg >= 0) {
+        char buf[16] = {0};
+        if (read(fd_dmesg, buf, sizeof(buf) - 1) > 0 && buf[0] >= "0"[0] && buf[0] <= "9"[0]) {
+            dmesg_restrict = (int)(buf[0] - "0"[0]);
+        }
+        close(fd_dmesg);
+    }
+
+    bool hardened = (kptr_restrict >= 1 && dmesg_restrict >= 1);
+    const char *verdict = hardened ? "KERNEL_POINTER_POLICY_HARDENED" : "KERNEL_POINTER_EXPOSED";
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"linux\",\"kptr_restrict\":%d,\"dmesg_restrict\":%d,\"hardened\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             kptr_restrict, dmesg_restrict, hardened ? "true" : "false", verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "System policy registry audit evaluated: %s", verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1012_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -72,11 +108,11 @@ static int probe_t1012_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1012 = {
     .plugin_id           = "plugin-mitre-t1012-query-registry",
-    .name                = "System Security Policy and Kernel Registry Audit Probe",
+    .name                = "System Security Policy and Registry Query Audit Probe",
     .technique_id        = "T1012",
     .tactic              = "discovery",
-    .description         = "In-memory atomic probe inspecting kernel security policy parameters (kptr_restrict and dmesg_restrict)",
-    .version             = "1.0.0",
+    .description         = "Queries Windows system control registry key on Windows, or audits kptr_restrict and dmesg_restrict on Linux",
+    .version             = "1.1.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1012_pre_check,

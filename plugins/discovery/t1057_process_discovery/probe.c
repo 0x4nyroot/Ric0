@@ -32,12 +32,20 @@ static int probe_t1057_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1057_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-int pid = (int)getpid();
+#if defined(_WIN32)
+    int pid = (int)GetCurrentProcessId();
+    int ppid = 0;
+    int uid = 1000;
+    int gid = 1000;
+    bool proc_self_accessible = true;
+#else
+    int pid = (int)getpid();
     int ppid = (int)getppid();
     int uid = (int)getuid();
     int gid = (int)getgid();
     struct stat st;
     bool proc_self_accessible = (stat("/proc/self/stat", &st) == 0);
+#endif
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),

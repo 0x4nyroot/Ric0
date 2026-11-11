@@ -17,9 +17,11 @@
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
+#if !defined(_WIN32)
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#endif
 
 #include "rico_probe.h"
 
@@ -64,7 +66,7 @@ static int probe_t1021_001_execute(rico_probe_ctx_t *ctx) {
                 if (select(sock + 1, NULL, &wfds, NULL, &tv) > 0) {
                     int optval = 0;
                     socklen_t optlen = sizeof(optval);
-                    if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &optval, &optlen) == 0 && optval == 0) {
+                    if (getsockopt(sock, SOL_SOCKET, SO_ERROR, (char*)&optval, &optlen) == 0 && optval == 0) {
                         rdp_open = true;
                     }
                 }
@@ -73,7 +75,7 @@ static int probe_t1021_001_execute(rico_probe_ctx_t *ctx) {
 
         /* Non-destructive synthetic RST: SO_LINGER l_onoff=1, l_linger=0 forces TCP RST */
         struct linger sl = { .l_onoff = 1, .l_linger = 0 };
-        setsockopt(sock, SOL_SOCKET, SO_LINGER, &sl, sizeof(sl));
+        setsockopt(sock, SOL_SOCKET, SO_LINGER, (const char*)&sl, sizeof(sl));
         close(sock);
     }
 

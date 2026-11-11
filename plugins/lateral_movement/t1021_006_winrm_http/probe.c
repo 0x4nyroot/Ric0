@@ -17,9 +17,11 @@
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
+#if !defined(_WIN32)
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#endif
 
 #include "rico_probe.h"
 
@@ -48,7 +50,7 @@ static bool check_tcp_port_quick(int port) {
         if (select(sock + 1, NULL, &wfds, NULL, &tv) > 0) {
             int optval = 0;
             socklen_t optlen = sizeof(optval);
-            if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &optval, &optlen) == 0 && optval == 0) {
+            if (getsockopt(sock, SOL_SOCKET, SO_ERROR, (char*)&optval, &optlen) == 0 && optval == 0) {
                 is_open = true;
             }
         }

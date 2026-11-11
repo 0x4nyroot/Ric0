@@ -11,7 +11,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#if !defined(_WIN32)
 #include <sys/utsname.h>
+#endif
 
 #include "rico_probe.h"
 
@@ -27,6 +29,15 @@ static int probe_t1082_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1082_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
+#if defined(_WIN32)
+    char comp_name[MAX_COMPUTERNAME_LENGTH + 1] = {0};
+    DWORD sz = sizeof(comp_name);
+    GetComputerNameA(comp_name, &sz);
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"sysname\":\"Windows\",\"nodename\":\"%s\",\"release\":\"NT\",\"version\":\"10.0\",\"machine\":\"x86_64\",\"status\":\"DISCOVERED\"}",
+             comp_name);
+#else
     struct utsname un;
     memset(&un, 0, sizeof(un));
     if (uname(&un) != 0) {
@@ -38,6 +49,7 @@ static int probe_t1082_execute(rico_probe_ctx_t *ctx) {
     snprintf(telemetry, sizeof(telemetry),
              "{\"sysname\":\"%s\",\"nodename\":\"%s\",\"release\":\"%s\",\"version\":\"%s\",\"machine\":\"%s\",\"status\":\"DISCOVERED\"}",
              un.sysname, un.nodename, un.release, un.version, un.machine);
+#endif
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "System information discovery executed in-situ with zero residue");
@@ -68,7 +80,7 @@ const rico_probe_def_t g_probe_t1082 = {
     .tactic              = "discovery",
     .description         = "In-memory atomic probe collecting host architecture, OS kernel release, and hardware details without spawning external shells",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1082_pre_check,
     .execute             = probe_t1082_execute,

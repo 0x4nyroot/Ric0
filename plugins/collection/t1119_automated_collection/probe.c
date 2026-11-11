@@ -32,8 +32,7 @@ static int probe_t1119_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1119_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    struct timespec start, end;
-    clock_gettime(CLOCK_MONOTONIC, &start);
+    uint64_t start_ms = rico_probe_now_ms();
 
     int scanned_count = 0;
     DIR *d = opendir("/tmp");
@@ -46,8 +45,8 @@ static int probe_t1119_execute(rico_probe_ctx_t *ctx) {
         closedir(d);
     }
 
-    clock_gettime(CLOCK_MONOTONIC, &end);
-    long elapsed_us = (end.tv_sec - start.tv_sec) * 1000000L + (end.tv_nsec - start.tv_nsec) / 1000L;
+    uint64_t end_ms = rico_probe_now_ms();
+    long elapsed_us = (long)((end_ms - start_ms) * 1000);
     if (elapsed_us <= 0) elapsed_us = 1;
 
     char telemetry[1024];
