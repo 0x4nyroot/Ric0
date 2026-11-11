@@ -209,7 +209,10 @@ int probe_engine_export_catalog_json(const probe_engine_filter_t *filter,
     if (!arena || !out_json || !out_len) return -1;
     if (!s_initialized) probe_engine_init();
 
-    size_t cap = 64 * 1024;
+    size_t avail = (arena->capacity > arena->offset) ? (arena->capacity - arena->offset) : 0;
+    size_t cap = (avail < (256 * 1024)) ? avail : (256 * 1024);
+    if (cap < 1024) return -2;
+
     char *buf = (char *)arena_alloc(arena, cap);
     if (!buf) return -2;
 

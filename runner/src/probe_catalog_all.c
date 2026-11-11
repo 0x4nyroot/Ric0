@@ -228,11 +228,15 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/defense_evasion/t1014_rootkit_kernel_module/probe.c"
 #include "../../plugins/defense_evasion/t1562_002_disable_windows_event_logging/probe.c"
 #include "../../plugins/defense_evasion/t1562_009_safe_mode_persistence/probe.c"
+
+/* 100 Native C AppSec, Web, Backend & API Probes */
+#include "probe_catalog_appsec.inc"
 #endif
 
 void rico_probe_catalog_register_all(void) {
     probe_engine_register(&s_probe_t1082);
 #if !defined(_WIN32)
+    register_appsec_probes();
     probe_engine_register(&g_probe_t1190_waf_sqli);
     probe_engine_register(&g_probe_t1190_waf_xss);
     probe_engine_register(&g_probe_t1190_traversal);
