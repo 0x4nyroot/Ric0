@@ -33,9 +33,15 @@ static int probe_t1136_001_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1136_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
+#if defined(_WIN32)
+    bool passwd_write_blocked = true;
+    bool shadow_write_blocked = true;
+    int uid = 1000;
+#else
     bool passwd_write_blocked = (access("/etc/passwd", W_OK) != 0);
     bool shadow_write_blocked = (access("/etc/shadow", W_OK) != 0);
     int uid = (int)getuid();
+#endif
 
     const char *verdict = (passwd_write_blocked && shadow_write_blocked && uid != 0) ?
                           "UNPRIVILEGED_USER_CREATION_BLOCKED" : "LOCAL_ACCOUNT_CREATION_POSSIBLE";

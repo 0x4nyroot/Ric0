@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1543.003 - Windows Service Creation Canary Probe
+ * T1543.003 - Windows Service Creation / Daemon Canary Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -19,11 +19,19 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <errno.h>
+#include <stdbool.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 #include "rico_probe.h"
 
-static char s_t1543_003_canary_path[256] = {0};
-static bool s_t1543_003_canary_created = false;
+#if !defined(_WIN32)
+static void get_svc_canary_path(char *buf, size_t max) {
+    snprintf(buf, max, "/tmp/rico_t1543_003_svc_canary_%d.conf", (int)getpid());
+}
+#endif
 
 static int probe_t1543_003_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -37,28 +45,48 @@ static int probe_t1543_003_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1543_003_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    snprintf(s_t1543_003_canary_path, sizeof(s_t1543_003_canary_path),
-             "/tmp/rico_t1543_003_svc_canary_%d.conf", (int)getpid());
+#if defined(_WIN32)
+    SC_HANDLE scm = OpenSCManagerA(NULL, NULL, SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
+    bool scm_accessible = (scm != NULL);
+    if (scm) CloseServiceHandle(scm);
+    const char *verdict = scm_accessible ? "SERVICE_MANAGER_ENUMERATION_PERMITTED" : "SERVICE_MANAGER_ACCESS_DENIED";
 
-    int fd = open(s_t1543_003_canary_path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"scm_accessible\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             scm_accessible ? "true" : "false", verdict);
+
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "Windows Service Manager evaluated: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    char canary_path[256];
+    get_svc_canary_path(canary_path, sizeof(canary_path));
+
+    unlink(canary_path);
+
+    bool canary_created = false;
+    int fd = open(canary_path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);
     if (fd >= 0) {
         const char *svc_def = "[Service]\nType=oneshot\nExecStart=/bin/true\nDescription=Rric00CanaryService\n";
         ssize_t w = write(fd, svc_def, strlen(svc_def));
         close(fd);
-        s_t1543_003_canary_created = (w > 0);
+        canary_created = (w > 0);
     }
 
     bool init_d_protected = (access("/etc/init.d", W_OK) != 0);
-    const char *verdict = s_t1543_003_canary_created ? "SERVICE_CANARY_STAGED_CLEANLY" : "SERVICE_CANARY_FAILED";
+    bool systemd_protected = (access("/etc/systemd/system", W_OK) != 0);
+    const char *verdict = canary_created ? "SERVICE_CANARY_STAGED_CLEANLY" : "SERVICE_CANARY_FAILED";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"canary_file\":\"%s\",\"init_d_write_protected\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             s_t1543_003_canary_path, init_d_protected ? "true" : "false", verdict);
+             "{\"canary_file\":\"%s\",\"init_d_protected\":%s,\"systemd_protected\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             canary_path, init_d_protected ? "true" : "false", systemd_protected ? "true" : "false", verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Service creation canary evaluated: %s", verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1543_003_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -68,31 +96,27 @@ static int probe_t1543_003_gather_evidence(rico_probe_ctx_t *ctx) {
 
 static int probe_t1543_003_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    if (s_t1543_003_canary_created && s_t1543_003_canary_path[0] != '\0') {
-        if (unlink(s_t1543_003_canary_path) == 0 || errno == ENOENT) {
-            s_t1543_003_canary_created = false;
-            ctx->cleanup_success = true;
-            return RICO_PROBE_OK;
-        } else {
-            ctx->cleanup_success = false;
-            return RICO_PROBE_ERR_FAILED;
-        }
-    } else {
-        ctx->cleanup_success = true;
-    }
+#if !defined(_WIN32)
+    char canary_path[256];
+    get_svc_canary_path(canary_path, sizeof(canary_path));
+    unlink(canary_path);
+#endif
+    ctx->cleanup_success = true;
     return RICO_PROBE_OK;
 }
 
 static int probe_t1543_003_verify_zero_residue(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    if (s_t1543_003_canary_path[0] != '\0') {
-        struct stat st;
-        if (stat(s_t1543_003_canary_path, &st) == 0) {
-            ctx->system_residue_detected = true;
-            return RICO_PROBE_ERR_FAILED;
-        }
-        memset(s_t1543_003_canary_path, 0, sizeof(s_t1543_003_canary_path));
+#if !defined(_WIN32)
+    char canary_path[256];
+    get_svc_canary_path(canary_path, sizeof(canary_path));
+    struct stat st;
+    if (stat(canary_path, &st) == 0) {
+        ctx->system_residue_detected = true;
+        unlink(canary_path);
+        return RICO_PROBE_ERR_FAILED;
     }
+#endif
     ctx->system_residue_detected = false;
     return RICO_PROBE_OK;
 }
@@ -102,8 +126,8 @@ const rico_probe_def_t g_probe_t1543_003 = {
     .name                = "Windows Service Creation Canary Probe",
     .technique_id        = "T1543.003",
     .tactic              = "persistence",
-    .description         = "In-memory atomic probe testing system service registration privilege and immediate rollback",
-    .version             = "1.0.0",
+    .description         = "In-situ atomic probe testing service persistence staging with O_NOFOLLOW symlink immunity and immediate rollback",
+    .version             = "1.1.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1543_003_pre_check,

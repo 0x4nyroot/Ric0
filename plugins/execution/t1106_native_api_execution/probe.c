@@ -32,8 +32,15 @@ static int probe_t1106_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1106_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-long page_sz = sysconf(_SC_PAGESIZE);
+#if defined(_WIN32)
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    long page_sz = (long)si.dwPageSize;
+    long cpu_cnt = (long)si.dwNumberOfProcessors;
+#else
+    long page_sz = sysconf(_SC_PAGESIZE);
     long cpu_cnt = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
     if (page_sz < 0) page_sz = 4096;
     if (cpu_cnt < 0) cpu_cnt = 1;
 
@@ -71,7 +78,7 @@ const rico_probe_def_t g_probe_t1106 = {
     .tactic              = "execution",
     .description         = "In-memory direct OS syscall invocation (sysconf page size and processor count) without shell wrappers",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1106_pre_check,
     .execute             = probe_t1106_execute,

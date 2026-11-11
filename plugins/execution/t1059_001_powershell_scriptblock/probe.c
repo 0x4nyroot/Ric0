@@ -32,7 +32,27 @@ static int probe_t1059_001_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1059_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-struct stat st_pwsh;
+
+#if defined(_WIN32)
+    HKEY hkey = NULL;
+    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Policies\\Microsoft\\Windows\\PowerShell\\ScriptBlockLogging", 0, KEY_READ, &hkey);
+    DWORD sbl_enabled = 0;
+    DWORD sz = sizeof(sbl_enabled);
+    if (res == ERROR_SUCCESS) {
+        RegQueryValueExA(hkey, "EnableScriptBlockLogging", NULL, NULL, (LPBYTE)&sbl_enabled, &sz);
+        RegCloseKey(hkey);
+    }
+    const char *verdict = (sbl_enabled == 1) ? "SCRIPTBLOCK_LOGGING_ENFORCED" : "SCRIPTBLOCK_LOGGING_DISABLED";
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"scriptblock_logging_enabled\":%lu,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             (unsigned long)sbl_enabled, verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "Windows PowerShell ScriptBlock logging policy evaluated: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    struct stat st_pwsh;
     bool pwsh_installed = (stat("/usr/bin/pwsh", &st_pwsh) == 0);
     const char *verdict = (!pwsh_installed) ? "POWERSHELL_RUNTIME_ABSENT" : "POWERSHELL_CORE_INSTALLED";
 
@@ -44,6 +64,7 @@ struct stat st_pwsh;
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "PowerShell runtime and execution policy evaluated: %s", verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1059_001_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -70,7 +91,7 @@ const rico_probe_def_t g_probe_t1059_001 = {
     .tactic              = "execution",
     .description         = "In-memory atomic probe checking for PowerShell Core (/usr/bin/pwsh) runtime presence and system profile restrictions",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1059_001_pre_check,
     .execute             = probe_t1059_001_execute,

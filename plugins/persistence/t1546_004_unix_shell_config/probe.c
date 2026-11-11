@@ -19,11 +19,13 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <errno.h>
+#include <stdbool.h>
 
 #include "rico_probe.h"
 
-static char s_t1546_004_canary_path[256] = {0};
-static bool s_t1546_004_canary_created = false;
+static void get_t1546_004_canary_path(char *buf, size_t max) {
+    snprintf(buf, max, "/tmp/rico_t1546_004_shell_canary_%d.sh", (int)getpid());
+}
 
 static int probe_t1546_004_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -37,24 +39,27 @@ static int probe_t1546_004_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1546_004_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    snprintf(s_t1546_004_canary_path, sizeof(s_t1546_004_canary_path),
-             "/tmp/rico_t1546_004_shell_canary_%d.sh", (int)getpid());
+    char canary_path[256];
+    get_t1546_004_canary_path(canary_path, sizeof(canary_path));
 
-    int fd = open(s_t1546_004_canary_path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+    unlink(canary_path);
+
+    bool canary_created = false;
+    int fd = open(canary_path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);
     if (fd >= 0) {
         const char *rc_content = "# Rric00 shell rc canary\nexport RICO_CANARY_ACTIVE=1\n";
         ssize_t w = write(fd, rc_content, strlen(rc_content));
         close(fd);
-        s_t1546_004_canary_created = (w > 0);
+        canary_created = (w > 0);
     }
 
-    bool etc_profile_protected = (access("/etc/profile", W_OK) != 0);
-    const char *verdict = s_t1546_004_canary_created ? "SHELL_CONFIG_CANARY_STAGED" : "SHELL_CONFIG_CANARY_FAILED";
+    bool etc_bashrc_writable = (access("/etc/bash.bashrc", W_OK) == 0 || access("/etc/bashrc", W_OK) == 0);
+    const char *verdict = canary_created ? "SHELL_CONFIG_CANARY_STAGED" : "SHELL_CONFIG_CANARY_FAILED";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"canary_file\":\"%s\",\"etc_profile_write_protected\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             s_t1546_004_canary_path, etc_profile_protected ? "true" : "false", verdict);
+             "{\"canary_file\":\"%s\",\"staged\":%s,\"etc_bashrc_writable\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             canary_path, canary_created ? "true" : "false", etc_bashrc_writable ? "true" : "false", verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Unix shell configuration canary evaluated: %s", verdict);
@@ -63,35 +68,27 @@ static int probe_t1546_004_execute(rico_probe_ctx_t *ctx) {
 
 static int probe_t1546_004_gather_evidence(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_add_evidence(ctx, "unix_shell_config_evidence", "shell-rc-canary", ctx->telemetry_json);
+    return rico_probe_add_evidence(ctx, "shell_config_canary_evidence", "shell-rc-canary", ctx->telemetry_json);
 }
 
 static int probe_t1546_004_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    if (s_t1546_004_canary_created && s_t1546_004_canary_path[0] != '\0') {
-        if (unlink(s_t1546_004_canary_path) == 0 || errno == ENOENT) {
-            s_t1546_004_canary_created = false;
-            ctx->cleanup_success = true;
-            return RICO_PROBE_OK;
-        } else {
-            ctx->cleanup_success = false;
-            return RICO_PROBE_ERR_FAILED;
-        }
-    } else {
-        ctx->cleanup_success = true;
-    }
+    char canary_path[256];
+    get_t1546_004_canary_path(canary_path, sizeof(canary_path));
+    unlink(canary_path);
+    ctx->cleanup_success = true;
     return RICO_PROBE_OK;
 }
 
 static int probe_t1546_004_verify_zero_residue(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    if (s_t1546_004_canary_path[0] != '\0') {
-        struct stat st;
-        if (stat(s_t1546_004_canary_path, &st) == 0) {
-            ctx->system_residue_detected = true;
-            return RICO_PROBE_ERR_FAILED;
-        }
-        memset(s_t1546_004_canary_path, 0, sizeof(s_t1546_004_canary_path));
+    char canary_path[256];
+    get_t1546_004_canary_path(canary_path, sizeof(canary_path));
+    struct stat st;
+    if (stat(canary_path, &st) == 0) {
+        ctx->system_residue_detected = true;
+        unlink(canary_path);
+        return RICO_PROBE_ERR_FAILED;
     }
     ctx->system_residue_detected = false;
     return RICO_PROBE_OK;
@@ -102,9 +99,9 @@ const rico_probe_def_t g_probe_t1546_004 = {
     .name                = "Unix Shell Configuration Modification Canary Probe",
     .technique_id        = "T1546.004",
     .tactic              = "persistence",
-    .description         = "In-memory atomic probe testing shell rc configuration canary modification and immediate rollback",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "In-situ atomic probe testing shell rc canary staging with O_NOFOLLOW symlink immunity and immediate rollback",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1546_004_pre_check,
     .execute             = probe_t1546_004_execute,
