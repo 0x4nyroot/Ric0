@@ -10,7 +10,6 @@ metadata:
 mitre_attack:
   tactic: "TA0005 - Defense Evasion"
   technique_id: "T1562"
-  subtechnique_id: "T1562.001"
   matrix: "enterprise"
 
 requirements:

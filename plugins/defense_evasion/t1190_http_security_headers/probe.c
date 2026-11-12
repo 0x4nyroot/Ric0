@@ -81,12 +81,13 @@ static int probe_t1190_headers_execute(rico_probe_ctx_t *ctx) {
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"has_csp\":%s,\"has_x_frame_options\":%s,\"has_x_content_type_options\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, has_csp ? "true" : "false", has_xfo ? "true" : "false", has_xcto ? "true" : "false", verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"has_csp\":%s,\"has_x_frame_options\":%s,\"has_x_content_type_options\":%s,\"verdict\":\"%s\",\"status\":\"%s\"}",
+             target_host, target_port, has_csp ? "true" : "false", has_xfo ? "true" : "false", has_xcto ? "true" : "false", verdict,
+             (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? "FAILED" : "EVALUATED");
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Security headers audit evaluated: %s", verdict);
-    return RICO_PROBE_OK;
+    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
 static int probe_t1190_headers_gather_evidence(rico_probe_ctx_t *ctx) {

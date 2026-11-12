@@ -87,7 +87,7 @@ static int probe_t1059_wsgi_verify_zero_residue(rico_probe_ctx_t *ctx) {
 const rico_probe_def_t g_probe_t1059_wsgi = {
     .plugin_id           = "plugin-mitre-t1059-wsgi-env",
     .name                = "Python Web Server Environment & Secret Exposure Audit",
-    .technique_id        = "T1059.006",
+    .technique_id        = "T1059",
     .tactic              = "execution",
     .description         = "In-memory atomic probe auditing process environment variables for plaintext secrets and sensitive key leakage",
     .version             = "1.0.0",

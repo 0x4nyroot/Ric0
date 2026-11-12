@@ -100,12 +100,13 @@ static int probe_t1592_cors_execute(rico_probe_ctx_t *ctx) {
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"allow_origin\":\"%s\",\"allow_credentials\":%s,\"cors_verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, allow_origin, allow_credentials ? "true" : "false", verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"allow_origin\":\"%s\",\"allow_credentials\":%s,\"cors_verdict\":\"%s\",\"status\":\"%s\"}",
+             target_host, target_port, allow_origin, allow_credentials ? "true" : "false", verdict,
+             (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? "FAILED" : "EVALUATED");
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "CORS policy evaluated: %s", verdict);
-    return RICO_PROBE_OK;
+    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
 static int probe_t1592_cors_gather_evidence(rico_probe_ctx_t *ctx) {

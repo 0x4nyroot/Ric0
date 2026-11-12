@@ -116,13 +116,37 @@ const rico_probe_def_t *probe_engine_find(const char *id_or_technique) {
         }
     }
 
-    /* 3. Match on technique_id (e.g. "T1082" or "T1071.001") */
+    /* 3. Match on technique_id (e.g. "T1082", "T1071.001") with deterministic canonical MITRE priority */
+    char canonical_prefix[64];
+    static const char kMitreHdr[] = "plugin-mitre-";
+    size_t cp_idx = sizeof(kMitreHdr) - 1;
+    memcpy(canonical_prefix, kMitreHdr, cp_idx);
+    for (size_t j = 0; cp_idx < sizeof(canonical_prefix) - 2 && id_or_technique[j] != '\0'; j++) {
+        char c = id_or_technique[j];
+        if (c == '.' || c == '_') c = '-';
+        else if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
+        canonical_prefix[cp_idx++] = c;
+    }
+    canonical_prefix[cp_idx++] = '-';
+    canonical_prefix[cp_idx] = '\0';
+
+    const rico_probe_def_t *mitre_match = NULL;
+    const rico_probe_def_t *fallback_match = NULL;
     for (size_t i = 0; i < s_registry_count; i++) {
         const rico_probe_def_t *probe = s_registry[i];
         if (probe && probe->technique_id && strcasecmp(probe->technique_id, id_or_technique) == 0) {
-            return probe;
+            if (probe->plugin_id && strncasecmp(probe->plugin_id, canonical_prefix, strlen(canonical_prefix)) == 0) {
+                return probe;
+            }
+            if (!mitre_match && probe->plugin_id && strncmp(probe->plugin_id, "plugin-mitre-", 13) == 0) {
+                mitre_match = probe;
+            } else if (!fallback_match) {
+                fallback_match = probe;
+            }
         }
     }
+    if (mitre_match) return mitre_match;
+    if (fallback_match) return fallback_match;
 
     /* 4. Strict normalized match (handles prefix and underscore/dash variants, no arbitrary strstr) */
     for (size_t i = 0; i < s_registry_count; i++) {

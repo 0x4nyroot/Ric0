@@ -3,6 +3,7 @@
 
 #include "probe_engine.h"
 #include "arena.h"
+#include "test_http_mock.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -124,6 +125,27 @@ static void test_probe_lookup(void) {
     const rico_probe_def_t *p_norm2 = probe_engine_find("mock_test_01");
     assert(p_norm2 != NULL);
     assert(strcmp(p_norm2->plugin_id, "plugin-mock-test-01") == 0);
+
+    /* Canonical technique_id collision avoidance & direct legacy lookup */
+    const rico_probe_def_t *p_t1562 = probe_engine_find("T1562.001");
+    assert(p_t1562 != NULL);
+    assert(strcmp(p_t1562->plugin_id, "plugin-mitre-t1562-001-tamper-guard") == 0);
+
+    const rico_probe_def_t *p_t1110 = probe_engine_find("T1110.001");
+    assert(p_t1110 != NULL);
+    assert(strcmp(p_t1110->plugin_id, "plugin-mitre-t1110-001-pam-tally-audit") == 0);
+
+    const rico_probe_def_t *p_t1059 = probe_engine_find("T1059.006");
+    assert(p_t1059 != NULL);
+    assert(strcmp(p_t1059->plugin_id, "plugin-mitre-t1059-006-python-runtime-audit") == 0);
+
+    const rico_probe_def_t *p_t1190 = probe_engine_find("T1190");
+    assert(p_t1190 != NULL);
+    assert(strncmp(p_t1190->plugin_id, "plugin-mitre-", 13) == 0);
+
+    assert(probe_engine_find("plugin-mitre-t1562-waf-desync") != NULL);
+    assert(probe_engine_find("plugin-mitre-t1110-rate-limit") != NULL);
+    assert(probe_engine_find("plugin-mitre-t1059-wsgi-env") != NULL);
 
     /* Fail-closed rejection: Partial substrings MUST NOT match */
     assert(probe_engine_find("plugin") == NULL);
@@ -300,6 +322,14 @@ static void test_all_probes_lifecycle(void) {
     printf("  [TEST] Full lifecycle execution across registered native probes...\n");
     size_t count = probe_engine_count();
 
+    test_http_mock_t http_mock;
+    assert(test_http_mock_start(&http_mock) == 0);
+
+    char params[160];
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%u,\"max_clock_skew_sec\":60}",
+             http_mock.port);
+
     memory_arena_t arena;
     assert(arena_init_dynamic(&arena, 2 * 1024 * 1024));
 
@@ -316,12 +346,12 @@ static void test_all_probes_lifecycle(void) {
         size_t out_len = 0;
 
         bool runnable = probe_engine_is_supported_on_current_host(probe);
-        int rc = probe_engine_execute(probe->plugin_id, "{}", &arena, &out_json, &out_len);
+        int rc = probe_engine_execute(probe->plugin_id, params, &arena, &out_json, &out_len);
         if (runnable) {
             assert(rc == 0);
             assert(out_json != NULL);
             assert(out_len > 0);
-            assert(strstr(out_json, "\"status\":") != NULL);
+            assert(strstr(out_json, "\"status\": \"SUCCESS\"") != NULL);
             assert(strstr(out_json, "\"cleanup_success\": true") != NULL);
             assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
             assert(strstr(out_json, "\"sha256\":") != NULL);
@@ -333,7 +363,67 @@ static void test_all_probes_lifecycle(void) {
     }
 
     arena_destroy_and_wipe(&arena);
+    test_http_mock_stop(&http_mock);
     printf("    ✓ Verified %zu host-compatible native C probes executed cleanly with zero residue!\n", executed);
+}
+
+static void test_http_unreachable_fail_closed(void) {
+    printf("  [TEST] HTTP probes fail-closed honestly when target port is unreachable...\n");
+    uint16_t closed_port = test_http_get_unused_port();
+    assert(closed_port != 0);
+
+    test_http_mock_t http_mock;
+    assert(test_http_mock_start(&http_mock) == 0);
+
+    const char *http_probes[] = {
+        "T1190.001",
+        "T1190.002",
+        "T1190.003",
+        "plugin-mitre-t1190-waf-sqli",
+        "plugin-mitre-t1190-waf-xss",
+        "plugin-mitre-t1190-path-traversal",
+        "plugin-mitre-t1190-security-headers",
+        "plugin-mitre-t1562-waf-desync",
+        "plugin-mitre-t1110-rate-limit",
+        "plugin-mitre-t1539-cookie-flags",
+        "plugin-mitre-t1071-host-injection",
+        "plugin-mitre-t1046-web-banner",
+        "plugin-mitre-t1592-cors-audit",
+        "plugin-mitre-t1557-hsts-audit",
+        "plugin-appsec-004-waf_norm_double_url"
+    };
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+
+    char bad_params[128];
+    snprintf(bad_params, sizeof(bad_params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%u}", closed_port);
+
+    char good_params[128];
+    snprintf(good_params, sizeof(good_params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%u}", http_mock.port);
+
+    for (size_t i = 0; i < sizeof(http_probes) / sizeof(http_probes[0]); i++) {
+        arena.offset = 0;
+        char *out_json = NULL;
+        size_t out_len = 0;
+        int rc = probe_engine_execute(http_probes[i], bad_params, &arena, &out_json, &out_len);
+        assert(rc == 0);
+        assert(out_json != NULL);
+        assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+        assert(strstr(out_json, "UNREACHABLE") != NULL);
+
+        arena.offset = 0;
+        out_json = NULL;
+        out_len = 0;
+        rc = probe_engine_execute(http_probes[i], good_params, &arena, &out_json, &out_len);
+        assert(rc == 0);
+        assert(out_json != NULL);
+        assert(strstr(out_json, "\"status\": \"SUCCESS\"") != NULL);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    test_http_mock_stop(&http_mock);
+    printf("    ✓ Verified 15 HTTP probes report FAILED when unreachable and SUCCESS against live loopback target.\n");
 }
 
 static void test_appsec_probes_http_verdict(void) {
@@ -422,6 +512,7 @@ int main(void) {
     test_all_probes_lifecycle();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
+    test_http_unreachable_fail_closed();
     test_back_to_back_stress_and_zero_leak();
     printf("✓ All C Probe Engine and native plugin tests passed successfully.\n");
     return 0;

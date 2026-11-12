@@ -95,12 +95,13 @@ static int probe_t1539_cookie_execute(rico_probe_ctx_t *ctx) {
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"has_cookie\":%s,\"has_httponly\":%s,\"has_secure\":%s,\"has_samesite\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, has_cookie ? "true" : "false", has_httponly ? "true" : "false", has_secure ? "true" : "false", has_samesite ? "true" : "false", verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"has_cookie\":%s,\"has_httponly\":%s,\"has_secure\":%s,\"has_samesite\":%s,\"verdict\":\"%s\",\"status\":\"%s\"}",
+             target_host, target_port, has_cookie ? "true" : "false", has_httponly ? "true" : "false", has_secure ? "true" : "false", has_samesite ? "true" : "false", verdict,
+             (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? "FAILED" : "EVALUATED");
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Cookie security flags evaluated: %s", verdict);
-    return RICO_PROBE_OK;
+    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
 static int probe_t1539_cookie_gather_evidence(rico_probe_ctx_t *ctx) {

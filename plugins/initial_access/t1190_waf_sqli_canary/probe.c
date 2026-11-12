@@ -90,12 +90,13 @@ static int probe_t1190_waf_sqli_execute(rico_probe_ctx_t *ctx) {
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"canary_payload\":\"id=1' OR '1'='1\",\"http_status\":%d,\"waf_verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"canary_payload\":\"id=1' OR '1'='1\",\"http_status\":%d,\"waf_verdict\":\"%s\",\"status\":\"%s\"}",
+             target_host, target_port, http_status, verdict,
+             (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? "FAILED" : "EVALUATED");
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "WAF SQLi rule validation evaluated: %s", verdict);
-    return RICO_PROBE_OK;
+    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
 static int probe_t1190_waf_sqli_gather_evidence(rico_probe_ctx_t *ctx) {

@@ -106,12 +106,13 @@ static int probe_t1046_banner_execute(rico_probe_ctx_t *ctx) {
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"server_banner\":\"%s\",\"x_powered_by\":\"%s\",\"version_leaked\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, server_banner, powered_by, version_leaked ? "true" : "false", verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"server_banner\":\"%s\",\"x_powered_by\":\"%s\",\"version_leaked\":%s,\"verdict\":\"%s\",\"status\":\"%s\"}",
+             target_host, target_port, server_banner, powered_by, version_leaked ? "true" : "false", verdict,
+             (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? "FAILED" : "EVALUATED");
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Server banner exposure evaluated: %s", verdict);
-    return RICO_PROBE_OK;
+    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
 static int probe_t1046_banner_gather_evidence(rico_probe_ctx_t *ctx) {

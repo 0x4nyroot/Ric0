@@ -10,7 +10,6 @@ metadata:
 mitre_attack:
   tactic: "TA0006 - Credential Access"
   technique_id: "T1110"
-  subtechnique_id: "T1110.001"
   matrix: "enterprise"
 
 requirements:

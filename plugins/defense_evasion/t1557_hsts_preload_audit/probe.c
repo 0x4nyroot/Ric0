@@ -89,12 +89,13 @@ static int probe_t1557_hsts_execute(rico_probe_ctx_t *ctx) {
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"has_hsts\":%s,\"has_includesubdomains\":%s,\"hsts_max_age\":%d,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, has_hsts ? "true" : "false", has_subdomains ? "true" : "false", max_age, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"has_hsts\":%s,\"has_includesubdomains\":%s,\"hsts_max_age\":%d,\"verdict\":\"%s\",\"status\":\"%s\"}",
+             target_host, target_port, has_hsts ? "true" : "false", has_subdomains ? "true" : "false", max_age, verdict,
+             (strcmp(verdict, "PORT_UNREACHABLE") == 0) ? "FAILED" : "EVALUATED");
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "HSTS audit evaluated: %s", verdict);
-    return RICO_PROBE_OK;
+    return (strcmp(verdict, "PORT_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
 static int probe_t1557_hsts_gather_evidence(rico_probe_ctx_t *ctx) {

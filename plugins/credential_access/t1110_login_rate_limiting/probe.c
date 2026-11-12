@@ -90,12 +90,13 @@ static int probe_t1110_ratelimit_execute(rico_probe_ctx_t *ctx) {
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"probes_sent\":%d,\"rate_limit_triggered\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, probes_sent, rate_limit_triggered ? "true" : "false", verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"probes_sent\":%d,\"rate_limit_triggered\":%s,\"verdict\":\"%s\",\"status\":\"%s\"}",
+             target_host, target_port, probes_sent, rate_limit_triggered ? "true" : "false", verdict,
+             (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? "FAILED" : "EVALUATED");
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Login rate limiting evaluated: %s", verdict);
-    return RICO_PROBE_OK;
+    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
 static int probe_t1110_ratelimit_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -118,7 +119,7 @@ static int probe_t1110_ratelimit_verify_zero_residue(rico_probe_ctx_t *ctx) {
 const rico_probe_def_t g_probe_t1110_ratelimit = {
     .plugin_id           = "plugin-mitre-t1110-rate-limit",
     .name                = "Web Authentication Rate Limiting & 429 Throttle Audit",
-    .technique_id        = "T1110.001",
+    .technique_id        = "T1110",
     .tactic              = "credential_access",
     .description         = "In-memory atomic probe verifying login rate limiting with bounded N=3 request quota and zero residue",
     .version             = "1.0.0",
