@@ -196,12 +196,12 @@ static void test_cleanup_edge_cases(void) {
 }
 
 
-static void test_batch2_probes_asan_safety(void) {
-    printf("[ASAN/UBSAN] Test 5: Batch 2 (115 Native C Probes) Memory Safety Verification...\n");
+static void test_batch3_probes_asan_safety(void) {
+    printf("[ASAN/UBSAN] Test 5: Batch 3 (190+ Native C Probes) Memory Safety Verification...\n");
 
     assert(probe_engine_init() == 0);
     size_t count = probe_engine_count();
-    assert(count >= 115);
+    assert(count >= 190);
 
     memory_arena_t arena;
     assert(arena_init_dynamic(&arena, 256 * 1024));
@@ -236,7 +236,7 @@ int main(void) {
     test_protocol_framing_edge_cases();
     test_crypto_edge_cases();
     test_cleanup_edge_cases();
-    test_batch2_probes_asan_safety();
+    test_batch3_probes_asan_safety();
 
     printf("=================================================================\n");
     printf("  [RESULT] All Edge Cases Passed ASan & UBSan with 0 Errors!\n");

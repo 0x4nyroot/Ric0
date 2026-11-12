@@ -208,6 +208,7 @@ test_clang_ubsan: check_clang $(CLANG_UBSAN_TEST_BINS)
 	@echo "✓ All test suites passed Clang UBSan gate with zero errors."
 
 test_asan_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
+test_asan_full: LDFLAGS = -fsanitize=address,undefined
 test_asan_full: clean bin/test_asan_comprehensive bin/test_valgrind_lifecycle bin/test_probe_engine
 	./bin/test_asan_comprehensive
 	./bin/test_valgrind_lifecycle
