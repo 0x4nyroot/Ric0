@@ -240,12 +240,38 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/defense_evasion/t1562_002_disable_windows_event_logging/probe.c"
 #include "../../plugins/defense_evasion/t1562_009_safe_mode_persistence/probe.c"
 
+/* Parti 3 Group 1: Linux Privilege Escalation, PAM/Caps & Process Injection Native C Probes (25 Probes) */
+#include "../../plugins/privilege_escalation/t1548_002_bypass_uac/probe.c"
+#include "../../plugins/privilege_escalation/t1053_002_at_command_audit/probe.c"
+#include "../../plugins/privilege_escalation/t1543_001_launch_agent_audit/probe.c"
+#include "../../plugins/privilege_escalation/t1546_005_trap_command_audit/probe.c"
+#include "../../plugins/privilege_escalation/t1546_009_appinit_dlls/probe.c"
+#include "../../plugins/privilege_escalation/t1546_010_appcert_dlls/probe.c"
+#include "../../plugins/privilege_escalation/t1546_013_powershell_profile/probe.c"
+#include "../../plugins/privilege_escalation/t1547_002_auth_package/probe.c"
+#include "../../plugins/privilege_escalation/t1547_003_time_providers/probe.c"
+#include "../../plugins/privilege_escalation/t1547_005_ssp_audit/probe.c"
+#include "../../plugins/privilege_escalation/t1547_006_kernel_modules/probe.c"
+#include "../../plugins/privilege_escalation/t1547_012_print_processors/probe.c"
+#include "../../plugins/privilege_escalation/t1547_014_active_setup/probe.c"
+#include "../../plugins/privilege_escalation/t1547_015_login_items/probe.c"
+#include "../../plugins/privilege_escalation/t1055_003_thread_hijacking/probe.c"
+#include "../../plugins/privilege_escalation/t1055_004_apc_injection/probe.c"
+#include "../../plugins/privilege_escalation/t1055_008_ptrace_injection/probe.c"
+#include "../../plugins/privilege_escalation/t1055_009_proc_memory/probe.c"
+#include "../../plugins/privilege_escalation/t1055_011_ewm_injection/probe.c"
+#include "../../plugins/privilege_escalation/t1055_013_process_doppelganging/probe.c"
+#include "../../plugins/privilege_escalation/t1055_014_vdso_hijacking/probe.c"
+#include "../../plugins/privilege_escalation/t1574_001_dll_search_order/probe.c"
+#include "../../plugins/privilege_escalation/t1574_004_dylib_hijacking/probe.c"
+#include "../../plugins/privilege_escalation/t1574_006_ld_preload/probe.c"
+#include "../../plugins/privilege_escalation/t1574_007_path_interception/probe.c"
+
 /* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
 void rico_probe_catalog_register_all(void) {
     probe_engine_register(&s_probe_t1082);
-    register_appsec_probes();
     probe_engine_register(&g_probe_t1190_waf_sqli);
     probe_engine_register(&g_probe_t1190_waf_xss);
     probe_engine_register(&g_probe_t1190_traversal);
@@ -360,4 +386,32 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1014);
     probe_engine_register(&g_probe_t1562_002);
     probe_engine_register(&g_probe_t1562_009);
+    /* Parti 3 Group 1 (25 Probes) */
+    probe_engine_register(&g_probe_t1548_002);
+    probe_engine_register(&g_probe_t1053_002);
+    probe_engine_register(&g_probe_t1543_001);
+    probe_engine_register(&g_probe_t1546_005);
+    probe_engine_register(&g_probe_t1546_009);
+    probe_engine_register(&g_probe_t1546_010);
+    probe_engine_register(&g_probe_t1546_013);
+    probe_engine_register(&g_probe_t1547_002);
+    probe_engine_register(&g_probe_t1547_003);
+    probe_engine_register(&g_probe_t1547_005);
+    probe_engine_register(&g_probe_t1547_006);
+    probe_engine_register(&g_probe_t1547_012);
+    probe_engine_register(&g_probe_t1547_014);
+    probe_engine_register(&g_probe_t1547_015);
+    probe_engine_register(&g_probe_t1055_003);
+    probe_engine_register(&g_probe_t1055_004);
+    probe_engine_register(&g_probe_t1055_008);
+    probe_engine_register(&g_probe_t1055_009);
+    probe_engine_register(&g_probe_t1055_011);
+    probe_engine_register(&g_probe_t1055_013);
+    probe_engine_register(&g_probe_t1055_014);
+    probe_engine_register(&g_probe_t1574_001);
+    probe_engine_register(&g_probe_t1574_004);
+    probe_engine_register(&g_probe_t1574_006);
+    probe_engine_register(&g_probe_t1574_007);
+    /* 100 AppSec Probes registered after core MITRE matrix */
+    register_appsec_probes();
 }
