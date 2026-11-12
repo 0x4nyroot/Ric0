@@ -1424,6 +1424,11 @@ func GetUnifiedCatalog() map[string]MitreTechniqueCatalogEntry {
 				unifiedCatalog[k] = v
 			}
 		}
+		for k, v := range Batch3Catalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
 		for k, v := range AppSecCatalog {
 			if _, exists := unifiedCatalog[k]; !exists {
 				unifiedCatalog[k] = v
