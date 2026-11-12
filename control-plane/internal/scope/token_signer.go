@@ -262,3 +262,58 @@ func (s *TokenSigner) VerifyTokenWithTime(rawJSON []byte, signature []byte, now 
 
 	return &payload, nil
 }
+
+// SignBytes signs arbitrary payload bytes with the control plane's master Ed25519 private key.
+func (s *TokenSigner) SignBytes(data []byte) ([]byte, error) {
+	if len(s.masterPrivKey) != ed25519.PrivateKeySize {
+		return nil, ErrInvalidPrivateKey
+	}
+	return ed25519.Sign(s.masterPrivKey, data), nil
+}
+
+// VerifyBytes verifies an Ed25519 signature over data using the master public key.
+func (s *TokenSigner) VerifyBytes(data []byte, signature []byte) bool {
+	if len(s.masterPubKey) != ed25519.PublicKeySize || len(signature) != ed25519.SignatureSize {
+		return false
+	}
+	return ed25519.Verify(s.masterPubKey, data, signature)
+}
+
+// AttestDigest cryptographically signs a lowercase 64-char SHA-256 hex digest with Ed25519,
+// returning the 64-char hex public key and 128-char hex signature for WORM audit_ledger rows.
+func (s *TokenSigner) AttestDigest(sha256Hex string) (string, string, error) {
+	normDigest, err := normalizeHex64(sha256Hex)
+	if err != nil {
+		return "", "", err
+	}
+	sig, err := s.SignBytes([]byte(normDigest))
+	if err != nil {
+		return "", "", err
+	}
+	return hex.EncodeToString(s.masterPubKey), hex.EncodeToString(sig), nil
+}
+
+// VerifyDigestAttestation verifies a hex-encoded Ed25519 attestation over a SHA-256 digest.
+func VerifyDigestAttestation(sha256Hex string, pubKeyHex string, sigHex string) bool {
+	normDigest, err := normalizeHex64(sha256Hex)
+	if err != nil {
+		return false
+	}
+	pubKey, err := hex.DecodeString(pubKeyHex)
+	if err != nil || len(pubKey) != ed25519.PublicKeySize {
+		return false
+	}
+	sig, err := hex.DecodeString(sigHex)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return false
+	}
+	return ed25519.Verify(ed25519.PublicKey(pubKey), []byte(normDigest), sig)
+}
+
+func normalizeHex64(s string) (string, error) {
+	b, err := hex.DecodeString(s)
+	if err != nil || len(b) != 32 {
+		return "", fmt.Errorf("%w: expected 64-char hex SHA-256 digest", ErrEmptyField)
+	}
+	return hex.EncodeToString(b), nil
+}

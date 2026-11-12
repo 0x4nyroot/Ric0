@@ -161,3 +161,41 @@ func TestTokenVerifierOnly(t *testing.T) {
 		t.Fatalf("expected task t1, got %s", payload.TaskID)
 	}
 }
+
+func TestTokenSigner_AttestDigest(t *testing.T) {
+	signer, err := GenerateTokenSigner()
+	if err != nil {
+		t.Fatalf("failed generating signer: %v", err)
+	}
+
+	digest := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	pubHex, sigHex, err := signer.AttestDigest(digest)
+	if err != nil {
+		t.Fatalf("AttestDigest failed: %v", err)
+	}
+	if len(pubHex) != 64 || len(sigHex) != 128 {
+		t.Fatalf("unexpected hex lengths: pub=%d sig=%d", len(pubHex), len(sigHex))
+	}
+	if !VerifyDigestAttestation(digest, pubHex, sigHex) {
+		t.Fatal("VerifyDigestAttestation rejected valid Ed25519 attestation")
+	}
+
+	// Tampered digest must fail
+	tamperedDigest := "f3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	if VerifyDigestAttestation(tamperedDigest, pubHex, sigHex) {
+		t.Fatal("VerifyDigestAttestation accepted tampered digest")
+	}
+
+	// Wrong public key must fail
+	other, _ := GenerateTokenSigner()
+	otherPub, _, _ := other.AttestDigest(digest)
+	if VerifyDigestAttestation(digest, otherPub, sigHex) {
+		t.Fatal("VerifyDigestAttestation accepted signature from wrong key")
+	}
+
+	// Verifier-only instance cannot sign
+	verifier, _ := NewTokenVerifier(signer.PublicKey())
+	if _, _, err := verifier.AttestDigest(digest); !errors.Is(err, ErrInvalidPrivateKey) {
+		t.Fatalf("expected ErrInvalidPrivateKey for verifier, got: %v", err)
+	}
+}

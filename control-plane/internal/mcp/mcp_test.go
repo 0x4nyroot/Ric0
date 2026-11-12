@@ -3,12 +3,24 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/rric00/control-plane/internal/evidence"
+	"github.com/rric00/control-plane/internal/store"
 )
 
 func newTestServer() *Server {
@@ -655,7 +667,23 @@ func TestMCP_Batch1Probes_ExecuteAndCatalog(t *testing.T) {
 
 func TestMCP_Batch2Probes_ExecuteAndCatalog(t *testing.T) {
 	s := newTestServer()
+	defer s.Close()
 	ctx := context.Background()
+
+	// Deterministic local HTTP server so T1190.* HTTP probes do not depend on ambient port 80
+	mockHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("OK"))
+	}))
+	defer mockHTTP.Close()
+	parsedURL, err := url.Parse(mockHTTP.URL)
+	if err != nil {
+		t.Fatalf("failed parsing mock HTTP URL: %v", err)
+	}
+	mockPort, err := strconv.Atoi(parsedURL.Port())
+	if err != nil {
+		t.Fatalf("failed parsing mock HTTP port: %v", err)
+	}
 
 	batch2SampleProbes := []string{
 		"T1547.001",
@@ -689,8 +717,23 @@ func TestMCP_Batch2Probes_ExecuteAndCatalog(t *testing.T) {
 	}
 
 	for i, techID := range batch2SampleProbes {
-		reqJSON := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"%s","target_host":"127.0.0.1"}}}`, 900+i, techID)
-		respBytes, err := s.HandleMessage(ctx, []byte(reqJSON))
+		argsMap := map[string]any{
+			"plugin_id":   techID,
+			"target_host": "127.0.0.1",
+		}
+		if strings.HasPrefix(techID, "T1190.") {
+			argsMap["parameters"] = fmt.Sprintf(`{"target_host":"127.0.0.1","target_port":%d}`, mockPort)
+		}
+		callBytes, _ := json.Marshal(Request{
+			JSONRPC: "2.0",
+			ID:      900 + i,
+			Method:  "tools/call",
+			Params: mustMarshalRaw(CallToolParams{
+				Name:      "rico_execute_probe",
+				Arguments: argsMap,
+			}),
+		})
+		respBytes, err := s.HandleMessage(ctx, callBytes)
 		if err != nil {
 			t.Fatalf("unexpected error executing Batch 2 probe %s: %v", techID, err)
 		}
@@ -846,4 +889,237 @@ func mustMarshalRaw(v any) json.RawMessage {
 		panic(err)
 	}
 	return json.RawMessage(b)
+}
+
+func TestMCP_PluginInfo_HonestAndFailClosed(t *testing.T) {
+	s := newTestServer()
+	defer s.Close()
+	ctx := context.Background()
+
+	// 1. Unknown ID must fail closed instead of synthesizing fake "REGISTERED" Pure C metadata
+	reqUnknown := `{"jsonrpc":"2.0","id":1400,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"T9999.DOES_NOT_EXIST"}}}`
+	respBytes, err := s.HandleMessage(ctx, []byte(reqUnknown))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var resp Response
+	_ = json.Unmarshal(respBytes, &resp)
+	resMap := resp.Result.(map[string]any)
+	if isErr, _ := resMap["isError"].(bool); !isErr {
+		t.Fatalf("expected isError=true for unknown plugin ID, got: %v", resMap)
+	}
+
+	// 2. Catalog reports real counts without fabricated 350 scale claims
+	catReq := `{"jsonrpc":"2.0","id":1401,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":500}}}`
+	catBytes, _ := s.HandleMessage(ctx, []byte(catReq))
+	var catResp Response
+	_ = json.Unmarshal(catBytes, &catResp)
+	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var catMap map[string]any
+	if err := json.Unmarshal([]byte(catText), &catMap); err != nil {
+		t.Fatalf("failed unmarshaling catalog: %v", err)
+	}
+	nativeCount, _ := catMap["native_c_count"].(float64)
+	totalCatalog, _ := catMap["total_catalog"].(float64)
+	if nativeCount < 100 || totalCatalog <= nativeCount {
+		t.Errorf("expected native_c_count >= 100 and total_catalog > native_c_count, got native=%v total=%v", nativeCount, totalCatalog)
+	}
+	if _, hasFake := catMap["total_scaled"]; hasFake {
+		t.Errorf("unexpected fake 'total_scaled' field in catalog output")
+	}
+
+	// 3. Metadata-only entry reports pure_c_probe=false instead of true
+	pluginsList := catMap["plugins"].([]any)
+	var metaOnlyID string
+	for _, p := range pluginsList {
+		pm := p.(map[string]any)
+		if pureC, _ := pm["pure_c_probe"].(bool); !pureC {
+			metaOnlyID, _ = pm["technique_id"].(string)
+			break
+		}
+	}
+	if metaOnlyID == "" {
+		t.Fatal("expected at least one catalog-metadata-only technique to verify honest reporting")
+	}
+	infoReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":1402,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"%s"}}}`, metaOnlyID)
+	infoBytes, _ := s.HandleMessage(ctx, []byte(infoReq))
+	var infoResp Response
+	_ = json.Unmarshal(infoBytes, &infoResp)
+	infoText := infoResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(infoText, `"pure_c_probe": false`) {
+		t.Errorf("expected uncompiled entry %s to report pure_c_probe: false, got: %s", metaOnlyID, infoText)
+	}
+}
+
+func TestMCP_ExecuteProbe_ValidationAndFailClosed(t *testing.T) {
+	s := newTestServer()
+	defer s.Close()
+	ctx := context.Background()
+
+	// 1. Flag-like plugin_id rejected before exec
+	flagReq := `{"jsonrpc":"2.0","id":1410,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"--self-test"}}}`
+	respBytes, _ := s.HandleMessage(ctx, []byte(flagReq))
+	var flagResp Response
+	_ = json.Unmarshal(respBytes, &flagResp)
+	if isErr, _ := flagResp.Result.(map[string]any)["isError"].(bool); !isErr {
+		t.Fatalf("expected flag injection plugin_id to fail closed, got: %v", flagResp.Result)
+	}
+
+	// 2. Port 5432 fails closed in DB status instead of falling back to DefaultConfig
+	t.Setenv("RICO_DB_PORT", "5432")
+	dbReq := `{"jsonrpc":"2.0","id":1411,"method":"tools/call","params":{"name":"rico_db_status","arguments":{}}}`
+	dbBytes, _ := s.HandleMessage(ctx, []byte(dbReq))
+	var dbResp Response
+	_ = json.Unmarshal(dbBytes, &dbResp)
+	dbText := dbResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(dbText, `"port_compliance": false`) || !strings.Contains(dbText, "POLICY_VIOLATION") {
+		t.Errorf("expected strict Port 5099 policy violation when RICO_DB_PORT=5432, got: %s", dbText)
+	}
+}
+
+func TestMCP_EvidenceVerify_DossierAndFailClosedDB(t *testing.T) {
+	s := newTestServer()
+	defer s.Close()
+	ctx := context.Background()
+
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("failed generating test Ed25519 key: %v", err)
+	}
+
+	artifacts := []store.EvidenceArtifact{
+		{
+			ID:           uuid.New().String(),
+			RunID:        uuid.New().String(),
+			ArtifactType: "process_telemetry",
+			SHA256Digest: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+			Metadata:     json.RawMessage(`{"status":"SUCCESS"}`),
+		},
+	}
+
+	dossier, err := evidence.GenerateEvidenceDossier(uuid.New().String(), uuid.New().String(), artifacts, priv)
+	if err != nil {
+		t.Fatalf("GenerateEvidenceDossier failed: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	validPath := filepath.Join(tmpDir, "valid_dossier.json")
+	validBytes, _ := json.MarshalIndent(dossier, "", "  ")
+	if err := os.WriteFile(validPath, validBytes, 0600); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	// 1. Valid signed Merkle dossier verifies cleanly
+	verifyReqBytes, _ := json.Marshal(Request{
+		JSONRPC: "2.0",
+		ID:      1420,
+		Method:  "tools/call",
+		Params: mustMarshalRaw(CallToolParams{
+			Name:      "rico_evidence_verify",
+			Arguments: map[string]any{"dossier_path": validPath},
+		}),
+	})
+	respBytes, err := s.HandleMessage(ctx, verifyReqBytes)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var validResp Response
+	_ = json.Unmarshal(respBytes, &validResp)
+	resMap := validResp.Result.(map[string]any)
+	if isErr, _ := resMap["isError"].(bool); isErr {
+		t.Fatalf("expected valid dossier verification to pass, got error: %v", resMap)
+	}
+	validText := resMap["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(validText, `"verified": true`) || !strings.Contains(validText, "TAMPER_FREE") {
+		t.Errorf("expected verified: true / TAMPER_FREE, got: %s", validText)
+	}
+
+	// 2. Tamper dossier leaf SHA and assert fail-closed TAMPER_DETECTED
+	tampered := *dossier
+	tampered.Leaves = append([]evidence.MerkleLeaf(nil), dossier.Leaves...)
+	tampered.Leaves[0].SHA256 = strings.Repeat("a", 64)
+	tamperedPath := filepath.Join(tmpDir, "tampered_dossier.json")
+	tamperedBytes, _ := json.MarshalIndent(&tampered, "", "  ")
+	if err := os.WriteFile(tamperedPath, tamperedBytes, 0600); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	tamperReqBytes, _ := json.Marshal(Request{
+		JSONRPC: "2.0",
+		ID:      1421,
+		Method:  "tools/call",
+		Params: mustMarshalRaw(CallToolParams{
+			Name:      "rico_evidence_verify",
+			Arguments: map[string]any{"dossier_path": tamperedPath},
+		}),
+	})
+	respBytes, _ = s.HandleMessage(ctx, tamperReqBytes)
+	var tamperResp Response
+	_ = json.Unmarshal(respBytes, &tamperResp)
+	tamperMap := tamperResp.Result.(map[string]any)
+	if isErr, _ := tamperMap["isError"].(bool); !isErr {
+		t.Fatalf("expected tampered dossier to return isError=true, got: %v", tamperMap)
+	}
+	tamperText := tamperMap["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(tamperText, `"verified": false`) || !strings.Contains(tamperText, "TAMPER_DETECTED") {
+		t.Errorf("expected TAMPER_DETECTED, got: %s", tamperText)
+	}
+
+	// 3. Detection correlation rejects non-UUID and fails closed when DB is unreachable (no fake simulated-edr!)
+	badCorrReq := `{"jsonrpc":"2.0","id":1422,"method":"tools/call","params":{"name":"rico_detection_correlate","arguments":{"run_id":"not-a-uuid"}}}`
+	badCorrBytes, _ := s.HandleMessage(ctx, []byte(badCorrReq))
+	var badCorrResp Response
+	_ = json.Unmarshal(badCorrBytes, &badCorrResp)
+	if isErr, _ := badCorrResp.Result.(map[string]any)["isError"].(bool); !isErr {
+		t.Fatalf("expected non-UUID run_id in rico_detection_correlate to fail closed, got: %v", badCorrResp.Result)
+	}
+
+	t.Setenv("RICO_DB_HOST", "127.0.0.1")
+	t.Setenv("RICO_DB_PORT", "5099")
+	t.Setenv("RICO_DB_USER", "nonexistent_mcp_test_user")
+	corrReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":1423,"method":"tools/call","params":{"name":"rico_detection_correlate","arguments":{"run_id":"%s"}}}`, uuid.New().String())
+	corrBytes, _ := s.HandleMessage(ctx, []byte(corrReq))
+	var corrResp Response
+	_ = json.Unmarshal(corrBytes, &corrResp)
+	corrMap := corrResp.Result.(map[string]any)
+	if isErr, _ := corrMap["isError"].(bool); !isErr {
+		t.Fatalf("expected rico_detection_correlate to fail closed without DB rather than returning fake simulated-edr, got: %v", corrMap)
+	}
+}
+
+func TestMCP_CampaignRun_RealExecutionAndFailClosed(t *testing.T) {
+	s := newTestServer()
+	defer s.Close()
+	ctx := context.Background()
+
+	// 1. Without plugins when DB is unreachable -> fails closed instead of claiming fake COMPLETED
+	t.Setenv("RICO_DB_USER", "nonexistent_mcp_test_user")
+	failReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":1430,"method":"tools/call","params":{"name":"rico_campaign_run","arguments":{"campaign_id":"%s"}}}`, uuid.New().String())
+	failBytes, _ := s.HandleMessage(ctx, []byte(failReq))
+	var failResp Response
+	_ = json.Unmarshal(failBytes, &failResp)
+	if isErr, _ := failResp.Result.(map[string]any)["isError"].(bool); !isErr {
+		t.Fatalf("expected campaign_run without plugins and unreachable DB to fail closed, got: %v", failResp.Result)
+	}
+
+	// 2. With explicit probes -> executes real C probes via rico-runner and aggregates results
+	runReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":1431,"method":"tools/call","params":{"name":"rico_campaign_run","arguments":{"campaign_id":"%s","target_host":"127.0.0.1","plugins":["T1057","T1082"]}}}`, uuid.New().String())
+	runBytes, err := s.HandleMessage(ctx, []byte(runReq))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var runResp Response
+	_ = json.Unmarshal(runBytes, &runResp)
+	runMap := runResp.Result.(map[string]any)
+	if isErr, _ := runMap["isError"].(bool); isErr {
+		t.Fatalf("unexpected error running real campaign probes: %v", runMap)
+	}
+	runText := runMap["content"].([]any)[0].(map[string]any)["text"].(string)
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(runText), &parsed); err != nil {
+		t.Fatalf("failed parsing campaign_run result: %v", err)
+	}
+	if parsed["executed_probes"] != float64(2) || parsed["succeeded"] != float64(2) || parsed["cleanup_success"] != true {
+		t.Errorf("expected 2 real executed and succeeded probes with cleanup_success=true, got: %s", runText)
+	}
 }

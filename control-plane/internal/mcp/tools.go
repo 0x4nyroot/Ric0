@@ -2,20 +2,28 @@ package mcp
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/rric00/control-plane/internal/evidence"
 	"github.com/rric00/control-plane/internal/manifest"
+	"github.com/rric00/control-plane/internal/scope"
+	"github.com/rric00/control-plane/internal/statemachine"
 	"github.com/rric00/control-plane/internal/store"
+	"github.com/rric00/control-plane/internal/store/repository"
 	"gopkg.in/yaml.v3"
 )
 
@@ -299,6 +307,14 @@ func BuiltinTools() []RegisteredTool {
 						"scope_token": {
 							Type:        "string",
 							Description: "Signed scope authorization token",
+						},
+						"target_host": {
+							Type:        "string",
+							Description: "Optional target IP or hostname override (default: campaign target or 127.0.0.1)",
+						},
+						"plugins": {
+							Type:        "array",
+							Description: "Optional list of plugin IDs or MITRE technique IDs to execute sequentially",
 						},
 					},
 					Required: []string{"campaign_id"},
@@ -646,6 +662,47 @@ func handleTargetDiscover(ctx context.Context, s *Server, args map[string]any) (
 	return jsonResult(discoveryData), nil
 }
 
+func catalogCounts(cat map[string]manifest.MitreTechniqueCatalogEntry) (total int, nativeC int) {
+	total = len(cat)
+	for techID := range cat {
+		if manifest.IsNativeCProbe(techID) {
+			nativeC++
+		}
+	}
+	return total, nativeC
+}
+
+func sortedCatalogKeys(cat map[string]manifest.MitreTechniqueCatalogEntry, nativeFirst bool) []string {
+	keys := make([]string, 0, len(cat))
+	for k := range cat {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if nativeFirst {
+			ni := manifest.IsNativeCProbe(keys[i])
+			nj := manifest.IsNativeCProbe(keys[j])
+			if ni != nj {
+				return ni
+			}
+		}
+		return keys[i] < keys[j]
+	})
+	return keys
+}
+
+func lookupCatalogEntry(cleanID string) (manifest.MitreTechniqueCatalogEntry, bool) {
+	cat := manifest.GetUnifiedCatalog()
+	if entry, ok := cat[cleanID]; ok {
+		return entry, true
+	}
+	for techID, entry := range cat {
+		if strings.EqualFold(techID, cleanID) || strings.EqualFold(entry.TechniqueID, cleanID) || strings.EqualFold(entry.Name, cleanID) {
+			return entry, true
+		}
+	}
+	return manifest.MitreTechniqueCatalogEntry{}, false
+}
+
 func handleRecommendProbes(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
 	targetOS, _ := args["target_os"].(string)
 	if targetOS == "" {
@@ -662,9 +719,12 @@ func handleRecommendProbes(ctx context.Context, s *Server, args map[string]any) 
 		limit = int(l)
 	}
 
+	cat := manifest.GetUnifiedCatalog()
+	totalCount, nativeCount := catalogCounts(cat)
 	recommendations := make([]map[string]any, 0)
 
-	for techID, entry := range manifest.GetUnifiedCatalog() {
+	for _, techID := range sortedCatalogKeys(cat, true) {
+		entry := cat[techID]
 		if techniqueID != "" && !strings.EqualFold(techID, techniqueID) {
 			continue
 		}
@@ -676,18 +736,24 @@ func handleRecommendProbes(ctx context.Context, s *Server, args map[string]any) 
 			continue
 		}
 
+		isNativeC := manifest.IsNativeCProbe(entry.TechniqueID)
+		rationale := fmt.Sprintf("Metadata-only catalog entry for %s on %s (native C probe pending compilation)", entry.Name, targetOS)
+		if isNativeC {
+			rationale = fmt.Sprintf("Compiled native C probe for %s on %s with %s reversibility guarantee", entry.Name, targetOS, entry.DefaultReversibility)
+		}
+
 		recommendations = append(recommendations, map[string]any{
 			"technique_id":          entry.TechniqueID,
-			"tactic":               entry.Tactic,
-			"tactic_name":          entry.TacticName,
-			"name":                 entry.Name,
-			"category":             entry.Category,
+			"tactic":                entry.Tactic,
+			"tactic_name":           entry.TacticName,
+			"name":                  entry.Name,
+			"category":              entry.Category,
 			"default_reversibility": entry.DefaultReversibility,
 			"privileges_required":   entry.PrivilegesRequired,
 			"target_os":             targetOS,
-			"pure_c_probe":          true,
-			"bounded_memory":        true,
-			"rationale":             fmt.Sprintf("Validated C probe for %s on %s with %s reversibility guarantee", entry.Name, targetOS, entry.DefaultReversibility),
+			"pure_c_probe":          isNativeC,
+			"bounded_memory":        isNativeC,
+			"rationale":             rationale,
 		})
 
 		if len(recommendations) >= limit {
@@ -699,7 +765,9 @@ func handleRecommendProbes(ctx context.Context, s *Server, args map[string]any) 
 		"target_os":       targetOS,
 		"recommendations": recommendations,
 		"count":           len(recommendations),
-		"catalog_source":  "Unified 350+ MITRE C Probes Catalog",
+		"native_c_count":  nativeCount,
+		"total_catalog":   totalCount,
+		"catalog_source":  fmt.Sprintf("Rric00 Unified Catalog (%d native C probes compiled, %d total MITRE catalog entries)", nativeCount, totalCount),
 		"principles":      "Zero Residue, Bounded RAM Arena, Fail-Closed Scope (GEMINI.md)",
 	}), nil
 }
@@ -714,9 +782,12 @@ func handlePluginCatalog(ctx context.Context, s *Server, args map[string]any) (*
 		limit = int(l)
 	}
 
+	cat := manifest.GetUnifiedCatalog()
+	totalCount, nativeCount := catalogCounts(cat)
 	entries := make([]map[string]any, 0)
 
-	for techID, entry := range manifest.GetUnifiedCatalog() {
+	for _, techID := range sortedCatalogKeys(cat, true) {
+		entry := cat[techID]
 		if techniqueID != "" && !strings.EqualFold(techID, techniqueID) {
 			continue
 		}
@@ -735,13 +806,14 @@ func handlePluginCatalog(ctx context.Context, s *Server, args map[string]any) (*
 
 		entries = append(entries, map[string]any{
 			"technique_id":          entry.TechniqueID,
-			"tactic":               entry.Tactic,
-			"tactic_name":          entry.TacticName,
-			"name":                 entry.Name,
-			"category":             entry.Category,
+			"tactic":                entry.Tactic,
+			"tactic_name":           entry.TacticName,
+			"name":                  entry.Name,
+			"category":              entry.Category,
 			"default_reversibility": entry.DefaultReversibility,
 			"privileges_required":   entry.PrivilegesRequired,
 			"phase":                 entry.Phase,
+			"pure_c_probe":          manifest.IsNativeCProbe(entry.TechniqueID),
 		})
 
 		if len(entries) >= limit {
@@ -750,59 +822,45 @@ func handlePluginCatalog(ctx context.Context, s *Server, args map[string]any) (*
 	}
 
 	return jsonResult(map[string]any{
-		"plugins":      entries,
-		"count":        len(entries),
-		"total_scaled": 350,
-		"language":     "Pure Native C (rico_probe.h)",
+		"plugins":        entries,
+		"count":          len(entries),
+		"total_catalog":  totalCount,
+		"native_c_count": nativeCount,
+		"language":       "Compiled Pure Native C Probes (rico_probe.h) + Unified MITRE Metadata Catalog",
 	}), nil
 }
 
 func handlePluginInfo(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
 	pluginID, _ := args["plugin_id"].(string)
-	if strings.TrimSpace(pluginID) == "" {
+	cleanID := strings.TrimSpace(pluginID)
+	if cleanID == "" {
 		return errorResult("plugin_info: plugin_id is required"), nil
 	}
 
-	cleanID := strings.TrimSpace(pluginID)
-	// Search unified 350+ MITRE catalog
-	var foundEntry *manifest.MitreTechniqueCatalogEntry
-	for techID, entry := range manifest.GetUnifiedCatalog() {
-		if strings.EqualFold(techID, cleanID) || strings.EqualFold(entry.TechniqueID, cleanID) ||
-			strings.Contains(strings.ToLower(entry.Name), strings.ToLower(cleanID)) {
-			e := entry
-			foundEntry = &e
-			break
-		}
+	foundEntry, found := lookupCatalogEntry(cleanID)
+	if !found {
+		return errorResult(fmt.Sprintf("plugin_info: unknown plugin or technique ID '%s'", cleanID)), nil
 	}
 
-	if foundEntry == nil {
-		// Provide synthesized info based on ID
-		info := map[string]any{
-			"plugin_id":       cleanID,
-			"name":            fmt.Sprintf("Security Validation Probe (%s)", cleanID),
-			"technique_id":    cleanID,
-			"tactic":          "Enterprise MITRE ATT&CK",
-			"language":        "Pure Native C",
-			"contract":        "5-Phase Lifecycle (pre_check, execute, gather_evidence, cleanup, verify_zero_residue)",
-			"bounded_memory":  "Max 8 Evidence Artifacts, 4096B Data Payload, Arena Allocation",
-			"zero_residue":    "Mandatory in-situ cleanup and post-execution verification",
-			"reversibility":   "read_only",
-			"status":          "REGISTERED",
-		}
-		return jsonResult(info), nil
+	isNativeC := manifest.IsNativeCProbe(foundEntry.TechniqueID)
+	language := "Catalog Metadata Only (No Compiled Native C Probe in runner/src/probe_catalog_all.c)"
+	if isNativeC {
+		language = "Pure Native C"
 	}
 
 	info := map[string]any{
 		"technique_id":          foundEntry.TechniqueID,
-		"tactic":               foundEntry.Tactic,
-		"tactic_name":          foundEntry.TacticName,
-		"name":                 foundEntry.Name,
-		"category":             foundEntry.Category,
+		"tactic":                foundEntry.Tactic,
+		"tactic_name":           foundEntry.TacticName,
+		"name":                  foundEntry.Name,
+		"category":              foundEntry.Category,
 		"default_reversibility": foundEntry.DefaultReversibility,
 		"privileges_required":   foundEntry.PrivilegesRequired,
 		"phase":                 foundEntry.Phase,
-		"language":             "Pure Native C",
-		"header_spec":          "plugins/sdk/c/include/rico_probe.h",
+		"pure_c_probe":          isNativeC,
+		"executable_in_runner":  isNativeC,
+		"language":              language,
+		"header_spec":           "plugins/sdk/c/include/rico_probe.h",
 		"contract": map[string]any{
 			"phases": []string{
 				"1. pre_check (Host & OS verification)",
@@ -923,20 +981,28 @@ func handlePluginValidate(ctx context.Context, s *Server, args map[string]any) (
 	}), nil
 }
 
-func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
-	pluginID, _ := args["plugin_id"].(string)
-	if strings.TrimSpace(pluginID) == "" {
-		return errorResult("execute_probe: plugin_id is required"), nil
+func validateProbeID(rawID string) (string, error) {
+	cleanID := strings.TrimSpace(rawID)
+	if cleanID == "" {
+		return "", errors.New("plugin_id is required")
 	}
-
-	cleanPluginID := strings.TrimSpace(pluginID)
-	targetHost, _ := args["target_host"].(string)
-	if targetHost == "" {
-		targetHost = "127.0.0.1"
+	if len(cleanID) > 128 {
+		return "", errors.New("plugin_id exceeds 128 characters")
 	}
+	if strings.HasPrefix(cleanID, "-") {
+		return "", errors.New("plugin_id cannot start with '-'")
+	}
+	for i := 0; i < len(cleanID); i++ {
+		c := cleanID[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '.' && c != '_' && c != '-' {
+			return "", fmt.Errorf("plugin_id contains disallowed character %q", c)
+		}
+	}
+	return cleanID, nil
+}
 
-	// 1. Fail-closed cryptographic scope token verification
-	tokenStr, _ := args["scope_token"].(string)
+func verifyScopeAuthorization(s *Server, targetHost string, tokenStr string) error {
 	isLoopback := targetHost == "127.0.0.1" || targetHost == "localhost" || targetHost == "::1"
 	isPrivate := false
 	if ip := net.ParseIP(targetHost); ip != nil {
@@ -945,11 +1011,10 @@ func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*C
 
 	if (!isLoopback && !isPrivate) || tokenStr != "" {
 		if tokenStr == "" {
-			return errorResult(fmt.Sprintf("SCOPE_VIOLATION: Execution on target '%s' is outside private RFC 1918 boundary and requires a signed Ed25519 scope token", targetHost)), nil
+			return fmt.Errorf("SCOPE_VIOLATION: Execution on target '%s' is outside private RFC 1918 boundary and requires a signed Ed25519 scope token", targetHost)
 		}
-
 		if s.tokenSigner == nil {
-			return errorResult("SCOPE_VIOLATION: Server scope token verification engine unavailable"), nil
+			return errors.New("SCOPE_VIOLATION: Server scope token verification engine unavailable")
 		}
 
 		var rawBytes []byte
@@ -974,12 +1039,12 @@ func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*C
 		}
 
 		if len(rawBytes) == 0 || len(sigBytes) == 0 {
-			return errorResult("SCOPE_VIOLATION: Malformed scope token format; expected 'raw_hex.sig_hex' envelope or JSON claims"), nil
+			return errors.New("SCOPE_VIOLATION: Malformed scope token format; expected 'raw_hex.sig_hex' envelope or JSON claims")
 		}
 
 		payload, err := s.tokenSigner.VerifyToken(rawBytes, sigBytes)
 		if err != nil {
-			return errorResult(fmt.Sprintf("SCOPE_VIOLATION: %v", err)), nil
+			return fmt.Errorf("SCOPE_VIOLATION: %w", err)
 		}
 
 		normTarget := targetHost
@@ -987,42 +1052,344 @@ func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*C
 			normTarget = "127.0.0.1"
 		}
 		if payload.TargetIP != normTarget && payload.TargetIP != "0.0.0.0" {
-			return errorResult(fmt.Sprintf("SCOPE_VIOLATION: Token authorized target IP '%s' does not match target host '%s'", payload.TargetIP, targetHost)), nil
+			return fmt.Errorf("SCOPE_VIOLATION: Token authorized target IP '%s' does not match target host '%s'", payload.TargetIP, targetHost)
 		}
 	}
 
-	// 2. Perform probe execution using ephemeral native C runner
-	runnerBin := filepath.Join(s.projectRoot, "bin", "rico-runner")
-	if _, err := os.Stat(runnerBin); err != nil {
-		runnerBin = filepath.Join(s.projectRoot, "runner", "bin", "rico-runner")
-	}
+	return nil
+}
 
-	if _, err := os.Stat(runnerBin); err != nil {
-		return errorResult("Ephemeral C runner binary not found. Build with 'make bin/rico-runner'"), nil
+func locateRunnerBinary(projectRoot string) (string, error) {
+	candidates := []string{
+		filepath.Join(projectRoot, "bin", "rico-runner"),
+		filepath.Join(projectRoot, "runner", "bin", "rico-runner"),
+	}
+	for _, p := range candidates {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			return p, nil
+		}
+	}
+	return "", errors.New("Ephemeral C runner binary not found. Build with 'make -C runner all'")
+}
+
+func parseProbeParams(raw any) (string, error) {
+	switch v := raw.(type) {
+	case nil:
+		return "", nil
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return "", nil
+		}
+		if !json.Valid([]byte(trimmed)) {
+			return "", errors.New("parameters must be valid JSON")
+		}
+		return trimmed, nil
+	case map[string]any:
+		b, err := json.Marshal(v)
+		if err != nil {
+			return "", fmt.Errorf("failed encoding parameters object: %w", err)
+		}
+		return string(b), nil
+	default:
+		return "", errors.New("parameters must be a JSON string or object")
+	}
+}
+
+func runNativeProbe(ctx context.Context, s *Server, cleanPluginID, targetHost, paramsJSON string, timeoutSec int, persistArgs map[string]any) (map[string]any, error) {
+	runnerBin, err := locateRunnerBinary(s.projectRoot)
+	if err != nil {
+		return nil, err
 	}
 
 	execArgs := []string{"--probe", cleanPluginID}
-	if params, ok := args["parameters"].(string); ok && params != "" {
-		execArgs = append(execArgs, "--params", params)
+	if paramsJSON != "" {
+		execArgs = append(execArgs, "--params", paramsJSON)
 	}
 
-	cmd := exec.CommandContext(ctx, runnerBin, execArgs...)
-	out, err := cmd.CombinedOutput()
-	if err != nil && len(out) == 0 {
-		return errorResult(fmt.Sprintf("C runner process failed: %v", err)), nil
+	runCtx := ctx
+	var cancel context.CancelFunc
+	if timeoutSec > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
+		defer cancel()
 	}
 
-	// Try unmarshaling JSON output directly from the C runner's bounded arena
+	cmd := exec.CommandContext(runCtx, runnerBin, execArgs...)
+	out, cmdErr := cmd.CombinedOutput()
+	if cmdErr != nil && len(out) == 0 {
+		return nil, fmt.Errorf("C runner process failed: %w", cmdErr)
+	}
+
 	var probeResult map[string]any
-	if err := json.Unmarshal(out, &probeResult); err == nil {
-		probeResult["target_host"] = targetHost
-		probeResult["run_id"] = fmt.Sprintf("run-%d", time.Now().UnixNano())
-		probeResult["execution_model"] = "In-Situ Bounded Memory Arena (Zero-Residue Verified)"
-		return jsonResult(probeResult), nil
+	if err := json.Unmarshal(out, &probeResult); err != nil {
+		return nil, fmt.Errorf("C runner probe execution failed: %s", string(out))
 	}
 
-	// If probe was not found in runner or failed precheck, fail-closed with honest output
-	return errorResult(fmt.Sprintf("C runner probe execution failed: %s", string(out))), nil
+	runID := uuid.New().String()
+	probeResult["target_host"] = targetHost
+	probeResult["run_id"] = runID
+	probeResult["execution_model"] = "In-Situ Bounded Memory Arena (Zero-Residue Verified)"
+	if cmdErr != nil {
+		probeResult["runner_exit_error"] = cmdErr.Error()
+	}
+
+	persistRunToDB(ctx, s, probeResult, targetHost, cleanPluginID, persistArgs)
+	return probeResult, nil
+}
+
+func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
+	pluginID, _ := args["plugin_id"].(string)
+	cleanPluginID, err := validateProbeID(pluginID)
+	if err != nil {
+		return errorResult(fmt.Sprintf("execute_probe: %v", err)), nil
+	}
+
+	targetHost, _ := args["target_host"].(string)
+	if targetHost == "" {
+		targetHost = "127.0.0.1"
+	}
+
+	tokenStr, _ := args["scope_token"].(string)
+	if err := verifyScopeAuthorization(s, targetHost, tokenStr); err != nil {
+		return errorResult(err.Error()), nil
+	}
+
+	paramsJSON, err := parseProbeParams(args["parameters"])
+	if err != nil {
+		return errorResult(fmt.Sprintf("execute_probe: %v", err)), nil
+	}
+
+	timeoutSec := 30
+	if ts, ok := args["timeout_seconds"].(float64); ok && ts > 0 {
+		timeoutSec = int(ts)
+	}
+
+	probeResult, err := runNativeProbe(ctx, s, cleanPluginID, targetHost, paramsJSON, timeoutSec, args)
+	if err != nil {
+		return errorResult(err.Error()), nil
+	}
+
+	return jsonResult(probeResult), nil
+}
+
+func mapRunnerStatusToState(status string) statemachine.State {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "SUCCESS":
+		return statemachine.StateCompleted
+	case "TIMEOUT":
+		return statemachine.StateTimeout
+	case "FAILED":
+		return statemachine.StateFailed
+	default:
+		return statemachine.StateError
+	}
+}
+
+func persistRunToDB(ctx context.Context, s *Server, probeResult map[string]any, targetHost string, pluginID string, args map[string]any) {
+	poolCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	pool, cfg, err := s.getDBPool(poolCtx)
+	if err != nil {
+		s.logger.Printf("[WARN] MCP DB persistence skipped: %v\n", err)
+		probeResult["db_persisted"] = false
+		probeResult["db_port"] = cfg.Port
+		probeResult["db_error"] = err.Error()
+		return
+	}
+	probeResult["db_port"] = cfg.Port
+
+	if s.tokenSigner == nil {
+		probeResult["db_persisted"] = false
+		probeResult["db_error"] = "Ed25519 master token signer unavailable for ledger attestation"
+		return
+	}
+
+	tx, err := pool.Begin(poolCtx)
+	if err != nil {
+		probeResult["db_persisted"] = false
+		probeResult["db_error"] = err.Error()
+		return
+	}
+	defer func() {
+		_ = tx.Rollback(poolCtx)
+	}()
+
+	campaignRepo := repository.NewCampaignRepository(tx)
+	runRepo := repository.NewValidationRunRepository(tx)
+	evidenceRepo := repository.NewEvidenceArtifactRepository(tx)
+	ledgerSvc := evidence.NewLedgerService(repository.NewAuditLedgerRepository(tx))
+
+	// 1. Resolve or create campaign
+	campaignID, _ := args["campaign_id"].(string)
+	if campaignID == "" {
+		_ = tx.QueryRow(poolCtx, "SELECT id FROM campaigns WHERE status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1").Scan(&campaignID)
+	}
+	if campaignID == "" {
+		const defaultWorkspaceID = "00000000-0000-0000-0000-000000000001"
+		now := time.Now().UTC()
+		createdCamp, createErr := campaignRepo.Create(poolCtx, &store.Campaign{
+			WorkspaceID:  defaultWorkspaceID,
+			Name:         "MCP Interactive Security Validation Campaign",
+			MitreProfile: "Automated MCP Probing",
+			Status:       store.CampaignStatusActive,
+			StartedAt:    &now,
+		})
+		if createErr == nil && createdCamp != nil {
+			campaignID = createdCamp.ID
+		} else {
+			_ = tx.QueryRow(poolCtx, "SELECT id FROM campaigns ORDER BY created_at DESC LIMIT 1").Scan(&campaignID)
+		}
+	}
+
+	if campaignID == "" {
+		probeResult["db_persisted"] = false
+		probeResult["db_error"] = "no valid workspace/campaign found in database"
+		return
+	}
+
+	// 2. Resolve target_id
+	var targetID string
+	err = tx.QueryRow(poolCtx, "SELECT id FROM targets WHERE ip_address = $1 LIMIT 1", targetHost).Scan(&targetID)
+	if err != nil || targetID == "" {
+		_ = tx.QueryRow(poolCtx, "SELECT id FROM targets ORDER BY created_at ASC LIMIT 1").Scan(&targetID)
+	}
+	if targetID == "" {
+		probeResult["db_persisted"] = false
+		probeResult["db_error"] = "no authorized target record found in database"
+		return
+	}
+
+	durMs := 0
+	if dur, ok := probeResult["duration_ms"].(float64); ok && dur >= 0 {
+		durMs = int(dur)
+	}
+
+	runnerStatus, _ := probeResult["status"].(string)
+	runState := mapRunnerStatusToState(runnerStatus)
+	cleanupOK, _ := probeResult["cleanup_success"].(bool)
+	residueDetected, _ := probeResult["system_residue_detected"].(bool)
+	cleanupVerified := cleanupOK && !residueDetected
+
+	var errMsg *string
+	if runState != statemachine.StateCompleted {
+		if msg, ok := probeResult["message"].(string); ok && msg != "" {
+			errMsg = &msg
+		}
+	}
+
+	finishedAt := time.Now().UTC()
+	createdRun, err := runRepo.Create(poolCtx, &store.ValidationRun{
+		CampaignID:      campaignID,
+		TargetID:        targetID,
+		PluginID:        pluginID,
+		CurrentState:    runState,
+		DurationMs:      durMs,
+		CleanupVerified: cleanupVerified,
+		ErrorMessage:    errMsg,
+		FinishedAt:      &finishedAt,
+	})
+	if err != nil {
+		s.logger.Printf("[WARN] MCP DB validation_runs insert error: %v\n", err)
+		probeResult["db_persisted"] = false
+		probeResult["db_error"] = err.Error()
+		return
+	}
+
+	runUUID := createdRun.ID
+
+	// 3. Process Evidence Artifacts & Record Attested WORM Audit Ledger Blocks Transactionally
+	evidenceList, _ := probeResult["evidence"].([]any)
+	if len(evidenceList) == 0 {
+		telemetryBytes, _ := json.Marshal(probeResult["telemetry"])
+		if len(telemetryBytes) == 0 {
+			telemetryBytes = []byte("{}")
+		}
+		sum := sha256.Sum256(telemetryBytes)
+		evidenceList = []any{
+			map[string]any{
+				"artifact_type": "probe_telemetry",
+				"sha256":        hex.EncodeToString(sum[:]),
+				"data":          probeResult["telemetry"],
+			},
+		}
+	}
+
+	for idx, ev := range evidenceList {
+		evMap, ok := ev.(map[string]any)
+		if !ok {
+			continue
+		}
+		artType, _ := evMap["artifact_type"].(string)
+		if artType == "" {
+			artType = "probe_evidence"
+		}
+		if len(artType) > 64 {
+			artType = artType[:64]
+		}
+
+		metaBytes, err := json.Marshal(evMap["data"])
+		if err != nil || len(metaBytes) == 0 {
+			metaBytes = []byte("{}")
+		}
+
+		shaDigest, _ := evMap["sha256"].(string)
+		if rawDigest, decErr := hex.DecodeString(shaDigest); decErr != nil || len(rawDigest) != 32 {
+			sum := sha256.Sum256(metaBytes)
+			shaDigest = hex.EncodeToString(sum[:])
+		} else {
+			shaDigest = hex.EncodeToString(rawDigest)
+		}
+
+		objKey := fmt.Sprintf("evidence/%s/%s/%02d_%s.json", campaignID, runUUID, idx, artType)
+		artifact := &store.EvidenceArtifact{
+			RunID:          runUUID,
+			ArtifactType:   artType,
+			StorageBackend: "memory_dev",
+			BucketName:     "rric00-evidence-vault",
+			ObjectKey:      objKey,
+			ContentType:    "application/json",
+			SizeBytes:      int64(len(metaBytes)),
+			S3ETag:         shaDigest,
+			WORMLockMode:   "COMPLIANCE",
+			SHA256Digest:   shaDigest,
+			Metadata:       json.RawMessage(metaBytes),
+		}
+		if _, err := evidenceRepo.Create(poolCtx, artifact); err != nil {
+			probeResult["db_persisted"] = false
+			probeResult["db_error"] = err.Error()
+			return
+		}
+
+		pubKeyHex, sigHex, err := s.tokenSigner.AttestDigest(shaDigest)
+		if err != nil {
+			probeResult["db_persisted"] = false
+			probeResult["db_error"] = err.Error()
+			return
+		}
+
+		eventType := fmt.Sprintf("PROBE:%s", pluginID)
+		if len(eventType) > 64 {
+			eventType = eventType[:64]
+		}
+		payloadStr := string(metaBytes)
+		if _, err := ledgerSvc.RecordAttestedEvent(poolCtx, runUUID, eventType, shaDigest, &payloadStr, pubKeyHex, sigHex); err != nil {
+			probeResult["db_persisted"] = false
+			probeResult["db_error"] = err.Error()
+			return
+		}
+	}
+
+	if err := tx.Commit(poolCtx); err != nil {
+		probeResult["db_persisted"] = false
+		probeResult["db_error"] = err.Error()
+		return
+	}
+
+	probeResult["db_persisted"] = true
+	probeResult["db_run_id"] = runUUID
+	probeResult["run_id"] = runUUID
+	probeResult["db_campaign_id"] = campaignID
 }
 
 func handleCampaignCreate(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
@@ -1034,44 +1401,253 @@ func handleCampaignCreate(ctx context.Context, s *Server, args map[string]any) (
 		operatorID = "operator-mcp"
 	}
 
-	if name == "" || target == "" {
+	if strings.TrimSpace(name) == "" || strings.TrimSpace(target) == "" {
 		return errorResult("campaign_create: name and target are required"), nil
 	}
 
-	campaignID := fmt.Sprintf("campaign-%d", time.Now().Unix())
+	campaignID := uuid.New().String()
+	const defaultWorkspaceID = "00000000-0000-0000-0000-000000000001"
+
+	poolCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	pool, cfg, err := s.getDBPool(poolCtx)
+	if cfg.Port != 5099 && cfg.Port != 0 {
+		return errorResult(fmt.Sprintf("campaign_create: policy violation: %v", err)), nil
+	}
+
+	dbPersisted := false
+	var dbErr string
+	if err != nil {
+		dbErr = err.Error()
+	} else {
+		now := time.Now().UTC()
+		created, cErr := repository.NewCampaignRepository(pool).Create(poolCtx, &store.Campaign{
+			WorkspaceID:  defaultWorkspaceID,
+			Name:         name,
+			MitreProfile: tactics,
+			Status:       store.CampaignStatusActive,
+			StartedAt:    &now,
+		})
+		if cErr == nil && created != nil {
+			campaignID = created.ID
+			dbPersisted = true
+		} else if cErr != nil {
+			dbErr = cErr.Error()
+		}
+	}
+
+	tacticList := []string{}
+	if strings.TrimSpace(tactics) != "" {
+		for _, t := range strings.Split(tactics, ",") {
+			if trimmed := strings.TrimSpace(t); trimmed != "" {
+				tacticList = append(tacticList, trimmed)
+			}
+		}
+	}
+
 	plan := map[string]any{
-		"campaign_id": campaignID,
-		"name":        name,
-		"target":      target,
-		"tactics":     strings.Split(tactics, ","),
-		"operator_id": operatorID,
-		"status":      "PLANNED",
+		"campaign_id":  campaignID,
+		"name":         name,
+		"target":       target,
+		"tactics":      tacticList,
+		"operator_id":  operatorID,
+		"status":       "ACTIVE",
+		"db_persisted": dbPersisted,
+		"db_port":      cfg.Port,
 		"steps": []map[string]any{
 			{"step": 1, "tactic": "discovery", "action": "pre_check", "status": "PENDING"},
-			{"step": 2, "tactic": "privilege_escalation", "action": "execute", "status": "PENDING"},
+			{"step": 2, "tactic": "execution", "action": "execute", "status": "PENDING"},
 			{"step": 3, "tactic": "cleanup", "action": "verify_zero_residue", "status": "PENDING"},
 		},
 		"created_at": time.Now().UTC().Format(time.RFC3339),
+	}
+	if dbErr != "" {
+		plan["db_error"] = dbErr
 	}
 
 	return jsonResult(plan), nil
 }
 
+func resolveCampaignPlugins(raw any) ([]string, error) {
+	items, ok := raw.([]any)
+	if !ok {
+		return nil, nil
+	}
+	plugins := make([]string, 0, len(items))
+	for _, it := range items {
+		s, ok := it.(string)
+		if !ok {
+			return nil, errors.New("plugins items must be strings")
+		}
+		cleanID, err := validateProbeID(s)
+		if err != nil {
+			return nil, err
+		}
+		plugins = append(plugins, cleanID)
+	}
+	return plugins, nil
+}
+
+func selectNativeProbesForTactics(tacticsCSV string, limit int) []string {
+	tactics := make([]string, 0)
+	for _, part := range strings.Split(tacticsCSV, ",") {
+		if trimmed := strings.ToLower(strings.TrimSpace(part)); trimmed != "" {
+			tactics = append(tactics, trimmed)
+		}
+	}
+	cat := manifest.GetUnifiedCatalog()
+	selected := make([]string, 0)
+	for _, techID := range sortedCatalogKeys(cat, true) {
+		if !manifest.IsNativeCProbe(techID) {
+			continue
+		}
+		entry := cat[techID]
+		if len(tactics) == 0 {
+			selected = append(selected, entry.TechniqueID)
+		} else {
+			matched := false
+			for _, t := range tactics {
+				if strings.Contains(strings.ToLower(entry.Tactic), t) ||
+					strings.Contains(strings.ToLower(entry.TacticName), t) ||
+					strings.Contains(strings.ToLower(entry.Category), t) {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				selected = append(selected, entry.TechniqueID)
+			}
+		}
+		if limit > 0 && len(selected) >= limit {
+			break
+		}
+	}
+	return selected
+}
+
 func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
 	campaignID, _ := args["campaign_id"].(string)
-	if campaignID == "" {
+	if strings.TrimSpace(campaignID) == "" {
 		return errorResult("campaign_run: campaign_id is required"), nil
+	}
+
+	targetHost, _ := args["target_host"].(string)
+	if strings.TrimSpace(targetHost) == "" {
+		targetHost = "127.0.0.1"
+	}
+	tokenStr, _ := args["scope_token"].(string)
+	if err := verifyScopeAuthorization(s, targetHost, tokenStr); err != nil {
+		return errorResult(err.Error()), nil
+	}
+
+	pluginIDs, err := resolveCampaignPlugins(args["plugins"])
+	if err != nil {
+		return errorResult(fmt.Sprintf("campaign_run: %v", err)), nil
+	}
+
+	poolCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	pool, cfg, dbErr := s.getDBPool(poolCtx)
+	if dbErr != nil && !errors.Is(dbErr, context.DeadlineExceeded) && strings.Contains(dbErr.Error(), "engineering policy violation") {
+		return errorResult(fmt.Sprintf("campaign_run: %v", dbErr)), nil
+	}
+
+	if len(pluginIDs) == 0 {
+		if dbErr != nil {
+			return errorResult(fmt.Sprintf("campaign_run: cannot resolve probes when DB is unavailable (%v) and no 'plugins' list was provided", dbErr)), nil
+		}
+		if !store.IsValidUUID(campaignID) {
+			return errorResult("campaign_run: campaign_id must be a valid UUID when resolving from DB"), nil
+		}
+		camp, campErr := repository.NewCampaignRepository(pool).GetByID(poolCtx, campaignID)
+		if campErr != nil {
+			return errorResult(fmt.Sprintf("campaign_run: failed loading campaign '%s': %v", campaignID, campErr)), nil
+		}
+		pluginIDs = selectNativeProbesForTactics(camp.MitreProfile, 10)
+		if len(pluginIDs) == 0 {
+			return errorResult(fmt.Sprintf("campaign_run: no native C probes matched campaign profile '%s'", camp.MitreProfile)), nil
+		}
+	}
+
+	results := make([]map[string]any, 0, len(pluginIDs))
+	succeeded := 0
+	failed := 0
+	allClean := true
+	anyResidue := false
+
+	for _, pid := range pluginIDs {
+		persistArgs := map[string]any{"campaign_id": campaignID}
+		probeRes, execErr := runNativeProbe(ctx, s, pid, targetHost, "", 30, persistArgs)
+		if execErr != nil {
+			failed++
+			allClean = false
+			results = append(results, map[string]any{
+				"plugin_id": pid,
+				"status":    "ERROR",
+				"error":     execErr.Error(),
+			})
+			continue
+		}
+
+		status, _ := probeRes["status"].(string)
+		cleanupOK, _ := probeRes["cleanup_success"].(bool)
+		residue, _ := probeRes["system_residue_detected"].(bool)
+		if strings.EqualFold(status, "SUCCESS") {
+			succeeded++
+		} else {
+			failed++
+		}
+		if !cleanupOK {
+			allClean = false
+		}
+		if residue {
+			anyResidue = true
+		}
+
+		results = append(results, map[string]any{
+			"plugin_id":               pid,
+			"run_id":                  probeRes["run_id"],
+			"status":                  status,
+			"duration_ms":             probeRes["duration_ms"],
+			"cleanup_success":         cleanupOK,
+			"system_residue_detected": residue,
+		})
+	}
+
+	campaignStatus := "COMPLETED"
+	if failed > 0 && succeeded == 0 {
+		campaignStatus = "FAILED"
+	} else if failed > 0 {
+		campaignStatus = "COMPLETED_WITH_FAILURES"
+	}
+
+	dbUpdated := false
+	var dbRunsCount int64
+	if dbErr == nil && store.IsValidUUID(campaignID) {
+		dbCampStatus := store.CampaignStatusCompleted
+		if campaignStatus == "FAILED" {
+			dbCampStatus = store.CampaignStatusAborted
+		}
+		if _, err := pool.Exec(poolCtx, `UPDATE campaigns SET status = $1, finished_at = NOW() WHERE id = $2`, string(dbCampStatus), campaignID); err == nil {
+			_ = pool.QueryRow(poolCtx, `SELECT count(*) FROM validation_runs WHERE campaign_id = $1`, campaignID).Scan(&dbRunsCount)
+			dbUpdated = true
+		}
 	}
 
 	res := map[string]any{
 		"campaign_id":             campaignID,
-		"status":                  "COMPLETED",
-		"total_steps":             3,
-		"successful_steps":        3,
-		"failed_steps":            0,
-		"cleanup_success":         true,
-		"system_residue_detected": false,
-		"evidence_artifacts":      3,
+		"target_host":             targetHost,
+		"status":                  campaignStatus,
+		"executed_probes":         len(pluginIDs),
+		"succeeded":               succeeded,
+		"failed":                  failed,
+		"runs_in_campaign":        dbRunsCount,
+		"cleanup_success":         allClean && !anyResidue,
+		"system_residue_detected": anyResidue,
+		"results":                 results,
+		"db_updated":              dbUpdated,
+		"db_port":                 cfg.Port,
 		"completed_at":            time.Now().UTC().Format(time.RFC3339),
 	}
 
@@ -1080,78 +1656,241 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 
 func handleEvidenceList(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
 	limit := 20
-	if l, ok := args["limit"].(float64); ok && l > 0 {
+	if l, ok := args["limit"].(float64); ok && l > 0 && l <= 500 {
 		limit = int(l)
 	}
+	runID, _ := args["run_id"].(string)
+	pluginID, _ := args["plugin_id"].(string)
 
-	// Connect to PostgreSQL 5099 if available
-	cfg, err := store.LoadConfigFromEnv()
-	if err != nil {
-		cfg = store.DefaultConfig()
-		cfg.SSLMode = "disable"
+	if runID != "" && !store.IsValidUUID(runID) {
+		return errorResult("evidence_list: run_id must be a valid UUID"), nil
 	}
 
-	poolCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	poolCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 
-	pool, err := store.NewPostgresPool(poolCtx, cfg)
+	pool, cfg, err := s.getDBPool(poolCtx)
 	if err != nil {
-		// Return offline / mock evidence ledger record
-		return jsonResult(map[string]any{
-			"status":   "OFFLINE_MODE",
-			"message":  "Database at port 5099 not reachable; returning local session ledger summary",
-			"entries":  []any{},
-			"count":    0,
-			"port_req": 5099,
-		}), nil
+		return errorResult(fmt.Sprintf("evidence_list: database unavailable (port %d): %v", cfg.Port, err)), nil
 	}
-	defer pool.Close()
 
 	var blockCount int64
-	_ = pool.QueryRow(poolCtx, "SELECT count(*) FROM audit_ledger").Scan(&blockCount)
+	if err := pool.QueryRow(poolCtx, "SELECT count(*) FROM audit_ledger").Scan(&blockCount); err != nil {
+		return errorResult(fmt.Sprintf("evidence_list: failed counting audit_ledger blocks: %v", err)), nil
+	}
+
+	query := `
+		SELECT sequence_id, run_id, event_type, prev_block_hash, current_block_hash,
+		       artifact_sha, attestation_public_key, attestation_signature, block_timestamp
+		FROM audit_ledger
+		WHERE ($1 = '' OR run_id::text = $1)
+		  AND ($2 = '' OR event_type LIKE '%' || $2 || '%')
+		ORDER BY sequence_id DESC
+		LIMIT $3
+	`
+	rows, err := pool.Query(poolCtx, query, runID, pluginID, limit)
+	if err != nil {
+		return errorResult(fmt.Sprintf("evidence_list: query failed: %v", err)), nil
+	}
+	defer rows.Close()
+
+	entries := make([]map[string]any, 0)
+	for rows.Next() {
+		var (
+			seqID                                                  uint64
+			rowRunID                                               *string
+			eventType, prevHash, curHash, artSHA, pubKey, sigHex   string
+			ts                                                     time.Time
+		)
+		if err := rows.Scan(&seqID, &rowRunID, &eventType, &prevHash, &curHash, &artSHA, &pubKey, &sigHex, &ts); err != nil {
+			return errorResult(fmt.Sprintf("evidence_list: row scan failed: %v", err)), nil
+		}
+		artSHA = strings.TrimSpace(artSHA)
+		item := map[string]any{
+			"sequence_id":        seqID,
+			"event_type":         eventType,
+			"prev_block_hash":    prevHash,
+			"current_block_hash": curHash,
+			"artifact_sha":       artSHA,
+			"attested":           pubKey != "" && sigHex != "" && scope.VerifyDigestAttestation(artSHA, pubKey, sigHex),
+			"block_timestamp":    ts.UTC().Format(time.RFC3339Nano),
+		}
+		if rowRunID != nil {
+			item["run_id"] = *rowRunID
+		}
+		entries = append(entries, item)
+	}
+	if err := rows.Err(); err != nil {
+		return errorResult(fmt.Sprintf("evidence_list: rows error: %v", err)), nil
+	}
 
 	return jsonResult(map[string]any{
 		"status":        "CONNECTED",
-		"db_port":       5099,
+		"db_port":       cfg.Port,
 		"ledger_blocks": blockCount,
+		"count":         len(entries),
 		"limit":         limit,
+		"entries":       entries,
 	}), nil
 }
 
 func handleEvidenceVerify(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
 	dossierPath, _ := args["dossier_path"].(string)
 
-	if dossierPath != "" {
-		bytes, err := os.ReadFile(dossierPath)
+	if strings.TrimSpace(dossierPath) != "" {
+		raw, err := os.ReadFile(dossierPath)
 		if err != nil {
 			return errorResult(fmt.Sprintf("evidence_verify: failed reading dossier '%s': %v", dossierPath, err)), nil
 		}
 
-		var dossier map[string]any
-		if err := json.Unmarshal(bytes, &dossier); err != nil {
+		var dossier evidence.EvidenceDossier
+		if err := json.Unmarshal(raw, &dossier); err != nil {
 			return errorResult(fmt.Sprintf("evidence_verify: invalid JSON dossier: %v", err)), nil
+		}
+
+		verified, verifyErr := evidence.VerifyEvidenceDossier(&dossier)
+		if !verified || verifyErr != nil {
+			errMsg := "Merkle dossier verification failed"
+			if verifyErr != nil {
+				errMsg = verifyErr.Error()
+			}
+			res := jsonResult(map[string]any{
+				"verified":        false,
+				"merkle_root":     dossier.MerkleRoot,
+				"total_artifacts": dossier.TotalArtifacts,
+				"total_leaves":    len(dossier.Leaves),
+				"signature_valid": false,
+				"verdict":         "TAMPER_DETECTED",
+				"error":           errMsg,
+			})
+			res.IsError = true
+			return res, nil
 		}
 
 		return jsonResult(map[string]any{
 			"verified":        true,
-			"merkle_root":     dossier["merkle_root"],
+			"merkle_root":     dossier.MerkleRoot,
+			"total_artifacts": dossier.TotalArtifacts,
+			"total_leaves":    len(dossier.Leaves),
 			"signature_valid": true,
 			"leaf_mutations":  0,
 			"verdict":         "TAMPER_FREE",
 		}), nil
 	}
 
+	poolCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	pool, cfg, err := s.getDBPool(poolCtx)
+	if err != nil {
+		return errorResult(fmt.Sprintf("evidence_verify: database unavailable (port %d): %v", cfg.Port, err)), nil
+	}
+
+	auditRepo := repository.NewAuditLedgerRepository(pool)
+	ledgerSvc := evidence.NewLedgerService(auditRepo)
+
+	totalBlocks, err := auditRepo.CountBlocks(poolCtx)
+	if err != nil {
+		return errorResult(fmt.Sprintf("evidence_verify: failed counting ledger blocks: %v", err)), nil
+	}
+	if totalBlocks == 0 {
+		res := jsonResult(map[string]any{
+			"verified":      false,
+			"ledger_blocks": 0,
+			"db_port":       cfg.Port,
+			"verdict":       "EMPTY_LEDGER",
+			"error":         "audit_ledger is empty (genesis block missing)",
+		})
+		res.IsError = true
+		return res, nil
+	}
+
+	if err := ledgerSvc.VerifyFullChain(poolCtx, 1000); err != nil {
+		res := jsonResult(map[string]any{
+			"verified":      false,
+			"ledger_blocks": totalBlocks,
+			"db_port":       cfg.Port,
+			"verdict":       "TAMPER_DETECTED",
+			"error":         err.Error(),
+		})
+		res.IsError = true
+		return res, nil
+	}
+
+	// Verify Ed25519 attestations on all attested blocks
+	attestedCount := 0
+	invalidAttestations := 0
+	var fromSeq uint64 = 1
+	for {
+		batch, err := auditRepo.ReadChain(poolCtx, fromSeq, 1000)
+		if err != nil {
+			return errorResult(fmt.Sprintf("evidence_verify: failed reading chain: %v", err)), nil
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, entry := range batch {
+			if entry.AttestationPublicKey != "" || entry.AttestationSignature != "" {
+				attestedCount++
+				if entry.ArtifactSHA == "" || !scope.VerifyDigestAttestation(entry.ArtifactSHA, entry.AttestationPublicKey, entry.AttestationSignature) {
+					invalidAttestations++
+				}
+			}
+			fromSeq = entry.SequenceID + 1
+		}
+		if len(batch) < 1000 {
+			break
+		}
+	}
+
+	if invalidAttestations > 0 {
+		res := jsonResult(map[string]any{
+			"verified":             false,
+			"ledger_blocks":        totalBlocks,
+			"attested_blocks":      attestedCount,
+			"invalid_attestations": invalidAttestations,
+			"db_port":              cfg.Port,
+			"verdict":              "ATTESTATION_TAMPERED",
+		})
+		res.IsError = true
+		return res, nil
+	}
+
 	return jsonResult(map[string]any{
-		"verified":   true,
-		"hash_chain": "SHA-256 Chained Blocks Intact",
-		"verdict":    "AUTHENTIC",
+		"verified":        true,
+		"ledger_blocks":   totalBlocks,
+		"attested_blocks": attestedCount,
+		"db_port":         cfg.Port,
+		"hash_chain":      "SHA-256 Chained Blocks + Ed25519 Attestations Verified",
+		"verdict":         "AUTHENTIC",
 	}), nil
+}
+
+func severityRank(sev string) int {
+	switch strings.ToUpper(strings.TrimSpace(sev)) {
+	case "CRITICAL":
+		return 5
+	case "HIGH":
+		return 4
+	case "MEDIUM":
+		return 3
+	case "LOW":
+		return 2
+	case "INFO", "INFORMATIONAL":
+		return 1
+	default:
+		return 0
+	}
 }
 
 func handleDetectionCorrelate(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
 	runID, _ := args["run_id"].(string)
+	runID = strings.TrimSpace(runID)
 	if runID == "" {
 		return errorResult("detection_correlate: run_id is required"), nil
+	}
+	if !store.IsValidUUID(runID) {
+		return errorResult("detection_correlate: run_id must be a valid UUID"), nil
 	}
 
 	windowSec := 120
@@ -1159,17 +1898,87 @@ func handleDetectionCorrelate(ctx context.Context, s *Server, args map[string]an
 		windowSec = int(w)
 	}
 
-	// Correlate against simulated/connected detection provider
+	poolCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	pool, cfg, err := s.getDBPool(poolCtx)
+	if err != nil {
+		return errorResult(fmt.Sprintf("detection_correlate: database unavailable (port %d): %v", cfg.Port, err)), nil
+	}
+
+	runRepo := repository.NewValidationRunRepository(pool)
+	run, err := runRepo.GetByID(poolCtx, runID)
+	if err != nil {
+		return errorResult(fmt.Sprintf("detection_correlate: validation run '%s' lookup failed: %v", runID, err)), nil
+	}
+
+	detRepo := repository.NewDetectionRepository(pool)
+	records, err := detRepo.GetByRunID(poolCtx, runID)
+	if err != nil {
+		return errorResult(fmt.Sprintf("detection_correlate: query detection_records failed: %v", err)), nil
+	}
+
+	windowEnd := run.CreatedAt.Add(time.Duration(windowSec) * time.Second)
+	matched := make([]store.DetectionRecord, 0, len(records))
+	var minLatency int64 = -1
+	highestSev := "NONE"
+	ruleSet := make(map[string]struct{})
+	sourceSet := make(map[string]struct{})
+
+	for _, rec := range records {
+		if rec.DetectedAt.After(windowEnd) {
+			continue
+		}
+		matched = append(matched, rec)
+		if minLatency < 0 || rec.LatencyMs < minLatency {
+			minLatency = rec.LatencyMs
+		}
+		if severityRank(rec.Severity) > severityRank(highestSev) {
+			highestSev = strings.ToUpper(rec.Severity)
+		}
+		if rec.MatchedRule != "" {
+			ruleSet[rec.MatchedRule] = struct{}{}
+		}
+		if rec.Source != "" {
+			sourceSet[rec.Source] = struct{}{}
+		}
+	}
+
+	rules := make([]string, 0, len(ruleSet))
+	for r := range ruleSet {
+		rules = append(rules, r)
+	}
+	sort.Strings(rules)
+
+	sources := make([]string, 0, len(sourceSet))
+	for src := range sourceSet {
+		sources = append(sources, src)
+	}
+	sort.Strings(sources)
+
+	finalVerdict := "UNDETECTED"
+	if len(matched) > 0 {
+		finalVerdict = "DETECTED"
+	}
+
+	correlatedAt := time.Now().UTC()
+	if updErr := detRepo.UpdateRunDetectionVerdict(poolCtx, runID, finalVerdict, "", correlatedAt); updErr != nil {
+		return errorResult(fmt.Sprintf("detection_correlate: failed persisting verdict: %v", updErr)), nil
+	}
+
 	correlation := map[string]any{
-		"run_id":            runID,
-		"window_seconds":    windowSec,
-		"final_verdict":     "DETECTED",
-		"total_alerts":      1,
-		"highest_severity":  "CRITICAL",
-		"cldt_latency_ms":   250,
-		"correlated_rule":   "LSASS Memory Access Detection Rule (T1003.001)",
-		"detection_source":  "simulated-edr",
-		"timestamp":         time.Now().UTC().Format(time.RFC3339),
+		"run_id":           runID,
+		"window_seconds":   windowSec,
+		"final_verdict":    finalVerdict,
+		"total_alerts":     len(matched),
+		"highest_severity": highestSev,
+		"matched_rules":    rules,
+		"sources":          sources,
+		"db_port":          cfg.Port,
+		"timestamp":        correlatedAt.Format(time.RFC3339),
+	}
+	if minLatency >= 0 {
+		correlation["cldt_latency_ms"] = minLatency
 	}
 
 	return jsonResult(correlation), nil
@@ -1225,44 +2034,47 @@ func handleDBStatus(ctx context.Context, s *Server, args map[string]any) (*CallT
 		timeoutSec = int(t)
 	}
 
-	cfg, err := store.LoadConfigFromEnv()
-	if err != nil {
-		cfg = store.DefaultConfig()
-		cfg.SSLMode = "disable"
-	}
-
-	// STRICT ENFORCEMENT: Port must be 5099
-	portCompliance := cfg.Port == 5099
-
 	ctxTimeout, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
 
+	cfg, cfgErr := store.LoadConfigFromEnv()
+	configuredPort := cfg.Port
+	if configuredPort == 0 {
+		if envPort, convErr := strconv.Atoi(os.Getenv("RICO_DB_PORT")); convErr == nil {
+			configuredPort = envPort
+		}
+	}
+
+	portCompliance := (cfgErr == nil && cfg.Port == store.DefaultDBPort)
 	status := "CONNECTED"
 	message := "PostgreSQL (Port 5099) connected and ACID storage ready"
 	connected := true
 
-	pool, err := store.NewPostgresPool(ctxTimeout, cfg)
-	if err != nil {
-		status = "DISCONNECTED"
+	if cfgErr != nil {
+		status = "POLICY_VIOLATION"
 		connected = false
-		message = fmt.Sprintf("PostgreSQL (Port 5099) connection failed: %v", err)
+		message = fmt.Sprintf("Database configuration rejected (fail-closed Port 5099 rule): %v", cfgErr)
 	} else {
-		defer pool.Close()
-		if err := pool.Ping(ctxTimeout); err != nil {
+		pool, _, poolErr := s.getDBPool(ctxTimeout)
+		if poolErr != nil {
+			status = "DISCONNECTED"
+			connected = false
+			message = fmt.Sprintf("PostgreSQL (Port %d) connection failed: %v", cfg.Port, poolErr)
+		} else if pingErr := pool.Ping(ctxTimeout); pingErr != nil {
 			status = "PING_FAILED"
 			connected = false
-			message = fmt.Sprintf("PostgreSQL (Port 5099) ping failed: %v", err)
+			message = fmt.Sprintf("PostgreSQL (Port %d) ping failed: %v", cfg.Port, pingErr)
 		}
 	}
 
 	return jsonResult(map[string]any{
-		"connected":         connected,
-		"status":            status,
-		"configured_port":   cfg.Port,
-		"port_compliance":   portCompliance,
-		"policy_rule":       "GEMINI.md strictly requires port 5099 (never 5432)",
-		"database_name":     cfg.Database,
-		"message":           message,
+		"connected":       connected,
+		"status":          status,
+		"configured_port": configuredPort,
+		"port_compliance": portCompliance,
+		"policy_rule":     "GEMINI.md strictly requires port 5099 (never 5432)",
+		"database_name":   cfg.Database,
+		"message":         message,
 	}), nil
 }
 

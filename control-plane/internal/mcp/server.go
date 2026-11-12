@@ -12,7 +12,9 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rric00/control-plane/internal/scope"
+	"github.com/rric00/control-plane/internal/store"
 )
 
 // ServerOptions configures the MCP server instance.
@@ -20,6 +22,7 @@ type ServerOptions struct {
 	ProjectRoot string
 	Logger      *log.Logger
 	TokenSigner *scope.TokenSigner
+	DBPool      *pgxpool.Pool
 }
 
 // Server implements the Native Go Model Context Protocol (MCP) server.
@@ -27,6 +30,10 @@ type Server struct {
 	projectRoot string
 	logger      *log.Logger
 	tokenSigner *scope.TokenSigner
+
+	dbMu       sync.Mutex
+	dbPool     *pgxpool.Pool
+	ownsDBPool bool
 
 	toolsMu   sync.RWMutex
 	tools     map[string]RegisteredTool
@@ -63,6 +70,8 @@ func NewServer(opts ServerOptions) *Server {
 		projectRoot: root,
 		logger:      logger,
 		tokenSigner: signer,
+		dbPool:      opts.DBPool,
+		ownsDBPool:  false,
 		tools:       make(map[string]RegisteredTool),
 		resources:   make(map[string]RegisteredResource),
 		prompts:     make(map[string]RegisteredPrompt),
@@ -89,6 +98,42 @@ func NewServer(opts ServerOptions) *Server {
 // TokenSigner returns the master Ed25519 token signer instance.
 func (s *Server) TokenSigner() *scope.TokenSigner {
 	return s.tokenSigner
+}
+
+// Close releases server-managed resources (such as a lazily initialized DB pool).
+func (s *Server) Close() {
+	s.dbMu.Lock()
+	defer s.dbMu.Unlock()
+	if s.ownsDBPool && s.dbPool != nil {
+		s.dbPool.Close()
+		s.dbPool = nil
+		s.ownsDBPool = false
+	}
+}
+
+// getDBPool loads policy-validated config (strictly Port 5099, ResolveDefaultSSLMode)
+// and reuses a shared pgxpool instead of opening a new pool per MCP tool call.
+func (s *Server) getDBPool(ctx context.Context) (*pgxpool.Pool, store.Config, error) {
+	cfg, err := store.LoadConfigFromEnv()
+	if err != nil {
+		return nil, cfg, err
+	}
+
+	s.dbMu.Lock()
+	defer s.dbMu.Unlock()
+
+	if s.dbPool != nil {
+		return s.dbPool, cfg, nil
+	}
+
+	pool, err := store.NewPostgresPool(ctx, cfg)
+	if err != nil {
+		return nil, cfg, err
+	}
+
+	s.dbPool = pool
+	s.ownsDBPool = true
+	return pool, cfg, nil
 }
 
 // RegisterTool registers a custom or dynamic tool.
