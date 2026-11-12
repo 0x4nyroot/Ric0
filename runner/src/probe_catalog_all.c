@@ -267,6 +267,23 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/privilege_escalation/t1574_006_ld_preload/probe.c"
 #include "../../plugins/privilege_escalation/t1574_007_path_interception/probe.c"
 
+/* Parti 3 Group 2A: Windows Token, DACL & Account Validation Native C Probes (15 Probes) */
+#include "../../plugins/privilege_escalation/t1134_001_token_impersonation/probe.c"
+#include "../../plugins/privilege_escalation/t1134_002_create_process_token/probe.c"
+#include "../../plugins/privilege_escalation/t1134_003_make_impersonate_token/probe.c"
+#include "../../plugins/privilege_escalation/t1134_004_ppid_spoofing/probe.c"
+#include "../../plugins/privilege_escalation/t1134_005_sid_history/probe.c"
+#include "../../plugins/privilege_escalation/t1053_007_container_lifecycle_hooks/probe.c"
+#include "../../plugins/privilege_escalation/t1548_004_elevated_prompt/probe.c"
+#include "../../plugins/privilege_escalation/t1078_001_default_accounts/probe.c"
+#include "../../plugins/privilege_escalation/t1078_002_domain_accounts/probe.c"
+#include "../../plugins/privilege_escalation/t1078_003_local_accounts/probe.c"
+#include "../../plugins/privilege_escalation/t1078_004_cloud_accounts/probe.c"
+#include "../../plugins/discovery/t1069_002_domain_groups/probe.c"
+#include "../../plugins/discovery/t1069_003_cloud_groups/probe.c"
+#include "../../plugins/discovery/t1087_003_email_accounts/probe.c"
+#include "../../plugins/discovery/t1087_004_cloud_account_discovery/probe.c"
+
 /* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
@@ -412,6 +429,22 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1574_004);
     probe_engine_register(&g_probe_t1574_006);
     probe_engine_register(&g_probe_t1574_007);
+    /* Parti 3 Group 2A (15 Probes) */
+    probe_engine_register(&g_probe_t1134_001);
+    probe_engine_register(&g_probe_t1134_002);
+    probe_engine_register(&g_probe_t1134_003);
+    probe_engine_register(&g_probe_t1134_004);
+    probe_engine_register(&g_probe_t1134_005);
+    probe_engine_register(&g_probe_t1053_007);
+    probe_engine_register(&g_probe_t1548_004);
+    probe_engine_register(&g_probe_t1078_001);
+    probe_engine_register(&g_probe_t1078_002);
+    probe_engine_register(&g_probe_t1078_003);
+    probe_engine_register(&g_probe_t1078_004);
+    probe_engine_register(&g_probe_t1069_002);
+    probe_engine_register(&g_probe_t1069_003);
+    probe_engine_register(&g_probe_t1087_003);
+    probe_engine_register(&g_probe_t1087_004);
     /* 100 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
 }
