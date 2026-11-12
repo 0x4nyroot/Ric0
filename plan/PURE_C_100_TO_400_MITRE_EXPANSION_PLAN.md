@@ -5,7 +5,7 @@
 > **MCP Entegrasyonu:** Native Go Model Context Protocol (MCP 2024-11-05 / JSON-RPC 2.0) ile tam uyumluluk (`rico_execute_probe`, `rico_plugin_catalog`, `rico_recommend_probes`).  
 > **Bağlayıcı Standart:** [`GEMINI.md`](file:///home/ghost/Masaüstü/Rric00/GEMINI.md) — Mühendislik Dürüstlüğü, Sıfır Harici Bağımlılık, Sıfır Kalıntı (`explicit_bzero`), Fail-Closed Kapsam Denetimi, PostgreSQL Port `5099`.  
 > **Toplam Commit Hacmi:** 5 Partide Toplam **408 Atomik Commit**.  
-> **Mevcut Durum:** 65 Saf C Probu (`plugins/` — Parti 1 Tamamlandı ✅) | Nihai Hedef: 375+ Saf C Probu.
+> **Mevcut Durum:** 190 MITRE Saf C Probu + 100 AppSec Saf C Probu (`plugins/` — Parti 1, 2 ve 3 Tamamlandı ✅) | Nihai Hedef: 375+ MITRE Saf C Probu.
 
 ---
 
@@ -32,8 +32,8 @@ Arkadaşımızın geliştirdiği Native Go MCP Server (`control-plane/internal/m
 | :---: | :--- | :---: | :---: | :---: | :--- |
 | **Mevcut** | Web Canaries, Headers, T1082 | — | **15** | — | Temel C prob altyapısının doğrulanması |
 | **Parti 1 ✅** | Discovery, Credential Access, Defense Evasion, Execution | **+50** | **65** | **58 Commit (Tamamlandı)** | Sıfır riskli çekirdek endpoint denetimlerinin tamamlanması ✅ |
-| **Parti 2** | Persistence, Lateral Movement, Collection, Initial Access | **+50** | **115** | **58 Commit** | **100+ Saf C Probu Eşiğinin Aşılması** (Milestone) |
-| **Parti 3** | Privilege Escalation, Windows DACL/Token, Linux PAM/Caps | **+75** | **190** | **85 Commit** | Derin işletim sistemi yetki ve kimlik denetimleri |
+| **Parti 2 ✅** | Persistence, Lateral Movement, Collection, Initial Access | **+50** | **115** | **58 Commit (Tamamlandı)** | **100+ Saf C Probu Eşiğinin Aşılması** (Milestone) ✅ |
+| **Parti 3 ✅** | Privilege Escalation, Windows DACL/Token, Linux PAM/Caps | **+75** | **190** | **85 Commit (Tamamlandı)** | Derin işletim sistemi yetki ve kimlik denetimleri ✅ |
 | **Parti 4** | Active Directory, Kerberos, Egress C2, Network Segmentation | **+85** | **275** | **95 Commit** | Kurumsal ağ, AD ve domain kontrol mekanizmaları |
 | **Parti 5** | Impact Canaries, Container/Cloud, Evasion, Full Matrix | **+100** | **375** | **112 Commit** | **MITRE Enterprise Matrisinin %100 Kapsanması** |
 | **TOPLAM**| **12 Kurumsal MITRE Taktiği** | **+360** | **375** | **408 Commit** | **Tam Deterministik Güvenlik Doğrulama Platformu** |
@@ -178,8 +178,8 @@ $$\sum \text{Mevcut} (15) + \sum \text{Parti 1-5} (360) = \mathbf{375 \text{ Saf
 
 ---
 
-### 🟠 PARTİ 3: Privilege Escalation, Windows DACL, Linux PAM/Caps (75 Prob | 85 Commit)
-*Hedef:* İşletim sistemi çekirdek ve kullanıcı alanı yetki ayrım sınırlarının ampirik denetimi. Toplam sayı **190'a** çıkarılır.
+### 🟢 PARTİ 3: Privilege Escalation, Windows DACL, Linux PAM/Caps (75 Prob | 85 Commit) - [TAMAMLANDI ✅]
+*Hedef:* İşletim sistemi çekirdek ve kullanıcı alanı yetki ayrım sınırlarının ampirik denetimi. Toplam MITRE C probu sayısı **190'a** (AppSec ile birlikte 290+ saf C probuna) çıkarıldı ve ASan/UBSan + E2E sıfır kalıntı ile doğrulandı.
 
 #### A. Kapsanan 75 MITRE Tekniği:
 - **Linux Yetki & İzolasyon (25 Prob):** `T1548.002` (Bypass UAC), `T1053.002` (At command audit), `T1543.001` (Launchd Daemon Audit), `T1546.005` (Trap command audit), `T1546.009` (AppInit DLLs), `T1546.010` (AppCert DLLs), `T1546.013` (Powershell Profile), `T1547.002` (Authentication Package), `T1547.003` (Time Providers), `T1547.005` (Security Support Provider), `T1547.006` (Kernel Modules and Extensions), `T1547.012` (Print Processors), `T1547.014` (Active Setup), `T1547.015` (Login Items), `T1055.003` (Thread Execution Hijacking), `T1055.004` (Asynchronous Procedure Call), `T1055.008` (Ptrace System Call Injection), `T1055.009` (Proc Memory Injection), `T1055.011` (Extra Window Memory Injection), `T1055.013` (Process Doppelgänging Indicator), `T1055.014` (VDSO Hijacking Audit), `T1574.001` (DLL Search Order Hijacking), `T1574.004` (Dylib Hijacking), `T1574.006` (LD_PRELOAD / LD_LIBRARY_PATH Audit), `T1574.007` (Path Interception by PATH Environment).
