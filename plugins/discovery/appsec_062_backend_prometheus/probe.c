@@ -38,18 +38,26 @@ static int probe_appsec_062_backend_prometheus_execute(rico_probe_ctx_t *ctx) {
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
     }
 
+    char resolved_path[512] = {0};
+    if (rico_probe_resolve_http_path(ctx->params_json, "/metrics", resolved_path, sizeof(resolved_path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");
+        return RICO_PROBE_ERR_INVALID;
+    }
+
+    char escaped_path[1024] = {0};
+    rico_probe_json_escape(resolved_path, strlen(resolved_path), escaped_path, sizeof(escaped_path));
+
     int http_status = 0;
     const char *verdict = "TARGET_UNREACHABLE";
 
-        char req_buf[2048];
-                const char *req = "GET /metrics HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-                if (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0 && strstr(req, "Host: localhost")) {
-                    const char *hpos = strstr(req, "Host: localhost");
-                    size_t prefix_len = (size_t)(hpos - req);
-                    const char *after_host = hpos + strlen("Host: localhost");
-                    snprintf(req_buf, sizeof(req_buf), "%.*sHost: %s%s", (int)prefix_len, req, target_host, after_host);
-                    req = req_buf;
-                }
+    char req_buf[2560];
+    const char *host_hdr = (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0) ? target_host : "localhost";
+    int req_len = snprintf(req_buf, sizeof(req_buf), "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", resolved_path, host_hdr);
+    if (req_len < 0 || (size_t)req_len >= sizeof(req_buf)) {
+        snprintf(ctx->message, sizeof(ctx->message), "Constructed HTTP request exceeds buffer capacity");
+        return RICO_PROBE_ERR_INVALID;
+    }
+    const char *req = req_buf;
 
     rico_probe_http_response_t resp;
     int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
@@ -65,10 +73,10 @@ static int probe_appsec_062_backend_prometheus_execute(rico_probe_ctx_t *ctx) {
         verdict = "DEFENSE_CONNECTION_RESET";
         http_status = 0;
     }
-    char telemetry[1024];
+    char telemetry[1536];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-062-backend_prometheus\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-062-backend_prometheus\",\"status\":\"EVALUATED\"}",
+             target_host, target_port, escaped_path, http_status, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Prometheus Metrics Endpoint /metrics Exposure Canary evaluated: %s", verdict);

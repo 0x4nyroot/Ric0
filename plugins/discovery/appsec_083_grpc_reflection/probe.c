@@ -38,37 +38,47 @@ static int probe_appsec_083_grpc_reflection_execute(rico_probe_ctx_t *ctx) {
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
     }
 
+    char resolved_path[512] = {0};
+    if (rico_probe_resolve_http_path(ctx->params_json, "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo", resolved_path, sizeof(resolved_path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");
+        return RICO_PROBE_ERR_INVALID;
+    }
+
+    char escaped_path[1024] = {0};
+    rico_probe_json_escape(resolved_path, strlen(resolved_path), escaped_path, sizeof(escaped_path));
+
     int http_status = 0;
     const char *verdict = "TARGET_UNREACHABLE";
 
-        char req_buf[2048];
-                const char *req = "POST /grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/grpc\r\nConnection: close\r\n\r\n";
-                if (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0 && strstr(req, "Host: localhost")) {
-                    const char *hpos = strstr(req, "Host: localhost");
-                    size_t prefix_len = (size_t)(hpos - req);
-                    const char *after_host = hpos + strlen("Host: localhost");
-                    snprintf(req_buf, sizeof(req_buf), "%.*sHost: %s%s", (int)prefix_len, req, target_host, after_host);
-                    req = req_buf;
-                }
+    char req_buf[2560];
+    const char *host_hdr = (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0) ? target_host : "localhost";
+    int req_len = snprintf(req_buf, sizeof(req_buf), "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/grpc\r\nConnection: close\r\n\r\n", resolved_path, host_hdr);
+    if (req_len < 0 || (size_t)req_len >= sizeof(req_buf)) {
+        snprintf(ctx->message, sizeof(ctx->message), "Constructed HTTP request exceeds buffer capacity");
+        return RICO_PROBE_ERR_INVALID;
+    }
+    const char *req = req_buf;
 
     rico_probe_http_response_t resp;
     int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
 
     if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
         http_status = resp.http_status;
-        if (strstr(resp.resp_buf, "404 Not Found") || strstr(resp.resp_buf, "grpc-status: 12") || strstr(resp.resp_buf, "grpc-status: 14")) {
-                        verdict = "GRPC_REFLECTION_DISABLED";
-                    } else {
+        if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found") || strstr(resp.resp_buf, "grpc-status: 12") || strstr(resp.resp_buf, "grpc-status: 14")) {
+            verdict = "GRPC_REFLECTION_DISABLED";
+        } else if (http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")) {
+            verdict = "RATE_LIMITED_429";
+        } else {
                         verdict = "GRPC_REFLECTION_EXPOSED";
                     }
     } else if (resp.timeout_or_reset) {
         verdict = "DEFENSE_CONNECTION_RESET";
         http_status = 0;
     }
-    char telemetry[1024];
+    char telemetry[1536];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-083-grpc_reflection\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-083-grpc_reflection\",\"status\":\"EVALUATED\"}",
+             target_host, target_port, escaped_path, http_status, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "gRPC Server Reflection Protocol Exposure Canary evaluated: %s", verdict);
