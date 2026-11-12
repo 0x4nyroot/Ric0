@@ -11,352 +11,199 @@ Conforms strictly to GEMINI.md:
 import os
 import sys
 
-CUSTOM_EXEC_PROBE_41 = """    struct sockaddr_in serv_addr;
-    memset(&serv_addr, 0, sizeof(serv_addr));
-    serv_addr.sin_family = AF_INET;
-    serv_addr.sin_port = htons(target_port);
+CUSTOM_EXEC_PROBE_41 = """    int throttled = 0;
+    int connected_bursts = 0;
+    int not_found_count = 0;
+    for (int i = 0; i < 10; i++) {
+        char body[128];
+        int body_len = snprintf(body, sizeof(body), "{\\"username\\":\\"canary_%d\\",\\"password\\":\\"test\\"}", i);
+        char req[1280];
+        snprintf(req, sizeof(req),
+                 "POST %s HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s",
+                 resolved_path, target_host, body_len, body);
 
-    struct timeval tv;
-    tv.tv_sec = 2;
-    tv.tv_usec = 0;
-
-    const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
-    if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
-        int throttled = 0;
-        int connected_bursts = 0;
-        int not_found_count = 0;
-        for (int i = 0; i < 10; i++) {
-            int sock = socket(AF_INET, SOCK_STREAM, 0);
-            if (sock < 0) break;
-            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
-            setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
-
-            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) {
-                close(sock);
-                break;
-            }
-            connected_bursts++;
-
-            char body[128];
-            int body_len = snprintf(body, sizeof(body), "{\\\"username\\\":\\\"canary_%d\\\",\\\"password\\\":\\\"test\\\"}", i);
-            char req[512];
-            snprintf(req, sizeof(req),
-                     "POST /api/v1/auth/login HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s",
-                     target_host, body_len, body);
-            send(sock, req, strlen(req), 0);
-
-            char resp[1024] = {0};
-            int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
-            if (bytes > 0) {
-                int code = 0;
-                if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {
-                    const char *sp = strchr(resp, ' ');
-                    if (sp && (sp - resp) < 20) code = atoi(sp + 1);
-                }
-                if (i == 0) http_status = code;
-                if (code == 404) not_found_count++;
-
-                if (code == 429 || strstr(resp, "429 Too Many Requests") || strstr(resp, "Retry-After") || strstr(resp, "captcha")) {
-                    throttled = 1;
-                    http_status = 429;
-                    close(sock);
-                    break;
-                }
-            }
-            close(sock);
+        rico_probe_http_response_t resp;
+        int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
+        if (ex_rc != RICO_PROBE_OK || !resp.connection_success) {
+            break;
         }
+        connected_bursts++;
+        int code = resp.http_status;
+        if (i == 0) http_status = code;
+        if (code == 404) not_found_count++;
 
-        if (connected_bursts > 0) {
-            if (throttled) {
-                verdict = "RATE_LIMIT_THROTTLED_429";
-            } else if (not_found_count == connected_bursts) {
-                verdict = "ENDPOINT_NOT_FOUND_404";
-            } else {
-                verdict = "NO_RATE_LIMIT_DETECTED";
-            }
+        if (code == 429 || strstr(resp.resp_buf, "429 Too Many Requests") || strstr(resp.resp_buf, "Retry-After") || strstr(resp.resp_buf, "captcha")) {
+            throttled = 1;
+            http_status = 429;
+            break;
+        }
+    }
+
+    if (connected_bursts > 0) {
+        if (throttled) {
+            verdict = "RATE_LIMIT_THROTTLED_429";
+        } else if (not_found_count == connected_bursts) {
+            verdict = "ENDPOINT_NOT_FOUND_404";
+        } else {
+            verdict = "NO_RATE_LIMIT_DETECTED";
         }
     }"""
 
-CUSTOM_EXEC_PROBE_42 = """    struct sockaddr_in serv_addr;
-    memset(&serv_addr, 0, sizeof(serv_addr));
-    serv_addr.sin_family = AF_INET;
-    serv_addr.sin_port = htons(target_port);
+CUSTOM_EXEC_PROBE_42 = """    int throttled = 0;
+    int connected_bursts = 0;
+    int not_found_count = 0;
+    for (int i = 0; i < 10; i++) {
+        char body[64];
+        int body_len = snprintf(body, sizeof(body), "{\\"code\\":\\"%06d\\"}", 100000 + i);
+        char req[1280];
+        snprintf(req, sizeof(req),
+                 "POST %s HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s",
+                 resolved_path, target_host, body_len, body);
 
-    struct timeval tv;
-    tv.tv_sec = 2;
-    tv.tv_usec = 0;
-
-    const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
-    if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
-        int throttled = 0;
-        int connected_bursts = 0;
-        int not_found_count = 0;
-        for (int i = 0; i < 10; i++) {
-            int sock = socket(AF_INET, SOCK_STREAM, 0);
-            if (sock < 0) break;
-            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
-            setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
-
-            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) {
-                close(sock);
-                break;
-            }
-            connected_bursts++;
-
-            char body[128];
-            int body_len = snprintf(body, sizeof(body), "{\\\"otp\\\":\\\"10000%d\\\"}", i);
-            char req[512];
-            snprintf(req, sizeof(req),
-                     "POST /api/v1/auth/verify-otp HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s",
-                     target_host, body_len, body);
-            send(sock, req, strlen(req), 0);
-
-            char resp[1024] = {0};
-            int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
-            if (bytes > 0) {
-                int code = 0;
-                if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {
-                    const char *sp = strchr(resp, ' ');
-                    if (sp && (sp - resp) < 20) code = atoi(sp + 1);
-                }
-                if (i == 0) http_status = code;
-                if (code == 404) not_found_count++;
-
-                if (code == 429 || strstr(resp, "429 Too Many Requests") || strstr(resp, "Retry-After") || strstr(resp, "lockout")) {
-                    throttled = 1;
-                    http_status = 429;
-                    close(sock);
-                    break;
-                }
-            }
-            close(sock);
+        rico_probe_http_response_t resp;
+        int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
+        if (ex_rc != RICO_PROBE_OK || !resp.connection_success) {
+            break;
         }
+        connected_bursts++;
+        int code = resp.http_status;
+        if (i == 0) http_status = code;
+        if (code == 404) not_found_count++;
 
-        if (connected_bursts > 0) {
-            if (throttled) {
-                verdict = "OTP_RATE_LIMITED_429";
-            } else if (not_found_count == connected_bursts) {
-                verdict = "ENDPOINT_NOT_FOUND_404";
-            } else {
-                verdict = "OTP_NOT_RATE_LIMITED";
-            }
+        if (code == 429 || strstr(resp.resp_buf, "429 Too Many Requests") || strstr(resp.resp_buf, "Retry-After") || strstr(resp.resp_buf, "captcha")) {
+            throttled = 1;
+            http_status = 429;
+            break;
+        }
+    }
+
+    if (connected_bursts > 0) {
+        if (throttled) {
+            verdict = "RATE_LIMIT_THROTTLED_429";
+        } else if (not_found_count == connected_bursts) {
+            verdict = "ENDPOINT_NOT_FOUND_404";
+        } else {
+            verdict = "NO_RATE_LIMIT_DETECTED";
         }
     }"""
 
-CUSTOM_EXEC_PROBE_43 = """    struct sockaddr_in serv_addr;
-    memset(&serv_addr, 0, sizeof(serv_addr));
-    serv_addr.sin_family = AF_INET;
-    serv_addr.sin_port = htons(target_port);
+CUSTOM_EXEC_PROBE_43 = """    int throttled = 0;
+    int connected_bursts = 0;
+    int not_found_count = 0;
+    for (int i = 0; i < 10; i++) {
+        char body[128];
+        int body_len = snprintf(body, sizeof(body), "{\\"email\\":\\"canary_%d@test.local\\"}", i);
+        char req[1280];
+        snprintf(req, sizeof(req),
+                 "POST %s HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s",
+                 resolved_path, target_host, body_len, body);
 
-    struct timeval tv;
-    tv.tv_sec = 2;
-    tv.tv_usec = 0;
-
-    const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
-    if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
-        int throttled = 0;
-        int connected_bursts = 0;
-        int not_found_count = 0;
-        for (int i = 0; i < 10; i++) {
-            int sock = socket(AF_INET, SOCK_STREAM, 0);
-            if (sock < 0) break;
-            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
-            setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
-
-            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) {
-                close(sock);
-                break;
-            }
-            connected_bursts++;
-
-            char body[128];
-            int body_len = snprintf(body, sizeof(body), "{\\\"email\\\":\\\"canary_%d@rico.io\\\"}", i);
-            char req[512];
-            snprintf(req, sizeof(req),
-                     "POST /api/v1/auth/forgot-password HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s",
-                     target_host, body_len, body);
-            send(sock, req, strlen(req), 0);
-
-            char resp[1024] = {0};
-            int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
-            if (bytes > 0) {
-                int code = 0;
-                if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {
-                    const char *sp = strchr(resp, ' ');
-                    if (sp && (sp - resp) < 20) code = atoi(sp + 1);
-                }
-                if (i == 0) http_status = code;
-                if (code == 404) not_found_count++;
-
-                if (code == 429 || strstr(resp, "429 Too Many Requests") || strstr(resp, "Retry-After") || strstr(resp, "throttled")) {
-                    throttled = 1;
-                    http_status = 429;
-                    close(sock);
-                    break;
-                }
-            }
-            close(sock);
+        rico_probe_http_response_t resp;
+        int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
+        if (ex_rc != RICO_PROBE_OK || !resp.connection_success) {
+            break;
         }
+        connected_bursts++;
+        int code = resp.http_status;
+        if (i == 0) http_status = code;
+        if (code == 404) not_found_count++;
 
-        if (connected_bursts > 0) {
-            if (throttled) {
-                verdict = "PASSWORD_RESET_THROTTLED";
-            } else if (not_found_count == connected_bursts) {
-                verdict = "ENDPOINT_NOT_FOUND_404";
-            } else {
-                verdict = "PASSWORD_RESET_UNTHROTTLED";
-            }
+        if (code == 429 || strstr(resp.resp_buf, "429 Too Many Requests") || strstr(resp.resp_buf, "Retry-After") || strstr(resp.resp_buf, "captcha")) {
+            throttled = 1;
+            http_status = 429;
+            break;
+        }
+    }
+
+    if (connected_bursts > 0) {
+        if (throttled) {
+            verdict = "RATE_LIMIT_THROTTLED_429";
+        } else if (not_found_count == connected_bursts) {
+            verdict = "ENDPOINT_NOT_FOUND_404";
+        } else {
+            verdict = "NO_RATE_LIMIT_DETECTED";
         }
     }"""
 
-CUSTOM_EXEC_PROBE_44 = """    struct sockaddr_in serv_addr;
-    memset(&serv_addr, 0, sizeof(serv_addr));
-    serv_addr.sin_family = AF_INET;
-    serv_addr.sin_port = htons(target_port);
+CUSTOM_EXEC_PROBE_44 = """    int throttled = 0;
+    int connected_bursts = 0;
+    int not_found_count = 0;
+    for (int i = 0; i < 10; i++) {
+        char req[1280];
+        snprintf(req, sizeof(req),
+                 "POST %s HTTP/1.1\\r\\nHost: %s\\r\\nX-Forwarded-For: 198.51.100.%d\\r\\nContent-Type: application/json\\r\\nContent-Length: 17\\r\\nConnection: close\\r\\n\\r\\n{\\"user\\":\\"canary\\"}",
+                 resolved_path, target_host, i + 1);
 
-    struct timeval tv;
-    tv.tv_sec = 2;
-    tv.tv_usec = 0;
-
-    const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
-    if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
-        int throttled = 0;
-        int connected_bursts = 0;
-        int not_found_count = 0;
-        for (int i = 0; i < 10; i++) {
-            int sock = socket(AF_INET, SOCK_STREAM, 0);
-            if (sock < 0) break;
-            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
-            setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
-
-            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) {
-                close(sock);
-                break;
-            }
-            connected_bursts++;
-
-            char req[512];
-            snprintf(req, sizeof(req),
-                     "POST /api/v1/auth/login HTTP/1.1\\r\\nHost: %s\\r\\nX-Forwarded-For: 198.51.100.%d\\r\\nContent-Type: application/json\\r\\nContent-Length: 17\\r\\nConnection: close\\r\\n\\r\\n{\\\"test\\\":\\\"canary\\\"}",
-                     target_host, i + 1);
-            send(sock, req, strlen(req), 0);
-
-            char resp[1024] = {0};
-            int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
-            if (bytes > 0) {
-                int code = 0;
-                if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {
-                    const char *sp = strchr(resp, ' ');
-                    if (sp && (sp - resp) < 20) code = atoi(sp + 1);
-                }
-                if (i == 0) http_status = code;
-                if (code == 404) not_found_count++;
-
-                if (code == 429 || strstr(resp, "429 Too Many Requests") || strstr(resp, "Retry-After")) {
-                    throttled = 1;
-                    http_status = 429;
-                    close(sock);
-                    break;
-                }
-            }
-            close(sock);
+        rico_probe_http_response_t resp;
+        int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
+        if (ex_rc != RICO_PROBE_OK || !resp.connection_success) {
+            break;
         }
+        connected_bursts++;
+        int code = resp.http_status;
+        if (i == 0) http_status = code;
+        if (code == 404) not_found_count++;
 
-        if (connected_bursts > 0) {
-            if (throttled) {
-                verdict = "XFF_SPOOF_IGNORED_FOR_RATE_LIMIT";
-            } else if (not_found_count == connected_bursts) {
-                verdict = "ENDPOINT_NOT_FOUND_404";
-            } else {
-                verdict = "RATE_LIMIT_BYPASS_VIA_XFF";
-            }
+        if (code == 429 || strstr(resp.resp_buf, "429 Too Many Requests") || strstr(resp.resp_buf, "Retry-After")) {
+            throttled = 1;
+            http_status = 429;
+            break;
+        }
+    }
+
+    if (connected_bursts > 0) {
+        if (throttled) {
+            verdict = "RATE_LIMIT_THROTTLED_429";
+        } else if (not_found_count == connected_bursts) {
+            verdict = "ENDPOINT_NOT_FOUND_404";
+        } else {
+            verdict = "RATE_LIMIT_BYPASS_ALLOWED";
         }
     }"""
 
-CUSTOM_EXEC_PROBE_45 = """    struct sockaddr_in serv_addr;
-    memset(&serv_addr, 0, sizeof(serv_addr));
-    serv_addr.sin_family = AF_INET;
-    serv_addr.sin_port = htons(target_port);
+CUSTOM_EXEC_PROBE_45 = """    const char *body = "{\\"user\\":\\"nonexistent_rico_canary\\"}";
+    char req[1280];
+    snprintf(req, sizeof(req),
+             "POST %s HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s",
+             resolved_path, target_host, (int)strlen(body), body);
 
-    struct timeval tv;
-    tv.tv_sec = 2;
-    tv.tv_usec = 0;
+    rico_probe_http_response_t resp;
+    int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
 
-    const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
-    if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {
-        int sock = socket(AF_INET, SOCK_STREAM, 0);
-        if (sock >= 0) {
-            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
-            setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
-
-            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
-                const char *body = "{\\\"user\\\":\\\"nonexistent_rico_canary\\\"}";
-                char req[512];
-                snprintf(req, sizeof(req),
-                         "POST /api/v1/auth/login HTTP/1.1\\r\\nHost: %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n%s",
-                         target_host, (int)strlen(body), body);
-                send(sock, req, strlen(req), 0);
-
-                char resp[1024] = {0};
-                int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
-                if (bytes > 0) {
-                    if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {
-                        const char *sp = strchr(resp, ' ');
-                        if (sp && (sp - resp) < 20) http_status = atoi(sp + 1);
-                    }
-                    if (http_status == 404) {
-                        verdict = "ENDPOINT_NOT_FOUND_404";
-                    } else if (http_status == 401 || http_status == 400 || http_status == 403) {
-                        verdict = "CONSTANT_TIME_AUTH_SAFE";
-                    } else {
-                        verdict = "USER_ENUM_CANARY_EVALUATED";
-                    }
-                } else {
-                    verdict = "DEFENSE_CONNECTION_RESET";
-                    http_status = 0;
-                }
-            }
-            close(sock);
+    if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
+        http_status = resp.http_status;
+        if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found")) {
+            verdict = "ENDPOINT_NOT_FOUND_404";
+        } else if (http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")) {
+            verdict = "RATE_LIMITED_429";
+        } else if (http_status == 401 || http_status == 400 || http_status == 403) {
+            verdict = "CONSTANT_TIME_AUTH_SAFE";
+        } else {
+            verdict = "USER_ENUM_CANARY_EVALUATED";
         }
+    } else if (resp.timeout_or_reset) {
+        verdict = "DEFENSE_CONNECTION_RESET";
+        http_status = 0;
     }"""
 
-CUSTOM_EXEC_PROBE_84 = """    int sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock >= 0) {
-        struct sockaddr_in serv_addr;
-        memset(&serv_addr, 0, sizeof(serv_addr));
-        serv_addr.sin_family = AF_INET;
-        serv_addr.sin_port = htons(target_port);
+CUSTOM_EXEC_PROBE_84 = """    const char *req = "PRI * HTTP/2.0\\r\\n\\r\\nSM\\r\\n\\r\\n";
+    rico_probe_http_response_t resp;
+    int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
 
-        struct timeval tv;
-        tv.tv_sec = 2;
-        tv.tv_usec = 0;
-        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
-        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
-
-        if (inet_pton(AF_INET, target_host, &serv_addr.sin_addr) > 0) {
-            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
-                const char *req = "PRI * HTTP/2.0\\r\\n\\r\\nSM\\r\\n\\r\\n";
-                send(sock, req, strlen(req), 0);
-
-                char resp[1024] = {0};
-                int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
-                if (bytes > 0) {
-                    if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {
-                        const char *sp = strchr(resp, ' ');
-                        if (sp && (sp - resp) < 20) http_status = atoi(sp + 1);
-                    }
-                    if (http_status == 400 || http_status == 426 || strstr(resp, "400 Bad Request") || strstr(resp, "426 Upgrade Required")) {
-                        verdict = "H2C_CLEARTEXT_REJECTED_TLS_ENFORCED";
-                    } else {
-                        verdict = "H2C_CLEARTEXT_ACCEPTED";
-                    }
-                } else {
-                    verdict = "H2C_CLEARTEXT_REJECTED_TLS_ENFORCED";
-                    http_status = 0;
-                }
-            }
+    if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
+        http_status = resp.http_status;
+        if (http_status == 400 || http_status == 426 || http_status == 505 || strstr(resp.resp_buf, "400 Bad Request") || strstr(resp.resp_buf, "426 Upgrade Required")) {
+            verdict = "H2C_CLEARTEXT_REJECTED";
+        } else if (http_status == 404) {
+            verdict = "GRPC_ENDPOINT_NOT_FOUND_404";
+        } else if (resp.resp_len > 0 && strstr(resp.resp_buf, "SETTINGS")) {
+            verdict = "H2C_CLEARTEXT_EXPOSED";
+        } else {
+            verdict = "H2C_UNEXPECTED_RESPONSE";
         }
-        close(sock);
+    } else if (resp.timeout_or_reset) {
+        verdict = "DEFENSE_CONNECTION_RESET";
+        http_status = 0;
     }"""
 
 _aliases_50 = " ".join([f"a{i}:__typename" for i in range(1, 51)])
@@ -1041,7 +888,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/transfer?recipient=user1&recipient=admin",
         "raw_req": "GET /api/v1/transfer?recipient=user1&recipient=admin HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'http_status == 400 || http_status == 401 || http_status == 404 || strstr(resp, "400 Bad Request") || strstr(resp, "401 Unauthorized")',
+        "eval_check": 'http_status == 400 || http_status == 401 || http_status == 403 || http_status == 422 || strstr(resp, "400 Bad Request") || strstr(resp, "401 Unauthorized")',
         "verdict_pass": "HPP_SANITIZED_400",
         "verdict_fail": "HPP_OVERRIDE_SUSPECT",
         "port": 80,
@@ -1148,7 +995,7 @@ PROBES = [
         "method": "GET",
         "path": "/api/v1/data?api_key=canary_secret_token",
         "raw_req": "GET /api/v1/data?api_key=canary_secret_token HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'http_status == 400 || http_status == 401 || http_status == 404 || strstr(resp, "400 Bad Request") || strstr(resp, "401 Unauthorized")',
+        "eval_check": 'http_status == 400 || http_status == 401 || strstr(resp, "400 Bad Request") || strstr(resp, "401 Unauthorized")',
         "verdict_pass": "QUERY_PARAM_KEY_REJECTED",
         "verdict_fail": "QUERY_PARAM_KEY_ACCEPTED_LOG_RISK",
         "port": 80,
@@ -1781,7 +1628,7 @@ PROBES = [
         "method": "POST",
         "path": "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo",
         "raw_req": "POST /grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Type: application/grpc\\r\\nConnection: close\\r\\n\\r\\n",
-        "eval_check": 'strstr(resp, "404 Not Found") || strstr(resp, "grpc-status: 12") || strstr(resp, "grpc-status: 14")',
+        "eval_check": 'http_status == 404 || strstr(resp, "404 Not Found") || strstr(resp, "grpc-status: 12") || strstr(resp, "grpc-status: 14")',
         "verdict_pass": "GRPC_REFLECTION_DISABLED",
         "verdict_fail": "GRPC_REFLECTION_EXPOSED",
         "port": 80,
@@ -2078,54 +1925,24 @@ PROBES = [
     },
 ]
 
-DEFAULT_EXEC_BODY = """    int sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock >= 0) {{
-        struct sockaddr_in serv_addr;
-        memset(&serv_addr, 0, sizeof(serv_addr));
-        serv_addr.sin_family = AF_INET;
-        serv_addr.sin_port = htons(target_port);
+DEFAULT_EXEC_BODY = """    char req_buf[2560];
+    const char *host_hdr = (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0) ? target_host : "{default_host}";
+    int req_len = snprintf(req_buf, sizeof(req_buf), "{req_fmt}", resolved_path, host_hdr);
+    if (req_len < 0 || (size_t)req_len >= sizeof(req_buf)) {{
+        snprintf(ctx->message, sizeof(ctx->message), "Constructed HTTP request exceeds buffer capacity");
+        return RICO_PROBE_ERR_INVALID;
+    }}
+    const char *req = req_buf;
 
-        struct timeval tv;
-        tv.tv_sec = 2;
-        tv.tv_usec = 0;
-        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
-        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
+    rico_probe_http_response_t resp;
+    int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
 
-        const char *resolved_ip = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
-        if (inet_pton(AF_INET, resolved_ip, &serv_addr.sin_addr) > 0) {{
-            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {{
-                char req_buf[2048];
-                const char *req = "{raw_req}";
-                if (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0 && strstr(req, "Host: localhost")) {{
-                    const char *hpos = strstr(req, "Host: localhost");
-                    size_t prefix_len = (size_t)(hpos - req);
-                    const char *after_host = hpos + strlen("Host: localhost");
-                    snprintf(req_buf, sizeof(req_buf), "%.*sHost: %s%s", (int)prefix_len, req, target_host, after_host);
-                    req = req_buf;
-                }}
-                send(sock, req, strlen(req), 0);
-
-                char resp[2048] = {{0}};
-                int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
-                if (bytes > 0) {{
-                    if (bytes >= 12 && strncmp(resp, "HTTP/", 5) == 0) {{
-                        const char *sp = strchr(resp, ' ');
-                        if (sp && (sp - resp) < 20) {{
-                            http_status = atoi(sp + 1);
-                        }}
-                    }}
-                    if ({eval_check}) {{
-                        verdict = "{verdict_pass}";
-                    }} else {{
-                        verdict = "{verdict_fail}";
-                    }}
-                }} else {{
-                    verdict = "DEFENSE_CONNECTION_RESET";
-                    http_status = 0;
-                }}
-            }}
-        }}
-        close(sock);
+    if (ex_rc == RICO_PROBE_OK && resp.connection_success) {{
+        http_status = resp.http_status;
+{verdict_block}
+    }} else if (resp.timeout_or_reset) {{
+        verdict = "DEFENSE_CONNECTION_RESET";
+        http_status = 0;
     }}"""
 
 PROBE_C_TEMPLATE = """/*
@@ -2140,12 +1957,9 @@ PROBE_C_TEMPLATE = """/*
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if !defined(_WIN32)
 #include <unistd.h>
-#include <sys/types.h>
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-
+#endif
 #include "rico_probe.h"
 
 static int probe_{func_prefix}_pre_check(rico_probe_ctx_t *ctx) {{
@@ -2171,19 +1985,16 @@ static int probe_{func_prefix}_execute(rico_probe_ctx_t *ctx) {{
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", {port});
     }}
 
-    int http_status = 0;
+__PATH_RESOLVE__    int http_status = 0;
     const char *verdict = "TARGET_UNREACHABLE";
 
 __EXEC_BODY__
 
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{{\\"target_host\\":\\"%s\\",\\"target_port\\":%d,\\"http_status\\":%d,\\"verdict\\":\\"%s\\",\\"probe_id\\":\\"{plugin_id}\\",\\"status\\":\\"EVALUATED\\"}}",
-             target_host, target_port, http_status, verdict);
+__TELEMETRY_BLOCK__
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "{name} evaluated: %s", verdict);
-    return RICO_PROBE_OK;
+    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }}
 
 static int probe_{func_prefix}_gather_evidence(rico_probe_ctx_t *ctx) {{
@@ -2257,7 +2068,7 @@ parameters:
     type: "integer"
     default: {port}
     description: "Target HTTP/API service port"
-
+{extra_params}
 cleanup:
   mandatory: true
   action_type: "command"
@@ -2265,11 +2076,22 @@ cleanup:
 
 evidence_contract:
   expected_keys:
-    - "http_status"
+{extra_expected_keys}    - "http_status"
     - "verdict"
     - "probe_id"
   sha256_hashing: true
 """
+
+REQUIRE_404_CHECK_NUMS = (
+    set(range(26, 48))
+    | {11, 48, 49, 50, 76, 77, 78, 79, 81, 82, 85, 86, 87, 99}
+)
+REQUIRE_429_CHECK_NUMS = (
+    set(range(26, 41))
+    | set(range(45, 51))
+    | {76, 77, 78, 81, 82, 83, 85, 86, 87, 99}
+)
+REQUIRE_422_ID_CHECK_NUMS = {34, 35, 36}
 
 def main():
     base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -2278,6 +2100,7 @@ def main():
     includes = []
     registers = []
 
+    import json as _json
     import re
     # Enforce strict Content-Length correctness on all generated requests with bodies
     for p in PROBES:
@@ -2309,16 +2132,85 @@ def main():
         c_file = os.path.join(tactic_dir, "probe.c")
         yaml_file = os.path.join(tactic_dir, "plugin.yaml")
 
-        c_raw_req = p['raw_req'].replace('"', '\\"')
+        if p['num'] == 84:
+            path_resolve = ""
+            telemetry_block = f'''    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{{\\"target_host\\":\\"%s\\",\\"target_port\\":%d,\\"http_status\\":%d,\\"verdict\\":\\"%s\\",\\"probe_id\\":\\"{plugin_id}\\",\\"status\\":\\"EVALUATED\\"}}",
+             target_host, target_port, http_status, verdict);'''
+            extra_params = ""
+            extra_expected_keys = ""
+        else:
+            default_path_c = p['path'].replace('"', '\\"')
+            path_resolve = (
+                f'    char resolved_path[512] = {{0}};\n'
+                f'    if (rico_probe_resolve_http_path(ctx->params_json, "{default_path_c}", resolved_path, sizeof(resolved_path)) != RICO_PROBE_OK) {{\n'
+                f'        snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");\n'
+                f'        return RICO_PROBE_ERR_INVALID;\n'
+                f'    }}\n\n'
+                f'    char escaped_path[1024] = {{0}};\n'
+                f'    rico_probe_json_escape(resolved_path, strlen(resolved_path), escaped_path, sizeof(escaped_path));\n\n'
+            )
+            telemetry_block = f'''    char telemetry[1536];
+    snprintf(telemetry, sizeof(telemetry),
+             "{{\\"target_host\\":\\"%s\\",\\"target_port\\":%d,\\"target_path\\":\\"%s\\",\\"http_status\\":%d,\\"verdict\\":\\"%s\\",\\"probe_id\\":\\"{plugin_id}\\",\\"status\\":\\"EVALUATED\\"}}",
+             target_host, target_port, escaped_path, http_status, verdict);'''
+            yaml_default = _json.dumps(p['path'])
+            extra_params = (
+                '  target_path:\n'
+                '    type: "string"\n'
+                f'    default: {yaml_default}\n'
+                '    description: "Optional HTTP request path override (overrides api_prefix and default route)"\n'
+                '  api_prefix:\n'
+                '    type: "string"\n'
+                '    default: ""\n'
+                '    description: "Optional API prefix rewrite (e.g. /api or /v2 to rewrite /api/v1 or /api routes)"\n'
+            )
+            extra_expected_keys = '    - "target_path"\n'
 
         if "custom_exec" in p:
             exec_body = p["custom_exec"]
         else:
+            c_raw_req = p['raw_req'].replace('"', '\\"')
+            sp1 = c_raw_req.find(" ")
+            sp2 = c_raw_req.find(" HTTP/1.1\\r\\n", sp1 + 1)
+            method = c_raw_req[:sp1]
+            rest = c_raw_req[sp2:]
+            host_m = re.search(r"Host: ([^\r\\]+)", rest)
+            default_host = host_m.group(1) if host_m else "localhost"
+            req_fmt = f"{method} %s" + rest.replace(f"Host: {default_host}", "Host: %s", 1)
+            eval_c = re.sub(r"\bresp\b(?!\.resp_buf)", "resp.resp_buf", p['eval_check'])
+            branches = []
+            if p['num'] in REQUIRE_404_CHECK_NUMS:
+                not_found_v = "GRPC_ENDPOINT_NOT_FOUND_404" if p['num'] in (85, 86, 87) else "ENDPOINT_NOT_FOUND_404"
+                branches.append(('http_status == 404 || strstr(resp.resp_buf, "404 Not Found")', not_found_v))
+                if p['num'] in REQUIRE_429_CHECK_NUMS:
+                    branches.append(('http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")', "RATE_LIMITED_429"))
+                if p['num'] in REQUIRE_422_ID_CHECK_NUMS:
+                    branches.append(('http_status == 422 || strstr(resp.resp_buf, "422 Unprocessable Entity")', "INVALID_ID_FORMAT_REJECTED_422"))
+                branches.append((eval_c, p["verdict_pass"]))
+            else:
+                branches.append((eval_c, p["verdict_pass"]))
+                if p['num'] in REQUIRE_429_CHECK_NUMS:
+                    branches.append(('http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")', "RATE_LIMITED_429"))
+
+            verdict_lines = [
+                f'        if ({branches[0][0]}) {{',
+                f'            verdict = "{branches[0][1]}";',
+            ]
+            for cond, vname in branches[1:]:
+                verdict_lines.append(f'        }} else if ({cond}) {{')
+                verdict_lines.append(f'            verdict = "{vname}";')
+            verdict_lines.extend([
+                '        } else {',
+                f'            verdict = "{p["verdict_fail"]}";',
+                '        }',
+            ])
+            verdict_block = "\n".join(verdict_lines)
             exec_body = DEFAULT_EXEC_BODY.format(
-                raw_req=c_raw_req,
-                eval_check=p['eval_check'],
-                verdict_pass=p['verdict_pass'],
-                verdict_fail=p['verdict_fail'],
+                default_host=default_host,
+                req_fmt=req_fmt,
+                verdict_block=verdict_block,
             )
 
         c_code = PROBE_C_TEMPLATE.format(
@@ -2332,7 +2224,7 @@ def main():
             port=p['port'],
             artifact_type=artifact_type,
             artifact_id=artifact_id,
-        ).replace("__EXEC_BODY__", exec_body)
+        ).replace("__PATH_RESOLVE__", path_resolve).replace("__EXEC_BODY__", exec_body).replace("__TELEMETRY_BLOCK__", telemetry_block)
 
         yaml_code = PLUGIN_YAML_TEMPLATE.format(
             plugin_id=plugin_id,
@@ -2342,6 +2234,8 @@ def main():
             category=p['category'],
             tactic_display=p['tactic_display'],
             port=p['port'],
+            extra_params=extra_params,
+            extra_expected_keys=extra_expected_keys,
         )
 
         with open(c_file, "w", encoding="utf-8") as f:
