@@ -80,6 +80,37 @@ func TestUnifiedCatalog_Registration(t *testing.T) {
 	if _, ok := GetCatalogTechnique("plugin-appsec-100-open_redirect"); !ok {
 		t.Errorf("expected plugin-appsec-100-open_redirect (AppSec100) in unified catalog")
 	}
+	if Phase14ACatalog["T1543.001"].Name != "Launch Agent and User Daemon Persistence Audit Probe" {
+		t.Errorf("unexpected Phase14A T1543.001 Name: %q", Phase14ACatalog["T1543.001"].Name)
+	}
+	for _, id := range []string{"T1552.005", "T1046", "T1071.001", "T1190", "T1539", "T1557.002", "plugin-appsec-001-waf_smuggling_clte"} {
+		if !IsNativeCProbe(id) {
+			t.Errorf("expected IsNativeCProbe(%q) == true", id)
+		}
+	}
+	if IsNativeCProbe("T1498.001") || IsNativeCProbe("T9999") {
+		t.Errorf("expected uncompiled Phase17 stub T1498.001 and unknown T9999 to return IsNativeCProbe == false")
+	}
+}
+
+func assertBatchPreservedInUnified(t *testing.T, batchName string, batch map[string]MitreTechniqueCatalogEntry) {
+	t.Helper()
+	for techID, expected := range batch {
+		got, ok := GetCatalogTechnique(techID)
+		if !ok {
+			t.Errorf("expected %s technique %s in UnifiedCatalog", batchName, techID)
+			continue
+		}
+		if got.Phase != expected.Phase {
+			t.Errorf("%s %s shadowed in UnifiedCatalog: got Phase %q, want %q", batchName, techID, got.Phase, expected.Phase)
+		}
+		if got.Name != expected.Name {
+			t.Errorf("%s %s shadowed in UnifiedCatalog: got Name %q, want %q", batchName, techID, got.Name, expected.Name)
+		}
+		if !IsNativeCProbe(techID) {
+			t.Errorf("expected IsNativeCProbe(%q) == true for %s", techID, batchName)
+		}
+	}
 }
 
 func TestBatch1Catalog_Registration(t *testing.T) {
@@ -99,10 +130,8 @@ func TestBatch1Catalog_Registration(t *testing.T) {
 		if !IsBatch1Technique(techID) {
 			t.Errorf("expected IsBatch1Technique(%s) to be true", techID)
 		}
-		if _, ok := GetCatalogTechnique(techID); !ok {
-			t.Errorf("expected Batch 1 technique %s to be present in UnifiedCatalog", techID)
-		}
 	}
+	assertBatchPreservedInUnified(t, "Batch1", Batch1Catalog)
 	if IsBatch1Technique("T9999") {
 		t.Errorf("expected IsBatch1Technique(T9999) to be false")
 	}
@@ -125,10 +154,8 @@ func TestBatch2Catalog_Registration(t *testing.T) {
 		if !IsBatch2Technique(techID) {
 			t.Errorf("expected IsBatch2Technique(%s) to be true", techID)
 		}
-		if _, ok := GetCatalogTechnique(techID); !ok {
-			t.Errorf("expected Batch 2 technique %s to be present in UnifiedCatalog", techID)
-		}
 	}
+	assertBatchPreservedInUnified(t, "Batch2", Batch2Catalog)
 	if IsBatch2Technique("T9999") {
 		t.Errorf("expected IsBatch2Technique(T9999) to be false")
 	}
@@ -151,10 +178,8 @@ func TestBatch3Catalog_Registration(t *testing.T) {
 		if !IsBatch3Technique(techID) {
 			t.Errorf("expected IsBatch3Technique(%s) to be true", techID)
 		}
-		if _, ok := GetCatalogTechnique(techID); !ok {
-			t.Errorf("expected Batch 3 technique %s to be present in UnifiedCatalog", techID)
-		}
 	}
+	assertBatchPreservedInUnified(t, "Batch3", Batch3Catalog)
 	if IsBatch3Technique("T9999") {
 		t.Errorf("expected IsBatch3Technique(T9999) to be false")
 	}

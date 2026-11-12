@@ -92,7 +92,7 @@ var Phase14ACatalog = map[string]MitreTechniqueCatalogEntry{
 		TechniqueID:          "T1543.001",
 		Tactic:               "TA0004",
 		TacticName:           "TA0004 - Privilege Escalation",
-		Name:                 "Windows Service Binary & DACL Hijack Audit",
+		Name:                 "Launch Agent and User Daemon Persistence Audit Probe",
 		Category:             "Privilege Escalation",
 		DefaultReversibility: "read_only",
 		PrivilegesRequired:   "user",
@@ -1395,41 +1395,79 @@ func GetPhase16Technique(techniqueID string) (MitreTechniqueCatalogEntry, bool) 
 var (
 	unifiedCatalog     map[string]MitreTechniqueCatalogEntry
 	unifiedCatalogOnce sync.Once
+
+	// nativeCExtraTechniques lists the compiled native C probe technique IDs
+	// registered in runner/src/probe_catalog_all.c outside Batch1/2/3 and AppSec100.
+	nativeCExtraTechniques = map[string]bool{
+		"T1046":     true, // Phase14B: web banner disclosure
+		"T1059":     true, // Baseline HTTP/WSGI probe
+		"T1071.001": true, // Phase14B: host header injection
+		"T1082":     true, // Runner inline sysinfo fallback probe
+		"T1110":     true, // Baseline HTTP login rate limiting
+		"T1190":     true, // Phase16: HTTP WAF/traversal/security header probes
+		"T1505":     true, // Baseline HTTP webshell lifecycle
+		"T1539":     true, // Phase16: session cookie flags
+		"T1552.005": true, // Phase14A: cloud IMDS SSRF
+		"T1557.002": true, // Phase17: HSTS preload / ARP spoofing HTTP audit
+		"T1562":     true, // Baseline HTTP WAF desync canary
+		"T1592.004": true, // Baseline HTTP CORS policy audit
+	}
 )
 
-// GetUnifiedCatalog returns the merged enterprise MITRE ATT&CK catalog (450 techniques)
-// spanning Phase 14A, Phase 14B, Phase 16, Phase 17, Batch 1, Batch 2, and AppSec100.
+// IsNativeCProbe returns true only when id corresponds to a technique or AppSec
+// plugin actually compiled into runner/src/probe_catalog_all.c.
+func IsNativeCProbe(id string) bool {
+	if IsBatch1Technique(id) || IsBatch2Technique(id) || IsBatch3Technique(id) {
+		return true
+	}
+	if _, ok := AppSecCatalog[id]; ok {
+		return true
+	}
+	return nativeCExtraTechniques[id]
+}
+
+// GetUnifiedCatalog returns the merged enterprise catalog spanning compiled
+// Batch 1-3, AppSec100, and Phase 14A/14B/16/17 metadata. Compiled batches take
+// precedence over earlier phase stubs when technique IDs overlap.
 func GetUnifiedCatalog() map[string]MitreTechniqueCatalogEntry {
 	unifiedCatalogOnce.Do(func() {
-		unifiedCatalog = make(map[string]MitreTechniqueCatalogEntry, 450)
-		for k, v := range Phase14ACatalog {
+		unifiedCatalog = make(map[string]MitreTechniqueCatalogEntry, 480)
+		// Insert verified compiled native C catalogs first so later phase stubs
+		// do not shadow Batch metadata or misattribute Phase names.
+		for k, v := range Batch3Catalog {
 			unifiedCatalog[k] = v
-		}
-		for k, v := range Phase14BCatalog {
-			unifiedCatalog[k] = v
-		}
-		for k, v := range Phase16Catalog {
-			unifiedCatalog[k] = v
-		}
-		for k, v := range Phase17Catalog {
-			unifiedCatalog[k] = v
-		}
-		for k, v := range Batch1Catalog {
-			if _, exists := unifiedCatalog[k]; !exists {
-				unifiedCatalog[k] = v
-			}
 		}
 		for k, v := range Batch2Catalog {
 			if _, exists := unifiedCatalog[k]; !exists {
 				unifiedCatalog[k] = v
 			}
 		}
-		for k, v := range Batch3Catalog {
+		for k, v := range Batch1Catalog {
 			if _, exists := unifiedCatalog[k]; !exists {
 				unifiedCatalog[k] = v
 			}
 		}
 		for k, v := range AppSecCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range Phase16Catalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range Phase14BCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range Phase14ACatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range Phase17Catalog {
 			if _, exists := unifiedCatalog[k]; !exists {
 				unifiedCatalog[k] = v
 			}
