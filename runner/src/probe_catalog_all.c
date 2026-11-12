@@ -284,6 +284,18 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/discovery/t1087_003_email_accounts/probe.c"
 #include "../../plugins/discovery/t1087_004_cloud_account_discovery/probe.c"
 
+/* Parti 3 Group 2B: Cloud, Domain Trust & Network Sniffing Discovery Native C Probes (10 Probes) */
+#include "../../plugins/discovery/t1010_application_window_discovery/probe.c"
+#include "../../plugins/discovery/t1217_browser_information_discovery/probe.c"
+#include "../../plugins/discovery/t1580_cloud_infrastructure_discovery/probe.c"
+#include "../../plugins/discovery/t1538_cloud_service_dashboard/probe.c"
+#include "../../plugins/discovery/t1526_cloud_service_discovery/probe.c"
+#include "../../plugins/discovery/t1482_domain_trust_discovery/probe.c"
+#include "../../plugins/discovery/t1040_network_sniffing_audit/probe.c"
+#include "../../plugins/discovery/t1201_password_policy_discovery/probe.c"
+#include "../../plugins/discovery/t1124_system_time_discovery/probe.c"
+#include "../../plugins/defense_evasion/t1497_001_sandbox_system_checks/probe.c"
+
 /* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
@@ -445,6 +457,17 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1069_003);
     probe_engine_register(&g_probe_t1087_003);
     probe_engine_register(&g_probe_t1087_004);
+    /* Parti 3 Group 2B (10 Probes) */
+    probe_engine_register(&g_probe_t1010);
+    probe_engine_register(&g_probe_t1217);
+    probe_engine_register(&g_probe_t1580);
+    probe_engine_register(&g_probe_t1538);
+    probe_engine_register(&g_probe_t1526);
+    probe_engine_register(&g_probe_t1482);
+    probe_engine_register(&g_probe_t1040);
+    probe_engine_register(&g_probe_t1201);
+    probe_engine_register(&g_probe_t1124);
+    probe_engine_register(&g_probe_t1497_001);
     /* 100 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
 }
