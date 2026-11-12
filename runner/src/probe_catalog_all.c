@@ -296,6 +296,33 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/discovery/t1124_system_time_discovery/probe.c"
 #include "../../plugins/defense_evasion/t1497_001_sandbox_system_checks/probe.c"
 
+/* Parti 3 Group 3: Defense Evasion, Anti-Forensics & Binary Proxy Native C Probes (25 Probes) */
+#include "../../plugins/defense_evasion/t1497_002_user_activity_checks/probe.c"
+#include "../../plugins/defense_evasion/t1497_003_time_based_evasion/probe.c"
+#include "../../plugins/defense_evasion/t1070_001_clear_windows_event_logs/probe.c"
+#include "../../plugins/defense_evasion/t1070_002_clear_linux_system_logs/probe.c"
+#include "../../plugins/defense_evasion/t1070_005_network_share_removal/probe.c"
+#include "../../plugins/defense_evasion/t1562_003_impair_history_logging/probe.c"
+#include "../../plugins/defense_evasion/t1562_006_indicator_blocking/probe.c"
+#include "../../plugins/defense_evasion/t1562_007_cloud_security_tools/probe.c"
+#include "../../plugins/defense_evasion/t1562_008_disable_cloud_logs/probe.c"
+#include "../../plugins/defense_evasion/t1036_001_invalid_code_signature/probe.c"
+#include "../../plugins/defense_evasion/t1036_003_rename_system_utilities/probe.c"
+#include "../../plugins/defense_evasion/t1036_004_masquerade_task_service/probe.c"
+#include "../../plugins/defense_evasion/t1036_006_space_after_filename/probe.c"
+#include "../../plugins/defense_evasion/t1036_007_double_extension/probe.c"
+#include "../../plugins/defense_evasion/t1006_direct_volume_access/probe.c"
+#include "../../plugins/defense_evasion/t1564_002_hidden_users/probe.c"
+#include "../../plugins/defense_evasion/t1564_003_hidden_window/probe.c"
+#include "../../plugins/defense_evasion/t1564_004_ntfs_ads_canary/probe.c"
+#include "../../plugins/defense_evasion/t1564_005_hidden_filesystem/probe.c"
+#include "../../plugins/defense_evasion/t1564_006_run_virtual_instance/probe.c"
+#include "../../plugins/defense_evasion/t1564_007_vba_stomping/probe.c"
+#include "../../plugins/defense_evasion/t1218_001_compiled_html/probe.c"
+#include "../../plugins/defense_evasion/t1218_002_control_panel/probe.c"
+#include "../../plugins/defense_evasion/t1218_003_electron_app_canary/probe.c"
+#include "../../plugins/defense_evasion/t1218_004_installutil_canary/probe.c"
+
 /* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
@@ -468,6 +495,33 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1201);
     probe_engine_register(&g_probe_t1124);
     probe_engine_register(&g_probe_t1497_001);
+    /* Parti 3 Group 3 (25 Probes) */
+    probe_engine_register(&g_probe_t1497_002);
+    probe_engine_register(&g_probe_t1497_003);
+    probe_engine_register(&g_probe_t1070_001);
+    probe_engine_register(&g_probe_t1070_002);
+    probe_engine_register(&g_probe_t1070_005);
+    probe_engine_register(&g_probe_t1562_003);
+    probe_engine_register(&g_probe_t1562_006);
+    probe_engine_register(&g_probe_t1562_007);
+    probe_engine_register(&g_probe_t1562_008);
+    probe_engine_register(&g_probe_t1036_001);
+    probe_engine_register(&g_probe_t1036_003);
+    probe_engine_register(&g_probe_t1036_004);
+    probe_engine_register(&g_probe_t1036_006);
+    probe_engine_register(&g_probe_t1036_007);
+    probe_engine_register(&g_probe_t1006);
+    probe_engine_register(&g_probe_t1564_002);
+    probe_engine_register(&g_probe_t1564_003);
+    probe_engine_register(&g_probe_t1564_004);
+    probe_engine_register(&g_probe_t1564_005);
+    probe_engine_register(&g_probe_t1564_006);
+    probe_engine_register(&g_probe_t1564_007);
+    probe_engine_register(&g_probe_t1218_001);
+    probe_engine_register(&g_probe_t1218_002);
+    probe_engine_register(&g_probe_t1218_003);
+    probe_engine_register(&g_probe_t1218_004);
+
     /* 100 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
 }

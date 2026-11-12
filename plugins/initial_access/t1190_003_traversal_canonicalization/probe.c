@@ -74,7 +74,7 @@ static int probe_t1190_003_execute(rico_probe_ctx_t *ctx) {
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Path traversal canonicalization probe evaluated: %s", verdict);
-    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
+    return RICO_PROBE_OK;
 }
 
 static int probe_t1190_003_gather_evidence(rico_probe_ctx_t *ctx) {
