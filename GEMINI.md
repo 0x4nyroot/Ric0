@@ -82,6 +82,13 @@ Bu doküman, **Rric00 (Rico) — Evidence-Driven Security Validation Platform** 
    - **Python Execution Engine:** Güvenli, kısıtlı bir çalışma ortamında platformun API'leri üzerinden testi yürütür, kanıtları toplar ve yapılandırılmış JSON çıktısı üretir.
 2. **Idempotence ve Cleanup Zorunluluğu:**
    - Her eklenti hedef sistemi bozmadan önceki haline döndürmek için zorunlu bir `cleanup` adımı içermelidir. Cleanup adımı test başarısız olsa dahi çalıştırılmalıdır.
+3. **HTTP / AppSec Probe Kalibrasyon ve Fail-Closed Doğrulama Kuralı (Öğrenilmiş Hata Notu):**
+   - **Sabit Yol Öneki Yasağı (`target_path` & `api_prefix`):** HTTP/API tabanlı problarda `/api/v1/...` gibi versiyonlu veya sabit uç nokta yolları değiştirilemez (hardcoded) şekilde gömülmemelidir (`appsec_026..047` eklentilerinin `/api/*` mimarisindeki hedeflerde %100 `HTTP 404` alarak kör nokta oluşturması hatası tekrarlanamaz). Her HTTP/AppSec probu `plugin.yaml` ve C SDK (`rico_probe_resolve_http_path`) üzerinden runtime `target_path` (doğrudan rota geçersiz kılma) ve `api_prefix` (ör. `/api/v1` -> `/api` veya `""` dönüşümü) parametrelerini desteklemeli; yol parametrelerindeki CR/LF ve kontrol karakterlerini reddetmelidir.
+   - **Zorunlu `HTTP 404 / 429 / 422` Fail-Closed Dalları (`ENDPOINT_NOT_FOUND_404`, `RATE_LIMITED_429`):** Bir savunma kontrolünün reddetmesini (`400`, `401`, `403`, `405`) veya rate-limit uygulamasını bekleyen hiçbir probe, `else` dalında doğrudan `VULNERABLE` / `ALLOWED` / `*_ACCEPTED` / `SECURITY_HEADER_STRIPPED_OR_CRASH` kararı üretemez (`appsec_011`, `026..040`, `045..050`, `078`, `079`, `081` problarında tespit edilen false-positive hatası).
+     - `http_status == 404` durumu `else` güvenlik ihlali kararlarından ÖNCE açıkça `ENDPOINT_NOT_FOUND_404` olarak ayrıştırılmalı ve WAF bloklarından (`403`/`406`) ayrı tutulmalıdır.
+     - Rate-limit testi *olmayan* uç nokta/JWT/API/OAuth/GraphQL/gRPC problarında (`appsec_026..040`, `045..050`, `076..078`, `081..087`, `099`) dönen `http_status == 429` yanıtları, `else -> *_ACCEPTED / VULNERABLE` dalına düşmek yerine açıkça `RATE_LIMITED_429` ile fail-closed raporlanmalıdır.
+     - IDOR/BOLA ve HPP problarında (`034..036`, `040`) sunucunun Zod/JSON şema veya UUID biçim doğrulamasıyla reddettiği `http_status == 422` yanıtları `IDOR_EXPOSURE_DETECTED` / `HPP_OVERRIDE_SUSPECT` olarak değil (`INVALID_ID_FORMAT_REJECTED_422` / `HPP_SANITIZED_400`) güvenli ret olarak değerlendirilmelidir.
+   - **MCP & Control Plane Parametre İletimi:** `rico_execute_probe`, `rico_campaign_run` ve runner çağrıları `target_port`, `target_path`, `api_prefix` ve `parameters` alanlarını kayıpsız biçimde C probuna iletmek zorundadır.
 
 ---
 
