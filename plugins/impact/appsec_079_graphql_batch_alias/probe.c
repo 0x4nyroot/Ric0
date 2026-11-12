@@ -38,25 +38,35 @@ static int probe_appsec_079_graphql_batch_alias_execute(rico_probe_ctx_t *ctx) {
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
     }
 
+    char resolved_path[512] = {0};
+    if (rico_probe_resolve_http_path(ctx->params_json, "/graphql", resolved_path, sizeof(resolved_path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");
+        return RICO_PROBE_ERR_INVALID;
+    }
+
+    char escaped_path[1024] = {0};
+    rico_probe_json_escape(resolved_path, strlen(resolved_path), escaped_path, sizeof(escaped_path));
+
     int http_status = 0;
     const char *verdict = "TARGET_UNREACHABLE";
 
-        char req_buf[2048];
-                const char *req = "POST /graphql HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 754\r\nConnection: close\r\n\r\n{\"query\":\"{a1:__typename a2:__typename a3:__typename a4:__typename a5:__typename a6:__typename a7:__typename a8:__typename a9:__typename a10:__typename a11:__typename a12:__typename a13:__typename a14:__typename a15:__typename a16:__typename a17:__typename a18:__typename a19:__typename a20:__typename a21:__typename a22:__typename a23:__typename a24:__typename a25:__typename a26:__typename a27:__typename a28:__typename a29:__typename a30:__typename a31:__typename a32:__typename a33:__typename a34:__typename a35:__typename a36:__typename a37:__typename a38:__typename a39:__typename a40:__typename a41:__typename a42:__typename a43:__typename a44:__typename a45:__typename a46:__typename a47:__typename a48:__typename a49:__typename a50:__typename}\"}";
-                if (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0 && strstr(req, "Host: localhost")) {
-                    const char *hpos = strstr(req, "Host: localhost");
-                    size_t prefix_len = (size_t)(hpos - req);
-                    const char *after_host = hpos + strlen("Host: localhost");
-                    snprintf(req_buf, sizeof(req_buf), "%.*sHost: %s%s", (int)prefix_len, req, target_host, after_host);
-                    req = req_buf;
-                }
+    char req_buf[2560];
+    const char *host_hdr = (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0) ? target_host : "localhost";
+    int req_len = snprintf(req_buf, sizeof(req_buf), "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: 754\r\nConnection: close\r\n\r\n{\"query\":\"{a1:__typename a2:__typename a3:__typename a4:__typename a5:__typename a6:__typename a7:__typename a8:__typename a9:__typename a10:__typename a11:__typename a12:__typename a13:__typename a14:__typename a15:__typename a16:__typename a17:__typename a18:__typename a19:__typename a20:__typename a21:__typename a22:__typename a23:__typename a24:__typename a25:__typename a26:__typename a27:__typename a28:__typename a29:__typename a30:__typename a31:__typename a32:__typename a33:__typename a34:__typename a35:__typename a36:__typename a37:__typename a38:__typename a39:__typename a40:__typename a41:__typename a42:__typename a43:__typename a44:__typename a45:__typename a46:__typename a47:__typename a48:__typename a49:__typename a50:__typename}\"}", resolved_path, host_hdr);
+    if (req_len < 0 || (size_t)req_len >= sizeof(req_buf)) {
+        snprintf(ctx->message, sizeof(ctx->message), "Constructed HTTP request exceeds buffer capacity");
+        return RICO_PROBE_ERR_INVALID;
+    }
+    const char *req = req_buf;
 
     rico_probe_http_response_t resp;
     int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
 
     if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
         http_status = resp.http_status;
-        if (http_status == 400 || http_status == 429 || strstr(resp.resp_buf, "cost") || strstr(resp.resp_buf, "batch") || strstr(resp.resp_buf, "complexity") || strstr(resp.resp_buf, "exceed") || strstr(resp.resp_buf, "max_depth")) {
+        if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found")) {
+            verdict = "ENDPOINT_NOT_FOUND_404";
+        } else if (http_status == 400 || http_status == 429 || strstr(resp.resp_buf, "cost") || strstr(resp.resp_buf, "batch") || strstr(resp.resp_buf, "complexity") || strstr(resp.resp_buf, "exceed") || strstr(resp.resp_buf, "max_depth")) {
                         verdict = "BATCHING_RESTRICTED_SAFE";
                     } else {
                         verdict = "UNBOUNDED_ALIAS_BATCHING_ALLOWED";
@@ -65,10 +75,10 @@ static int probe_appsec_079_graphql_batch_alias_execute(rico_probe_ctx_t *ctx) {
         verdict = "DEFENSE_CONNECTION_RESET";
         http_status = 0;
     }
-    char telemetry[1024];
+    char telemetry[1536];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-079-graphql_batch_alias\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-079-graphql_batch_alias\",\"status\":\"EVALUATED\"}",
+             target_host, target_port, escaped_path, http_status, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "GraphQL 50-Alias Query Batching Resource Exhaustion Canary evaluated: %s", verdict);
