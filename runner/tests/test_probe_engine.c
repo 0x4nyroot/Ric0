@@ -502,6 +502,312 @@ static void test_appsec_probes_http_verdict(void) {
     printf("    ✓ HTTP status parsing (403 vs 200) and verdict fidelity empirically verified.\n");
 }
 
+static void test_sdk_resolve_http_path(void) {
+    printf("  [TEST] SDK HTTP Path Resolution (target_path, api_prefix, CRLF rejection)...\n");
+    char buf[512];
+
+    /* 1. Null / empty params -> default_path unchanged */
+    assert(rico_probe_resolve_http_path(NULL, "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/v1/user") == 0);
+
+    assert(rico_probe_resolve_http_path("{}", "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/v1/user") == 0);
+
+    /* 2. Empty api_prefix preserves default_path */
+    assert(rico_probe_resolve_http_path("{\"api_prefix\":\"\"}", "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/v1/user") == 0);
+
+    /* 3. api_prefix rewrites /api/v1 and /api routes cleanly while leaving non-API routes alone */
+    assert(rico_probe_resolve_http_path("{\"api_prefix\":\"/api\"}", "/api/v1/auth/login", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/auth/login") == 0);
+
+    assert(rico_probe_resolve_http_path("{\"api_prefix\":\"/api/\"}", "/api/v1/users/2", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/users/2") == 0);
+
+    assert(rico_probe_resolve_http_path("{\"api_prefix\":\"v2\"}", "/api/user", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/v2/user") == 0);
+
+    assert(rico_probe_resolve_http_path("{\"api_prefix\":\"/\"}", "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/user") == 0);
+
+    assert(rico_probe_resolve_http_path("{\"api_prefix\":\"/api\"}", "/graphql", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/graphql") == 0);
+
+    /* 4. target_path overrides api_prefix and preserves default query parameters when absent */
+    assert(rico_probe_resolve_http_path(
+        "{\"api_prefix\":\"/v2\",\"target_path\":\"api/auth/me\"}",
+        "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/auth/me") == 0);
+
+    assert(rico_probe_resolve_http_path(
+        "{\"target_path\":\"/api/users\"}",
+        "/api/v1/user?id=1&id=9999", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/users?id=1&id=9999") == 0);
+
+    assert(rico_probe_resolve_http_path(
+        "{\"target_path\":\"/custom?x=42\"}",
+        "/api/v1/user?id=1&id=9999", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/custom?x=42") == 0);
+
+    /* 5. Fail-closed rejection of control chars / CRLF / whitespace / buffer overflow */
+    assert(rico_probe_resolve_http_path(
+        "{\"target_path\":\"/api/user\\r\\nX-Injected: 1\"}",
+        "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_ERR_INVALID);
+    assert(rico_probe_resolve_http_path(
+        "{\"target_path\":\"/api/user name\"}",
+        "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_ERR_INVALID);
+    assert(rico_probe_resolve_http_path(
+        "{\"api_prefix\":\"/api\\n\"}",
+        "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_ERR_INVALID);
+
+    char tiny[8];
+    assert(rico_probe_resolve_http_path("{}", "/api/v1/very_long_route", tiny, sizeof(tiny)) == RICO_PROBE_ERR_INVALID);
+
+    printf("    ✓ SDK target_path, api_prefix, query-preservation, and CRLF guards verified.\n");
+}
+
+static void test_appsec_calibration_and_404_fixes(void) {
+    printf("  [TEST] AppSec Calibration (api_prefix/target_path + 404 False-Positive Fixes)...\n");
+
+    const char *probes_404[] = {
+        "plugin-appsec-011-waf_hop_by_hop",
+        "plugin-appsec-048-oauth_redirect_uri",
+        "plugin-appsec-049-oauth_state_missing",
+        "plugin-appsec-050-pkce_enforcement",
+        "plugin-appsec-076-graphql_introspection",
+        "plugin-appsec-077-graphql_field_suggest",
+        "plugin-appsec-078-graphql_query_depth",
+        "plugin-appsec-079-graphql_batch_alias",
+        "plugin-appsec-081-graphql_csrf_get",
+        "plugin-appsec-099-proto_pollution_json"
+    };
+    const size_t n404 = sizeof(probes_404) / sizeof(probes_404[0]);
+
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.sin_family = AF_INET;
+    srv.sin_port = 0;
+    srv.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(bind(listen_sock, (struct sockaddr *)&srv, sizeof(srv)) == 0);
+    assert(listen(listen_sock, 32) == 0);
+
+    socklen_t srv_len = sizeof(srv);
+    assert(getsockname(listen_sock, (struct sockaddr *)&srv, &srv_len) == 0);
+    int test_port = ntohs(srv.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+
+    if (pid == 0) {
+        /* 10 probes hitting 404 + 1 JWT /api/user + 1 login rate-limit 429 on /api/auth/login + 1 /health 200 */
+        for (size_t i = 0; i < n404; i++) {
+            int client = accept(listen_sock, NULL, NULL);
+            if (client >= 0) {
+                char buf[2048];
+                (void)recv(client, buf, sizeof(buf), 0);
+                const char *resp = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 23\r\nConnection: close\r\n\r\n{\"error\":\"not_found\"}";
+                send(client, resp, strlen(resp), 0);
+                close(client);
+            }
+        }
+        /* Request n404 + 1: Expect GET /api/user -> 401 Unauthorized */
+        {
+            int client = accept(listen_sock, NULL, NULL);
+            if (client >= 0) {
+                char buf[2048] = {0};
+                (void)recv(client, buf, sizeof(buf) - 1, 0);
+                const char *resp = (strncmp(buf, "GET /api/user ", 14) == 0)
+                    ? "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                send(client, resp, strlen(resp), 0);
+                close(client);
+            }
+        }
+        /* Request n404 + 2: Expect POST /api/auth/login -> 429 Too Many Requests (triggers on burst 1) */
+        {
+            int client = accept(listen_sock, NULL, NULL);
+            if (client >= 0) {
+                char buf[2048] = {0};
+                (void)recv(client, buf, sizeof(buf) - 1, 0);
+                const char *resp = (strncmp(buf, "POST /api/auth/login ", 21) == 0)
+                    ? "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                send(client, resp, strlen(resp), 0);
+                close(client);
+            }
+        }
+        /* Request n404 + 3: Expect GET /health -> 200 OK */
+        {
+            int client = accept(listen_sock, NULL, NULL);
+            if (client >= 0) {
+                char buf[2048] = {0};
+                (void)recv(client, buf, sizeof(buf) - 1, 0);
+                const char *resp = (strncmp(buf, "GET /health ", 12) == 0)
+                    ? "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                    : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                send(client, resp, strlen(resp), 0);
+                close(client);
+            }
+        }
+        /* Requests n404 + 4..7: Expect 429 Too Many Requests for 026, 045, 047, 078 */
+        {
+            const char *expected_prefixes[4] = {
+                "GET /api/users/me/points ",
+                "POST /api/auth/login ",
+                "GET /api/users/me/points ",
+                "POST /graphql "
+            };
+            for (size_t k = 0; k < 4; k++) {
+                int client = accept(listen_sock, NULL, NULL);
+                if (client >= 0) {
+                    char buf[2048] = {0};
+                    (void)recv(client, buf, sizeof(buf) - 1, 0);
+                    const char *resp = (strncmp(buf, expected_prefixes[k], strlen(expected_prefixes[k])) == 0)
+                        ? "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"error\":\"rate_limited\"}"
+                        : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    send(client, resp, strlen(resp), 0);
+                    close(client);
+                }
+            }
+        }
+        /* Requests n404 + 8..9: Expect 422 Unprocessable Entity for 035 (/api/users/2) and 040 (/api/users/leaderboard?...) */
+        {
+            const char *expected_422[2] = {
+                "GET /api/users/2 ",
+                "GET /api/users/leaderboard?recipient=user1&recipient=admin "
+            };
+            for (size_t k = 0; k < 2; k++) {
+                int client = accept(listen_sock, NULL, NULL);
+                if (client >= 0) {
+                    char buf[2048] = {0};
+                    (void)recv(client, buf, sizeof(buf) - 1, 0);
+                    const char *resp = (strncmp(buf, expected_422[k], strlen(expected_422[k])) == 0)
+                        ? "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: 29\r\nConnection: close\r\n\r\n{\"error\":\"validation_failed\"}"
+                        : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    send(client, resp, strlen(resp), 0);
+                    close(client);
+                }
+            }
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+
+    char params[256];
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", test_port);
+
+    for (size_t i = 0; i < n404; i++) {
+        arena.offset = 0;
+        char *out_json = NULL;
+        size_t out_len = 0;
+        int rc = probe_engine_execute(probes_404[i], params, &arena, &out_json, &out_len);
+        assert(rc == 0);
+        assert(out_json != NULL);
+        assert(strstr(out_json, "\"http_status\":404") != NULL);
+        assert(strstr(out_json, "\"verdict\":\"ENDPOINT_NOT_FOUND_404\"") != NULL);
+    }
+
+    /* Check api_prefix=/api rewrite on 026 and 041 */
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"api_prefix\":\"/api\"}", test_port);
+    arena.offset = 0;
+    char *out_json = NULL;
+    size_t out_len = 0;
+    int rc = probe_engine_execute("plugin-appsec-026-jwt_none_alg", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"target_path\":\"/api/user\"") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"UNSIGNED_JWT_REJECTED_401\"") != NULL);
+
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    rc = probe_engine_execute("plugin-appsec-041-api_login_rate_limit", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"target_path\":\"/api/auth/login\"") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"RATE_LIMIT_THROTTLED_429\"") != NULL);
+
+    /* Check target_path=/health override on 011 */
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/health\"}", test_port);
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    rc = probe_engine_execute("plugin-appsec-011-waf_hop_by_hop", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"target_path\":\"/health\"") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"HOP_BY_HOP_HANDLED_SAFELY\"") != NULL);
+
+    /* Check HTTP 429 fail-closed verdict -> RATE_LIMITED_429 on 026, 045, 047, 078 */
+    const char *probes_429[4] = {
+        "plugin-appsec-026-jwt_none_alg",
+        "plugin-appsec-045-api_timing_user_enum",
+        "plugin-appsec-047-api_bearer_empty",
+        "plugin-appsec-078-graphql_query_depth"
+    };
+    const char *params_429[4] = {
+        "\"target_path\":\"/api/users/me/points\"",
+        "\"api_prefix\":\"/api\"",
+        "\"target_path\":\"/api/users/me/points\"",
+        ""
+    };
+    for (size_t i = 0; i < 4; i++) {
+        if (params_429[i][0] != '\0') {
+            snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,%s}", test_port, params_429[i]);
+        } else {
+            snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", test_port);
+        }
+        arena.offset = 0;
+        out_json = NULL;
+        out_len = 0;
+        rc = probe_engine_execute(probes_429[i], params, &arena, &out_json, &out_len);
+        assert(rc == 0);
+        assert(out_json != NULL);
+        assert(strstr(out_json, "\"http_status\":429") != NULL);
+        assert(strstr(out_json, "\"verdict\":\"RATE_LIMITED_429\"") != NULL);
+    }
+
+    /* Check HTTP 422 Zod/UUID schema validation rejection on 035 and 040 */
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"api_prefix\":\"/api\"}", test_port);
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    rc = probe_engine_execute("plugin-appsec-035-api_idor_user_profile", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"http_status\":422") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"INVALID_ID_FORMAT_REJECTED_422\"") != NULL);
+
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/api/users/leaderboard\"}", test_port);
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    rc = probe_engine_execute("plugin-appsec-040-api_param_pollution", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"http_status\":422") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"HPP_SANITIZED_400\"") != NULL);
+
+    /* Check fail-closed CRLF rejection via probe_engine_execute (engine returns structured JSON with FAILED status) */
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/api/user\\r\\nX-Bad: 1\"}", test_port);
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    rc = probe_engine_execute("plugin-appsec-026-jwt_none_alg", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(out_json != NULL);
+    assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+    assert(strstr(out_json, "Invalid target_path or api_prefix parameter") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified 404/429/422 fail-closed verdicts, api_prefix=/api, target_path overrides, and CRLF rejection.\n");
+}
+
 static void test_sdk_audit_and_canary_helpers(void) {
     printf("  [TEST] SDK Path, Bounded Read, Secure Zero & Canary Helpers...\n");
     bool exists = true;
@@ -572,6 +878,8 @@ int main(void) {
     test_all_probes_lifecycle();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
+    test_sdk_resolve_http_path();
+    test_appsec_calibration_and_404_fixes();
     test_http_unreachable_fail_closed();
     test_back_to_back_stress_and_zero_leak();
     printf("✓ All C Probe Engine and native plugin tests passed successfully.\n");
