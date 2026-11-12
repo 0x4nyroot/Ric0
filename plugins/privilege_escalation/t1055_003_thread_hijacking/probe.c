@@ -36,44 +36,43 @@ static int probe_t1055_003_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Kernel", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1055.003\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1055.003 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx,
+        "T1055.003",
+        RICO_REG_HKLM,
+        "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Kernel",
+        NULL,
+        NULL
+    );
 #else
-    bool path1_write_blocked = (access("/proc/1/task", W_OK) != 0);
-    bool path2_write_blocked = (access("/proc/sys/kernel/yama/ptrace_scope", W_OK) != 0);
-    bool proc_readable = false;
-    int fd = open("/proc/sys/kernel/yama/ptrace_scope", O_RDONLY);
-    if (fd >= 0) {
-        char sample[128];
-        memset(sample, 0, sizeof(sample));
-        ssize_t n = read(fd, sample, sizeof(sample) - 1);
-        close(fd);
-        proc_readable = (n > 0);
-        explicit_bzero(sample, sizeof(sample));
+    bool task_exists = false, task_blocked = false;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/proc/1/task", &task_exists, &task_blocked);
+    bool yama_exists = false, yama_blocked = false;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/proc/sys/kernel/yama/ptrace_scope", &yama_exists, &yama_blocked);
+
+    int ptrace_scope = -1;
+    char ybuf[32];
+    size_t ylen = 0;
+    if (rico_probe_read_text_bounded("/proc/sys/kernel/yama/ptrace_scope", ybuf, sizeof(ybuf), &ylen) == RICO_PROBE_OK && ylen > 0) {
+        ptrace_scope = atoi(ybuf);
+        rico_probe_secure_zero(ybuf, sizeof(ybuf));
     }
-    const char *verdict = path1_write_blocked ? "KERNEL_AND_DAC_POSTURE_AUDITED" : "DAC_WRITE_EXPOSED";
+
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
+    if (st1 != RICO_PATH_WRITABLE && st2 != RICO_PATH_WRITABLE) {
+        verdict = (ptrace_scope >= 1) ? "YAMA_PTRACE_RESTRICTED" : "KERNEL_AND_DAC_POSTURE_AUDITED";
+    }
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1055.003\",\"proc_telemetry_read\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             proc_readable ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"target_os\":\"linux\",\"technique_id\":\"T1055.003\",\"ptrace_scope\":%d,\"proc1_task_status\":\"%s\",\"yama_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             ptrace_scope,
+             rico_probe_path_status_str(st1),
+             rico_probe_path_status_str(st2),
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1055.003 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1055.003 thread hijack boundary audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

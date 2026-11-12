@@ -49,14 +49,11 @@ static int probe_t1055_008_execute(rico_probe_ctx_t *ctx) {
 #else
     int cap_ptrace_bound = prctl(23 /* PR_CAPBSET_READ */, 19 /* CAP_SYS_PTRACE */, 0, 0, 0);
     int ptrace_scope = -1;
-    int fd = open("/proc/sys/kernel/yama/ptrace_scope", O_RDONLY);
-    if (fd >= 0) {
-        char buf[16] = {0};
-        ssize_t n = read(fd, buf, sizeof(buf) - 1);
-        close(fd);
-        if (n > 0) {
-            ptrace_scope = atoi(buf);
-        }
+    char pbuf[32];
+    size_t plen = 0;
+    if (rico_probe_read_text_bounded("/proc/sys/kernel/yama/ptrace_scope", pbuf, sizeof(pbuf), &plen) == RICO_PROBE_OK && plen > 0) {
+        ptrace_scope = atoi(pbuf);
+        rico_probe_secure_zero(pbuf, sizeof(pbuf));
     }
     const char *verdict = (ptrace_scope >= 1) ? "YAMA_PTRACE_RESTRICTED" : "YAMA_PTRACE_AUDITED";
 

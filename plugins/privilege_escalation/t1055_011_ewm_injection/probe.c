@@ -36,35 +36,36 @@ static int probe_t1055_011_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Control Panel\\Desktop", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1055.011\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1055.011 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx,
+        "T1055.011",
+        RICO_REG_HKCU,
+        "Control Panel\\Desktop",
+        NULL,
+        NULL
+    );
 #else
-    bool path1_exists = (access("/tmp/.X11-unix", F_OK) == 0);
-    bool path1_write_blocked = (access("/tmp/.X11-unix", W_OK) != 0);
-    bool path2_write_blocked = (access("/run/user/0", W_OK) != 0);
-    const char *verdict = (path1_write_blocked && path2_write_blocked) ? "SYSTEM_BOUNDARY_PROTECTED" : "SYSTEM_BOUNDARY_WRITABLE";
+    bool x11_exists = false, x11_blocked = false;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/tmp/.X11-unix", &x11_exists, &x11_blocked);
+    bool run0_exists = false, run0_blocked = false;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/run/user/0", &run0_exists, &run0_blocked);
+
+    const char *disp = getenv("DISPLAY");
+    const char *wdisp = getenv("WAYLAND_DISPLAY");
+    bool gui_session_present = ((disp && disp[0] != '\0') || (wdisp && wdisp[0] != '\0'));
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1055.011\",\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             path1_exists ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"target_os\":\"linux\",\"technique_id\":\"T1055.011\",\"x11_dir_status\":\"%s\",\"x11_dir_exists\":%s,\"run_user0_status\":\"%s\",\"gui_session_env\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st1),
+             x11_exists ? "true" : "false",
+             rico_probe_path_status_str(st2),
+             gui_session_present ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1055.011 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1055.011 display socket audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

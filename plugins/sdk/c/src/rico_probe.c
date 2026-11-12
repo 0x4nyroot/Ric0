@@ -1046,6 +1046,83 @@ const char *rico_probe_path_status_str(rico_probe_path_status_t status) {
     }
 }
 
+const char *rico_probe_boundary_verdict(
+    rico_probe_path_status_t st1,
+    rico_probe_path_status_t st2)
+{
+    if (st1 == RICO_PATH_WRITABLE || st2 == RICO_PATH_WRITABLE) {
+        return "SYSTEM_BOUNDARY_WRITABLE";
+    }
+    if (st1 == RICO_PATH_WRITE_BLOCKED || st2 == RICO_PATH_WRITE_BLOCKED) {
+        return "SYSTEM_BOUNDARY_PROTECTED";
+    }
+    if (st1 == RICO_PATH_MISSING && st2 == RICO_PATH_MISSING) {
+        return "SYSTEM_BOUNDARY_ABSENT";
+    }
+    return "SYSTEM_BOUNDARY_AUDIT_ERROR";
+}
+
+const char *rico_probe_reg_verdict(rico_probe_path_status_t status) {
+    switch (status) {
+        case RICO_PATH_WRITE_BLOCKED: return "WIN32_DACL_WRITE_BLOCKED";
+        case RICO_PATH_WRITABLE:      return "WIN32_DACL_WRITABLE";
+        case RICO_PATH_MISSING:       return "WIN32_REG_MISSING";
+        case RICO_PATH_AUDIT_ERROR:
+        default:                      return "WIN32_REG_AUDIT_ERROR";
+    }
+}
+
+bool rico_probe_extract_kv_token(
+    const char *text,
+    const char *prefix,
+    char *out_buf,
+    size_t out_cap)
+{
+    if (!text || !prefix || !out_buf || out_cap == 0) return false;
+    out_buf[0] = '\0';
+    size_t plen = strlen(prefix);
+    const char *cur = text;
+    while (*cur != '\0') {
+        if (strncmp(cur, prefix, plen) == 0) {
+            const char *val = cur + plen;
+            while (*val == ' ' || *val == '\t' || *val == ':') val++;
+            size_t len = 0;
+            while (val[len] != '\0' && val[len] != '\n' && val[len] != '\r' &&
+                   val[len] != ' ' && val[len] != '\t' && len + 1 < out_cap) {
+                out_buf[len] = val[len];
+                len++;
+            }
+            out_buf[len] = '\0';
+            return len > 0;
+        }
+        const char *nl = strchr(cur, '\n');
+        if (!nl) break;
+        cur = nl + 1;
+    }
+    return false;
+}
+
+void rico_probe_sanitize_json_ascii(
+    const char *src,
+    char *dst,
+    size_t dst_cap)
+{
+    if (!dst || dst_cap == 0) return;
+    dst[0] = '\0';
+    if (!src) return;
+    size_t j = 0;
+    for (size_t i = 0; src[i] != '\0' && j + 1 < dst_cap; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '\n' || c == '\r' || c == '\t') {
+            if (j > 0 && dst[j - 1] != ' ') dst[j++] = ' ';
+        } else if (c >= 0x20 && c <= 0x7e && c != '"' && c != '\\') {
+            dst[j++] = (char)c;
+        }
+    }
+    while (j > 0 && dst[j - 1] == ' ') j--;
+    dst[j] = '\0';
+}
+
 rico_probe_path_status_t rico_probe_audit_path(
     const char *path,
     bool *exists_out,
@@ -1301,6 +1378,64 @@ int rico_probe_stage_canary_file(
 void rico_probe_remove_canary_file(const char *path) {
     if (!path || path[0] == '\0') return;
     (void)remove(path);
+}
+
+int rico_probe_exec_boundary_audit(
+    rico_probe_ctx_t *ctx,
+    const char *technique_id,
+    rico_reg_root_t win_root,
+    const char *win_subkey,
+    const char *linux_path1,
+    const char *linux_path2)
+{
+    if (!ctx || !technique_id) return RICO_PROBE_ERR_INTERNAL;
+
+#if defined(_WIN32)
+    (void)linux_path1;
+    (void)linux_path2;
+    rico_probe_path_status_t st = rico_probe_audit_reg_write(win_root, win_subkey);
+    const char *st_str = rico_probe_path_status_str(st);
+    const char *verdict = rico_probe_reg_verdict(st);
+    bool write_blocked = (st == RICO_PATH_WRITE_BLOCKED);
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"%s\",\"reg_status\":\"%s\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             technique_id, st_str, write_blocked ? "true" : "false", verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "%s Windows DACL audit completed: %s", technique_id, verdict);
+    return RICO_PROBE_OK;
+#else
+    (void)win_root;
+    (void)win_subkey;
+    bool p1_exists = false;
+    bool p1_blocked = false;
+    rico_probe_path_status_t st1 = rico_probe_audit_path(linux_path1, &p1_exists, &p1_blocked);
+
+    bool p2_exists = false;
+    bool p2_blocked = false;
+    rico_probe_path_status_t st2 = linux_path2
+        ? rico_probe_audit_path(linux_path2, &p2_exists, &p2_blocked)
+        : st1;
+
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"linux\",\"technique_id\":\"%s\",\"path1\":\"%s\",\"path1_status\":\"%s\",\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2\":\"%s\",\"path2_status\":\"%s\",\"path2_exists\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             technique_id,
+             linux_path1 ? linux_path1 : "",
+             rico_probe_path_status_str(st1),
+             p1_exists ? "true" : "false",
+             p1_blocked ? "true" : "false",
+             linux_path2 ? linux_path2 : "",
+             linux_path2 ? rico_probe_path_status_str(st2) : rico_probe_path_status_str(st1),
+             linux_path2 ? (p2_exists ? "true" : "false") : (p1_exists ? "true" : "false"),
+             linux_path2 ? (p2_blocked ? "true" : "false") : (p1_blocked ? "true" : "false"),
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "%s validation probe completed: %s", technique_id, verdict);
+    return RICO_PROBE_OK;
+#endif
 }
 
 int rico_probe_standalone_main(const rico_probe_def_t *def, int argc, char **argv) {

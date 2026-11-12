@@ -23,11 +23,6 @@
 
 #include "rico_probe.h"
 
-#if !defined(_WIN32)
-static void probe_t1548_002_canary_path(char *buf, size_t max) {
-    snprintf(buf, max, "/tmp/rico_t1548_002_canary_%d.policy", (int)getpid());
-}
-#endif
 static int probe_t1548_002_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
@@ -41,47 +36,63 @@ static int probe_t1548_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
+    const char *uac_key = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
+    rico_probe_path_status_t st = rico_probe_audit_reg_write(RICO_REG_HKLM, uac_key);
+    uint32_t enable_lua = 0;
+    uint32_t consent_admin = 0;
+    bool has_lua = (rico_probe_read_reg_dword(RICO_REG_HKLM, uac_key, "EnableLUA", &enable_lua) == RICO_PROBE_OK);
+    bool has_consent = (rico_probe_read_reg_dword(RICO_REG_HKLM, uac_key, "ConsentPromptBehaviorAdmin", &consent_admin) == RICO_PROBE_OK);
 
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1548.002\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1548.002 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
-#else
-    char canary_path[256];
-    probe_t1548_002_canary_path(canary_path, sizeof(canary_path));
-    unlink(canary_path);
-
-    bool canary_staged = false;
-    int fd = open(canary_path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);
-    if (fd >= 0) {
-        const char *payload = "RRIC00_CANARY_T1548.002_VALIDATION_ARTIFACT\n";
-        ssize_t w = write(fd, payload, strlen(payload));
-        close(fd);
-        canary_staged = (w > 0);
+    const char *verdict = rico_probe_reg_verdict(st);
+    if (st == RICO_PATH_WRITE_BLOCKED && has_lua) {
+        verdict = (enable_lua == 1 && (!has_consent || consent_admin > 0))
+            ? "WIN32_UAC_ENFORCED"
+            : "WIN32_UAC_DISABLED_OR_WEAK";
     }
 
-    bool path1_write_blocked = (access("/etc/polkit-1/rules.d", W_OK) != 0);
-    bool path2_write_blocked = (access("/usr/bin/pkexec", W_OK) != 0);
-    const char *verdict = canary_staged ? "CANARY_STAGED_AND_AUDITED" : "CANARY_STAGE_BLOCKED";
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1548.002\",\"reg_status\":\"%s\",\"dacl_write_blocked\":%s,\"enable_lua\":%u,\"consent_prompt_admin\":%u,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st),
+             (st == RICO_PATH_WRITE_BLOCKED) ? "true" : "false",
+             has_lua ? enable_lua : 0u,
+             has_consent ? consent_admin : 0u,
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1548.002 Windows UAC policy audit completed: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool rules_exists = false;
+    bool rules_blocked = false;
+    rico_probe_path_status_t rules_st = rico_probe_audit_path("/etc/polkit-1/rules.d", &rules_exists, &rules_blocked);
+
+    bool pkexec_exists = false;
+    bool pkexec_blocked = false;
+    rico_probe_path_status_t pkexec_st = rico_probe_audit_path("/usr/bin/pkexec", &pkexec_exists, &pkexec_blocked);
+
+    bool pkexec_suid = false;
+    struct stat pst;
+    if (lstat("/usr/bin/pkexec", &pst) == 0) {
+        pkexec_suid = ((pst.st_mode & S_ISUID) != 0);
+    }
+
+    const char *verdict = rico_probe_boundary_verdict(rules_st, pkexec_st);
+    if (rules_st != RICO_PATH_WRITABLE && pkexec_st != RICO_PATH_WRITABLE && pkexec_exists && pkexec_suid) {
+        verdict = "POLKIT_PKEXEC_SUID_BOUNDARY_PROTECTED";
+    }
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1548.002\",\"canary_staged\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             canary_staged ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"target_os\":\"linux\",\"technique_id\":\"T1548.002\",\"polkit_rules_status\":\"%s\",\"polkit_rules_exists\":%s,\"pkexec_status\":\"%s\",\"pkexec_exists\":%s,\"pkexec_suid\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(rules_st),
+             rules_exists ? "true" : "false",
+             rico_probe_path_status_str(pkexec_st),
+             pkexec_exists ? "true" : "false",
+             pkexec_suid ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1548.002 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1548.002 Polkit/pkexec elevation boundary audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }
@@ -93,27 +104,12 @@ static int probe_t1548_002_gather_evidence(rico_probe_ctx_t *ctx) {
 
 static int probe_t1548_002_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-#if !defined(_WIN32)
-    char canary_path[256];
-    probe_t1548_002_canary_path(canary_path, sizeof(canary_path));
-    unlink(canary_path);
-#endif
     ctx->cleanup_success = true;
     return RICO_PROBE_OK;
 }
 
 static int probe_t1548_002_verify_zero_residue(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-#if !defined(_WIN32)
-    char canary_path[256];
-    probe_t1548_002_canary_path(canary_path, sizeof(canary_path));
-    struct stat st;
-    if (stat(canary_path, &st) == 0) {
-        ctx->system_residue_detected = true;
-        unlink(canary_path);
-        return RICO_PROBE_ERR_FAILED;
-    }
-#endif
     ctx->system_residue_detected = false;
     return RICO_PROBE_OK;
 }

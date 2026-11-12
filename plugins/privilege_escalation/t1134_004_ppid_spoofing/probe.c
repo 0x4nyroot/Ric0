@@ -36,44 +36,46 @@ static int probe_t1134_004_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Process", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1134.004\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1134.004 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx,
+        "T1134.004",
+        RICO_REG_HKLM,
+        "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Process",
+        NULL,
+        NULL
+    );
 #else
-    bool path1_write_blocked = (access("/proc/self/status", W_OK) != 0);
-    bool path2_write_blocked = (access("/proc/self/stat", W_OK) != 0);
-    bool proc_readable = false;
-    int fd = open("/proc/self/stat", O_RDONLY);
-    if (fd >= 0) {
-        char sample[128];
-        memset(sample, 0, sizeof(sample));
-        ssize_t n = read(fd, sample, sizeof(sample) - 1);
-        close(fd);
-        proc_readable = (n > 0);
-        explicit_bzero(sample, sizeof(sample));
+    long sys_ppid = (long)getppid();
+    long status_ppid = -1;
+    long tracer_pid = -1;
+    char sbuf[2048];
+    size_t slen = 0;
+    if (rico_probe_read_text_bounded("/proc/self/status", sbuf, sizeof(sbuf), &slen) == RICO_PROBE_OK) {
+        char tok[32];
+        if (rico_probe_extract_kv_token(sbuf, "PPid:", tok, sizeof(tok))) {
+            status_ppid = atol(tok);
+        }
+        if (rico_probe_extract_kv_token(sbuf, "TracerPid:", tok, sizeof(tok))) {
+            tracer_pid = atol(tok);
+        }
+        rico_probe_secure_zero(tok, sizeof(tok));
+        rico_probe_secure_zero(sbuf, sizeof(sbuf));
     }
-    const char *verdict = path1_write_blocked ? "KERNEL_AND_DAC_POSTURE_AUDITED" : "DAC_WRITE_EXPOSED";
+
+    bool ppid_consistent = (status_ppid == sys_ppid);
+    const char *verdict = ppid_consistent ? "KERNEL_AND_DAC_POSTURE_AUDITED" : "PPID_MISMATCH_DETECTED";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1134.004\",\"proc_telemetry_read\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             proc_readable ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"target_os\":\"linux\",\"technique_id\":\"T1134.004\",\"getppid\":%ld,\"proc_status_ppid\":%ld,\"tracer_pid\":%ld,\"ppid_consistent\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             sys_ppid,
+             status_ppid,
+             tracer_pid,
+             ppid_consistent ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1134.004 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1134.004 PPID integrity audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

@@ -50,18 +50,30 @@ static int probe_t1134_003_execute(rico_probe_ctx_t *ctx) {
     return RICO_PROBE_OK;
 #else
     int no_new_privs = prctl(39 /* PR_GET_NO_NEW_PRIVS */, 0, 0, 0, 0);
-    bool pam_su_write_blocked = (access("/etc/pam.d/su", W_OK) != 0);
+    bool su_exists = false, su_blocked = false;
+    rico_probe_path_status_t st_su = rico_probe_audit_path("/etc/pam.d/su", &su_exists, &su_blocked);
+
+    bool pam_wheel_present = false;
+    char pam_buf[2048];
+    size_t pam_len = 0;
+    if (rico_probe_read_text_bounded("/etc/pam.d/su", pam_buf, sizeof(pam_buf), &pam_len) == RICO_PROBE_OK) {
+        pam_wheel_present = (strstr(pam_buf, "pam_wheel.so") != NULL);
+        rico_probe_secure_zero(pam_buf, sizeof(pam_buf));
+    }
+
     const char *verdict = (no_new_privs == 1) ? "NO_NEW_PRIVS_ENFORCED" : "NO_NEW_PRIVS_AUDITED";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1134.003\",\"no_new_privs\":%d,\"pam_su_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "{\"target_os\":\"linux\",\"technique_id\":\"T1134.003\",\"no_new_privs\":%d,\"pam_su_status\":\"%s\",\"pam_su_write_blocked\":%s,\"pam_wheel_configured\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              no_new_privs,
-             pam_su_write_blocked ? "true" : "false",
+             rico_probe_path_status_str(st_su),
+             su_blocked ? "true" : "false",
+             pam_wheel_present ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1134.003 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1134.003 NoNewPrivs & PAM su audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

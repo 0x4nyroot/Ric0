@@ -329,6 +329,30 @@ typedef enum {
 
 void rico_probe_secure_zero(void *ptr, size_t len);
 const char *rico_probe_path_status_str(rico_probe_path_status_t status);
+const char *rico_probe_boundary_verdict(
+    rico_probe_path_status_t st1,
+    rico_probe_path_status_t st2
+);
+const char *rico_probe_reg_verdict(rico_probe_path_status_t status);
+bool rico_probe_extract_kv_token(
+    const char *text,
+    const char *prefix,
+    char *out_buf,
+    size_t out_cap
+);
+void rico_probe_sanitize_json_ascii(
+    const char *src,
+    char *dst,
+    size_t dst_cap
+);
+int rico_probe_exec_boundary_audit(
+    rico_probe_ctx_t *ctx,
+    const char *technique_id,
+    rico_reg_root_t win_root,
+    const char *win_subkey,
+    const char *linux_path1,
+    const char *linux_path2
+);
 rico_probe_path_status_t rico_probe_audit_path(
     const char *path,
     bool *exists_out,

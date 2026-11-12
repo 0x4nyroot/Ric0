@@ -23,11 +23,6 @@
 
 #include "rico_probe.h"
 
-#if !defined(_WIN32)
-static void probe_t1546_005_canary_path(char *buf, size_t max) {
-    snprintf(buf, max, "/tmp/rico_t1546_005_canary_%d.sh", (int)getpid());
-}
-#endif
 static int probe_t1546_005_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
@@ -37,51 +32,56 @@ static int probe_t1546_005_pre_check(rico_probe_ctx_t *ctx) {
     return RICO_PROBE_OK;
 }
 
+static int probe_t1546_005_count_trap_lines(const char *path) {
+    char buf[4096];
+    size_t len = 0;
+    if (rico_probe_read_text_bounded(path, buf, sizeof(buf), &len) != RICO_PROBE_OK) {
+        return 0;
+    }
+    int count = 0;
+    const char *cur = buf;
+    while ((cur = strstr(cur, "trap ")) != NULL) {
+        if (cur == buf || cur[-1] == '\n' || cur[-1] == ' ' || cur[-1] == '\t') {
+            count++;
+        }
+        cur += 5;
+    }
+    rico_probe_secure_zero(buf, sizeof(buf));
+    return count;
+}
+
 static int probe_t1546_005_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Command Processor", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1546.005\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1546.005 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx,
+        "T1546.005",
+        RICO_REG_HKLM,
+        "SOFTWARE\\Microsoft\\Command Processor",
+        NULL,
+        NULL
+    );
 #else
-    char canary_path[256];
-    probe_t1546_005_canary_path(canary_path, sizeof(canary_path));
-    unlink(canary_path);
+    bool p1_exists = false, p1_blocked = false;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/profile", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = false;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/bash.bashrc", &p2_exists, &p2_blocked);
 
-    bool canary_staged = false;
-    int fd = open(canary_path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);
-    if (fd >= 0) {
-        const char *payload = "RRIC00_CANARY_T1546.005_VALIDATION_ARTIFACT\n";
-        ssize_t w = write(fd, payload, strlen(payload));
-        close(fd);
-        canary_staged = (w > 0);
-    }
-
-    bool path1_write_blocked = (access("/etc/profile", W_OK) != 0);
-    bool path2_write_blocked = (access("/etc/bash.bashrc", W_OK) != 0);
-    const char *verdict = canary_staged ? "CANARY_STAGED_AND_AUDITED" : "CANARY_STAGE_BLOCKED";
+    int trap_hooks = probe_t1546_005_count_trap_lines("/etc/profile") +
+                     probe_t1546_005_count_trap_lines("/etc/bash.bashrc");
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1546.005\",\"canary_staged\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             canary_staged ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"target_os\":\"linux\",\"technique_id\":\"T1546.005\",\"profile_status\":\"%s\",\"bashrc_status\":\"%s\",\"trap_directives_detected\":%d,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st1),
+             rico_probe_path_status_str(st2),
+             trap_hooks,
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1546.005 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1546.005 trap boundary & init script audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }
@@ -93,27 +93,12 @@ static int probe_t1546_005_gather_evidence(rico_probe_ctx_t *ctx) {
 
 static int probe_t1546_005_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-#if !defined(_WIN32)
-    char canary_path[256];
-    probe_t1546_005_canary_path(canary_path, sizeof(canary_path));
-    unlink(canary_path);
-#endif
     ctx->cleanup_success = true;
     return RICO_PROBE_OK;
 }
 
 static int probe_t1546_005_verify_zero_residue(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-#if !defined(_WIN32)
-    char canary_path[256];
-    probe_t1546_005_canary_path(canary_path, sizeof(canary_path));
-    struct stat st;
-    if (stat(canary_path, &st) == 0) {
-        ctx->system_residue_detected = true;
-        unlink(canary_path);
-        return RICO_PROBE_ERR_FAILED;
-    }
-#endif
     ctx->system_residue_detected = false;
     return RICO_PROBE_OK;
 }

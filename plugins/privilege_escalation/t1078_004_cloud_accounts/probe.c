@@ -36,36 +36,44 @@ static int probe_t1078_004_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Amazon\\AWSCLI", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1078.004\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1078.004 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx,
+        "T1078.004",
+        RICO_REG_HKLM,
+        "Software\\Amazon\\AWSCLI",
+        NULL,
+        NULL
+    );
 #else
-    const char *env_val = getenv("AWS_SESSION_TOKEN");
-    bool env_present = (env_val != NULL && env_val[0] != '\0');
-    bool path1_write_blocked = (access("/var/run/secrets/kubernetes.io/serviceaccount/token", W_OK) != 0);
-    bool path2_write_blocked = (access("/etc/environment", W_OK) != 0);
-    const char *verdict = (path1_write_blocked && path2_write_blocked) ? "ENV_AND_DAC_PROTECTED" : "DAC_WRITE_EXPOSED";
+    const char *aws_tok = getenv("AWS_SESSION_TOKEN");
+    const char *aws_key = getenv("AWS_ACCESS_KEY_ID");
+    const char *gcp_cred = getenv("GOOGLE_APPLICATION_CREDENTIALS");
+    const char *az_cli = getenv("AZURE_CLIENT_SECRET");
+    int cloud_env_vars_set =
+        ((aws_tok && aws_tok[0]) ? 1 : 0) +
+        ((aws_key && aws_key[0]) ? 1 : 0) +
+        ((gcp_cred && gcp_cred[0]) ? 1 : 0) +
+        ((az_cli && az_cli[0]) ? 1 : 0);
+
+    bool sa_exists = false, sa_blocked = false;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/var/run/secrets/kubernetes.io/serviceaccount/token", &sa_exists, &sa_blocked);
+    bool env_exists = false, env_blocked = false;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/environment", &env_exists, &env_blocked);
+    const char *verdict = (cloud_env_vars_set > 0 || sa_exists)
+        ? "CLOUD_IDENTITY_MATERIAL_PRESENT"
+        : rico_probe_boundary_verdict(st1, st2);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1078.004\",\"env_key\":\"AWS_SESSION_TOKEN\",\"env_present\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             env_present ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"target_os\":\"linux\",\"technique_id\":\"T1078.004\",\"cloud_env_vars_set\":%d,\"k8s_sa_token_status\":\"%s\",\"k8s_sa_token_exists\":%s,\"etc_env_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             cloud_env_vars_set,
+             rico_probe_path_status_str(st1),
+             sa_exists ? "true" : "false",
+             rico_probe_path_status_str(st2),
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1078.004 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1078.004 cloud identity exposure audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

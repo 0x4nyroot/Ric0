@@ -36,35 +36,52 @@ static int probe_t1546_009_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
+    const char *win_key = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows";
+    rico_probe_path_status_t st = rico_probe_audit_reg_write(RICO_REG_HKLM, win_key);
+    uint32_t load_appinit = 0;
+    bool has_val = (rico_probe_read_reg_dword(RICO_REG_HKLM, win_key, "LoadAppInit_DLLs", &load_appinit) == RICO_PROBE_OK);
+    const char *verdict = rico_probe_reg_verdict(st);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1546.009\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1546.009\",\"reg_status\":\"%s\",\"dacl_write_blocked\":%s,\"load_appinit_dlls\":%u,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st),
+             (st == RICO_PATH_WRITE_BLOCKED) ? "true" : "false",
+             has_val ? load_appinit : 0u,
+             verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1546.009 Windows DACL audit completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1546.009 Windows AppInit_DLLs audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #else
-    bool path1_exists = (access("/etc/ld.so.conf", F_OK) == 0);
-    bool path1_write_blocked = (access("/etc/ld.so.conf", W_OK) != 0);
-    bool path2_write_blocked = (access("/etc/ld.so.conf.d", W_OK) != 0);
-    const char *verdict = (path1_write_blocked && path2_write_blocked) ? "SYSTEM_BOUNDARY_PROTECTED" : "SYSTEM_BOUNDARY_WRITABLE";
+    bool p1_exists = false, p1_blocked = false;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/ld.so.conf", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = false;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/ld.so.conf.d", &p2_exists, &p2_blocked);
 
+    int conf_lines = 0;
+    char conf_buf[2048];
+    size_t conf_len = 0;
+    if (rico_probe_read_text_bounded("/etc/ld.so.conf", conf_buf, sizeof(conf_buf), &conf_len) == RICO_PROBE_OK) {
+        for (size_t i = 0; i < conf_len; i++) {
+            if (conf_buf[i] == '\n') conf_lines++;
+        }
+        rico_probe_secure_zero(conf_buf, sizeof(conf_buf));
+    }
+
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1546.009\",\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             path1_exists ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"target_os\":\"linux\",\"technique_id\":\"T1546.009\",\"path1_status\":\"%s\",\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_status\":\"%s\",\"path2_write_blocked\":%s,\"ld_so_conf_lines\":%d,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st1),
+             p1_exists ? "true" : "false",
+             p1_blocked ? "true" : "false",
+             rico_probe_path_status_str(st2),
+             p2_blocked ? "true" : "false",
+             conf_lines,
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1546.009 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1546.009 linker boundary audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

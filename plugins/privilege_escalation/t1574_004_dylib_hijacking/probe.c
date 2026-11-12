@@ -36,36 +36,37 @@ static int probe_t1574_004_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\KnownDLLs", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1574.004\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1574.004 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx,
+        "T1574.004",
+        RICO_REG_HKLM,
+        "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\KnownDLLs",
+        NULL,
+        NULL
+    );
 #else
-    const char *env_val = getenv("DYLD_INSERT_LIBRARIES");
-    bool env_present = (env_val != NULL && env_val[0] != '\0');
-    bool path1_write_blocked = (access("/usr/local/lib", W_OK) != 0);
-    bool path2_write_blocked = (access("/etc/ld.so.conf", W_OK) != 0);
-    const char *verdict = (path1_write_blocked && path2_write_blocked) ? "ENV_AND_DAC_PROTECTED" : "DAC_WRITE_EXPOSED";
+    const char *dyld_val = getenv("DYLD_INSERT_LIBRARIES");
+    const char *ld_lib_val = getenv("LD_LIBRARY_PATH");
+    bool dyld_present = (dyld_val != NULL && dyld_val[0] != '\0');
+    bool ld_lib_present = (ld_lib_val != NULL && ld_lib_val[0] != '\0');
+
+    bool p1_exists = false, p1_blocked = false;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/usr/local/lib", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = false;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/ld.so.conf", &p2_exists, &p2_blocked);
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1574.004\",\"env_key\":\"DYLD_INSERT_LIBRARIES\",\"env_present\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             env_present ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"target_os\":\"linux\",\"technique_id\":\"T1574.004\",\"dyld_env_present\":%s,\"ld_library_path_set\":%s,\"path1_status\":\"%s\",\"path2_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             dyld_present ? "true" : "false",
+             ld_lib_present ? "true" : "false",
+             rico_probe_path_status_str(st1),
+             rico_probe_path_status_str(st2),
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1574.004 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1574.004 dylib/linker boundary audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

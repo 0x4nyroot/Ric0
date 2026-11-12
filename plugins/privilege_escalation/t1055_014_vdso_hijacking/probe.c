@@ -36,44 +36,56 @@ static int probe_t1055_014_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
+    const char *mm_key = "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management";
+    rico_probe_path_status_t st = rico_probe_audit_reg_write(RICO_REG_HKLM, mm_key);
+    uint32_t move_images = 0;
+    bool has_mi = (rico_probe_read_reg_dword(RICO_REG_HKLM, mm_key, "MoveImages", &move_images) == RICO_PROBE_OK);
+    const char *verdict = rico_probe_reg_verdict(st);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1055.014\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1055.014\",\"reg_status\":\"%s\",\"dacl_write_blocked\":%s,\"move_images_aslr\":%u,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st),
+             (st == RICO_PATH_WRITE_BLOCKED) ? "true" : "false",
+             has_mi ? move_images : 0u,
+             verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1055.014 Windows DACL audit completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1055.014 Windows ASLR/Memory Management audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #else
-    bool path1_write_blocked = (access("/proc/sys/kernel/randomize_va_space", W_OK) != 0);
-    bool path2_write_blocked = (access("/proc/self/maps", W_OK) != 0);
-    bool proc_readable = false;
-    int fd = open("/proc/sys/kernel/randomize_va_space", O_RDONLY);
-    if (fd >= 0) {
-        char sample[128];
-        memset(sample, 0, sizeof(sample));
-        ssize_t n = read(fd, sample, sizeof(sample) - 1);
-        close(fd);
-        proc_readable = (n > 0);
-        explicit_bzero(sample, sizeof(sample));
+    bool aslr_exists = false, aslr_blocked = false;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/proc/sys/kernel/randomize_va_space", &aslr_exists, &aslr_blocked);
+
+    int aslr_mode = -1;
+    char abuf[32];
+    size_t alen = 0;
+    if (rico_probe_read_text_bounded("/proc/sys/kernel/randomize_va_space", abuf, sizeof(abuf), &alen) == RICO_PROBE_OK && alen > 0) {
+        aslr_mode = atoi(abuf);
+        rico_probe_secure_zero(abuf, sizeof(abuf));
     }
-    const char *verdict = path1_write_blocked ? "KERNEL_AND_DAC_POSTURE_AUDITED" : "DAC_WRITE_EXPOSED";
+
+    bool vdso_mapped = false;
+    char mbuf[4096];
+    size_t mlen = 0;
+    if (rico_probe_read_text_bounded("/proc/self/maps", mbuf, sizeof(mbuf), &mlen) == RICO_PROBE_OK) {
+        vdso_mapped = (strstr(mbuf, "[vdso]") != NULL);
+        rico_probe_secure_zero(mbuf, sizeof(mbuf));
+    }
+
+    const char *verdict = (st1 == RICO_PATH_WRITABLE)
+        ? "DAC_WRITE_EXPOSED"
+        : (aslr_mode >= 2 ? "ASLR_FULL_AND_VDSO_AUDITED" : "ASLR_PARTIAL_OR_DISABLED");
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1055.014\",\"proc_telemetry_read\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             proc_readable ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"target_os\":\"linux\",\"technique_id\":\"T1055.014\",\"aslr_path_status\":\"%s\",\"aslr_mode\":%d,\"vdso_mapped\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st1),
+             aslr_mode,
+             vdso_mapped ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1055.014 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1055.014 ASLR & vDSO audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

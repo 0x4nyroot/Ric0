@@ -38,31 +38,57 @@ static int probe_t1134_001_execute(rico_probe_ctx_t *ctx) {
 #if defined(_WIN32)
     HANDLE htok = NULL;
     BOOL opened = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &htok);
-    if (opened && htok) CloseHandle(htok);
-    const char *verdict = opened ? "WIN32_TOKEN_QUERY_AUDITED" : "WIN32_TOKEN_RESTRICTED";
+    DWORD elevated = 0;
+    if (opened && htok) {
+        TOKEN_ELEVATION elev;
+        DWORD cb = sizeof(elev);
+        if (GetTokenInformation(htok, TokenElevation, &elev, sizeof(elev), &cb)) {
+            elevated = elev.TokenIsElevated;
+        }
+        CloseHandle(htok);
+    }
+    const char *verdict = opened ? (elevated ? "WIN32_TOKEN_ELEVATED" : "WIN32_TOKEN_STANDARD") : "WIN32_TOKEN_RESTRICTED";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1134.001\",\"token_query_allowed\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             opened ? "true" : "false", verdict);
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1134.001\",\"token_query_allowed\":%s,\"token_elevated\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             opened ? "true" : "false",
+             elevated ? "true" : "false",
+             verdict);
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "T1134.001 Windows token audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #else
     int cap_setuid_bound = prctl(23 /* PR_CAPBSET_READ */, 7 /* CAP_SETUID */, 0, 0, 0);
     int cap_setgid_bound = prctl(23 /* PR_CAPBSET_READ */, 6 /* CAP_SETGID */, 0, 0, 0);
-    bool status_readable = (access("/proc/self/status", R_OK) == 0);
-    const char *verdict = status_readable ? "CAP_SETUID_SETGID_BOUND_AUDITED" : "PROC_STATUS_RESTRICTED";
+    bool status_exists = false, status_blocked = false;
+    (void)rico_probe_audit_path("/proc/self/status", &status_exists, &status_blocked);
+
+    int no_new_privs = -1;
+    char cap_eff[32] = "unknown";
+    char sbuf[2048];
+    size_t slen = 0;
+    if (rico_probe_read_text_bounded("/proc/self/status", sbuf, sizeof(sbuf), &slen) == RICO_PROBE_OK) {
+        char tok[32];
+        if (rico_probe_extract_kv_token(sbuf, "NoNewPrivs:", tok, sizeof(tok))) {
+            no_new_privs = atoi(tok);
+        }
+        if (rico_probe_extract_kv_token(sbuf, "CapEff:", tok, sizeof(tok))) {
+            rico_probe_sanitize_json_ascii(tok, cap_eff, sizeof(cap_eff));
+        }
+        rico_probe_secure_zero(tok, sizeof(tok));
+        rico_probe_secure_zero(sbuf, sizeof(sbuf));
+    }
+
+    const char *verdict = status_exists ? "CAP_SETUID_SETGID_BOUND_AUDITED" : "PROC_STATUS_RESTRICTED";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1134.001\",\"cap_setuid_bounded\":%d,\"cap_setgid_bounded\":%d,\"status_readable\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             cap_setuid_bound, cap_setgid_bound,
-             status_readable ? "true" : "false",
-             verdict);
+             "{\"target_os\":\"linux\",\"technique_id\":\"T1134.001\",\"cap_setuid_bounded\":%d,\"cap_setgid_bounded\":%d,\"no_new_privs\":%d,\"cap_eff\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             cap_setuid_bound, cap_setgid_bound, no_new_privs, cap_eff, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1134.001 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1134.001 capability bounding audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

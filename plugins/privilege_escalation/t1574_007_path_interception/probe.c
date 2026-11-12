@@ -36,36 +36,60 @@ static int probe_t1574_007_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1574.007\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1574.007 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx,
+        "T1574.007",
+        RICO_REG_HKLM,
+        "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
+        NULL,
+        NULL
+    );
 #else
-    const char *env_val = getenv("PATH");
-    bool env_present = (env_val != NULL && env_val[0] != '\0');
-    bool path1_write_blocked = (access("/usr/local/bin", W_OK) != 0);
-    bool path2_write_blocked = (access("/usr/bin", W_OK) != 0);
-    const char *verdict = (path1_write_blocked && path2_write_blocked) ? "ENV_AND_DAC_PROTECTED" : "DAC_WRITE_EXPOSED";
+    const char *path_env = getenv("PATH");
+    bool env_present = (path_env != NULL && path_env[0] != '\0');
+    int path_entries = 0;
+    int insecure_entries = 0;
+    if (env_present) {
+        char copy[2048];
+        snprintf(copy, sizeof(copy), "%s", path_env);
+        char *seg = copy;
+        while (seg != NULL && path_entries < 64) {
+            char *colon = strchr(seg, ':');
+            if (colon) *colon = '\0';
+            path_entries++;
+            if (seg[0] == '\0' || strcmp(seg, ".") == 0) {
+                insecure_entries++;
+            } else {
+                bool ex = false, blk = false;
+                if (rico_probe_audit_path(seg, &ex, &blk) == RICO_PATH_WRITABLE) {
+                    insecure_entries++;
+                }
+            }
+            seg = colon ? (colon + 1) : NULL;
+        }
+        rico_probe_secure_zero(copy, sizeof(copy));
+    }
+
+    bool p1_exists = false, p1_blocked = false;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/usr/local/bin", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = false;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/usr/bin", &p2_exists, &p2_blocked);
+    const char *verdict = (insecure_entries > 0 || st1 == RICO_PATH_WRITABLE || st2 == RICO_PATH_WRITABLE)
+        ? "PATH_INTERCEPTION_EXPOSED"
+        : "ENV_AND_DAC_PROTECTED";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1574.007\",\"env_key\":\"PATH\",\"env_present\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "{\"target_os\":\"linux\",\"technique_id\":\"T1574.007\",\"env_present\":%s,\"path_entries\":%d,\"insecure_path_entries\":%d,\"usr_local_bin_status\":\"%s\",\"usr_bin_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              env_present ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             path_entries,
+             insecure_entries,
+             rico_probe_path_status_str(st1),
+             rico_probe_path_status_str(st2),
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1574.007 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1574.007 PATH interception audit completed: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }
