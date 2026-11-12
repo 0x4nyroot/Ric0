@@ -220,13 +220,13 @@ static void test_hal_monotonic_and_memory_zero_leak(void) {
 }
 
 
-static void test_batch2_catalog_probes_zero_leak(void) {
-    printf("[VALGRIND] Subsystem 6: Batch 2 (115 Native C Probes) Full Catalog Zero-Leak Audit...\n");
+static void test_batch3_catalog_probes_zero_leak(void) {
+    printf("[VALGRIND] Subsystem 6: Batch 3 (190+ Native C Probes) Full Catalog Zero-Leak Audit...\n");
 
     probe_engine_init();
     size_t total = probe_engine_count();
     printf("  -> Auditing %zu registered native C probes under Valgrind...\n", total);
-    assert(total >= 115);
+    assert(total >= 190);
 
     memory_arena_t arena;
     assert(arena_init_dynamic(&arena, 256 * 1024));
@@ -249,6 +249,23 @@ static void test_batch2_catalog_probes_zero_leak(void) {
         assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
     }
 
+    /* Multi-cycle stress check on Batch 3 token, PAM, and injection probes */
+    const char *b3_focus[] = {
+        "T1548.002", "T1547.002", "T1055.008", "T1574.006",
+        "T1134.001", "T1134.003", "T1040", "T1497.003", "T1218.004"
+    };
+    for (int cycle = 0; cycle < 3; cycle++) {
+        for (size_t k = 0; k < sizeof(b3_focus) / sizeof(b3_focus[0]); k++) {
+            arena.offset = 0;
+            char *out_json = NULL;
+            size_t out_len = 0;
+            int rc = probe_engine_execute(b3_focus[k], "{}", &arena, &out_json, &out_len);
+            assert(rc == 0);
+            assert(out_json != NULL);
+            assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+        }
+    }
+
     assert(runner_cleanup_verify_residual() == 0);
     arena_destroy_and_wipe(&arena);
     runner_register_arena(NULL);
@@ -265,7 +282,7 @@ int main(void) {
     test_protocol_framing_zero_leak();
     test_native_c_probe_execution_zero_leak();
     test_hal_monotonic_and_memory_zero_leak();
-    test_batch2_catalog_probes_zero_leak();
+    test_batch3_catalog_probes_zero_leak();
 
     // Final global residual audit
     int final_cleanup = runner_cleanup_verify_residual();
