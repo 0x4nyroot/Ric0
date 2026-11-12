@@ -36,36 +36,32 @@ static int probe_t1562_006_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\CI\\Config", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\CI\\Config");
+    uint32_t blocklist_val = 0;
+    bool blocklist_present = (rico_probe_read_reg_dword(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\CI\\Config",
+        "VulnerableDriverBlocklistEnable", &blocklist_val) == 0);
+    const char *verdict = rico_probe_reg_verdict(reg_st);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1562.006\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1562.006\",\"reg_status\":\"%s\","
+             "\"dacl_write_blocked\":%s,\"driver_blocklist_configured\":%s,"
+             "\"driver_blocklist_value\":%u,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(reg_st),
+             (reg_st != RICO_PATH_WRITABLE) ? "true" : "false",
+             blocklist_present ? "true" : "false",
+             (unsigned int)blocklist_val,
+             verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1562.006 Windows DACL audit completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1562.006 Windows CI/blocklist DACL audit: %s", verdict);
     return RICO_PROBE_OK;
 #else
-    bool path1_exists = (access("/etc/audit/auditd.conf", F_OK) == 0);
-    bool path1_write_blocked = (access("/etc/audit/auditd.conf", W_OK) != 0);
-    bool path2_write_blocked = (access("/etc/audit/rules.d", W_OK) != 0);
-    const char *verdict = (path1_write_blocked && path2_write_blocked) ? "SYSTEM_BOUNDARY_PROTECTED" : "SYSTEM_BOUNDARY_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1562.006\",\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             path1_exists ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
-             verdict);
-
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1562.006 validation probe completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx, "T1562.006", RICO_REG_HKLM,
+        "SYSTEM\\CurrentControlSet\\Control\\CI\\Config",
+        "/etc/audit/auditd.conf", "/etc/audit/rules.d");
 #endif
 }
 

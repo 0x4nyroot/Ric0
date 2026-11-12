@@ -41,47 +41,54 @@ static int probe_t1036_007_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced");
+    uint32_t hide_file_ext = 0;
+    bool hide_ext_set = (rico_probe_read_reg_dword(
+        RICO_REG_HKCU, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+        "HideFileExt", &hide_file_ext) == 0);
+    const char *verdict = rico_probe_reg_verdict(reg_st);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1036.007\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1036.007\",\"reg_status\":\"%s\","
+             "\"dacl_write_blocked\":%s,\"hide_file_ext_present\":%s,\"hide_file_ext_value\":%u,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(reg_st),
+             (reg_st != RICO_PATH_WRITABLE) ? "true" : "false",
+             hide_ext_set ? "true" : "false",
+             (unsigned int)hide_file_ext,
+             verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1036.007 Windows DACL audit completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1036.007 Windows double-extension policy audit: %s", verdict);
     return RICO_PROBE_OK;
 #else
     char canary_path[256];
     probe_t1036_007_canary_path(canary_path, sizeof(canary_path));
-    unlink(canary_path);
+    rico_probe_remove_canary_file(canary_path);
 
     bool canary_staged = false;
-    int fd = open(canary_path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);
-    if (fd >= 0) {
-        const char *payload = "RRIC00_CANARY_T1036.007_VALIDATION_ARTIFACT\n";
-        ssize_t w = write(fd, payload, strlen(payload));
-        close(fd);
-        canary_staged = (w > 0);
+    if (rico_probe_stage_canary_file(
+            canary_path, "RRIC00_CANARY_T1036.007_DOUBLE_EXT\n", &canary_staged) == 0 &&
+        canary_staged) {
+        struct stat st;
+        canary_staged = (lstat(canary_path, &st) == 0);
     }
 
-    bool path1_write_blocked = (access("/tmp", W_OK) != 0);
-    bool path2_write_blocked = (access("/var/tmp", W_OK) != 0);
-    const char *verdict = canary_staged ? "CANARY_STAGED_AND_AUDITED" : "CANARY_STAGE_BLOCKED";
+    struct stat tmp_st;
+    bool tmp_sticky = (stat("/tmp", &tmp_st) == 0 && (tmp_st.st_mode & S_ISVTX) != 0);
+    const char *verdict = canary_staged ? "DOUBLE_EXT_STAGING_PERMITTED" : "CANARY_STAGE_BLOCKED";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1036.007\",\"canary_staged\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             "{\"technique_id\":\"T1036.007\",\"canary_staged\":%s,\"tmp_sticky_bit\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
              canary_staged ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             tmp_sticky ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1036.007 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1036.007 double-extension canary audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }
@@ -96,7 +103,7 @@ static int probe_t1036_007_cleanup(rico_probe_ctx_t *ctx) {
 #if !defined(_WIN32)
     char canary_path[256];
     probe_t1036_007_canary_path(canary_path, sizeof(canary_path));
-    unlink(canary_path);
+    rico_probe_remove_canary_file(canary_path);
 #endif
     ctx->cleanup_success = true;
     return RICO_PROBE_OK;
@@ -108,9 +115,9 @@ static int probe_t1036_007_verify_zero_residue(rico_probe_ctx_t *ctx) {
     char canary_path[256];
     probe_t1036_007_canary_path(canary_path, sizeof(canary_path));
     struct stat st;
-    if (stat(canary_path, &st) == 0) {
+    if (lstat(canary_path, &st) == 0) {
         ctx->system_residue_detected = true;
-        unlink(canary_path);
+        rico_probe_remove_canary_file(canary_path);
         return RICO_PROBE_ERR_FAILED;
     }
 #endif

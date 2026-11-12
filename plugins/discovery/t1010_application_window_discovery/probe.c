@@ -36,36 +36,48 @@ static int probe_t1010_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Control Panel\\Desktop", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1010\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1010 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx, "T1010", RICO_REG_HKCU, "Control Panel\\Desktop",
+        "/tmp/.X11-unix/X0", "/tmp/.X11-unix");
 #else
-    const char *env_val = getenv("DISPLAY");
-    bool env_present = (env_val != NULL && env_val[0] != '\0');
-    bool path1_write_blocked = (access("/tmp/.X11-unix/X0", W_OK) != 0);
-    bool path2_write_blocked = (access("/tmp/.X11-unix", W_OK) != 0);
-    const char *verdict = (path1_write_blocked && path2_write_blocked) ? "ENV_AND_DAC_PROTECTED" : "DAC_WRITE_EXPOSED";
+    const char *disp_val = getenv("DISPLAY");
+    const char *wl_val = getenv("WAYLAND_DISPLAY");
+    const char *sess_raw = getenv("XDG_SESSION_TYPE");
+    bool display_present = (disp_val != NULL && disp_val[0] != '\0');
+    bool wayland_present = (wl_val != NULL && wl_val[0] != '\0');
 
+    char session_type[32];
+    if (sess_raw && sess_raw[0] != '\0') {
+        rico_probe_sanitize_json_ascii(sess_raw, session_type, sizeof(session_type));
+    } else {
+        snprintf(session_type, sizeof(session_type), "unset");
+    }
+
+    bool p1_exists = false;
+    bool p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/tmp/.X11-unix/X0", &p1_exists, &p1_blocked);
+
+    bool p2_exists = false;
+    bool p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/tmp/.X11-unix", &p2_exists, &p2_blocked);
+
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1010\",\"env_key\":\"DISPLAY\",\"env_present\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             env_present ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"technique_id\":\"T1010\",\"display_present\":%s,\"wayland_present\":%s,"
+             "\"xdg_session_type\":\"%s\",\"x0_status\":\"%s\",\"x11_dir_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             display_present ? "true" : "false",
+             wayland_present ? "true" : "false",
+             session_type,
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1010 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1010 display/window boundary audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

@@ -34,39 +34,10 @@ static int probe_t1562_008_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1562_008_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-
-#if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Services\\AmazonCloudWatchAgent", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1562.008\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1562.008 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
-#else
-    bool path1_exists = (access("/etc/rsyslog.d", F_OK) == 0);
-    bool path1_write_blocked = (access("/etc/rsyslog.d", W_OK) != 0);
-    bool path2_write_blocked = (access("/var/log/cloud-init.log", W_OK) != 0);
-    const char *verdict = (path1_write_blocked && path2_write_blocked) ? "SYSTEM_BOUNDARY_PROTECTED" : "SYSTEM_BOUNDARY_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1562.008\",\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             path1_exists ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
-             verdict);
-
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1562.008 validation probe completed: %s", verdict);
-    return RICO_PROBE_OK;
-#endif
+    return rico_probe_exec_boundary_audit(
+        ctx, "T1562.008", RICO_REG_HKLM,
+        "SYSTEM\\CurrentControlSet\\Services\\AmazonCloudWatchAgent",
+        "/etc/rsyslog.d", "/var/log/cloud-init.log");
 }
 
 static int probe_t1562_008_gather_evidence(rico_probe_ctx_t *ctx) {

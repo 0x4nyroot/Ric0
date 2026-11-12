@@ -32,48 +32,94 @@ static int probe_t1201_pre_check(rico_probe_ctx_t *ctx) {
     return RICO_PROBE_OK;
 }
 
+static void extract_login_def(const char *buf, const char *key, char *out, size_t out_cap) {
+    if (!buf || !key || !out || out_cap == 0) return;
+    snprintf(out, out_cap, "unset");
+    size_t klen = strlen(key);
+    const char *p = buf;
+    while (p && *p) {
+        const char *eol = strchr(p, '\n');
+        size_t linelen = eol ? (size_t)(eol - p) : strlen(p);
+        while (linelen > 0 && (*p == ' ' || *p == '\t')) {
+            p++;
+            linelen--;
+        }
+        if (linelen > klen && *p != '#' && strncmp(p, key, klen) == 0 &&
+            (p[klen] == ' ' || p[klen] == '\t')) {
+            const char *val = p + klen;
+            size_t rem = linelen - klen;
+            while (rem > 0 && (*val == ' ' || *val == '\t')) {
+                val++;
+                rem--;
+            }
+            size_t tok = 0;
+            while (tok < rem && val[tok] != ' ' && val[tok] != '\t' &&
+                   val[tok] != '\r' && val[tok] != '#') {
+                tok++;
+            }
+            char raw[48];
+            size_t copy_len = tok < sizeof(raw) - 1 ? tok : sizeof(raw) - 1;
+            memcpy(raw, val, copy_len);
+            raw[copy_len] = '\0';
+            if (copy_len > 0) {
+                rico_probe_sanitize_json_ascii(raw, out, out_cap);
+            }
+            rico_probe_secure_zero(raw, sizeof(raw));
+            return;
+        }
+        p = eol ? (eol + 1) : NULL;
+    }
+}
+
 static int probe_t1201_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SAM\\SAM\\Domains\\Account", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1201\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1201 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx, "T1201", RICO_REG_HKLM, "SAM\\SAM\\Domains\\Account",
+        "/etc/login.defs", "/etc/security/pwquality.conf");
 #else
-    bool path1_write_blocked = (access("/etc/login.defs", W_OK) != 0);
-    bool path2_write_blocked = (access("/etc/security/pwquality.conf", W_OK) != 0);
-    bool proc_readable = false;
-    int fd = open("/etc/login.defs", O_RDONLY);
-    if (fd >= 0) {
-        char sample[128];
-        memset(sample, 0, sizeof(sample));
-        ssize_t n = read(fd, sample, sizeof(sample) - 1);
-        close(fd);
-        proc_readable = (n > 0);
-        explicit_bzero(sample, sizeof(sample));
-    }
-    const char *verdict = path1_write_blocked ? "KERNEL_AND_DAC_POSTURE_AUDITED" : "DAC_WRITE_EXPOSED";
+    bool p1_exists = false;
+    bool p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/login.defs", &p1_exists, &p1_blocked);
 
+    bool p2_exists = false;
+    bool p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/security/pwquality.conf", &p2_exists, &p2_blocked);
+
+    bool defs_readable = false;
+    char pass_max[32];
+    char pass_min[32];
+    char encrypt_method[32];
+    snprintf(pass_max, sizeof(pass_max), "unreadable");
+    snprintf(pass_min, sizeof(pass_min), "unreadable");
+    snprintf(encrypt_method, sizeof(encrypt_method), "unreadable");
+
+    char defs_buf[16384];
+    size_t defs_len = 0;
+    if (rico_probe_read_text_bounded("/etc/login.defs", defs_buf, sizeof(defs_buf), &defs_len) == 0 && defs_len > 0) {
+        defs_readable = true;
+        extract_login_def(defs_buf, "PASS_MAX_DAYS", pass_max, sizeof(pass_max));
+        extract_login_def(defs_buf, "PASS_MIN_DAYS", pass_min, sizeof(pass_min));
+        extract_login_def(defs_buf, "ENCRYPT_METHOD", encrypt_method, sizeof(encrypt_method));
+    }
+    rico_probe_secure_zero(defs_buf, sizeof(defs_buf));
+
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1201\",\"proc_telemetry_read\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             proc_readable ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"technique_id\":\"T1201\",\"login_defs_status\":\"%s\",\"pwquality_status\":\"%s\","
+             "\"login_defs_readable\":%s,\"pass_max_days\":\"%s\",\"pass_min_days\":\"%s\","
+             "\"encrypt_method\":\"%s\",\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             defs_readable ? "true" : "false", pass_max, pass_min, encrypt_method,
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1201 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1201 password policy posture audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

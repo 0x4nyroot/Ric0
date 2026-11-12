@@ -70,7 +70,7 @@ static int probe_t1539_cookie_execute(rico_probe_ctx_t *ctx) {
                 char resp[1024] = {0};
                 int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
                 if (bytes > 0) {
-                    char *cookie = strcasestr(resp, "Set-Cookie:");
+                    const char *cookie = strcasestr(resp, "Set-Cookie:");
                     if (cookie) {
                         has_cookie = true;
                         has_httponly = (strcasestr(cookie, "HttpOnly") != NULL);

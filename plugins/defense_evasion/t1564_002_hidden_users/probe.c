@@ -34,39 +34,10 @@ static int probe_t1564_002_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1564_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-
-#if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\SpecialAccounts\\UserList", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1564.002\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1564.002 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
-#else
-    bool path1_exists = (access("/var/lib/AccountsService/users", F_OK) == 0);
-    bool path1_write_blocked = (access("/var/lib/AccountsService/users", W_OK) != 0);
-    bool path2_write_blocked = (access("/etc/lightdm/users.conf", W_OK) != 0);
-    const char *verdict = (path1_write_blocked && path2_write_blocked) ? "SYSTEM_BOUNDARY_PROTECTED" : "SYSTEM_BOUNDARY_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1564.002\",\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             path1_exists ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
-             verdict);
-
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1564.002 validation probe completed: %s", verdict);
-    return RICO_PROBE_OK;
-#endif
+    return rico_probe_exec_boundary_audit(
+        ctx, "T1564.002", RICO_REG_HKLM,
+        "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\SpecialAccounts\\UserList",
+        "/var/lib/AccountsService/users", "/etc/lightdm/users.conf");
 }
 
 static int probe_t1564_002_gather_evidence(rico_probe_ctx_t *ctx) {

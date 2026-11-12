@@ -36,44 +36,65 @@ static int probe_t1070_005_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1070.005\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1070.005 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx, "T1070.005", RICO_REG_HKLM,
+        "SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation",
+        "/etc/fstab", "/proc/mounts");
 #else
-    bool path1_write_blocked = (access("/etc/fstab", W_OK) != 0);
-    bool path2_write_blocked = (access("/proc/mounts", W_OK) != 0);
-    bool proc_readable = false;
-    int fd = open("/proc/mounts", O_RDONLY);
-    if (fd >= 0) {
-        char sample[128];
-        memset(sample, 0, sizeof(sample));
-        ssize_t n = read(fd, sample, sizeof(sample) - 1);
-        close(fd);
-        proc_readable = (n > 0);
-        explicit_bzero(sample, sizeof(sample));
-    }
-    const char *verdict = path1_write_blocked ? "KERNEL_AND_DAC_POSTURE_AUDITED" : "DAC_WRITE_EXPOSED";
+    bool p1_exists = false;
+    bool p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/fstab", &p1_exists, &p1_blocked);
 
+    bool p2_exists = false;
+    bool p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/proc/mounts", &p2_exists, &p2_blocked);
+
+    bool mounts_readable = false;
+    int net_share_mounts = 0;
+    char mounts_buf[8192];
+    size_t mounts_len = 0;
+    if (rico_probe_read_text_bounded("/proc/mounts", mounts_buf, sizeof(mounts_buf), &mounts_len) == 0 && mounts_len > 0) {
+        mounts_readable = true;
+        const char *p = mounts_buf;
+        while (p && *p) {
+            const char *nl = strchr(p, '\n');
+            size_t linelen = nl ? (size_t)(nl - p) : strlen(p);
+            const char *s1 = memchr(p, ' ', linelen);
+            if (s1) {
+                size_t rem1 = linelen - (size_t)(s1 + 1 - p);
+                const char *s2 = memchr(s1 + 1, ' ', rem1);
+                if (s2) {
+                    const char *fstype = s2 + 1;
+                    size_t rem2 = linelen - (size_t)(fstype - p);
+                    if ((rem2 >= 5 && strncmp(fstype, "cifs ", 5) == 0) ||
+                        (rem2 >= 5 && strncmp(fstype, "smb3 ", 5) == 0) ||
+                        (rem2 >= 4 && strncmp(fstype, "nfs ", 4) == 0) ||
+                        (rem2 >= 5 && strncmp(fstype, "nfs4 ", 5) == 0) ||
+                        (rem2 >= 6 && strncmp(fstype, "sshfs ", 6) == 0)) {
+                        net_share_mounts++;
+                    }
+                }
+            }
+            p = nl ? (nl + 1) : NULL;
+        }
+    }
+    rico_probe_secure_zero(mounts_buf, sizeof(mounts_buf));
+
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1070.005\",\"proc_telemetry_read\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             proc_readable ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"technique_id\":\"T1070.005\",\"fstab_status\":\"%s\",\"mounts_status\":\"%s\","
+             "\"mounts_readable\":%s,\"network_share_mounts\":%d,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             mounts_readable ? "true" : "false", net_share_mounts,
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1070.005 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1070.005 network share/fstab audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

@@ -36,44 +36,87 @@ static int probe_t1497_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0");
+    SYSTEM_INFO sys_info;
+    GetSystemInfo(&sys_info);
+    unsigned long cpu_count = (unsigned long)sys_info.dwNumberOfProcessors;
+
+    MEMORYSTATUSEX mem_stat;
+    memset(&mem_stat, 0, sizeof(mem_stat));
+    mem_stat.dwLength = sizeof(mem_stat);
+    unsigned long long mem_total_mb = 0;
+    if (GlobalMemoryStatusEx(&mem_stat)) {
+        mem_total_mb = (unsigned long long)(mem_stat.ullTotalPhys / (1024ULL * 1024ULL));
+    }
+    bool low_resource_profile = (cpu_count > 0 && cpu_count < 2) || (mem_total_mb > 0 && mem_total_mb < 2048ULL);
+    const char *verdict = rico_probe_reg_verdict(reg_st);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1497.001\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1497.001\",\"reg_status\":\"%s\","
+             "\"dacl_write_blocked\":%s,\"cpu_count\":%lu,\"mem_total_mb\":%llu,"
+             "\"low_resource_sandbox_profile\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(reg_st),
+             (reg_st != RICO_PATH_WRITABLE) ? "true" : "false",
+             cpu_count, mem_total_mb,
+             low_resource_profile ? "true" : "false",
+             verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1497.001 Windows DACL audit completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1497.001 Windows sandbox hardware audit: %s", verdict);
     return RICO_PROBE_OK;
 #else
-    bool path1_write_blocked = (access("/proc/meminfo", W_OK) != 0);
-    bool path2_write_blocked = (access("/proc/cpuinfo", W_OK) != 0);
-    bool proc_readable = false;
-    int fd = open("/proc/meminfo", O_RDONLY);
-    if (fd >= 0) {
-        char sample[128];
-        memset(sample, 0, sizeof(sample));
-        ssize_t n = read(fd, sample, sizeof(sample) - 1);
-        close(fd);
-        proc_readable = (n > 0);
-        explicit_bzero(sample, sizeof(sample));
+    bool p1_exists = false;
+    bool p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/proc/meminfo", &p1_exists, &p1_blocked);
+
+    bool p2_exists = false;
+    bool p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/proc/cpuinfo", &p2_exists, &p2_blocked);
+
+    long cpu_count = sysconf(_SC_NPROCESSORS_ONLN);
+    unsigned long long mem_total_mb = 0;
+    bool meminfo_readable = false;
+
+    char mem_buf[2048];
+    size_t mem_len = 0;
+    if (rico_probe_read_text_bounded("/proc/meminfo", mem_buf, sizeof(mem_buf), &mem_len) == 0 && mem_len > 0) {
+        meminfo_readable = true;
+        const char *mt = strstr(mem_buf, "MemTotal:");
+        if (mt) {
+            unsigned long long kb = strtoull(mt + 9, NULL, 10);
+            mem_total_mb = kb / 1024ULL;
+        }
     }
-    const char *verdict = path1_write_blocked ? "KERNEL_AND_DAC_POSTURE_AUDITED" : "DAC_WRITE_EXPOSED";
+    rico_probe_secure_zero(mem_buf, sizeof(mem_buf));
+
+    bool hypervisor_flag = false;
+    char cpu_buf[4096];
+    size_t cpu_len = 0;
+    if (rico_probe_read_text_bounded("/proc/cpuinfo", cpu_buf, sizeof(cpu_buf), &cpu_len) == 0 && cpu_len > 0) {
+        hypervisor_flag = (strstr(cpu_buf, "hypervisor") != NULL);
+    }
+    rico_probe_secure_zero(cpu_buf, sizeof(cpu_buf));
+
+    bool low_resource_profile = ((cpu_count > 0 && cpu_count < 2) || (mem_total_mb > 0 && mem_total_mb < 2048ULL));
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1497.001\",\"proc_telemetry_read\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             proc_readable ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"technique_id\":\"T1497.001\",\"meminfo_status\":\"%s\",\"cpuinfo_status\":\"%s\","
+             "\"meminfo_readable\":%s,\"cpu_count\":%ld,\"mem_total_mb\":%llu,"
+             "\"hypervisor_cpu_flag\":%s,\"low_resource_sandbox_profile\":%s,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             meminfo_readable ? "true" : "false", cpu_count, mem_total_mb,
+             hypervisor_flag ? "true" : "false", low_resource_profile ? "true" : "false",
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1497.001 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1497.001 sandbox hardware threshold audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

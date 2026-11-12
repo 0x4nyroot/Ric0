@@ -32,48 +32,91 @@ static int probe_t1069_002_pre_check(rico_probe_ctx_t *ctx) {
     return RICO_PROBE_OK;
 }
 
+static void extract_nss_sources(const char *buf, const char *key, char *out, size_t out_cap) {
+    if (!buf || !key || !out || out_cap == 0) return;
+    snprintf(out, out_cap, "none");
+    size_t klen = strlen(key);
+    const char *p = buf;
+    while (p && *p) {
+        const char *eol = strchr(p, '\n');
+        size_t linelen = eol ? (size_t)(eol - p) : strlen(p);
+        while (linelen > 0 && (*p == ' ' || *p == '\t')) {
+            p++;
+            linelen--;
+        }
+        if (linelen > klen && *p != '#' && strncmp(p, key, klen) == 0 && p[klen] == ':') {
+            const char *val = p + klen + 1;
+            size_t rem = linelen - (klen + 1);
+            while (rem > 0 && (*val == ' ' || *val == '\t')) {
+                val++;
+                rem--;
+            }
+            const char *hash = memchr(val, '#', rem);
+            if (hash) rem = (size_t)(hash - val);
+            while (rem > 0 && (val[rem - 1] == ' ' || val[rem - 1] == '\t' || val[rem - 1] == '\r')) {
+                rem--;
+            }
+            char raw[96];
+            size_t copy_len = rem < sizeof(raw) - 1 ? rem : sizeof(raw) - 1;
+            memcpy(raw, val, copy_len);
+            raw[copy_len] = '\0';
+            if (copy_len > 0) {
+                rico_probe_sanitize_json_ascii(raw, out, out_cap);
+            }
+            rico_probe_secure_zero(raw, sizeof(raw));
+            return;
+        }
+        p = eol ? (eol + 1) : NULL;
+    }
+}
+
 static int probe_t1069_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Group Policy", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1069.002\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1069.002 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx, "T1069.002", RICO_REG_HKLM,
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Group Policy",
+        "/etc/nsswitch.conf", "/etc/sudoers");
 #else
-    bool path1_write_blocked = (access("/etc/nsswitch.conf", W_OK) != 0);
-    bool path2_write_blocked = (access("/etc/sudoers", W_OK) != 0);
-    bool proc_readable = false;
-    int fd = open("/etc/nsswitch.conf", O_RDONLY);
-    if (fd >= 0) {
-        char sample[128];
-        memset(sample, 0, sizeof(sample));
-        ssize_t n = read(fd, sample, sizeof(sample) - 1);
-        close(fd);
-        proc_readable = (n > 0);
-        explicit_bzero(sample, sizeof(sample));
-    }
-    const char *verdict = path1_write_blocked ? "KERNEL_AND_DAC_POSTURE_AUDITED" : "DAC_WRITE_EXPOSED";
+    bool p1_exists = false;
+    bool p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/nsswitch.conf", &p1_exists, &p1_blocked);
 
+    bool p2_exists = false;
+    bool p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/sudoers", &p2_exists, &p2_blocked);
+
+    bool nss_readable = false;
+    char passwd_sources[96];
+    char group_sources[96];
+    snprintf(passwd_sources, sizeof(passwd_sources), "unreadable");
+    snprintf(group_sources, sizeof(group_sources), "unreadable");
+
+    char nss_buf[4096];
+    size_t nss_len = 0;
+    if (rico_probe_read_text_bounded("/etc/nsswitch.conf", nss_buf, sizeof(nss_buf), &nss_len) == 0 && nss_len > 0) {
+        nss_readable = true;
+        extract_nss_sources(nss_buf, "passwd", passwd_sources, sizeof(passwd_sources));
+        extract_nss_sources(nss_buf, "group", group_sources, sizeof(group_sources));
+    }
+    rico_probe_secure_zero(nss_buf, sizeof(nss_buf));
+
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1069.002\",\"proc_telemetry_read\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             proc_readable ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"technique_id\":\"T1069.002\",\"nsswitch_status\":\"%s\",\"sudoers_status\":\"%s\","
+             "\"nsswitch_readable\":%s,\"passwd_sources\":\"%s\",\"group_sources\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             nss_readable ? "true" : "false", passwd_sources, group_sources,
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1069.002 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1069.002 domain/NSS identity boundary audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

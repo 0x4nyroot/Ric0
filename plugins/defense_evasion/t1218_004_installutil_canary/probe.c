@@ -23,11 +23,6 @@
 
 #include "rico_probe.h"
 
-#if !defined(_WIN32)
-static void probe_t1218_004_canary_path(char *buf, size_t max) {
-    snprintf(buf, max, "/tmp/rico_t1218_004_canary_%d.cfg", (int)getpid());
-}
-#endif
 static int probe_t1218_004_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
@@ -40,80 +35,80 @@ static int probe_t1218_004_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1218_004_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
+    const char *startup_hooks = getenv("DOTNET_STARTUP_HOOKS");
+    bool dotnet_hooks_set = (startup_hooks != NULL && startup_hooks[0] != '\0');
+
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\.NETFramework", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\.NETFramework");
+    uint32_t latest_clr = 0;
+    bool latest_clr_set = (rico_probe_read_reg_dword(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\.NETFramework",
+        "OnlyUseLatestCLR", &latest_clr) == 0);
+    const char *verdict = dotnet_hooks_set
+                              ? "DOTNET_STARTUP_HOOKS_ENV_SET"
+                              : rico_probe_reg_verdict(reg_st);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1218.004\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1218.004\",\"reg_status\":\"%s\","
+             "\"dacl_write_blocked\":%s,\"only_use_latest_clr_set\":%s,\"only_use_latest_clr\":%u,"
+             "\"dotnet_startup_hooks_set\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(reg_st),
+             (reg_st != RICO_PATH_WRITABLE) ? "true" : "false",
+             latest_clr_set ? "true" : "false",
+             (unsigned int)latest_clr,
+             dotnet_hooks_set ? "true" : "false",
+             verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1218.004 Windows DACL audit completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1218.004 .NET/InstallUtil runtime policy audit: %s", verdict);
     return RICO_PROBE_OK;
 #else
-    char canary_path[256];
-    probe_t1218_004_canary_path(canary_path, sizeof(canary_path));
-    unlink(canary_path);
+    bool p1_exists = false;
+    bool p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/usr/lib/dotnet", &p1_exists, &p1_blocked);
 
-    bool canary_staged = false;
-    int fd = open(canary_path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);
-    if (fd >= 0) {
-        const char *payload = "RRIC00_CANARY_T1218.004_VALIDATION_ARTIFACT\n";
-        ssize_t w = write(fd, payload, strlen(payload));
-        close(fd);
-        canary_staged = (w > 0);
-    }
+    bool p2_exists = false;
+    bool p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/dotnet", &p2_exists, &p2_blocked);
 
-    bool path1_write_blocked = (access("/tmp", W_OK) != 0);
-    bool path2_write_blocked = (access("/var/tmp", W_OK) != 0);
-    const char *verdict = canary_staged ? "CANARY_STAGED_AND_AUDITED" : "CANARY_STAGE_BLOCKED";
+    bool dotnet_cli_present = (access("/usr/bin/dotnet", X_OK) == 0);
+    const char *verdict = dotnet_hooks_set
+                              ? "DOTNET_STARTUP_HOOKS_ENV_SET"
+                              : rico_probe_boundary_verdict(st1, st2);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1218.004\",\"canary_staged\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             canary_staged ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"technique_id\":\"T1218.004\",\"dotnet_cli_present\":%s,\"dotnet_startup_hooks_set\":%s,"
+             "\"usr_lib_dotnet_status\":\"%s\",\"etc_dotnet_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             dotnet_cli_present ? "true" : "false",
+             dotnet_hooks_set ? "true" : "false",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1218.004 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1218.004 .NET/InstallUtil proxy execution audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }
 
 static int probe_t1218_004_gather_evidence(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_add_evidence(ctx, "installutil_proxy_canary", "t1218-004-installutil-canary", ctx->telemetry_json);
+    return rico_probe_add_evidence(ctx, "installutil_proxy_audit", "t1218-004-installutil-audit", ctx->telemetry_json);
 }
 
 static int probe_t1218_004_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-#if !defined(_WIN32)
-    char canary_path[256];
-    probe_t1218_004_canary_path(canary_path, sizeof(canary_path));
-    unlink(canary_path);
-#endif
     ctx->cleanup_success = true;
     return RICO_PROBE_OK;
 }
 
 static int probe_t1218_004_verify_zero_residue(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-#if !defined(_WIN32)
-    char canary_path[256];
-    probe_t1218_004_canary_path(canary_path, sizeof(canary_path));
-    struct stat st;
-    if (stat(canary_path, &st) == 0) {
-        ctx->system_residue_detected = true;
-        unlink(canary_path);
-        return RICO_PROBE_ERR_FAILED;
-    }
-#endif
     ctx->system_residue_detected = false;
     return RICO_PROBE_OK;
 }

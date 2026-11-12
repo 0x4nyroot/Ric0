@@ -35,37 +35,61 @@ static int probe_t1087_004_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1087_004_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
+    const char *gcp_cred = getenv("GOOGLE_APPLICATION_CREDENTIALS");
+    const char *aws_prof = getenv("AWS_PROFILE");
+    const char *az_cfg = getenv("AZURE_CONFIG_DIR");
+    bool has_gcp = (gcp_cred != NULL && gcp_cred[0] != '\0');
+    bool has_aws = (aws_prof != NULL && aws_prof[0] != '\0');
+    bool has_az = (az_cfg != NULL && az_cfg[0] != '\0');
+    int cloud_env_vars_set = (has_gcp ? 1 : 0) + (has_aws ? 1 : 0) + (has_az ? 1 : 0);
+
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Google\\CloudSDK", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(RICO_REG_HKLM, "Software\\Google\\CloudSDK");
+    const char *verdict = rico_probe_reg_verdict(reg_st);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1087.004\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1087.004\",\"reg_status\":\"%s\","
+             "\"dacl_write_blocked\":%s,\"cloud_env_vars_set\":%d,\"gcp_env_present\":%s,"
+             "\"aws_profile_present\":%s,\"azure_cfg_present\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(reg_st),
+             (reg_st != RICO_PATH_WRITABLE) ? "true" : "false",
+             cloud_env_vars_set,
+             has_gcp ? "true" : "false",
+             has_aws ? "true" : "false",
+             has_az ? "true" : "false",
+             verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1087.004 Windows DACL audit completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1087.004 cloud identity & DACL audit: %s", verdict);
     return RICO_PROBE_OK;
 #else
-    const char *env_val = getenv("GOOGLE_APPLICATION_CREDENTIALS");
-    bool env_present = (env_val != NULL && env_val[0] != '\0');
-    bool path1_write_blocked = (access("/etc/boto.cfg", W_OK) != 0);
-    bool path2_write_blocked = (access("/run/cloud-init/instance-data.json", W_OK) != 0);
-    const char *verdict = (path1_write_blocked && path2_write_blocked) ? "ENV_AND_DAC_PROTECTED" : "DAC_WRITE_EXPOSED";
+    bool p1_exists = false;
+    bool p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/boto.cfg", &p1_exists, &p1_blocked);
 
+    bool p2_exists = false;
+    bool p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/run/cloud-init/instance-data.json", &p2_exists, &p2_blocked);
+
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1087.004\",\"env_key\":\"GOOGLE_APPLICATION_CREDENTIALS\",\"env_present\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             env_present ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"technique_id\":\"T1087.004\",\"cloud_env_vars_set\":%d,\"gcp_env_present\":%s,"
+             "\"aws_profile_present\":%s,\"azure_cfg_present\":%s,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             cloud_env_vars_set,
+             has_gcp ? "true" : "false",
+             has_aws ? "true" : "false",
+             has_az ? "true" : "false",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1087.004 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1087.004 cloud account boundary audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

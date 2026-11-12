@@ -36,35 +36,42 @@ static int probe_t1070_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Services\\EventLog\\System", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1070.002\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1070.002 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx, "T1070.002", RICO_REG_HKLM,
+        "SYSTEM\\CurrentControlSet\\Services\\EventLog\\System",
+        "/var/log/syslog", "/var/log/auth.log");
 #else
-    bool path1_exists = (access("/var/log/syslog", F_OK) == 0);
-    bool path1_write_blocked = (access("/var/log/syslog", W_OK) != 0);
-    bool path2_write_blocked = (access("/var/log/auth.log", W_OK) != 0);
-    const char *verdict = (path1_write_blocked && path2_write_blocked) ? "SYSTEM_BOUNDARY_PROTECTED" : "SYSTEM_BOUNDARY_WRITABLE";
+    bool p1_exists = false;
+    bool p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/var/log/syslog", &p1_exists, &p1_blocked);
+
+    bool p2_exists = false;
+    bool p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/var/log/auth.log", &p2_exists, &p2_blocked);
+
+    bool p3_exists = false;
+    bool p3_blocked = true;
+    rico_probe_path_status_t st3 = rico_probe_audit_path("/var/log/messages", &p3_exists, &p3_blocked);
+
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
+    if (st3 == RICO_PATH_WRITABLE) {
+        verdict = "SYSTEM_BOUNDARY_WRITABLE";
+    }
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1070.002\",\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             path1_exists ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"technique_id\":\"T1070.002\",\"syslog_status\":\"%s\",\"authlog_status\":\"%s\","
+             "\"messages_status\":\"%s\",\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,\"messages_exists\":%s,"
+             "\"messages_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2), rico_probe_path_status_str(st3),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             p3_exists ? "true" : "false", p3_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1070.002 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1070.002 Linux system log DAC audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

@@ -36,35 +36,47 @@ static int probe_t1482_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1482\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1482 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx, "T1482", RICO_REG_HKLM,
+        "SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters",
+        "/etc/krb5.conf", "/etc/samba/smb.conf");
 #else
-    bool path1_exists = (access("/etc/krb5.conf", F_OK) == 0);
-    bool path1_write_blocked = (access("/etc/krb5.conf", W_OK) != 0);
-    bool path2_write_blocked = (access("/etc/samba/smb.conf", W_OK) != 0);
-    const char *verdict = (path1_write_blocked && path2_write_blocked) ? "SYSTEM_BOUNDARY_PROTECTED" : "SYSTEM_BOUNDARY_WRITABLE";
+    bool p1_exists = false;
+    bool p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/krb5.conf", &p1_exists, &p1_blocked);
 
+    bool p2_exists = false;
+    bool p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/samba/smb.conf", &p2_exists, &p2_blocked);
+
+    bool krb5_readable = false;
+    bool default_realm_set = false;
+    char krb_buf[4096];
+    size_t krb_len = 0;
+    if (rico_probe_read_text_bounded("/etc/krb5.conf", krb_buf, sizeof(krb_buf), &krb_len) == 0 && krb_len > 0) {
+        krb5_readable = true;
+        char realm_tok[64];
+        memset(realm_tok, 0, sizeof(realm_tok));
+        default_realm_set = rico_probe_extract_kv_token(krb_buf, "default_realm", realm_tok, sizeof(realm_tok));
+        rico_probe_secure_zero(realm_tok, sizeof(realm_tok));
+    }
+    rico_probe_secure_zero(krb_buf, sizeof(krb_buf));
+
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1482\",\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             path1_exists ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"technique_id\":\"T1482\",\"krb5_status\":\"%s\",\"smb_status\":\"%s\","
+             "\"krb5_readable\":%s,\"default_realm_configured\":%s,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             krb5_readable ? "true" : "false", default_realm_set ? "true" : "false",
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1482 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1482 domain trust/Kerberos audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

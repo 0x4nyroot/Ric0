@@ -36,35 +36,58 @@ static int probe_t1006_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Services\\disk", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Services\\disk");
+    HANDLE hdev = CreateFileA("\\\\.\\PhysicalDrive0", GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              NULL, OPEN_EXISTING, 0, NULL);
+    bool raw_disk_read_blocked = (hdev == INVALID_HANDLE_VALUE);
+    DWORD dev_err = raw_disk_read_blocked ? GetLastError() : 0;
+    if (hdev != INVALID_HANDLE_VALUE) {
+        CloseHandle(hdev);
+    }
+    const char *verdict = raw_disk_read_blocked ? "PHYSICAL_DRIVE_READ_BLOCKED" : "PHYSICAL_DRIVE_READ_PERMITTED";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1006\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1006\",\"reg_status\":\"%s\","
+             "\"raw_disk_read_blocked\":%s,\"win32_error\":%lu,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(reg_st),
+             raw_disk_read_blocked ? "true" : "false",
+             (unsigned long)dev_err,
+             verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1006 Windows DACL audit completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1006 PhysicalDrive0 raw disk audit: %s", verdict);
     return RICO_PROBE_OK;
 #else
-    bool path1_exists = (access("/dev/sda", F_OK) == 0);
-    bool path1_write_blocked = (access("/dev/sda", W_OK) != 0);
-    bool path2_write_blocked = (access("/dev/nvme0n1", W_OK) != 0);
-    const char *verdict = (path1_write_blocked && path2_write_blocked) ? "SYSTEM_BOUNDARY_PROTECTED" : "SYSTEM_BOUNDARY_WRITABLE";
+    bool p1_exists = false;
+    bool p1_wblocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/dev/sda", &p1_exists, &p1_wblocked);
+    bool sda_read_blocked = (access("/dev/sda", R_OK) != 0);
+
+    bool p2_exists = false;
+    bool p2_wblocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/dev/nvme0n1", &p2_exists, &p2_wblocked);
+    bool nvme_read_blocked = (access("/dev/nvme0n1", R_OK) != 0);
+
+    const char *verdict = rico_probe_boundary_verdict(st1, st2);
+    if ((p1_exists && !sda_read_blocked) || (p2_exists && !nvme_read_blocked)) {
+        verdict = "RAW_BLOCK_DEVICE_READABLE";
+    }
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1006\",\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             path1_exists ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             "{\"technique_id\":\"T1006\",\"sda_status\":\"%s\",\"nvme_status\":\"%s\","
+             "\"sda_exists\":%s,\"sda_read_blocked\":%s,\"sda_write_blocked\":%s,"
+             "\"nvme_exists\":%s,\"nvme_read_blocked\":%s,\"nvme_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", sda_read_blocked ? "true" : "false", p1_wblocked ? "true" : "false",
+             p2_exists ? "true" : "false", nvme_read_blocked ? "true" : "false", p2_wblocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1006 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1006 raw block device read/write boundary audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }

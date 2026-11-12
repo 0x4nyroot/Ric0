@@ -24,8 +24,9 @@
 #include "rico_probe.h"
 
 #if !defined(_WIN32)
-static void probe_t1036_006_canary_path(char *buf, size_t max) {
-    snprintf(buf, max, "/tmp/rico_t1036_006_canary_%d.txt ", (int)getpid());
+static void probe_t1036_006_canary_path(char *buf, size_t max, bool with_trailing_space) {
+    snprintf(buf, max, "/tmp/rico_t1036_006_canary_%d.txt%s",
+             (int)getpid(), with_trailing_space ? " " : "");
 }
 #endif
 static int probe_t1036_006_pre_check(rico_probe_ctx_t *ctx) {
@@ -41,47 +42,47 @@ static int probe_t1036_006_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    HKEY hkey = NULL;
-    LONG res = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer", 0, KEY_WRITE, &hkey);
-    bool write_blocked = (res != ERROR_SUCCESS);
-    if (!write_blocked && hkey) RegCloseKey(hkey);
-    const char *verdict = write_blocked ? "WIN32_DACL_WRITE_BLOCKED" : "WIN32_DACL_WRITABLE";
-
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1036.006\",\"dacl_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             write_blocked ? "true" : "false", verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1036.006 Windows DACL audit completed: %s", verdict);
-    return RICO_PROBE_OK;
+    return rico_probe_exec_boundary_audit(
+        ctx, "T1036.006", RICO_REG_HKLM,
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer",
+        "/tmp", "/var/tmp");
 #else
     char canary_path[256];
-    probe_t1036_006_canary_path(canary_path, sizeof(canary_path));
-    unlink(canary_path);
+    char trimmed_path[256];
+    probe_t1036_006_canary_path(canary_path, sizeof(canary_path), true);
+    probe_t1036_006_canary_path(trimmed_path, sizeof(trimmed_path), false);
+    rico_probe_remove_canary_file(canary_path);
 
     bool canary_staged = false;
-    int fd = open(canary_path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);
-    if (fd >= 0) {
-        const char *payload = "RRIC00_CANARY_T1036.006_VALIDATION_ARTIFACT\n";
-        ssize_t w = write(fd, payload, strlen(payload));
-        close(fd);
-        canary_staged = (w > 0);
+    bool preserves_trailing_space = false;
+    if (rico_probe_stage_canary_file(
+            canary_path, "RRIC00_CANARY_T1036.006_TRAILING_SPACE\n", &canary_staged) == 0 &&
+        canary_staged) {
+        struct stat st_space;
+        struct stat st_trimmed;
+        bool exists_with_space = (lstat(canary_path, &st_space) == 0);
+        bool exists_trimmed = (lstat(trimmed_path, &st_trimmed) == 0);
+        preserves_trailing_space = (exists_with_space && !exists_trimmed);
     }
 
-    bool path1_write_blocked = (access("/tmp", W_OK) != 0);
-    bool path2_write_blocked = (access("/var/tmp", W_OK) != 0);
-    const char *verdict = canary_staged ? "CANARY_STAGED_AND_AUDITED" : "CANARY_STAGE_BLOCKED";
+    struct stat tmp_st;
+    bool tmp_sticky = (stat("/tmp", &tmp_st) == 0 && (tmp_st.st_mode & S_ISVTX) != 0);
+    const char *verdict = canary_staged
+                              ? (preserves_trailing_space ? "TRAILING_SPACE_PRESERVED_BY_VFS" : "TRAILING_SPACE_CANONICALIZED")
+                              : "CANARY_STAGE_BLOCKED";
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1036.006\",\"canary_staged\":%s,\"path1_write_blocked\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             "{\"technique_id\":\"T1036.006\",\"canary_staged\":%s,"
+             "\"vfs_preserves_trailing_space\":%s,\"tmp_sticky_bit\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
              canary_staged ? "true" : "false",
-             path1_write_blocked ? "true" : "false",
-             path2_write_blocked ? "true" : "false",
+             preserves_trailing_space ? "true" : "false",
+             tmp_sticky ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1036.006 validation probe completed: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1036.006 trailing-space filename audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }
@@ -95,8 +96,8 @@ static int probe_t1036_006_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 #if !defined(_WIN32)
     char canary_path[256];
-    probe_t1036_006_canary_path(canary_path, sizeof(canary_path));
-    unlink(canary_path);
+    probe_t1036_006_canary_path(canary_path, sizeof(canary_path), true);
+    rico_probe_remove_canary_file(canary_path);
 #endif
     ctx->cleanup_success = true;
     return RICO_PROBE_OK;
@@ -106,11 +107,11 @@ static int probe_t1036_006_verify_zero_residue(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 #if !defined(_WIN32)
     char canary_path[256];
-    probe_t1036_006_canary_path(canary_path, sizeof(canary_path));
+    probe_t1036_006_canary_path(canary_path, sizeof(canary_path), true);
     struct stat st;
-    if (stat(canary_path, &st) == 0) {
+    if (lstat(canary_path, &st) == 0) {
         ctx->system_residue_detected = true;
-        unlink(canary_path);
+        rico_probe_remove_canary_file(canary_path);
         return RICO_PROBE_ERR_FAILED;
     }
 #endif
