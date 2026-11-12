@@ -502,8 +502,68 @@ static void test_appsec_probes_http_verdict(void) {
     printf("    ✓ HTTP status parsing (403 vs 200) and verdict fidelity empirically verified.\n");
 }
 
+static void test_sdk_audit_and_canary_helpers(void) {
+    printf("  [TEST] SDK Path, Bounded Read, Secure Zero & Canary Helpers...\n");
+    bool exists = true;
+    bool write_blocked = true;
+    rico_probe_path_status_t st = rico_probe_audit_path(
+        "/nonexistent/rric00_sdk_missing_path_987654", &exists, &write_blocked);
+    assert(st == RICO_PATH_MISSING);
+    assert(exists == false);
+    assert(write_blocked == false);
+    assert(strcmp(rico_probe_path_status_str(st), "MISSING") == 0);
+
+    if (geteuid() != 0) {
+        st = rico_probe_audit_path("/etc/passwd", &exists, &write_blocked);
+        assert(st == RICO_PATH_WRITE_BLOCKED);
+        assert(exists == true);
+        assert(write_blocked == true);
+        assert(strcmp(rico_probe_path_status_str(st), "WRITE_BLOCKED") == 0);
+    }
+
+    char tmp_path[128];
+    snprintf(tmp_path, sizeof(tmp_path), "/tmp/rric00_sdk_canary_%ld.tmp", (long)getpid());
+    rico_probe_remove_canary_file(tmp_path);
+
+    bool staged = false;
+    assert(rico_probe_stage_canary_file(tmp_path, "canary-payload", &staged) == RICO_PROBE_OK);
+    assert(staged == true);
+    /* Second stage with O_EXCL must fail without overwriting. */
+    assert(rico_probe_stage_canary_file(tmp_path, "overwrite", &staged) != RICO_PROBE_OK);
+    assert(staged == false);
+
+    st = rico_probe_audit_path(tmp_path, &exists, &write_blocked);
+    assert(st == RICO_PATH_WRITABLE);
+    assert(exists == true);
+    assert(write_blocked == false);
+
+    char small_buf[8];
+    size_t out_len = 0;
+    assert(rico_probe_read_text_bounded(tmp_path, small_buf, sizeof(small_buf), &out_len) == RICO_PROBE_OK);
+    assert(out_len == 7);
+    assert(strcmp(small_buf, "canary-") == 0);
+
+    char full_buf[64];
+    assert(rico_probe_read_text_bounded(tmp_path, full_buf, sizeof(full_buf), &out_len) == RICO_PROBE_OK);
+    assert(out_len == strlen("canary-payload"));
+    assert(strcmp(full_buf, "canary-payload") == 0);
+
+    rico_probe_secure_zero(full_buf, sizeof(full_buf));
+    for (size_t i = 0; i < sizeof(full_buf); i++) {
+        assert(full_buf[i] == 0);
+    }
+
+    rico_probe_remove_canary_file(tmp_path);
+    st = rico_probe_audit_path(tmp_path, &exists, &write_blocked);
+    assert(st == RICO_PATH_MISSING);
+    assert(exists == false);
+
+    printf("    ✓ SDK audit_path, read_text_bounded, secure_zero, and canary helpers verified.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
+    test_sdk_audit_and_canary_helpers();
     test_engine_init_and_catalog_count();
     test_probe_lookup();
     test_probe_engine_filtering();

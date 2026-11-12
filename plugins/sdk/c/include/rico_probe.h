@@ -310,6 +310,54 @@ int rico_probe_https_exchange(
 );
 
 /* ============================================================================
+ * FILESYSTEM, REGISTRY & ZERO-RESIDUE AUDIT HELPERS
+ * ============================================================================ */
+
+typedef enum {
+    RICO_PATH_MISSING       = 0,
+    RICO_PATH_WRITE_BLOCKED = 1,
+    RICO_PATH_WRITABLE      = 2,
+    RICO_PATH_AUDIT_ERROR   = 3
+} rico_probe_path_status_t;
+
+typedef enum {
+    RICO_REG_HKLM = 0,
+    RICO_REG_HKCU = 1,
+    RICO_REG_HKCR = 2,
+    RICO_REG_HKU  = 3
+} rico_reg_root_t;
+
+void rico_probe_secure_zero(void *ptr, size_t len);
+const char *rico_probe_path_status_str(rico_probe_path_status_t status);
+rico_probe_path_status_t rico_probe_audit_path(
+    const char *path,
+    bool *exists_out,
+    bool *write_blocked_out
+);
+rico_probe_path_status_t rico_probe_audit_reg_write(
+    rico_reg_root_t root,
+    const char *subkey
+);
+int rico_probe_read_reg_dword(
+    rico_reg_root_t root,
+    const char *subkey,
+    const char *value_name,
+    uint32_t *out_val
+);
+int rico_probe_read_text_bounded(
+    const char *path,
+    char *buf,
+    size_t buf_cap,
+    size_t *out_len
+);
+int rico_probe_stage_canary_file(
+    const char *path,
+    const char *content,
+    bool *staged_out
+);
+void rico_probe_remove_canary_file(const char *path);
+
+/* ============================================================================
  * STANDALONE PROBE HARNESS
  * ============================================================================ */
 

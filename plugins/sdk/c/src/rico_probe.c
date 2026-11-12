@@ -31,6 +31,8 @@ static void ensure_winsock_initialized(void) {
 }
 #else
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -76,7 +78,7 @@ static const uint32_t K256[64] = {
 };
 
 static void rico_sha256_transform(rico_internal_sha256_ctx_t *ctx, const uint8_t data[64]) {
-    uint32_t a, b, c, d, e, f, g, h, t1, t2, m[64];
+    uint32_t a, b, c, d, e, f, g, h, m[64];
 
     for (int i = 0, j = 0; i < 16; ++i, j += 4) {
         m[i] = ((uint32_t)data[j] << 24) | ((uint32_t)data[j + 1] << 16) |
@@ -96,8 +98,8 @@ static void rico_sha256_transform(rico_internal_sha256_ctx_t *ctx, const uint8_t
     h = ctx->state[7];
 
     for (int i = 0; i < 64; ++i) {
-        t1 = h + EP1(e) + CH(e, f, g) + K256[i] + m[i];
-        t2 = EP0(a) + MAJ(a, b, c);
+        uint32_t t1 = h + EP1(e) + CH(e, f, g) + K256[i] + m[i];
+        uint32_t t2 = EP0(a) + MAJ(a, b, c);
         h = g;
         g = f;
         f = e;
@@ -350,10 +352,8 @@ int rico_probe_format_result_json(const rico_probe_ctx_t *ctx, char *out_buf, si
 #if defined(_WIN32)
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
-    ULARGE_INTEGER ull;
-    ull.LowPart = ft.dwLowDateTime;
-    ull.HighPart = ft.dwHighDateTime;
-    now_sec = (double)(ull.QuadPart - 116444736000000000ULL) / 10000000.0;
+    uint64_t ticks = ((uint64_t)ft.dwHighDateTime << 32) | (uint64_t)ft.dwLowDateTime;
+    now_sec = (double)(ticks - 116444736000000000ULL) / 10000000.0;
 #else
     struct timespec ts_real;
     clock_gettime(CLOCK_REALTIME, &ts_real);
@@ -1030,6 +1030,277 @@ int rico_probe_https_exchange(
 {
     if (target_port == 80) target_port = 443;
     return rico_probe_http_exchange(target_host, target_port, http_req, timeout_sec, out_resp);
+}
+
+void rico_probe_secure_zero(void *ptr, size_t len) {
+    rico_secure_wipe_internal(ptr, len);
+}
+
+const char *rico_probe_path_status_str(rico_probe_path_status_t status) {
+    switch (status) {
+        case RICO_PATH_MISSING:       return "MISSING";
+        case RICO_PATH_WRITE_BLOCKED: return "WRITE_BLOCKED";
+        case RICO_PATH_WRITABLE:      return "WRITABLE";
+        case RICO_PATH_AUDIT_ERROR:
+        default:                      return "AUDIT_ERROR";
+    }
+}
+
+rico_probe_path_status_t rico_probe_audit_path(
+    const char *path,
+    bool *exists_out,
+    bool *write_blocked_out)
+{
+    bool dummy_exists = false;
+    bool dummy_blocked = false;
+    if (!exists_out) exists_out = &dummy_exists;
+    if (!write_blocked_out) write_blocked_out = &dummy_blocked;
+
+    *exists_out = false;
+    *write_blocked_out = false;
+
+    if (!path || path[0] == '\0') {
+        return RICO_PATH_AUDIT_ERROR;
+    }
+
+#if defined(_WIN32)
+    DWORD attrs = GetFileAttributesA(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        DWORD err = GetLastError();
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
+            return RICO_PATH_MISSING;
+        }
+        if (err == ERROR_ACCESS_DENIED) {
+            *write_blocked_out = true;
+            return RICO_PATH_WRITE_BLOCKED;
+        }
+        return RICO_PATH_AUDIT_ERROR;
+    }
+
+    *exists_out = true;
+    if ((attrs & FILE_ATTRIBUTE_READONLY) != 0) {
+        *write_blocked_out = true;
+        return RICO_PATH_WRITE_BLOCKED;
+    }
+
+    DWORD desired_access = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 ? FILE_ADD_FILE : FILE_WRITE_DATA;
+    DWORD flags = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 ? FILE_FLAG_BACKUP_SEMANTICS : FILE_ATTRIBUTE_NORMAL;
+    HANDLE h = CreateFileA(
+        path,
+        desired_access,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        NULL,
+        OPEN_EXISTING,
+        flags,
+        NULL
+    );
+    if (h != INVALID_HANDLE_VALUE) {
+        CloseHandle(h);
+        *write_blocked_out = false;
+        return RICO_PATH_WRITABLE;
+    }
+
+    DWORD werr = GetLastError();
+    if (werr == ERROR_ACCESS_DENIED || werr == ERROR_WRITE_PROTECT || werr == ERROR_SHARING_VIOLATION) {
+        *write_blocked_out = true;
+        return RICO_PATH_WRITE_BLOCKED;
+    }
+    return RICO_PATH_AUDIT_ERROR;
+#else
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        if (errno == ENOENT || errno == ENOTDIR) {
+            return RICO_PATH_MISSING;
+        }
+        if (errno == EACCES) {
+            *write_blocked_out = true;
+            return RICO_PATH_WRITE_BLOCKED;
+        }
+        return RICO_PATH_AUDIT_ERROR;
+    }
+
+    *exists_out = true;
+    if (access(path, W_OK) == 0) {
+        *write_blocked_out = false;
+        return RICO_PATH_WRITABLE;
+    }
+    if (errno == EACCES || errno == EROFS || errno == EPERM) {
+        *write_blocked_out = true;
+        return RICO_PATH_WRITE_BLOCKED;
+    }
+    return RICO_PATH_AUDIT_ERROR;
+#endif
+}
+
+#if defined(_WIN32)
+static HKEY rico_map_reg_root(rico_reg_root_t root) {
+    switch (root) {
+        case RICO_REG_HKLM: return HKEY_LOCAL_MACHINE;
+        case RICO_REG_HKCU: return HKEY_CURRENT_USER;
+        case RICO_REG_HKCR: return HKEY_CLASSES_ROOT;
+        case RICO_REG_HKU:  return HKEY_USERS;
+        default:            return NULL;
+    }
+}
+#endif
+
+rico_probe_path_status_t rico_probe_audit_reg_write(rico_reg_root_t root, const char *subkey) {
+    if (!subkey || subkey[0] == '\0') {
+        return RICO_PATH_AUDIT_ERROR;
+    }
+#if defined(_WIN32)
+    HKEY hroot = rico_map_reg_root(root);
+    if (!hroot) return RICO_PATH_AUDIT_ERROR;
+
+    HKEY hk = NULL;
+    LONG rc = RegOpenKeyExA(hroot, subkey, 0, KEY_SET_VALUE | KEY_CREATE_SUB_KEY, &hk);
+    if (rc == ERROR_SUCCESS) {
+        RegCloseKey(hk);
+        return RICO_PATH_WRITABLE;
+    }
+    if (rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND) {
+        return RICO_PATH_MISSING;
+    }
+    if (rc == ERROR_ACCESS_DENIED) {
+        return RICO_PATH_WRITE_BLOCKED;
+    }
+    return RICO_PATH_AUDIT_ERROR;
+#else
+    (void)root;
+    return RICO_PATH_AUDIT_ERROR;
+#endif
+}
+
+int rico_probe_read_reg_dword(
+    rico_reg_root_t root,
+    const char *subkey,
+    const char *value_name,
+    uint32_t *out_val)
+{
+    if (!subkey || !value_name || !out_val) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    *out_val = 0;
+#if defined(_WIN32)
+    HKEY hroot = rico_map_reg_root(root);
+    if (!hroot) return RICO_PROBE_ERR_INVALID;
+
+    HKEY hk = NULL;
+    LONG rc = RegOpenKeyExA(hroot, subkey, 0, KEY_QUERY_VALUE, &hk);
+    if (rc != ERROR_SUCCESS) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    DWORD val_type = 0;
+    DWORD val_data = 0;
+    DWORD val_len = sizeof(val_data);
+    rc = RegQueryValueExA(hk, value_name, NULL, &val_type, (LPBYTE)&val_data, &val_len);
+    RegCloseKey(hk);
+    if (rc != ERROR_SUCCESS || val_type != REG_DWORD || val_len != sizeof(val_data)) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    *out_val = (uint32_t)val_data;
+    return RICO_PROBE_OK;
+#else
+    (void)root;
+    return RICO_PROBE_ERR_FAILED;
+#endif
+}
+
+int rico_probe_read_text_bounded(
+    const char *path,
+    char *buf,
+    size_t buf_cap,
+    size_t *out_len)
+{
+    if (out_len) *out_len = 0;
+    if (!path || path[0] == '\0' || !buf || buf_cap == 0) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    buf[0] = '\0';
+
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    size_t total = 0;
+    while (total + 1 < buf_cap) {
+        size_t chunk = fread(buf + total, 1, (buf_cap - 1) - total, fp);
+        if (chunk == 0) break;
+        total += chunk;
+    }
+    buf[total] = '\0';
+    int read_err = ferror(fp);
+    fclose(fp);
+
+    if (read_err) {
+        rico_probe_secure_zero(buf, buf_cap);
+        return RICO_PROBE_ERR_FAILED;
+    }
+    if (out_len) *out_len = total;
+    return RICO_PROBE_OK;
+}
+
+int rico_probe_stage_canary_file(
+    const char *path,
+    const char *content,
+    bool *staged_out)
+{
+    if (staged_out) *staged_out = false;
+    if (!path || path[0] == '\0' || !content) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    size_t content_len = strlen(content);
+
+#if defined(_WIN32)
+    HANDLE h = CreateFileA(
+        path,
+        GENERIC_WRITE,
+        0,
+        NULL,
+        CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL,
+        NULL
+    );
+    if (h == INVALID_HANDLE_VALUE) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    DWORD written = 0;
+    BOOL ok = WriteFile(h, content, (DWORD)content_len, &written, NULL);
+    CloseHandle(h);
+    if (!ok || (size_t)written != content_len) {
+        DeleteFileA(path);
+        return RICO_PROBE_ERR_FAILED;
+    }
+#else
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    size_t sent = 0;
+    while (sent < content_len) {
+        ssize_t w = write(fd, content + sent, content_len - sent);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            close(fd);
+            unlink(path);
+            return RICO_PROBE_ERR_FAILED;
+        }
+        sent += (size_t)w;
+    }
+    if (close(fd) != 0) {
+        unlink(path);
+        return RICO_PROBE_ERR_FAILED;
+    }
+#endif
+
+    if (staged_out) *staged_out = true;
+    return RICO_PROBE_OK;
+}
+
+void rico_probe_remove_canary_file(const char *path) {
+    if (!path || path[0] == '\0') return;
+    (void)remove(path);
 }
 
 int rico_probe_standalone_main(const rico_probe_def_t *def, int argc, char **argv) {
