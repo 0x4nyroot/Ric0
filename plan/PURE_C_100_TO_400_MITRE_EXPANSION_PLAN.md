@@ -1,11 +1,11 @@
 # 🛡️ Rric00 (Rico) — Pure C MITRE ATT&CK 5 Partili Genişletme Ana Planı (100 -> 375+ Saf C Probu)
 
 > **Belge Tipi:** Mimari Yol Haritası, Parti Dağılımı ve Atomik Commit Şartnamesi  
-> **Temel Hedef:** En az 100 barajını aşarak, toplam 375–400 adet saf C (C11 / musl-static) MITRE ATT&CK doğrulama probunun kademeli geliştirilmesi.  
-> **MCP Entegrasyonu:** Native Go Model Context Protocol (MCP 2024-11-05 / JSON-RPC 2.0) ile tam uyumluluk (`rico_execute_probe`, `rico_plugin_catalog`, `rico_recommend_probes`).  
-> **Bağlayıcı Standart:** [`GEMINI.md`](file:///home/ghost/Masaüstü/Rric00/GEMINI.md) — Mühendislik Dürüstlüğü, Sıfır Harici Bağımlılık, Sıfır Kalıntı (`explicit_bzero`), Fail-Closed Kapsam Denetimi, PostgreSQL Port `5099`.  
-> **Toplam Commit Hacmi:** 5 Partide Toplam **408 Atomik Commit**.  
-> **Mevcut Durum:** 190 MITRE Saf C Probu + 100 AppSec Saf C Probu (`plugins/` — Parti 1, 2 ve 3 Tamamlandı ✅) | Nihai Hedef: 375+ MITRE Saf C Probu.
+> **Temel Hedef:** En az 100 barajını aşarak, toplam 375+ adet saf C (C11 / musl-static) MITRE ATT&CK doğrulama probunun kademeli geliştirilmesi.  
+> **MCP Entegrasyonu:** Native Go Model Context Protocol (MCP 2024-11-05 / JSON-RPC 2.0) ile tam uyumluluk (`rico_execute_probe`, `rico_plugin_catalog`, `rico_recommend_probes`, `rico_plugin_info`).  
+> **Bağlayıcı Standart:** [`GEMINI.md`](../GEMINI.md) — Mühendislik Dürüstlüğü, Sıfır Harici Bağımlılık, Sıfır Kalıntı (`explicit_bzero`), Fail-Closed Kapsam Denetimi, PostgreSQL Port `5099`.  
+> **Planlanan Commit Hacmi:** 5 Partide Hedef **408 Atomik Commit** (Parti 4 ve Parti 5 henüz geliştirilmemiştir).  
+> **Mevcut Doğrulanmış Envanter:** `runner/src/probe_catalog_all.c` ve `probe_catalog_appsec.inc` içinde derlenmiş **190 MITRE + 100 AppSec = 290 saf C probu** (Parti 1, 2 ve 3 tamamlandı; Parti 4 ve 5 olan 185 MITRE tekniği plan aşamasındadır ve Go tarafındaki birleşik katalogda `pure_c_probe: false` olarak işaretlenir).
 
 ---
 
@@ -18,11 +18,11 @@ Hedef kurumsal sistemlerde (minimal Linux, Alpine konteynerler, kısıtlı Windo
 - **Fail-Closed Kapsam:** Token imzası veya hedef IP doğrulanmadan tek bir bayt test çalıştırılamaz.
 
 ### 1.2. Native Go MCP Server ile İki Yönlü Uyum
-Arkadaşımızın geliştirdiği Native Go MCP Server (`control-plane/internal/mcp/`) ile kurulan bağ:
-1. **`rico_execute_probe`:** Harici LLM'den gelen `--probe <MITRE_ID>` isteğini alır, fail-closed Ed25519 kapsam kontrolünden geçirir ve doğrudan `bin/rico-runner --probe <MITRE_ID>` sürecini tetikler.
-2. **`rico_plugin_catalog`:** C runner'ın `bin/rico-runner --catalog` çıktısını dinamik JSON formatında okur ve tüm MITRE kataloğunu modele sunar.
-3. **`rico_recommend_probes`:** Hedef OS, mimari ve taktiğe göre deterministik olarak ilgili C problarını önerir.
-4. **`rico_residue_verify`:** Hedef üzerinde yetkisiz dosya, açık soket veya yetim süreç kalıp kalmadığını denetler.
+Native Go MCP Server (`control-plane/internal/mcp/`) ile kurulan sözleşme:
+1. **`rico_execute_probe`:** İstemciden gelen `--probe <MITRE_ID>` isteğini alır, fail-closed Ed25519 kapsam kontrolünden geçirir ve doğrudan `runner/bin/rico-runner --probe <MITRE_ID>` sürecini tetikler; DB erişilebilir olduğunda tek ACID PostgreSQL (Port 5099) transaction içinde `validation_runs`, `evidence_artifacts` ve Ed25519 imzalı `audit_ledger` kayıtlarını yazar.
+2. **`rico_plugin_catalog`:** Go Control Plane `manifest.GetUnifiedCatalog()` kataloğunu okur ve derlenmiş saf C problarını `manifest.IsNativeCProbe()` üzerinden (`pure_c_probe: true/false`) dürüst biçimde ayrıştırarak sunar.
+3. **`rico_recommend_probes`:** Hedef OS, taktik ve yetki seviyesine göre derlenmiş saf C problarını önceliklendirerek deterministik öneri üretir.
+4. **`rico_runner_status` & `verify_zero_residue`:** Her probun 5 aşamalı yaşam döngüsündeki `verify_zero_residue` kontrolünü raporlar ve `rico_runner_status --self-test` ile runner sağlığını doğrular.
 
 ---
 
@@ -34,9 +34,9 @@ Arkadaşımızın geliştirdiği Native Go MCP Server (`control-plane/internal/m
 | **Parti 1 ✅** | Discovery, Credential Access, Defense Evasion, Execution | **+50** | **65** | **58 Commit (Tamamlandı)** | Sıfır riskli çekirdek endpoint denetimlerinin tamamlanması ✅ |
 | **Parti 2 ✅** | Persistence, Lateral Movement, Collection, Initial Access | **+50** | **115** | **58 Commit (Tamamlandı)** | **100+ Saf C Probu Eşiğinin Aşılması** (Milestone) ✅ |
 | **Parti 3 ✅** | Privilege Escalation, Windows DACL/Token, Linux PAM/Caps | **+75** | **190** | **85 Commit (Tamamlandı)** | Derin işletim sistemi yetki ve kimlik denetimleri ✅ |
-| **Parti 4** | Active Directory, Kerberos, Egress C2, Network Segmentation | **+85** | **275** | **95 Commit** | Kurumsal ağ, AD ve domain kontrol mekanizmaları |
-| **Parti 5** | Impact Canaries, Container/Cloud, Evasion, Full Matrix | **+100** | **375** | **112 Commit** | **MITRE Enterprise Matrisinin %100 Kapsanması** |
-| **TOPLAM**| **12 Kurumsal MITRE Taktiği** | **+360** | **375** | **408 Commit** | **Tam Deterministik Güvenlik Doğrulama Platformu** |
+| **Parti 4 (Planlanan)** | Active Directory, Kerberos, Egress C2, Network Segmentation | **+85** | **275** | **95 Commit (Beklemede)** | Henüz geliştirilmedi (sadece metadata kataloğunda planlandı) |
+| **Parti 5 (Planlanan)** | Impact Canaries, Container/Cloud, Evasion, Full Matrix | **+100** | **375** | **112 Commit (Beklemede)** | Henüz geliştirilmedi (sadece metadata kataloğunda planlandı) |
+| **TOPLAM (Hedef)**| **12 Kurumsal MITRE Taktiği** | **+360** | **375** | **408 Commit (Plan)** | **Mevcut derlenmiş: 190 MITRE + 100 AppSec = 290 Saf C Probu** |
 
 $$\sum \text{Mevcut} (15) + \sum \text{Parti 1-5} (360) = \mathbf{375 \text{ Saf C Probu}} \quad (\mathbf{408 \text{ Atomik Commit}})$$
 
@@ -113,7 +113,7 @@ $$\sum \text{Mevcut} (15) + \sum \text{Parti 1-5} (360) = \mathbf{375 \text{ Saf
 ---
 
 ### 🟢 PARTİ 2: Persistence, Lateral Movement, Collection, Initial Access (50 Prob | 58 Commit) - [TAMAMLANDI]
-*Hedef:* **100+ Saf C Probu Eşiğinin Aşılması (Milestone - Tamamlandı).** Kalıcılık, yanal hareket ve veri toplama alanlarında 50 yeni prob eklenerek toplam **115 proba** ulaşıldı. ASan/UBSan sıfır hata ve Valgrind sıfır bellek sızıntısı ile doğrulandı.
+*Hedef:* **100+ Saf C Probu Eşiğinin Aşılması (Milestone - Tamamlandı).** Kalıcılık, yanal hareket ve veri toplama alanlarında 50 yeni prob eklenerek toplam **115 MITRE proba** ulaşıldı. GCC/Clang ASan + UBSan ve LSan sıfır hata ile doğrulandı; yerel ortamda `valgrind` ikilisi kurulu olmadığından Valgrind kapısı `valgrind` kurulu CI ortamında koşturulmak üzere hedeflenmiştir.
 
 #### A. Kapsanan 50 MITRE Tekniği:
 51. `T1547.001` - Registry Run Keys Canary (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`)
@@ -179,7 +179,7 @@ $$\sum \text{Mevcut} (15) + \sum \text{Parti 1-5} (360) = \mathbf{375 \text{ Saf
 ---
 
 ### 🟢 PARTİ 3: Privilege Escalation, Windows DACL, Linux PAM/Caps (75 Prob | 85 Commit) - [TAMAMLANDI ✅]
-*Hedef:* İşletim sistemi çekirdek ve kullanıcı alanı yetki ayrım sınırlarının ampirik denetimi. Toplam MITRE C probu sayısı **190'a** (AppSec ile birlikte 290+ saf C probuna) çıkarıldı ve ASan/UBSan + E2E sıfır kalıntı ile doğrulandı.
+*Hedef:* İşletim sistemi çekirdek ve kullanıcı alanı yetki ayrım sınırlarının ampirik denetimi. Toplam derlenmiş MITRE C probu sayısı **190'a** (100 AppSec ile birlikte **290** saf C probuna) çıkarıldı; GCC/Clang ASan + UBSan + MinGW Win32 cross-compile + `cppcheck` ile sıfır kalıntı ve bellek hatası olmaksızın doğrulandı. (Not: Parti 4 ve 5 kapsamındaki teknikler henüz saf C olarak yazılmamıştır; geliştirme süreci devam etmektedir.)
 
 #### A. Kapsanan 75 MITRE Tekniği:
 - **Linux Yetki & İzolasyon (25 Prob):** `T1548.002` (Bypass UAC), `T1053.002` (At command audit), `T1543.001` (Launchd Daemon Audit), `T1546.005` (Trap command audit), `T1546.009` (AppInit DLLs), `T1546.010` (AppCert DLLs), `T1546.013` (Powershell Profile), `T1547.002` (Authentication Package), `T1547.003` (Time Providers), `T1547.005` (Security Support Provider), `T1547.006` (Kernel Modules and Extensions), `T1547.012` (Print Processors), `T1547.014` (Active Setup), `T1547.015` (Login Items), `T1055.003` (Thread Execution Hijacking), `T1055.004` (Asynchronous Procedure Call), `T1055.008` (Ptrace System Call Injection), `T1055.009` (Proc Memory Injection), `T1055.011` (Extra Window Memory Injection), `T1055.013` (Process Doppelgänging Indicator), `T1055.014` (VDSO Hijacking Audit), `T1574.001` (DLL Search Order Hijacking), `T1574.004` (Dylib Hijacking), `T1574.006` (LD_PRELOAD / LD_LIBRARY_PATH Audit), `T1574.007` (Path Interception by PATH Environment).
@@ -262,13 +262,13 @@ Tüm commit'ler Conventional Commits formatında, İngilizce ve net kapsam belir
 
 ## 5. Doğrulama, EDR ve Bellek Güvenliği Kapıları (CI/CD Gates)
 
-1. **Valgrind Sıfır Bayt Sızıntı Kapısı:**
-   - `definitely_lost == 0`, `indirectly_lost == 0`, `possibly_lost == 0`. Tek bir bayt sızıntı dahi derlemeyi kırar (`exit 1`).
-2. **GCC/Clang AddressSanitizer (ASan/UBSan):**
-   - Heap-buffer-overflow, stack-use-after-return, global-buffer-overflow toleransı kesinlikle **0**'dır.
+1. **Valgrind / LSan Sıfır Sızıntı Kapısı (CI Hedefi):**
+   - `definitely_lost == 0`, `indirectly_lost == 0`, `possibly_lost == 0`. `valgrind` kurulu olmayan lokal ortamlarda eşdeğer kaçak denetimi GCC/Clang LeakSanitizer (`LSan` inside `ASan`) ile icra edilir; `valgrind` ikilisi olmadan Valgrind geçmiş gibi raporlanamaz.
+2. **GCC/Clang AddressSanitizer & UBSan (`test_asan_strict`, `test_clang_asan`, `test_clang_ubsan`):**
+   - Heap-buffer-overflow, stack-use-after-return, global-buffer-overflow ve undefined behavior toleransı **0**'dır.
 3. **Fail-Closed Kapsam Kapısı:**
    - Hedef IP kapsam dışındaysa veya Ed25519 imzası geçersizse `bin/rico-runner` derhal sonlanır.
 4. **PostgreSQL Port 5099 Kapısı:**
    - Veritabanı bağlantı noktası kesinlikle `5099` portudur; 5432 tespit edildiğinde sistem fail-closed durur.
 5. **Sıfır Kalıntı Kapısı (Zero-Residue Gate):**
-   - Test sonrasında hedefte yeni dosya, açık port veya yetim süreç kalmadığı `rico_residue_verify` ile adli olarak teyit edilir.
+   - Test sonrasında hedefte yeni dosya, açık port veya yetim süreç kalmadığı her probun `verify_zero_residue` aşaması ve `rico_runner_status --self-test` ile doğrulanır.
