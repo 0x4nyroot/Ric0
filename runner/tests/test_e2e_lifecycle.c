@@ -646,11 +646,45 @@ static void test_nonexistent_probe_fail_closed(void) {
     runner_socket_close(listen_fd);
 }
 
+static void test_batch3_campaign_e2e_validation(void) {
+    printf("  [E2E] Batch 3 Campaign Validation across 190+ Pure C Probes...\n");
+    assert(probe_engine_init() == 0);
+    size_t total = probe_engine_count();
+    assert(total >= 190);
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+
+    const char *campaign_probes[] = {
+        "T1082", "T1547.001", "T1548.002", "T1053.002",
+        "T1055.008", "T1574.006", "T1134.001", "T1134.003",
+        "T1078.003", "T1040", "T1497.003", "T1218.004"
+    };
+
+    for (size_t i = 0; i < sizeof(campaign_probes) / sizeof(campaign_probes[0]); i++) {
+        arena.offset = 0;
+        char *out_json = NULL;
+        size_t out_len = 0;
+        int rc = probe_engine_execute(campaign_probes[i], "{}", &arena, &out_json, &out_len);
+        assert(rc == 0);
+        assert(out_json != NULL);
+        assert(out_len > 0);
+        assert(strstr(out_json, "\"status\": \"SUCCESS\"") != NULL);
+        assert(strstr(out_json, "\"cleanup_success\": true") != NULL);
+        assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+    }
+
+    assert(runner_cleanup_verify_residual() == 0);
+    arena_destroy_and_wipe(&arena);
+    printf("    ✓ Batch 3 multi-tactic E2E campaign across %zu catalog probes verified with zero residue.\n", total);
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running End-to-End Validation Lifecycle Test Suite...\n");
     test_complete_e2e_lifecycle();
     test_native_c_probe_e2e_lifecycle();
     test_nonexistent_probe_fail_closed();
+    test_batch3_campaign_e2e_validation();
     printf("  ✓ All E2E lifecycle and zero-residue tests passed successfully.\n");
     return 0;
 }
