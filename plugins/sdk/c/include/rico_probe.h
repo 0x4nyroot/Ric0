@@ -309,6 +309,13 @@ int rico_probe_https_exchange(
     rico_probe_http_response_t *out_resp
 );
 
+int rico_probe_resolve_http_path(
+    const char *params_json,
+    const char *default_path,
+    char *out_buf,
+    size_t out_cap
+);
+
 /* ============================================================================
  * FILESYSTEM, REGISTRY & ZERO-RESIDUE AUDIT HELPERS
  * ============================================================================ */

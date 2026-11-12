@@ -1473,3 +1473,104 @@ int rico_probe_standalone_main(const rico_probe_def_t *def, int argc, char **arg
     rico_probe_secure_cleanup(&ctx);
     return exit_code;
 }
+
+static bool rico_http_token_is_safe(const char *s) {
+    if (!s) return false;
+    for (size_t i = 0; s[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c <= 0x20 || c >= 0x7f) {
+            return false;
+        }
+    }
+    return true;
+}
+
+int rico_probe_resolve_http_path(
+    const char *params_json,
+    const char *default_path,
+    char *out_buf,
+    size_t out_cap)
+{
+    if (!default_path || default_path[0] == '\0' || !out_buf || out_cap == 0) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    out_buf[0] = '\0';
+
+    char raw_target[512] = {0};
+    if (params_json &&
+        rico_probe_param_get_str(params_json, "target_path", raw_target, sizeof(raw_target), NULL) == RICO_PROBE_OK &&
+        raw_target[0] != '\0') {
+        if (!rico_http_token_is_safe(raw_target)) {
+            return RICO_PROBE_ERR_INVALID;
+        }
+        const char *need_slash = (raw_target[0] == '/') ? "" : "/";
+        const char *def_q = strchr(default_path, '?');
+        int written;
+        if (def_q && !strchr(raw_target, '?')) {
+            written = snprintf(out_buf, out_cap, "%s%s%s", need_slash, raw_target, def_q);
+        } else {
+            written = snprintf(out_buf, out_cap, "%s%s", need_slash, raw_target);
+        }
+        if (written < 0 || (size_t)written >= out_cap) {
+            out_buf[0] = '\0';
+            return RICO_PROBE_ERR_INVALID;
+        }
+        return RICO_PROBE_OK;
+    }
+
+    char raw_prefix[256] = {0};
+    if (params_json &&
+        rico_probe_param_get_str(params_json, "api_prefix", raw_prefix, sizeof(raw_prefix), NULL) == RICO_PROBE_OK &&
+        raw_prefix[0] != '\0') {
+        if (!rico_http_token_is_safe(raw_prefix)) {
+            return RICO_PROBE_ERR_INVALID;
+        }
+
+        char norm_prefix[258] = {0};
+        size_t pos = 0;
+        if (raw_prefix[0] != '\0') {
+            if (raw_prefix[0] != '/') {
+                norm_prefix[pos++] = '/';
+            }
+            size_t rlen = strlen(raw_prefix);
+            if (pos + rlen >= sizeof(norm_prefix)) {
+                return RICO_PROBE_ERR_INVALID;
+            }
+            memcpy(norm_prefix + pos, raw_prefix, rlen + 1);
+            pos += rlen;
+            while (pos > 0 && norm_prefix[pos - 1] == '/') {
+                norm_prefix[--pos] = '\0';
+            }
+        }
+
+        const char *rest = NULL;
+        if (strncmp(default_path, "/api/v1", 7) == 0 &&
+            (default_path[7] == '/' || default_path[7] == '?' || default_path[7] == '\0')) {
+            rest = default_path + 7;
+        } else if (strncmp(default_path, "/api", 4) == 0 &&
+                   (default_path[4] == '/' || default_path[4] == '?' || default_path[4] == '\0')) {
+            rest = default_path + 4;
+        }
+
+        if (rest) {
+            int written;
+            if (norm_prefix[0] == '\0' && (rest[0] == '\0' || rest[0] == '?')) {
+                written = snprintf(out_buf, out_cap, "/%s", rest);
+            } else {
+                written = snprintf(out_buf, out_cap, "%s%s", norm_prefix, rest);
+            }
+            if (written < 0 || (size_t)written >= out_cap) {
+                out_buf[0] = '\0';
+                return RICO_PROBE_ERR_INVALID;
+            }
+            return RICO_PROBE_OK;
+        }
+    }
+
+    int written = snprintf(out_buf, out_cap, "%s", default_path);
+    if (written < 0 || (size_t)written >= out_cap) {
+        out_buf[0] = '\0';
+        return RICO_PROBE_ERR_INVALID;
+    }
+    return RICO_PROBE_OK;
+}
