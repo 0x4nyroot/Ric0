@@ -240,7 +240,7 @@ func BuiltinTools() []RegisteredTool {
 					Properties: map[string]PropertyDef{
 						"plugin_id": {
 							Type:        "string",
-							Description: "Plugin ID or MITRE technique ID to execute (e.g. T1082)",
+							Description: "Plugin ID or MITRE technique ID to execute (e.g. T1082, plugin-appsec-026-jwt_none_alg)",
 						},
 						"scope_token": {
 							Type:        "string",
@@ -250,9 +250,21 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "string",
 							Description: "Target IP or hostname (default: 127.0.0.1)",
 						},
+						"target_port": {
+							Type:        "integer",
+							Description: "Target service TCP port for network/HTTP probes (1-65535)",
+						},
+						"target_path": {
+							Type:        "string",
+							Description: "Optional HTTP request path override for AppSec/HTTP probes (preserves default query parameters if omitted)",
+						},
+						"api_prefix": {
+							Type:        "string",
+							Description: "Optional API prefix rewrite for AppSec probes (e.g. /api, /v2, or / to rewrite /api/v1 or /api routes)",
+						},
 						"parameters": {
 							Type:        "string",
-							Description: "JSON formatted string of runtime parameters for the probe",
+							Description: "JSON formatted string or object of runtime parameters for the probe",
 						},
 						"timeout_seconds": {
 							Type:        "integer",
@@ -311,6 +323,30 @@ func BuiltinTools() []RegisteredTool {
 						"target_host": {
 							Type:        "string",
 							Description: "Optional target IP or hostname override (default: campaign target or 127.0.0.1)",
+						},
+						"target_port": {
+							Type:        "integer",
+							Description: "Target service TCP port propagated to all executed network/HTTP probes (1-65535)",
+						},
+						"target_path": {
+							Type:        "string",
+							Description: "Optional HTTP request path override propagated to executed AppSec/HTTP probes",
+						},
+						"api_prefix": {
+							Type:        "string",
+							Description: "Optional API prefix rewrite propagated to executed AppSec probes (e.g. /api, /v2, or /)",
+						},
+						"parameters": {
+							Type:        "string",
+							Description: "JSON formatted string or object of runtime parameters forwarded to each executed probe",
+						},
+						"timeout_seconds": {
+							Type:        "integer",
+							Description: "Per-probe execution timeout in seconds (default: 30)",
+						},
+						"limit": {
+							Type:        "integer",
+							Description: "Maximum number of probes to auto-select from campaign mitre_profile when plugins is omitted (default: 10, max: 300)",
 						},
 						"plugins": {
 							Type:        "array",
@@ -878,6 +914,17 @@ func handlePluginInfo(ctx context.Context, s *Server, args map[string]any) (*Cal
 		language = "Pure Native C"
 	}
 
+	supportedParams := map[string]any{
+		"target_host": map[string]any{"type": "string", "default": "127.0.0.1"},
+	}
+	if strings.HasPrefix(catalogKey, "plugin-appsec-") {
+		supportedParams["target_port"] = map[string]any{"type": "integer", "default": 80}
+		if catalogKey != "plugin-appsec-084-grpc_h2c_cleartext" {
+			supportedParams["target_path"] = map[string]any{"type": "string", "description": "Optional HTTP request path override (preserves default query parameters if omitted)"}
+			supportedParams["api_prefix"] = map[string]any{"type": "string", "default": "", "description": "Optional API prefix rewrite (e.g. /api, /v2, or / to rewrite /api/v1 or /api routes)"}
+		}
+	}
+
 	info := map[string]any{
 		"plugin_id":             catalogKey,
 		"technique_id":          foundEntry.TechniqueID,
@@ -892,6 +939,7 @@ func handlePluginInfo(ctx context.Context, s *Server, args map[string]any) (*Cal
 		"executable_in_runner":  isNativeC,
 		"language":              language,
 		"header_spec":           "plugins/sdk/c/include/rico_probe.h",
+		"supported_parameters":  supportedParams,
 		"contract": map[string]any{
 			"phases": []string{
 				"1. pre_check (Host & OS verification)",
@@ -1103,28 +1151,177 @@ func locateRunnerBinary(projectRoot string) (string, error) {
 	return "", errors.New("Ephemeral C runner binary not found. Build with 'make -C runner all'")
 }
 
-func parseProbeParams(raw any) (string, error) {
+func hasHTTPControlOrSpace(s string) bool {
+	for _, r := range s {
+		if r <= 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func parsePortArg(raw any) (int, bool, error) {
+	if raw == nil {
+		return 0, false, nil
+	}
+	var port int
+	switch v := raw.(type) {
+	case float64:
+		if float64(int(v)) != v {
+			return 0, false, errors.New("target_port must be an integer")
+		}
+		port = int(v)
+	case int:
+		port = v
+	case int64:
+		port = int(v)
+	case json.Number:
+		parsed, err := v.Int64()
+		if err != nil {
+			return 0, false, errors.New("target_port must be an integer")
+		}
+		port = int(parsed)
+	default:
+		return 0, false, errors.New("target_port must be an integer")
+	}
+	if port < 1 || port > 65535 {
+		return 0, false, errors.New("target_port must be between 1 and 65535")
+	}
+	return port, true, nil
+}
+
+func parseProbeParamsMap(raw any) (map[string]any, error) {
+	merged := make(map[string]any)
 	switch v := raw.(type) {
 	case nil:
-		return "", nil
+		return merged, nil
 	case string:
 		trimmed := strings.TrimSpace(v)
 		if trimmed == "" {
-			return "", nil
+			return merged, nil
 		}
-		if !json.Valid([]byte(trimmed)) {
-			return "", errors.New("parameters must be valid JSON")
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(trimmed), &obj); err != nil || obj == nil {
+			return nil, errors.New("parameters must be a valid JSON object")
 		}
-		return trimmed, nil
+		for k, val := range obj {
+			merged[k] = val
+		}
+		return merged, nil
 	case map[string]any:
-		b, err := json.Marshal(v)
-		if err != nil {
-			return "", fmt.Errorf("failed encoding parameters object: %w", err)
+		for k, val := range v {
+			merged[k] = val
 		}
-		return string(b), nil
+		return merged, nil
 	default:
-		return "", errors.New("parameters must be a JSON string or object")
+		return nil, errors.New("parameters must be a JSON string or object")
 	}
+}
+
+func parseProbeParams(raw any) (string, error) {
+	m, err := parseProbeParamsMap(raw)
+	if err != nil {
+		return "", err
+	}
+	if len(m) == 0 {
+		return "", nil
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return "", fmt.Errorf("failed encoding parameters object: %w", err)
+	}
+	return string(b), nil
+}
+
+func parseTimeoutArg(raw any, defaultSec int) int {
+	if raw == nil {
+		return defaultSec
+	}
+	switch v := raw.(type) {
+	case float64:
+		if v > 0 {
+			return int(v)
+		}
+	case int:
+		if v > 0 {
+			return v
+		}
+	case int64:
+		if v > 0 {
+			return int(v)
+		}
+	}
+	return defaultSec
+}
+
+func mergeProbeRuntimeParams(args map[string]any, targetHost string) (string, map[string]any, error) {
+	merged, err := parseProbeParamsMap(args["parameters"])
+	if err != nil {
+		return "", nil, err
+	}
+
+	if existingPort, exists := merged["target_port"]; exists {
+		port, ok, err := parsePortArg(existingPort)
+		if err != nil {
+			return "", nil, err
+		}
+		if ok {
+			merged["target_port"] = port
+		}
+	} else if port, ok, err := parsePortArg(args["target_port"]); err != nil {
+		return "", nil, err
+	} else if ok {
+		merged["target_port"] = port
+	}
+
+	for _, key := range []string{"target_path", "api_prefix"} {
+		if rawVal, exists := merged[key]; exists && rawVal != nil {
+			s, ok := rawVal.(string)
+			if !ok {
+				return "", nil, fmt.Errorf("%s must be a string", key)
+			}
+			trimmed := strings.TrimSpace(s)
+			if hasHTTPControlOrSpace(trimmed) {
+				return "", nil, fmt.Errorf("%s contains invalid control or whitespace characters", key)
+			}
+			if trimmed == "" {
+				delete(merged, key)
+			} else {
+				merged[key] = trimmed
+			}
+			continue
+		}
+		if rawTop, ok := args[key]; ok && rawTop != nil {
+			s, ok := rawTop.(string)
+			if !ok {
+				return "", nil, fmt.Errorf("%s must be a string", key)
+			}
+			trimmed := strings.TrimSpace(s)
+			if hasHTTPControlOrSpace(trimmed) {
+				return "", nil, fmt.Errorf("%s contains invalid control or whitespace characters", key)
+			}
+			if trimmed != "" {
+				merged[key] = trimmed
+			}
+		}
+	}
+
+	if targetHost != "" {
+		if _, hasHost := merged["target_host"]; !hasHost {
+			if _, topHostProvided := args["target_host"]; topHostProvided || targetHost != "127.0.0.1" {
+				merged["target_host"] = targetHost
+			}
+		}
+	}
+
+	if len(merged) == 0 {
+		return "", nil, nil
+	}
+	b, err := json.Marshal(merged)
+	if err != nil {
+		return "", nil, fmt.Errorf("failed encoding runtime parameters: %w", err)
+	}
+	return string(b), merged, nil
 }
 
 func runNativeProbe(ctx context.Context, s *Server, cleanPluginID, targetHost, paramsJSON string, timeoutSec int, persistArgs map[string]any) (map[string]any, error) {
@@ -1185,15 +1382,12 @@ func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*C
 		return errorResult(err.Error()), nil
 	}
 
-	paramsJSON, err := parseProbeParams(args["parameters"])
+	paramsJSON, _, err := mergeProbeRuntimeParams(args, targetHost)
 	if err != nil {
 		return errorResult(fmt.Sprintf("execute_probe: %v", err)), nil
 	}
 
-	timeoutSec := 30
-	if ts, ok := args["timeout_seconds"].(float64); ok && ts > 0 {
-		timeoutSec = int(ts)
-	}
+	timeoutSec := parseTimeoutArg(args["timeout_seconds"], 30)
 
 	probeResult, err := runNativeProbe(ctx, s, cleanPluginID, targetHost, paramsJSON, timeoutSec, args)
 	if err != nil {
@@ -1576,6 +1770,16 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		return errorResult(fmt.Sprintf("campaign_run: %v", err)), nil
 	}
 
+	paramsJSON, mergedParams, err := mergeProbeRuntimeParams(args, targetHost)
+	if err != nil {
+		return errorResult(fmt.Sprintf("campaign_run: %v", err)), nil
+	}
+	timeoutSec := parseTimeoutArg(args["timeout_seconds"], 30)
+	probeLimit := parseTimeoutArg(args["limit"], 10)
+	if probeLimit > 300 {
+		probeLimit = 300
+	}
+
 	poolCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	pool, cfg, dbErr := s.getDBPool(poolCtx)
@@ -1594,7 +1798,7 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		if campErr != nil {
 			return errorResult(fmt.Sprintf("campaign_run: failed loading campaign '%s': %v", campaignID, campErr)), nil
 		}
-		pluginIDs = selectNativeProbesForTactics(camp.MitreProfile, 10)
+		pluginIDs = selectNativeProbesForTactics(camp.MitreProfile, probeLimit)
 		if len(pluginIDs) == 0 {
 			return errorResult(fmt.Sprintf("campaign_run: no native C probes matched campaign profile '%s'", camp.MitreProfile)), nil
 		}
@@ -1608,7 +1812,10 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 
 	for _, pid := range pluginIDs {
 		persistArgs := map[string]any{"campaign_id": campaignID}
-		probeRes, execErr := runNativeProbe(ctx, s, pid, targetHost, "", 30, persistArgs)
+		if paramsJSON != "" {
+			persistArgs["parameters"] = paramsJSON
+		}
+		probeRes, execErr := runNativeProbe(ctx, s, pid, targetHost, paramsJSON, timeoutSec, persistArgs)
 		if execErr != nil {
 			failed++
 			allClean = false
@@ -1635,14 +1842,18 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 			anyResidue = true
 		}
 
-		results = append(results, map[string]any{
+		entry := map[string]any{
 			"plugin_id":               pid,
 			"run_id":                  probeRes["run_id"],
 			"status":                  status,
 			"duration_ms":             probeRes["duration_ms"],
 			"cleanup_success":         cleanupOK,
 			"system_residue_detected": residue,
-		})
+		}
+		if tel, ok := probeRes["telemetry"]; ok && tel != nil {
+			entry["telemetry"] = tel
+		}
+		results = append(results, entry)
 	}
 
 	campaignStatus := "COMPLETED"
@@ -1679,6 +1890,9 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		"db_updated":              dbUpdated,
 		"db_port":                 cfg.Port,
 		"completed_at":            time.Now().UTC().Format(time.RFC3339),
+	}
+	if len(mergedParams) > 0 {
+		res["parameters"] = mergedParams
 	}
 
 	return jsonResult(res), nil

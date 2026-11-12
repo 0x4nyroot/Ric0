@@ -1224,3 +1224,122 @@ func TestMCP_AppSecCatalogKeyConsistency(t *testing.T) {
 		}
 	}
 }
+
+func TestMCP_AppSecCalibrationParamsAndCampaignPropagation(t *testing.T) {
+	s := newTestServer()
+	defer s.Close()
+	ctx := context.Background()
+
+	// Isolate from external PostgreSQL DB during unit test
+	t.Setenv("RICO_DB_USER", "nonexistent_mcp_test_user")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/api/user":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+		case "/api/users/2":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"forbidden"}`))
+		case "/api/auth/login":
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"rate_limited"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found"}`))
+		}
+	}))
+	defer srv.Close()
+
+	parsedURL, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatalf("failed parsing httptest URL: %v", err)
+	}
+	port, err := strconv.Atoi(parsedURL.Port())
+	if err != nil {
+		t.Fatalf("failed parsing httptest port: %v", err)
+	}
+
+	// 1. rico_plugin_info exposes target_port, target_path, and api_prefix parameters for AppSec HTTP probes
+	infoReq := `{"jsonrpc":"2.0","id":1450,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"plugin-appsec-026-jwt_none_alg"}}}`
+	infoBytes, _ := s.HandleMessage(ctx, []byte(infoReq))
+	var infoResp Response
+	_ = json.Unmarshal(infoBytes, &infoResp)
+	infoText := infoResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var infoMap map[string]any
+	_ = json.Unmarshal([]byte(infoText), &infoMap)
+	spMap, _ := infoMap["supported_parameters"].(map[string]any)
+	if _, ok := spMap["target_path"]; !ok {
+		t.Fatalf("expected target_path in supported_parameters, got: %s", infoText)
+	}
+	if _, ok := spMap["api_prefix"]; !ok {
+		t.Fatalf("expected api_prefix in supported_parameters, got: %s", infoText)
+	}
+
+	// 2. rico_execute_probe forwards top-level target_port + api_prefix=/api
+	execJWTReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":1451,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"plugin-appsec-026-jwt_none_alg","target_host":"127.0.0.1","target_port":%d,"api_prefix":"/api"}}}`, port)
+	execJWTBytes, err := s.HandleMessage(ctx, []byte(execJWTReq))
+	if err != nil {
+		t.Fatalf("rico_execute_probe failed: %v", err)
+	}
+	var execJWTResp Response
+	_ = json.Unmarshal(execJWTBytes, &execJWTResp)
+	execJWTMap := execJWTResp.Result.(map[string]any)
+	if isErr, _ := execJWTMap["isError"].(bool); isErr {
+		t.Fatalf("unexpected error in rico_execute_probe: %v", execJWTMap)
+	}
+	jwtText := execJWTMap["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(jwtText, `"/api/user"`) || !strings.Contains(jwtText, `"UNSIGNED_JWT_REJECTED_401"`) {
+		t.Errorf("expected api_prefix=/api rewrite to hit /api/user and get UNSIGNED_JWT_REJECTED_401, got: %s", jwtText)
+	}
+
+	// 3. rico_execute_probe on 011 returns ENDPOINT_NOT_FOUND_404 on missing path, HOP_BY_HOP_HANDLED_SAFELY on /health
+	exec011MissingReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":1452,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"plugin-appsec-011-waf_hop_by_hop","target_host":"127.0.0.1","target_port":%d}}}`, port)
+	exec011MissingBytes, _ := s.HandleMessage(ctx, []byte(exec011MissingReq))
+	var exec011MissingResp Response
+	_ = json.Unmarshal(exec011MissingBytes, &exec011MissingResp)
+	missingText := exec011MissingResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(missingText, `"ENDPOINT_NOT_FOUND_404"`) {
+		t.Errorf("expected ENDPOINT_NOT_FOUND_404 for 011 on 404 route, got: %s", missingText)
+	}
+
+	exec011HealthReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":1453,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"plugin-appsec-011-waf_hop_by_hop","target_host":"127.0.0.1","target_port":%d,"target_path":"/health"}}}`, port)
+	exec011HealthBytes, _ := s.HandleMessage(ctx, []byte(exec011HealthReq))
+	var exec011HealthResp Response
+	_ = json.Unmarshal(exec011HealthBytes, &exec011HealthResp)
+	healthText := exec011HealthResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(healthText, `"HOP_BY_HOP_HANDLED_SAFELY"`) || !strings.Contains(healthText, `"/health"`) {
+		t.Errorf("expected HOP_BY_HOP_HANDLED_SAFELY for 011 with target_path=/health, got: %s", healthText)
+	}
+
+	// 4. Fail-closed rejection when CRLF injection is attempted in target_path
+	badPathReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":1454,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"plugin-appsec-026-jwt_none_alg","target_host":"127.0.0.1","target_port":%d,"target_path":"/api/user\r\nX-Test: 1"}}}`, port)
+	badPathBytes, _ := s.HandleMessage(ctx, []byte(badPathReq))
+	var badPathResp Response
+	_ = json.Unmarshal(badPathBytes, &badPathResp)
+	if isErr, _ := badPathResp.Result.(map[string]any)["isError"].(bool); !isErr {
+		t.Errorf("expected fail-closed isError=true for CRLF in target_path, got: %v", badPathResp.Result)
+	}
+
+	// 5. rico_campaign_run propagates target_port and api_prefix=/api to every probe in the campaign
+	campReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":1455,"method":"tools/call","params":{"name":"rico_campaign_run","arguments":{"campaign_id":"%s","target_host":"127.0.0.1","target_port":%d,"api_prefix":"/api","plugins":["plugin-appsec-026-jwt_none_alg","plugin-appsec-035-api_idor_user_profile","plugin-appsec-041-api_login_rate_limit"]}}}`, uuid.New().String(), port)
+	campBytes, err := s.HandleMessage(ctx, []byte(campReq))
+	if err != nil {
+		t.Fatalf("rico_campaign_run failed: %v", err)
+	}
+	var campResp Response
+	_ = json.Unmarshal(campBytes, &campResp)
+	campMap := campResp.Result.(map[string]any)
+	if isErr, _ := campMap["isError"].(bool); isErr {
+		t.Fatalf("unexpected error in rico_campaign_run: %v", campMap)
+	}
+	campText := campMap["content"].([]any)[0].(map[string]any)["text"].(string)
+	for _, needle := range []string{`"/api/user"`, `"UNSIGNED_JWT_REJECTED_401"`, `"/api/users/2"`, `"IDOR_BLOCKED_403"`, `"/api/auth/login"`, `"RATE_LIMIT_THROTTLED_429"`} {
+		if !strings.Contains(campText, needle) {
+			t.Errorf("expected campaign_run result to contain %s, got: %s", needle, campText)
+		}
+	}
+}
