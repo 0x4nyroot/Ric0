@@ -38,22 +38,33 @@ static int probe_appsec_045_api_timing_user_enum_execute(rico_probe_ctx_t *ctx) 
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
     }
 
+    char resolved_path[512] = {0};
+    if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/auth/login", resolved_path, sizeof(resolved_path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");
+        return RICO_PROBE_ERR_INVALID;
+    }
+
+    char escaped_path[1024] = {0};
+    rico_probe_json_escape(resolved_path, strlen(resolved_path), escaped_path, sizeof(escaped_path));
+
     int http_status = 0;
     const char *verdict = "TARGET_UNREACHABLE";
 
     const char *body = "{\"user\":\"nonexistent_rico_canary\"}";
-    char req[512];
+    char req[1280];
     snprintf(req, sizeof(req),
-             "POST /api/v1/auth/login HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
-             target_host, (int)strlen(body), body);
+             "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+             resolved_path, target_host, (int)strlen(body), body);
 
     rico_probe_http_response_t resp;
     int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
 
     if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
         http_status = resp.http_status;
-        if (http_status == 404) {
+        if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found")) {
             verdict = "ENDPOINT_NOT_FOUND_404";
+        } else if (http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")) {
+            verdict = "RATE_LIMITED_429";
         } else if (http_status == 401 || http_status == 400 || http_status == 403) {
             verdict = "CONSTANT_TIME_AUTH_SAFE";
         } else {
@@ -63,10 +74,10 @@ static int probe_appsec_045_api_timing_user_enum_execute(rico_probe_ctx_t *ctx) 
         verdict = "DEFENSE_CONNECTION_RESET";
         http_status = 0;
     }
-    char telemetry[1024];
+    char telemetry[1536];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-045-api_timing_user_enum\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-045-api_timing_user_enum\",\"status\":\"EVALUATED\"}",
+             target_host, target_port, escaped_path, http_status, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "API Authentication Username Enumeration Timing Canary evaluated: %s", verdict);

@@ -38,6 +38,15 @@ static int probe_appsec_044_api_xff_bypass_limit_execute(rico_probe_ctx_t *ctx) 
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
     }
 
+    char resolved_path[512] = {0};
+    if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/auth/login", resolved_path, sizeof(resolved_path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");
+        return RICO_PROBE_ERR_INVALID;
+    }
+
+    char escaped_path[1024] = {0};
+    rico_probe_json_escape(resolved_path, strlen(resolved_path), escaped_path, sizeof(escaped_path));
+
     int http_status = 0;
     const char *verdict = "TARGET_UNREACHABLE";
 
@@ -45,10 +54,10 @@ static int probe_appsec_044_api_xff_bypass_limit_execute(rico_probe_ctx_t *ctx) 
     int connected_bursts = 0;
     int not_found_count = 0;
     for (int i = 0; i < 10; i++) {
-        char req[512];
+        char req[1280];
         snprintf(req, sizeof(req),
-                 "POST /api/v1/auth/login HTTP/1.1\r\nHost: %s\r\nX-Forwarded-For: 198.51.100.%d\r\nContent-Type: application/json\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{\"user\":\"canary\"}",
-                 target_host, i + 1);
+                 "POST %s HTTP/1.1\r\nHost: %s\r\nX-Forwarded-For: 198.51.100.%d\r\nContent-Type: application/json\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{\"user\":\"canary\"}",
+                 resolved_path, target_host, i + 1);
 
         rico_probe_http_response_t resp;
         int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
@@ -76,10 +85,10 @@ static int probe_appsec_044_api_xff_bypass_limit_execute(rico_probe_ctx_t *ctx) 
             verdict = "XFF_RATE_LIMIT_BYPASSED";
         }
     }
-    char telemetry[1024];
+    char telemetry[1536];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-044-api_xff_bypass_limit\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-044-api_xff_bypass_limit\",\"status\":\"EVALUATED\"}",
+             target_host, target_port, escaped_path, http_status, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "API Rate Limit X-Forwarded-For IP Spoofing Bypass Canary evaluated: %s", verdict);
