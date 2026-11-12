@@ -18,10 +18,6 @@
 #include <time.h>
 #include <stdbool.h>
 
-#if defined(_WIN32)
-#include <windows.h>
-#endif
-
 #include "rico_probe.h"
 
 static int probe_t1497_003_pre_check(rico_probe_ctx_t *ctx) {

@@ -20,10 +20,6 @@
 #include <sys/types.h>
 #include <stdbool.h>
 
-#if defined(_WIN32)
-#include <windows.h>
-#endif
-
 #include "rico_probe.h"
 
 #if !defined(_WIN32)

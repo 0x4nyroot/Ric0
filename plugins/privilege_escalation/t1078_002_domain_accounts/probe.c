@@ -21,10 +21,6 @@
 #include <errno.h>
 #include <stdbool.h>
 
-#if defined(_WIN32)
-#include <windows.h>
-#endif
-
 #include "rico_probe.h"
 
 static int probe_t1078_002_pre_check(rico_probe_ctx_t *ctx) {

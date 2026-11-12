@@ -18,13 +18,10 @@
 #include <fcntl.h>
 #include <stdbool.h>
 
-#if defined(_WIN32)
-#include <windows.h>
-#else
+#include "rico_probe.h"
+#if !defined(_WIN32)
 #include <sys/prctl.h>
 #endif
-
-#include "rico_probe.h"
 
 static int probe_t1134_003_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
