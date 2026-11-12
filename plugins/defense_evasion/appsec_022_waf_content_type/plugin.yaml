@@ -35,6 +35,14 @@ parameters:
     type: "integer"
     default: 80
     description: "Target HTTP/API service port"
+  target_path:
+    type: "string"
+    default: "/api/data"
+    description: "Optional HTTP request path override (overrides api_prefix and default route)"
+  api_prefix:
+    type: "string"
+    default: ""
+    description: "Optional API prefix rewrite (e.g. /api or /v2 to rewrite /api/v1 or /api routes)"
 
 cleanup:
   mandatory: true
@@ -43,6 +51,7 @@ cleanup:
 
 evidence_contract:
   expected_keys:
+    - "target_path"
     - "http_status"
     - "verdict"
     - "probe_id"
