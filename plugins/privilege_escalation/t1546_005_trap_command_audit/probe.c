@@ -32,6 +32,7 @@ static int probe_t1546_005_pre_check(rico_probe_ctx_t *ctx) {
     return RICO_PROBE_OK;
 }
 
+#if !defined(_WIN32)
 static int probe_t1546_005_count_trap_lines(const char *path) {
     char buf[4096];
     size_t len = 0;
@@ -49,6 +50,7 @@ static int probe_t1546_005_count_trap_lines(const char *path) {
     rico_probe_secure_zero(buf, sizeof(buf));
     return count;
 }
+#endif
 
 static int probe_t1546_005_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;

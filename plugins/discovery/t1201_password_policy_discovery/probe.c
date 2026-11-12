@@ -32,6 +32,7 @@ static int probe_t1201_pre_check(rico_probe_ctx_t *ctx) {
     return RICO_PROBE_OK;
 }
 
+#if !defined(_WIN32)
 static void extract_login_def(const char *buf, const char *key, char *out, size_t out_cap) {
     if (!buf || !key || !out || out_cap == 0) return;
     snprintf(out, out_cap, "unset");
@@ -70,6 +71,7 @@ static void extract_login_def(const char *buf, const char *key, char *out, size_
         p = eol ? (eol + 1) : NULL;
     }
 }
+#endif
 
 static int probe_t1201_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
