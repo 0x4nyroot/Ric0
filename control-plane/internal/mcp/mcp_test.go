@@ -928,15 +928,23 @@ func TestMCP_PluginInfo_HonestAndFailClosed(t *testing.T) {
 		t.Errorf("unexpected fake 'total_scaled' field in catalog output")
 	}
 
-	// 3. Metadata-only entry reports pure_c_probe=false instead of true
+	// 3. Row pure_c_probe counts match native_c_count and metadata-only entries report pure_c_probe=false
 	pluginsList := catMap["plugins"].([]any)
+	trueRows := 0
 	var metaOnlyID string
 	for _, p := range pluginsList {
 		pm := p.(map[string]any)
-		if pureC, _ := pm["pure_c_probe"].(bool); !pureC {
-			metaOnlyID, _ = pm["technique_id"].(string)
-			break
+		if pureC, _ := pm["pure_c_probe"].(bool); pureC {
+			trueRows++
+		} else if metaOnlyID == "" {
+			metaOnlyID, _ = pm["plugin_id"].(string)
+			if metaOnlyID == "" {
+				metaOnlyID, _ = pm["technique_id"].(string)
+			}
 		}
+	}
+	if float64(trueRows) != nativeCount {
+		t.Errorf("expected row pure_c_probe=true count (%d) to equal native_c_count (%v)", trueRows, nativeCount)
 	}
 	if metaOnlyID == "" {
 		t.Fatal("expected at least one catalog-metadata-only technique to verify honest reporting")
@@ -1121,5 +1129,98 @@ func TestMCP_CampaignRun_RealExecutionAndFailClosed(t *testing.T) {
 	}
 	if parsed["executed_probes"] != float64(2) || parsed["succeeded"] != float64(2) || parsed["cleanup_success"] != true {
 		t.Errorf("expected 2 real executed and succeeded probes with cleanup_success=true, got: %s", runText)
+	}
+}
+
+func TestMCP_AppSecCatalogKeyConsistency(t *testing.T) {
+	s := newTestServer()
+	defer s.Close()
+	ctx := context.Background()
+
+	// 1. Every AppSec100 entry in rico_plugin_catalog must report pure_c_probe=true and expose plugin_id
+	catReq := `{"jsonrpc":"2.0","id":1440,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"technique_id":"T1069","limit":50}}}`
+	catBytes, err := s.HandleMessage(ctx, []byte(catReq))
+	if err != nil {
+		t.Fatalf("rico_plugin_catalog failed: %v", err)
+	}
+	var catResp Response
+	_ = json.Unmarshal(catBytes, &catResp)
+	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var catMap map[string]any
+	if err := json.Unmarshal([]byte(catText), &catMap); err != nil {
+		t.Fatalf("failed unmarshaling T1069 catalog response: %v", err)
+	}
+	plugins, _ := catMap["plugins"].([]any)
+	if len(plugins) == 0 {
+		t.Fatalf("expected AppSec100 probes mapped to T1069, got empty plugins list: %s", catText)
+	}
+	foundBola := false
+	for _, raw := range plugins {
+		pm := raw.(map[string]any)
+		pid, _ := pm["plugin_id"].(string)
+		if pureC, _ := pm["pure_c_probe"].(bool); !pureC {
+			t.Errorf("expected pure_c_probe=true for %s, got false: %v", pid, pm)
+		}
+		if pid == "plugin-appsec-034-api_bola_tenant" {
+			foundBola = true
+		}
+	}
+	if !foundBola {
+		t.Errorf("expected plugin-appsec-034-api_bola_tenant in T1069 filter results")
+	}
+
+	// 2. rico_plugin_info on an AppSec100 ID whose MITRE technique isn't a standalone Batch key must still be Native C
+	infoReq := `{"jsonrpc":"2.0","id":1441,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"plugin-appsec-034-api_bola_tenant"}}}`
+	infoBytes, err := s.HandleMessage(ctx, []byte(infoReq))
+	if err != nil {
+		t.Fatalf("rico_plugin_info failed: %v", err)
+	}
+	var infoResp Response
+	_ = json.Unmarshal(infoBytes, &infoResp)
+	infoText := infoResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var infoMap map[string]any
+	if err := json.Unmarshal([]byte(infoText), &infoMap); err != nil {
+		t.Fatalf("failed unmarshaling plugin info: %v", err)
+	}
+	if infoMap["plugin_id"] != "plugin-appsec-034-api_bola_tenant" || infoMap["pure_c_probe"] != true || infoMap["executable_in_runner"] != true || infoMap["language"] != "Pure Native C" {
+		t.Errorf("expected Pure Native C info for plugin-appsec-034-api_bola_tenant, got: %s", infoText)
+	}
+
+	// 3. rico_recommend_probes filtering by T1069 should surface compiled AppSec probes accurately
+	recReq := `{"jsonrpc":"2.0","id":1442,"method":"tools/call","params":{"name":"rico_recommend_probes","arguments":{"technique_id":"T1069","limit":10}}}`
+	recBytes, err := s.HandleMessage(ctx, []byte(recReq))
+	if err != nil {
+		t.Fatalf("rico_recommend_probes failed: %v", err)
+	}
+	var recResp Response
+	_ = json.Unmarshal(recBytes, &recResp)
+	recText := recResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	var recMap map[string]any
+	if err := json.Unmarshal([]byte(recText), &recMap); err != nil {
+		t.Fatalf("failed unmarshaling recommend response: %v", err)
+	}
+	recs, _ := recMap["recommendations"].([]any)
+	if len(recs) == 0 {
+		t.Fatalf("expected T1069 recommendations, got empty: %s", recText)
+	}
+	for _, raw := range recs {
+		rm := raw.(map[string]any)
+		if rm["pure_c_probe"] != true || rm["bounded_memory"] != true {
+			t.Errorf("expected pure_c_probe=true & bounded_memory=true for recommendation %v", rm)
+		}
+		if pid, _ := rm["plugin_id"].(string); !strings.HasPrefix(pid, "plugin-appsec-") {
+			t.Errorf("expected plugin_id prefix plugin-appsec- for T1069 recommendation, got %q", pid)
+		}
+	}
+
+	// 4. selectNativeProbesForTactics preserves concrete AppSec plugin IDs instead of collapsing to shared technique ID
+	selected := selectNativeProbesForTactics("Modern API & Auth", 5)
+	if len(selected) == 0 {
+		t.Fatalf("expected non-empty selection for Modern API & Auth")
+	}
+	for _, id := range selected {
+		if !strings.HasPrefix(id, "plugin-appsec-") {
+			t.Errorf("expected selected native probe ID to preserve plugin-appsec-* key, got %q", id)
+		}
 	}
 }

@@ -690,17 +690,44 @@ func sortedCatalogKeys(cat map[string]manifest.MitreTechniqueCatalogEntry, nativ
 	return keys
 }
 
-func lookupCatalogEntry(cleanID string) (manifest.MitreTechniqueCatalogEntry, bool) {
+func matchesCatalogTactic(entry manifest.MitreTechniqueCatalogEntry, tactic string) bool {
+	if tactic == "" {
+		return true
+	}
+	lower := strings.ToLower(tactic)
+	return strings.Contains(strings.ToLower(entry.TacticName), lower) ||
+		strings.Contains(strings.ToLower(entry.Tactic), lower)
+}
+
+func matchesCatalogTechnique(catalogKey string, entry manifest.MitreTechniqueCatalogEntry, techniqueID string) bool {
+	if techniqueID == "" {
+		return true
+	}
+	return strings.EqualFold(catalogKey, techniqueID) || strings.EqualFold(entry.TechniqueID, techniqueID)
+}
+
+func lookupCatalogEntry(cleanID string) (string, manifest.MitreTechniqueCatalogEntry, bool) {
 	cat := manifest.GetUnifiedCatalog()
 	if entry, ok := cat[cleanID]; ok {
-		return entry, true
+		return cleanID, entry, true
 	}
-	for techID, entry := range cat {
-		if strings.EqualFold(techID, cleanID) || strings.EqualFold(entry.TechniqueID, cleanID) || strings.EqualFold(entry.Name, cleanID) {
-			return entry, true
+	orderedKeys := sortedCatalogKeys(cat, true)
+	for _, key := range orderedKeys {
+		if strings.EqualFold(key, cleanID) {
+			return key, cat[key], true
 		}
 	}
-	return manifest.MitreTechniqueCatalogEntry{}, false
+	for _, key := range orderedKeys {
+		if strings.EqualFold(cat[key].TechniqueID, cleanID) {
+			return key, cat[key], true
+		}
+	}
+	for _, key := range orderedKeys {
+		if strings.EqualFold(cat[key].Name, cleanID) {
+			return key, cat[key], true
+		}
+	}
+	return "", manifest.MitreTechniqueCatalogEntry{}, false
 }
 
 func handleRecommendProbes(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
@@ -723,26 +750,28 @@ func handleRecommendProbes(ctx context.Context, s *Server, args map[string]any) 
 	totalCount, nativeCount := catalogCounts(cat)
 	recommendations := make([]map[string]any, 0)
 
-	for _, techID := range sortedCatalogKeys(cat, true) {
-		entry := cat[techID]
-		if techniqueID != "" && !strings.EqualFold(techID, techniqueID) {
+	for _, catalogKey := range sortedCatalogKeys(cat, true) {
+		entry := cat[catalogKey]
+		if !matchesCatalogTechnique(catalogKey, entry, techniqueID) {
 			continue
 		}
-		if tactic != "" && !strings.Contains(strings.ToLower(entry.TacticName), strings.ToLower(tactic)) &&
-			!strings.Contains(strings.ToLower(entry.Tactic), strings.ToLower(tactic)) {
+		if !matchesCatalogTactic(entry, tactic) {
 			continue
 		}
 		if privilege != "" && !strings.EqualFold(entry.PrivilegesRequired, privilege) {
 			continue
 		}
 
-		isNativeC := manifest.IsNativeCProbe(entry.TechniqueID)
+		// Use the unified catalog key so AppSec100 probes (`plugin-appsec-*`)
+		// are checked by plugin ID rather than their shared MITRE TechniqueID.
+		isNativeC := manifest.IsNativeCProbe(catalogKey)
 		rationale := fmt.Sprintf("Metadata-only catalog entry for %s on %s (native C probe pending compilation)", entry.Name, targetOS)
 		if isNativeC {
 			rationale = fmt.Sprintf("Compiled native C probe for %s on %s with %s reversibility guarantee", entry.Name, targetOS, entry.DefaultReversibility)
 		}
 
 		recommendations = append(recommendations, map[string]any{
+			"plugin_id":             catalogKey,
 			"technique_id":          entry.TechniqueID,
 			"tactic":                entry.Tactic,
 			"tactic_name":           entry.TacticName,
@@ -786,25 +815,26 @@ func handlePluginCatalog(ctx context.Context, s *Server, args map[string]any) (*
 	totalCount, nativeCount := catalogCounts(cat)
 	entries := make([]map[string]any, 0)
 
-	for _, techID := range sortedCatalogKeys(cat, true) {
-		entry := cat[techID]
-		if techniqueID != "" && !strings.EqualFold(techID, techniqueID) {
+	for _, catalogKey := range sortedCatalogKeys(cat, true) {
+		entry := cat[catalogKey]
+		if !matchesCatalogTechnique(catalogKey, entry, techniqueID) {
 			continue
 		}
-		if tactic != "" && !strings.Contains(strings.ToLower(entry.TacticName), strings.ToLower(tactic)) &&
-			!strings.Contains(strings.ToLower(entry.Tactic), strings.ToLower(tactic)) {
+		if !matchesCatalogTactic(entry, tactic) {
 			continue
 		}
 		if search != "" {
 			keyword := strings.ToLower(search)
-			if !strings.Contains(strings.ToLower(entry.Name), keyword) &&
+			if !strings.Contains(strings.ToLower(catalogKey), keyword) &&
+				!strings.Contains(strings.ToLower(entry.Name), keyword) &&
 				!strings.Contains(strings.ToLower(entry.Category), keyword) &&
-				!strings.Contains(strings.ToLower(techID), keyword) {
+				!strings.Contains(strings.ToLower(entry.TechniqueID), keyword) {
 				continue
 			}
 		}
 
 		entries = append(entries, map[string]any{
+			"plugin_id":             catalogKey,
 			"technique_id":          entry.TechniqueID,
 			"tactic":                entry.Tactic,
 			"tactic_name":           entry.TacticName,
@@ -813,7 +843,7 @@ func handlePluginCatalog(ctx context.Context, s *Server, args map[string]any) (*
 			"default_reversibility": entry.DefaultReversibility,
 			"privileges_required":   entry.PrivilegesRequired,
 			"phase":                 entry.Phase,
-			"pure_c_probe":          manifest.IsNativeCProbe(entry.TechniqueID),
+			"pure_c_probe":          manifest.IsNativeCProbe(catalogKey),
 		})
 
 		if len(entries) >= limit {
@@ -837,18 +867,19 @@ func handlePluginInfo(ctx context.Context, s *Server, args map[string]any) (*Cal
 		return errorResult("plugin_info: plugin_id is required"), nil
 	}
 
-	foundEntry, found := lookupCatalogEntry(cleanID)
+	catalogKey, foundEntry, found := lookupCatalogEntry(cleanID)
 	if !found {
 		return errorResult(fmt.Sprintf("plugin_info: unknown plugin or technique ID '%s'", cleanID)), nil
 	}
 
-	isNativeC := manifest.IsNativeCProbe(foundEntry.TechniqueID)
+	isNativeC := manifest.IsNativeCProbe(catalogKey)
 	language := "Catalog Metadata Only (No Compiled Native C Probe in runner/src/probe_catalog_all.c)"
 	if isNativeC {
 		language = "Pure Native C"
 	}
 
 	info := map[string]any{
+		"plugin_id":             catalogKey,
 		"technique_id":          foundEntry.TechniqueID,
 		"tactic":                foundEntry.Tactic,
 		"tactic_name":           foundEntry.TacticName,
@@ -1498,25 +1529,24 @@ func selectNativeProbesForTactics(tacticsCSV string, limit int) []string {
 	}
 	cat := manifest.GetUnifiedCatalog()
 	selected := make([]string, 0)
-	for _, techID := range sortedCatalogKeys(cat, true) {
-		if !manifest.IsNativeCProbe(techID) {
+	for _, catalogKey := range sortedCatalogKeys(cat, true) {
+		if !manifest.IsNativeCProbe(catalogKey) {
 			continue
 		}
-		entry := cat[techID]
+		entry := cat[catalogKey]
 		if len(tactics) == 0 {
-			selected = append(selected, entry.TechniqueID)
+			selected = append(selected, catalogKey)
 		} else {
 			matched := false
 			for _, t := range tactics {
-				if strings.Contains(strings.ToLower(entry.Tactic), t) ||
-					strings.Contains(strings.ToLower(entry.TacticName), t) ||
+				if matchesCatalogTactic(entry, t) ||
 					strings.Contains(strings.ToLower(entry.Category), t) {
 					matched = true
 					break
 				}
 			}
 			if matched {
-				selected = append(selected, entry.TechniqueID)
+				selected = append(selected, catalogKey)
 			}
 		}
 		if limit > 0 && len(selected) >= limit {
