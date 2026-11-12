@@ -769,6 +769,77 @@ func TestMCP_100ProbeMilestone_Verification(t *testing.T) {
 	}
 }
 
+func TestMCP_Batch3Probes_ExecuteAndCatalog(t *testing.T) {
+	s := newTestServer()
+	ctx := context.Background()
+
+	batch3SampleProbes := []string{
+		"T1548.002",
+		"T1053.002",
+		"T1543.001",
+		"T1547.002",
+		"T1547.006",
+		"T1055.008",
+		"T1055.009",
+		"T1574.006",
+		"T1134.001",
+		"T1134.003",
+		"T1078.001",
+		"T1078.003",
+		"T1069.002",
+		"T1040",
+		"T1201",
+		"T1124",
+		"T1497.001",
+		"T1497.003",
+		"T1070.002",
+		"T1036.001",
+		"T1006",
+		"T1564.004",
+		"T1218.001",
+		"T1218.004",
+	}
+
+	for i, techID := range batch3SampleProbes {
+		reqJSON := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"%s","target_host":"127.0.0.1"}}}`, 1200+i, techID)
+		respBytes, err := s.HandleMessage(ctx, []byte(reqJSON))
+		if err != nil {
+			t.Fatalf("unexpected error executing Batch 3 probe %s: %v", techID, err)
+		}
+
+		var resp Response
+		if err := json.Unmarshal(respBytes, &resp); err != nil {
+			t.Fatalf("failed unmarshaling response for %s: %v", techID, err)
+		}
+		resMap, ok := resp.Result.(map[string]any)
+		if !ok || resMap["content"] == nil {
+			t.Fatalf("invalid result structure for %s: %v", techID, resp.Result)
+		}
+		content := resMap["content"].([]any)[0].(map[string]any)["text"].(string)
+
+		if !strings.Contains(content, `"status": "SUCCESS"`) {
+			t.Errorf("expected SUCCESS for Batch 3 probe %s, got: %s", techID, content)
+		}
+		if !strings.Contains(content, `"cleanup_success": true`) || !strings.Contains(content, `"system_residue_detected": false`) {
+			t.Errorf("expected zero-residue cleanup for Batch 3 probe %s, got: %s", techID, content)
+		}
+
+		infoReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"%s"}}}`, 1300+i, techID)
+		infoBytes, err := s.HandleMessage(ctx, []byte(infoReq))
+		if err != nil {
+			t.Fatalf("unexpected error querying plugin info for %s: %v", techID, err)
+		}
+		var infoResp Response
+		if err := json.Unmarshal(infoBytes, &infoResp); err != nil {
+			t.Fatalf("failed unmarshaling plugin info for %s: %v", techID, err)
+		}
+		infoContent := infoResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !strings.Contains(infoContent, techID) || !strings.Contains(infoContent, "Pure Native C") {
+			t.Errorf("expected Batch 3 plugin info for %s, got: %s", techID, infoContent)
+		}
+	}
+}
+
 func mustMarshalRaw(v any) json.RawMessage {
 	b, err := json.Marshal(v)
 	if err != nil {
