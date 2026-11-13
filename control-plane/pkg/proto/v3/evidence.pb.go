@@ -23,10 +23,10 @@ const (
 
 // EvidenceChunk represents an encrypted chunk of evidence streamed from runner.
 type EvidenceChunk struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	TaskId         string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
-	ChunkIndex     uint32                 `protobuf:"varint,2,opt,name=chunk_index,json=chunkIndex,proto3" json:"chunk_index,omitempty"`
-	ChunkData      []byte                 `protobuf:"bytes,3,opt,name=chunk_data,json=chunkData,proto3" json:"chunk_data,omitempty"`
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	TaskId               string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	ChunkIndex           uint32                 `protobuf:"varint,2,opt,name=chunk_index,json=chunkIndex,proto3" json:"chunk_index,omitempty"`
+	ChunkData            []byte                 `protobuf:"bytes,3,opt,name=chunk_data,json=chunkData,proto3" json:"chunk_data,omitempty"`
 	Sha256Checksum       string                 `protobuf:"bytes,4,opt,name=sha256_checksum,json=sha256Checksum,proto3" json:"sha256_checksum,omitempty"`
 	IsLastChunk          bool                   `protobuf:"varint,5,opt,name=is_last_chunk,json=isLastChunk,proto3" json:"is_last_chunk,omitempty"`
 	AttestationPublicKey []byte                 `protobuf:"bytes,6,opt,name=attestation_public_key,json=attestationPublicKey,proto3" json:"attestation_public_key,omitempty"`
@@ -317,7 +317,7 @@ var File_evidence_proto protoreflect.FileDescriptor
 
 const file_evidence_proto_rawDesc = "" +
 	"\n" +
-	"\x0eevidence.proto\x12\arico.v3\"\xb5\x01\n" +
+	"\x0eevidence.proto\x12\arico.v3\"\xa0\x02\n" +
 	"\rEvidenceChunk\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x1f\n" +
 	"\vchunk_index\x18\x02 \x01(\rR\n" +
@@ -325,7 +325,9 @@ const file_evidence_proto_rawDesc = "" +
 	"\n" +
 	"chunk_data\x18\x03 \x01(\fR\tchunkData\x12'\n" +
 	"\x0fsha256_checksum\x18\x04 \x01(\tR\x0esha256Checksum\x12\"\n" +
-	"\ris_last_chunk\x18\x05 \x01(\bR\visLastChunk\"\x9e\x01\n" +
+	"\ris_last_chunk\x18\x05 \x01(\bR\visLastChunk\x124\n" +
+	"\x16attestation_public_key\x18\x06 \x01(\fR\x14attestationPublicKey\x123\n" +
+	"\x15attestation_signature\x18\a \x01(\fR\x14attestationSignature\"\x9e\x01\n" +
 	"\x0fEvidenceReceipt\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x1a\n" +
 	"\bverified\x18\x02 \x01(\bR\bverified\x12&\n" +

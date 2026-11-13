@@ -66,7 +66,7 @@ proto:
 	PATH=$$PATH:$(HOME)/go/bin protoc -Iapi/proto/v3 \
 	  --go_out=control-plane/pkg/proto/v3 --go_opt=paths=source_relative \
 	  --go-grpc_out=control-plane/pkg/proto/v3 --go-grpc_opt=paths=source_relative \
-	  api/proto/v3/evidence.proto api/proto/v3/orchestrator.proto
+	  api/proto/v3/evidence.proto api/proto/v3/orchestrator.proto api/proto/v3/cluster.proto
 
 # Legacy v2 Retrospective Build
 legacy_all:

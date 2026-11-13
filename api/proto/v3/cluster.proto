@@ -1,0 +1,254 @@
+syntax = "proto3";
+
+package rico.v3;
+
+option go_package = "github.com/rric00/control-plane/pkg/proto/v3;ricov3";
+
+// MasterClusterService defines the gRPC (HTTP/2 + mTLS) control plane protocol between
+// Master Control Plane, Regional/Zone Slave Control Planes, and Agentic MCP Gateways.
+service MasterClusterService {
+    // Persistent bidirectional mTLS stream initiated outbound by each Slave Control Plane
+    // (supporting NAT/DMZ firewall traversal without inbound Slave ports).
+    rpc ConnectSlave (stream SlaveEnvelope) returns (stream MasterEnvelope);
+
+    // Submits and awaits a fail-closed validation task routed to an eligible Slave and remote C Runner.
+    rpc ExecuteRemoteTask (RemoteTaskRequest) returns (RemoteTaskResponse);
+
+    // Distributes and shards a multi-target / multi-plugin campaign across regional Slaves.
+    rpc RunRemoteCampaign (RemoteCampaignRequest) returns (RemoteCampaignResponse);
+
+    // Persists a scope/task revocation and fans out in-band killswitch orders to all connected Slaves.
+    rpc RevokeRemoteScope (RemoteRevokeRequest) returns (RemoteRevokeResponse);
+
+    // Returns real-time cluster topology, active Slaves/zones, Wire v3 Runner fleet, and DB/WORM health.
+    rpc GetClusterStatus (ClusterStatusRequest) returns (ClusterStatusResponse);
+}
+
+message RunnerInfo {
+    string session_id = 1;
+    string runner_ip = 2;
+    string remote_addr = 3;
+    string os_type = 4;
+    string architecture = 5;
+    bool busy = 6;
+    int64 last_rtt_micros = 7;
+    string scope_verify_mode = 8;
+}
+
+message SlaveHello {
+    string slave_id = 1;
+    string zone = 2;
+    string region = 3;
+    string wire_listen_addr = 4;
+    bytes wire_ed25519_pubkey = 5;
+    repeated string capabilities = 6;
+    repeated RunnerInfo connected_runners = 7;
+    int64 timestamp_unix = 8;
+}
+
+message SlaveHeartbeat {
+    string slave_id = 1;
+    string zone = 2;
+    repeated RunnerInfo connected_runners = 3;
+    int32 active_tasks = 4;
+    int64 timestamp_unix = 5;
+}
+
+message TaskStatusUpdate {
+    string task_id = 1;
+    string slave_id = 2;
+    string runner_session_id = 3;
+    string state = 4; // DISPATCHED, RUNNING, REJECTED, FAILED, ABORTED
+    string message = 5;
+    int64 timestamp_unix = 6;
+}
+
+message TaskEvidenceResult {
+    string task_id = 1;
+    string slave_id = 2;
+    string runner_session_id = 3;
+    string runner_ip = 4;
+    bool success = 5;
+    bool cleanup_successful = 6;
+    bool residual_zero = 7;
+    string sha256_checksum = 8;
+    bytes evidence_json = 9;
+    bytes attestation_public_key = 10;
+    bytes attestation_signature = 11;
+    int64 duration_ms = 12;
+    string error_message = 13;
+}
+
+message ScopeRevokeAckMsg {
+    string task_id = 1;
+    string slave_id = 2;
+    int32 revoked_sessions = 3;
+    bool residual_zero = 4;
+    string error_message = 5;
+    int64 timestamp_unix = 6;
+}
+
+message SlaveEnvelope {
+    oneof body {
+        SlaveHello hello = 1;
+        SlaveHeartbeat heartbeat = 2;
+        TaskStatusUpdate task_status = 3;
+        TaskEvidenceResult task_result = 4;
+        ScopeRevokeAckMsg revoke_ack = 5;
+    }
+}
+
+message MasterWelcome {
+    string master_id = 1;
+    bytes master_scope_ed25519_pubkey = 2;
+    int32 heartbeat_interval_seconds = 3;
+    repeated string active_revoked_task_ids = 4;
+    int64 accepted_at_unix = 5;
+}
+
+message ExecuteTaskOrder {
+    string task_id = 1;
+    string scope_id = 2;
+    string plugin_id = 3;
+    string target_host = 4;
+    string runner_target_ip = 5;
+    map<string, string> parameters = 6;
+    bytes signed_scope_token = 7;
+    string bundle_sha256 = 8;
+    int64 timeout_seconds = 9;
+    bool terminate_after_run = 10;
+}
+
+message RevokeTaskOrder {
+    string task_id = 1;
+    string scope_id = 2;
+    string reason = 3;
+    int64 revoked_at_unix_micro = 4;
+    bytes signature = 5;
+}
+
+message MasterPing {
+    string nonce = 1;
+    int64 timestamp_unix = 2;
+}
+
+message MasterEnvelope {
+    oneof body {
+        MasterWelcome welcome = 1;
+        ExecuteTaskOrder execute_task = 2;
+        RevokeTaskOrder revoke_task = 3;
+        MasterPing ping = 4;
+    }
+}
+
+message RemoteTaskRequest {
+    string campaign_id = 1;
+    string scope_id = 2;
+    string plugin_id = 3;
+    string target_host = 4;
+    string runner_target_ip = 5;
+    string slave_id = 6;
+    string zone = 7;
+    map<string, string> parameters = 8;
+    int64 timeout_seconds = 9;
+    bool terminate_after_run = 10;
+    string signed_scope_token = 11;
+}
+
+message RemoteTaskResponse {
+    string run_id = 1;
+    string task_id = 2;
+    string slave_id = 3;
+    string zone = 4;
+    string runner_session_id = 5;
+    string runner_ip = 6;
+    string state = 7;
+    bool success = 8;
+    bool cleanup_successful = 9;
+    bool residual_zero = 10;
+    bool attestation_verified = 11;
+    string sha256_checksum = 12;
+    bytes evidence_json = 13;
+    string ledger_block_hash = 14;
+    bool db_persisted = 15;
+    int64 duration_ms = 16;
+    string error_message = 17;
+}
+
+message CampaignTargetSpec {
+    string target_id = 1;
+    string target_host = 2;
+    string runner_target_ip = 3;
+    string zone = 4;
+    string slave_id = 5;
+}
+
+message RemoteCampaignRequest {
+    string campaign_id = 1;
+    string name = 2;
+    string scope_id = 3;
+    string tactic = 4;
+    repeated string plugin_ids = 5;
+    repeated CampaignTargetSpec targets = 6;
+    map<string, string> parameters = 7;
+    int32 max_concurrency = 8;
+    int64 timeout_seconds = 9;
+    bool terminate_after_run = 10;
+}
+
+message RemoteCampaignResponse {
+    string campaign_id = 1;
+    string status = 2;
+    int32 total_runs = 3;
+    int32 completed_runs = 4;
+    int32 failed_runs = 5;
+    int32 scope_violations = 6;
+    repeated RemoteTaskResponse results = 7;
+    map<string, int32> slave_distribution = 8;
+    int64 duration_ms = 9;
+}
+
+message RemoteRevokeRequest {
+    string task_id = 1;
+    string scope_id = 2;
+    string reason = 3;
+    string revoked_by = 4;
+}
+
+message RemoteRevokeResponse {
+    string task_id = 1;
+    bool persisted = 2;
+    int32 slaves_notified = 3;
+    int32 sessions_revoked = 4;
+    string signature_hex = 5;
+    string error_message = 6;
+}
+
+message ClusterStatusRequest {
+    string zone = 1;
+}
+
+message SlaveStatus {
+    string slave_id = 1;
+    string zone = 2;
+    string region = 3;
+    string wire_listen_addr = 4;
+    bool healthy = 5;
+    int64 connected_at_unix = 6;
+    int64 last_heartbeat_unix = 7;
+    int32 active_tasks = 8;
+    repeated string capabilities = 9;
+    repeated RunnerInfo runners = 10;
+}
+
+message ClusterStatusResponse {
+    string master_id = 1;
+    string master_scope_pubkey_hex = 2;
+    int32 mandatory_db_port = 3;
+    bool db_connected = 4;
+    string worm_chain_tip = 5;
+    int32 total_slaves = 6;
+    int32 healthy_slaves = 7;
+    int32 total_runners = 8;
+    repeated SlaveStatus slaves = 9;
+}
