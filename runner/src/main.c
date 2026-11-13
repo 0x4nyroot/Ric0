@@ -63,6 +63,7 @@ static void print_usage(const char *prog) {
     printf("  --port <port>            Control Plane TCP port (default: 8443)\n");
     printf("  --stream-id <id>         Logical channel stream ID (default: 1)\n");
     printf("  --cp-key <hex>           Control Plane master Ed25519 public key (64 hex)\n");
+    printf("  --scope-key <hex>        Master Scope Authority Ed25519 public key (defaults to --cp-key)\n");
     printf("  --reverse                Force reverse dialing mode\n");
     printf("  --proxy-host <host>      HTTP CONNECT proxy hostname / IP\n");
     printf("  --proxy-port <port>      HTTP CONNECT proxy port (default: 8080)\n");
@@ -120,6 +121,8 @@ int main(int argc, char *argv[]) {
     uint32_t stream_id = 1;
     uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE];
     memcpy(cp_master_pubkey, DEFAULT_CP_MASTER_PUBKEY, sizeof(cp_master_pubkey));
+    uint8_t cp_scope_pubkey[RICO_ED25519_PUBKEY_SIZE];
+    bool has_scope_key = false;
 
     reverse_tunnel_config_t tunnel_cfg;
     reverse_tunnel_init_config(&tunnel_cfg);
@@ -144,6 +147,14 @@ int main(int argc, char *argv[]) {
                 rico_hal_net_cleanup();
                 return 1;
             }
+        } else if (strcmp(argv[i], "--scope-key") == 0 && i + 1 < argc) {
+            if (parse_hex_key(argv[++i], cp_scope_pubkey) != 0) {
+                fprintf(stderr, "[ERROR] Invalid 64-hex char Ed25519 scope key provided\n");
+                arena_destroy_and_wipe(&arena);
+                rico_hal_net_cleanup();
+                return 1;
+            }
+            has_scope_key = true;
         } else if (strcmp(argv[i], "--reverse") == 0) {
             use_reverse_tunnel = true;
         } else if (strcmp(argv[i], "--proxy-host") == 0 && i + 1 < argc) {
@@ -243,17 +254,20 @@ int main(int argc, char *argv[]) {
         printf("[INFO] Control Plane: %s:%u (Stream ID: %u)\n", server_host, server_port, stream_id);
 
         int rc = 0;
+        const uint8_t *active_scope_key = has_scope_key ? cp_scope_pubkey : cp_master_pubkey;
         if (use_reverse_tunnel) {
             snprintf(tunnel_cfg.target_host, sizeof(tunnel_cfg.target_host), "%s", server_host);
             tunnel_cfg.target_port = server_port;
             tunnel_cfg.timeout_ms = (int)(timeout_seconds * 1000);
             printf("[INFO] Reverse tunnel mode active (mode: %d, proxy: %s:%u, ws: %s)\n",
                    tunnel_cfg.mode, tunnel_cfg.proxy_host, tunnel_cfg.proxy_port, tunnel_cfg.ws_path);
-            rc = runner_session_run_reverse_client(&tunnel_cfg, stream_id,
-                                                   cp_master_pubkey, timeout_seconds, &arena);
+            rc = runner_session_run_reverse_client_with_scope_key(&tunnel_cfg, stream_id,
+                                                                  cp_master_pubkey, active_scope_key,
+                                                                  timeout_seconds, &arena);
         } else {
-            rc = runner_session_run_client(server_host, server_port, stream_id,
-                                          cp_master_pubkey, timeout_seconds, &arena);
+            rc = runner_session_run_client_with_scope_key(server_host, server_port, stream_id,
+                                                         cp_master_pubkey, active_scope_key,
+                                                         timeout_seconds, &arena);
         }
 #if defined(__linux__) || !defined(_WIN32)
         alarm(0);

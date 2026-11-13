@@ -323,9 +323,13 @@ static int verify_incoming_task_scope(
 static int runner_session_run_with_fd(rico_socket_t fd,
                                      uint32_t stream_id,
                                      const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                     const uint8_t cp_scope_pubkey[RICO_ED25519_PUBKEY_SIZE],
                                      unsigned int timeout_sec,
                                      memory_arena_t *arena)
 {
+    if (!cp_scope_pubkey) {
+        cp_scope_pubkey = cp_master_pubkey;
+    }
     int timeout_ms = (int)(timeout_sec * 1000);
     if (timeout_ms <= 0) timeout_ms = RICO_DEFAULT_NET_TIMEOUT_MS;
 
@@ -543,7 +547,7 @@ static int runner_session_run_with_fd(rico_socket_t fd,
             runner_scope_payload_t scope_payload;
             memset(&scope_payload, 0, sizeof(scope_payload));
             int scope_res = verify_incoming_task_scope((const char *)decrypted, rx_frame.payload_len,
-                                                       cp_master_pubkey, &session_crl, current_task_id, sizeof(current_task_id),
+                                                       cp_scope_pubkey, &session_crl, current_task_id, sizeof(current_task_id),
                                                        &scope_payload);
             if (scope_res != 0) {
                 fprintf(stderr, "[SECURITY] Scope violation detected on task [%s]: %s (code %d)\n",
@@ -922,12 +926,13 @@ static int runner_session_run_with_fd(rico_socket_t fd,
     return exit_status;
 }
 
-int runner_session_run_client(const char *server_host,
-                              uint16_t server_port,
-                              uint32_t stream_id,
-                              const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
-                              unsigned int timeout_sec,
-                              memory_arena_t *arena)
+int runner_session_run_client_with_scope_key(const char *server_host,
+                                             uint16_t server_port,
+                                             uint32_t stream_id,
+                                             const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                             const uint8_t cp_scope_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                             unsigned int timeout_sec,
+                                             memory_arena_t *arena)
 {
     if (!server_host || server_port == 0 || !cp_master_pubkey || !arena) {
         return -1;
@@ -943,14 +948,29 @@ int runner_session_run_client(const char *server_host,
         return -1;
     }
 
-    return runner_session_run_with_fd(fd, stream_id, cp_master_pubkey, timeout_sec, arena);
+    return runner_session_run_with_fd(fd, stream_id, cp_master_pubkey,
+                                      cp_scope_pubkey ? cp_scope_pubkey : cp_master_pubkey,
+                                      timeout_sec, arena);
 }
 
-int runner_session_run_reverse_client(const reverse_tunnel_config_t *tunnel_cfg,
-                                      uint32_t stream_id,
-                                      const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
-                                      unsigned int timeout_sec,
-                                      memory_arena_t *arena)
+int runner_session_run_client(const char *server_host,
+                              uint16_t server_port,
+                              uint32_t stream_id,
+                              const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                              unsigned int timeout_sec,
+                              memory_arena_t *arena)
+{
+    return runner_session_run_client_with_scope_key(server_host, server_port, stream_id,
+                                                    cp_master_pubkey, cp_master_pubkey,
+                                                    timeout_sec, arena);
+}
+
+int runner_session_run_reverse_client_with_scope_key(const reverse_tunnel_config_t *tunnel_cfg,
+                                                     uint32_t stream_id,
+                                                     const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                                     const uint8_t cp_scope_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                                     unsigned int timeout_sec,
+                                                     memory_arena_t *arena)
 {
     if (!tunnel_cfg || !cp_master_pubkey || !arena) {
         return -1;
@@ -962,5 +982,18 @@ int runner_session_run_reverse_client(const reverse_tunnel_config_t *tunnel_cfg,
         return -1;
     }
 
-    return runner_session_run_with_fd(fd, stream_id, cp_master_pubkey, timeout_sec, arena);
+    return runner_session_run_with_fd(fd, stream_id, cp_master_pubkey,
+                                      cp_scope_pubkey ? cp_scope_pubkey : cp_master_pubkey,
+                                      timeout_sec, arena);
+}
+
+int runner_session_run_reverse_client(const reverse_tunnel_config_t *tunnel_cfg,
+                                      uint32_t stream_id,
+                                      const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                      unsigned int timeout_sec,
+                                      memory_arena_t *arena)
+{
+    return runner_session_run_reverse_client_with_scope_key(tunnel_cfg, stream_id,
+                                                            cp_master_pubkey, cp_master_pubkey,
+                                                            timeout_sec, arena);
 }
