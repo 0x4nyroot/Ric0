@@ -92,6 +92,16 @@ func (s *TokenSigner) PublicKey() ed25519.PublicKey {
 	return s.masterPubKey
 }
 
+// PrivateKey returns a copy of the master private signing key, or nil for verifier-only instances.
+func (s *TokenSigner) PrivateKey() ed25519.PrivateKey {
+	if len(s.masterPrivKey) != ed25519.PrivateKeySize {
+		return nil
+	}
+	cp := make(ed25519.PrivateKey, ed25519.PrivateKeySize)
+	copy(cp, s.masterPrivKey)
+	return cp
+}
+
 // IssueToken creates a cryptographically signed scope token with fail-closed parameter validation.
 // It returns the SignedScopeToken struct and the canonical raw JSON bytes.
 func (s *TokenSigner) IssueToken(taskID, scopeID, targetIP, pluginID string, validity time.Duration) (*SignedScopeToken, []byte, error) {
