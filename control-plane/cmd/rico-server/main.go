@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rric00/control-plane/internal/cluster"
 	"github.com/rric00/control-plane/internal/evidence"
 	"github.com/rric00/control-plane/internal/jobqueue"
 	"github.com/rric00/control-plane/internal/orchestrator"
@@ -79,14 +81,66 @@ func main() {
 		pluginsPath    = flag.String("plugins-path", "plugins", "Path to plugin catalog directory")
 		wireAddr       = flag.String("wire-addr", ":8443", "TCP address for Wire Protocol v3 runner connections")
 		devMode        = flag.Bool("dev", false, "Run in ephemeral in-memory development mode without PostgreSQL")
+		role           = flag.String("role", "standalone", "Control plane cluster role: standalone, master, or slave")
+		grpcAddr       = flag.String("grpc-addr", "", "Master Cluster mTLS gRPC listen address (defaults to :9443 when --role master)")
+		masterID       = flag.String("master-id", "", "Master Control Plane node identifier")
+		masterAddr     = flag.String("master-addr", "127.0.0.1:9443", "Master gRPC mTLS address (used when --role slave)")
+		zone           = flag.String("zone", "dmz-a", "Regional Slave zone identifier (used when --role slave)")
+		slaveID        = flag.String("slave-id", "", "Slave Control Plane identifier (used when --role slave)")
+		wsReverse      = flag.Bool("ws-reverse", false, "Enable WebSocket reverse gateway in slave mode")
+		wsAddr         = flag.String("ws-addr", ":8444", "WebSocket reverse gateway listen address")
+		mtlsCA         = flag.String("mtls-ca", "", "Path to cluster CA certificate PEM (or RICO_MTLS_CA)")
+		mtlsCert       = flag.String("mtls-cert", "", "Path to node mTLS certificate PEM (or RICO_MTLS_CERT)")
+		mtlsKey        = flag.String("mtls-key", "", "Path to node mTLS private key PEM (or RICO_MTLS_KEY)")
+		mtlsSrvName    = flag.String("mtls-server-name", "", "Expected Master gRPC TLS server name")
+		mtlsAutoDir    = flag.String("mtls-auto-gen-dir", "", "Optional dev directory to auto-generate mTLS PKI")
 	)
 	flag.Parse()
+
+	normalizedRole := strings.ToLower(strings.TrimSpace(*role))
+	if normalizedRole == "" {
+		normalizedRole = "standalone"
+	}
+	if normalizedRole != "standalone" && normalizedRole != "master" && normalizedRole != "slave" {
+		log.Fatalf("[FATAL] invalid --role %q (expected standalone, master, or slave)", *role)
+	}
 
 	log.Println("[INFO] Starting Rric00 Control Plane (Evidence-Driven Security Validation Platform)")
 
 	// Graceful shutdown context
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if normalizedRole == "slave" {
+		tlsCfg := cluster.ResolveTLSConfig(*mtlsCA, *mtlsCert, *mtlsKey, *mtlsSrvName)
+		tlsCfg, err := cluster.ResolveOrInitDevPKI(tlsCfg, *mtlsAutoDir, "slave")
+		if err != nil {
+			log.Fatalf("[FATAL] Slave mTLS configuration failed (fail-closed): %v", err)
+		}
+		node, err := cluster.NewSlaveNode(cluster.SlaveConfig{
+			SlaveID:                *slaveID,
+			Zone:                   *zone,
+			MasterAddr:             *masterAddr,
+			TLS:                    tlsCfg,
+			WireListenAddr:         *wireAddr,
+			EnableWebSocketGateway: *wsReverse,
+			WebSocketListenAddr:    *wsAddr,
+		})
+		if err != nil {
+			log.Fatalf("[FATAL] Failed to initialize Slave Control Plane: %v", err)
+		}
+		if err := node.Start(); err != nil {
+			log.Fatalf("[FATAL] Failed to start Slave Control Plane: %v", err)
+		}
+		log.Printf("[INFO] Regional Slave Control Plane started (zone=%s, wire_addr=%s, wire_pubkey=%s, master=%s)\n",
+			*zone, node.WireListenAddr(), node.WirePubKeyHex(), *masterAddr)
+		<-ctx.Done()
+		log.Println("[INFO] Shutdown signal received. Stopping Slave Control Plane cleanly.")
+		if err := node.Stop(); err != nil {
+			log.Printf("[WARN] Error stopping Slave Control Plane: %v\n", err)
+		}
+		return
+	}
 
 	var (
 		repos      *store.Repositories
@@ -242,6 +296,41 @@ func main() {
 		log.Fatalf("[FATAL] Failed to initialize validation orchestrator: %v", err)
 	}
 
+	var masterSrv *cluster.MasterServer
+	effectiveGRPCAddr := strings.TrimSpace(*grpcAddr)
+	if normalizedRole == "master" && effectiveGRPCAddr == "" {
+		effectiveGRPCAddr = ":9443"
+	}
+	if normalizedRole == "master" || effectiveGRPCAddr != "" {
+		tlsCfg := cluster.ResolveTLSConfig(*mtlsCA, *mtlsCert, *mtlsKey, *mtlsSrvName)
+		tlsCfg, err := cluster.ResolveOrInitDevPKI(tlsCfg, *mtlsAutoDir, "master")
+		if err != nil {
+			log.Fatalf("[FATAL] Master mTLS configuration failed (fail-closed): %v", err)
+		}
+		masterSrv, err = cluster.NewMasterServer(cluster.MasterConfig{
+			MasterID:         *masterID,
+			ListenAddr:       effectiveGRPCAddr,
+			TLS:              tlsCfg,
+			Repos:            repos,
+			ScopeSvc:         scopeSvc,
+			LedgerSvc:        ledgerSvc,
+			EvidenceIngester: evidenceIngester,
+			TokenSigner:      tokenSigner,
+			DBPort:           activePort,
+			CheckDB: func(c context.Context) bool {
+				return pinger == nil || pinger.Ping(c) == nil
+			},
+		})
+		if err != nil {
+			log.Fatalf("[FATAL] Failed to initialize Master cluster gRPC server: %v", err)
+		}
+		if err := masterSrv.Start(); err != nil {
+			log.Fatalf("[FATAL] Failed to start Master cluster gRPC server: %v", err)
+		}
+		log.Printf("[INFO] Master Control Plane gRPC mTLS cluster listening on %s (scope_pubkey=%x)\n",
+			masterSrv.Addr(), masterSrv.TokenSigner().PublicKey())
+	}
+
 	// 8. Initialize Bounded WorkerPool with Subnet Rate Limiting (Connecting Queue to Orchestrator)
 	rateLimiter := jobqueue.NewTargetLimiter(50.0, 10.0) // 50 burst capacity, 10 tokens/sec refill
 	workerPool, err := jobqueue.NewWorkerPool(jobqueue.WorkerPoolConfig{
@@ -328,6 +417,10 @@ func main() {
 
 	<-ctx.Done()
 	log.Println("[INFO] Received shutdown signal. Closing services gracefully.")
+
+	if masterSrv != nil {
+		masterSrv.Stop()
+	}
 
 	if dispatcher != nil {
 		_ = dispatcher.Stop()
