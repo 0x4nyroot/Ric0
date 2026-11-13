@@ -55,3 +55,15 @@ func TestMCPCommand_UnknownSubcommand(t *testing.T) {
 		t.Fatalf("unexpected error message: %v", err)
 	}
 }
+
+func TestMCPCommand_ClusterFlags(t *testing.T) {
+	expectedFlags := []string{
+		"stdio", "verbose", "transport", "http-addr", "mcp-token",
+		"master-grpc", "mtls-ca", "mtls-cert", "mtls-key", "mtls-server-name",
+	}
+	for _, flagName := range expectedFlags {
+		if f := mcpCmd.Flags().Lookup(flagName); f == nil {
+			t.Errorf("expected flag '--%s' to be registered on mcp command", flagName)
+		}
+	}
+}
