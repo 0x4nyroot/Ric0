@@ -583,10 +583,16 @@ int64_t rico_probe_param_get_int(const char *json, const char *key, int64_t defa
     const char *val = rico_find_json_value(json, key);
     if (!val) return default_val;
 
+    /* Support both unquoted JSON numbers and quoted stringified integers from gRPC/Wire map<string,string>. */
+    bool quoted = (*val == '"');
+    if (quoted) {
+        val++;
+    }
+
     if (*val == '-' || (*val >= '0' && *val <= '9')) {
         char *endptr = NULL;
         long long num = strtoll(val, &endptr, 10);
-        if (endptr != val) {
+        if (endptr != val && (!quoted || *endptr == '"')) {
             return (int64_t)num;
         }
     }

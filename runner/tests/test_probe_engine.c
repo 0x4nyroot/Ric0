@@ -160,6 +160,11 @@ static void test_probe_lookup(void) {
     assert(rico_probe_param_get_str(decoy_json, "target_host", buf, sizeof(buf), "default") == RICO_PROBE_OK);
     assert(strcmp(buf, "192.168.1.55") == 0);
 
+    const char *port_json = "{\"target_port\":\"18443\",\"timeout\":-5,\"bad\":\"123abc\"}";
+    assert(rico_probe_param_get_int(port_json, "target_port", 80) == 18443);
+    assert(rico_probe_param_get_int(port_json, "timeout", 30) == -5);
+    assert(rico_probe_param_get_int(port_json, "bad", 99) == 99);
+
     printf("    ✓ Probe lookups and fail-closed rejection verified.\n");
 }
 
