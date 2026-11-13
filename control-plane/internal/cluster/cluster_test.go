@@ -1,0 +1,753 @@
+package cluster
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/rric00/control-plane/internal/scope"
+	"github.com/rric00/control-plane/internal/store"
+	"github.com/rric00/control-plane/pkg/protocol"
+	ricov3 "github.com/rric00/control-plane/pkg/proto/v3"
+	"google.golang.org/grpc"
+)
+
+type simRunnerBehavior struct {
+	blockUntilRevoke bool
+	rejectBadScope   bool
+}
+
+func seedScopeRepo(t *testing.T, repos *store.Repositories, signer *scope.TokenSigner, allowedCIDRs []string) string {
+	t.Helper()
+	ctx := context.Background()
+	ws, err := repos.Workspaces.Create(ctx, "ws-cluster-test-"+fmt.Sprintf("%d", time.Now().UnixNano()), "Rric00 Security Lab")
+	if err != nil {
+		t.Fatalf("failed creating workspace: %v", err)
+	}
+	sc, err := repos.Scopes.Create(ctx, &store.Scope{
+		WorkspaceID:    ws.ID,
+		Name:           "cluster-lab-scope",
+		AllowedCIDRs:   allowedCIDRs,
+		BlacklistedIPs: []string{"169.254.169.254"},
+		WindowStart:    time.Now().Add(-1 * time.Hour),
+		WindowEnd:      time.Now().Add(2 * time.Hour),
+		SigningPubkey:  hex.EncodeToString(signer.PublicKey()),
+	})
+	if err != nil {
+		t.Fatalf("failed creating scope: %v", err)
+	}
+	return sc.ID
+}
+
+// startSimulatedRunner dials a Slave's Wire v3 listener, performs mutual X25519+Ed25519 handshake,
+// validates incoming task SignedScopeToken against masterScopePubKey, and streams attested evidence.
+func startSimulatedRunner(
+	t *testing.T,
+	wireAddr string,
+	wirePubHex string,
+	masterScopePubKey ed25519.PublicKey,
+	behavior simRunnerBehavior,
+) (stop func()) {
+	t.Helper()
+
+	wirePubBytes, err := hex.DecodeString(wirePubHex)
+	if err != nil {
+		t.Fatalf("decode wire pubkey failed: %v", err)
+	}
+
+	conn, err := net.DialTimeout("tcp", wireAddr, 3*time.Second)
+	if err != nil {
+		t.Fatalf("runner dial to slave %s failed: %v", wireAddr, err)
+	}
+
+	codec := protocol.NewStreamCodec(conn)
+	hs, err := protocol.NewClientHandshakeSession(ed25519.PublicKey(wirePubBytes))
+	if err != nil {
+		t.Fatalf("NewClientHandshakeSession failed: %v", err)
+	}
+	const streamID uint16 = 1
+	initFrame, err := hs.BuildInitFrame(streamID)
+	if err != nil {
+		t.Fatalf("BuildInitFrame failed: %v", err)
+	}
+	if err := codec.WriteFrame(initFrame); err != nil {
+		t.Fatalf("WriteFrame INIT failed: %v", err)
+	}
+	respFrame, err := codec.ReadFrame()
+	if err != nil {
+		t.Fatalf("ReadFrame RESP failed: %v", err)
+	}
+	if err := hs.HandleResp(respFrame); err != nil {
+		t.Fatalf("HandleResp failed: %v", err)
+	}
+	estFrame, err := hs.BuildEstablishedFrame(streamID)
+	if err != nil {
+		t.Fatalf("BuildEstablishedFrame failed: %v", err)
+	}
+	if err := codec.WriteFrame(estFrame); err != nil {
+		t.Fatalf("WriteFrame ESTABLISHED failed: %v", err)
+	}
+
+	// Generate ephemeral attestation Ed25519 keypair (never shared outside runner process)
+	attPub, attPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("ephemeral ed25519 gen failed: %v", err)
+	}
+	verifier, err := scope.NewTokenVerifier(masterScopePubKey)
+	if err != nil {
+		t.Fatalf("NewTokenVerifier failed: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(1)
+
+	sendEncrypted := func(seq uint32, fType protocol.FrameType, flags uint8, payload any) error {
+		data, err := protocol.EncodeJSON(payload)
+		if err != nil {
+			return err
+		}
+		nonce := protocol.ConstructRFC8439Nonce(uint32(streamID), true, uint64(seq))
+		fr := protocol.NewEncryptedFrame(fType, streamID, seq, nonce, nil, nil, flags)
+		if err := protocol.EncryptFrame(fr, data, hs.SessionKey()); err != nil {
+			return err
+		}
+		return codec.WriteFrame(fr)
+	}
+
+	go func() {
+		defer wg.Done()
+		defer func() { _ = conn.Close() }()
+
+		var seq uint32
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+
+			fr, err := codec.ReadFrame()
+			if err != nil {
+				return
+			}
+			pt, err := protocol.DecryptFrame(fr, hs.SessionKey())
+			if err != nil {
+				return
+			}
+
+			switch fr.Header.FrameType {
+			case protocol.FrameHeartbeat:
+				seq++
+				nonce := protocol.ConstructRFC8439Nonce(uint32(streamID), true, uint64(seq))
+				hb := protocol.NewEncryptedFrame(protocol.FrameHeartbeatAck, streamID, seq, nonce, nil, nil, protocol.FlagEncrypted)
+				_ = protocol.EncryptFrame(hb, pt, hs.SessionKey())
+				_ = codec.WriteFrame(hb)
+
+			case protocol.FrameTerminate:
+				return
+
+			case protocol.FrameScopeRevoke:
+				rev, _ := protocol.DecodeJSON[protocol.ScopeRevokePayload](pt)
+				taskID := ""
+				if rev != nil {
+					taskID = rev.TaskID
+				}
+				seq++
+				_ = sendEncrypted(seq, protocol.FrameScopeRevokeAck, protocol.FlagEncrypted, protocol.ScopeRevokeAckPayload{
+					TaskID:       taskID,
+					Status:       "REVOKED",
+					ResidualZero: true,
+					Timestamp:    time.Now().Unix(),
+				})
+				return
+
+			case protocol.FrameTaskAssign:
+				assign, decErr := protocol.DecodeJSON[protocol.TaskAssignPayload](pt)
+				if decErr != nil {
+					return
+				}
+
+				// Verify SignedScopeToken strictly against Master's Scope Authority key (not Slave Wire key)
+				var signedTok scope.SignedScopeToken
+				if err := json.Unmarshal(assign.SignedScopeToken, &signedTok); err != nil {
+					seq++
+					_ = sendEncrypted(seq, protocol.FrameTaskAck, protocol.FlagEncrypted, protocol.TaskAckPayload{
+						TaskID:       assign.TaskID,
+						Status:       "REJECTED",
+						ErrorMessage: "malformed signed_scope_token",
+					})
+					continue
+				}
+				if _, err := verifier.VerifyToken(signedTok.RawJSON, signedTok.Signature); err != nil {
+					seq++
+					_ = sendEncrypted(seq, protocol.FrameTaskAck, protocol.FlagEncrypted, protocol.TaskAckPayload{
+						TaskID:       assign.TaskID,
+						Status:       "REJECTED",
+						ErrorMessage: "SCOPE_VIOLATION: master token signature invalid",
+					})
+					continue
+				}
+
+				seq++
+				_ = sendEncrypted(seq, protocol.FrameTaskAck, protocol.FlagEncrypted, protocol.TaskAckPayload{
+					TaskID:    assign.TaskID,
+					Status:    "ACCEPTED",
+					Timestamp: time.Now().Unix(),
+				})
+
+				if behavior.blockUntilRevoke {
+					// Wait for incoming FRAME_SCOPE_REVOKE or termination
+					for {
+						nextFr, err := codec.ReadFrame()
+						if err != nil {
+							return
+						}
+						if _, err = protocol.DecryptFrame(nextFr, hs.SessionKey()); err != nil {
+							return
+						}
+						if nextFr.Header.FrameType == protocol.FrameScopeRevoke {
+							seq++
+							_ = sendEncrypted(seq, protocol.FrameScopeRevokeAck, protocol.FlagEncrypted, protocol.ScopeRevokeAckPayload{
+								TaskID:       assign.TaskID,
+								Status:       "REVOKED",
+								ResidualZero: true,
+								Timestamp:    time.Now().Unix(),
+							})
+							return
+						}
+						if nextFr.Header.FrameType == protocol.FrameTerminate {
+							return
+						}
+					}
+				}
+
+				evBody, _ := json.Marshal(map[string]any{
+					"plugin_id":   assign.PluginID,
+					"task_id":     assign.TaskID,
+					"parameters":  assign.Parameters,
+					"verified_by": "simulated-c-runner",
+				})
+				sum := sha256.Sum256(evBody)
+				shaHex := hex.EncodeToString(sum[:])
+				sig, err := protocol.SignEvidenceAttestation(attPriv, assign.TaskID, 0, shaHex)
+				if err != nil {
+					return
+				}
+
+				seq++
+				_ = sendEncrypted(seq, protocol.FrameEvidenceStream, protocol.FlagEncrypted|protocol.FlagLastChunk, protocol.EvidenceChunkPayload{
+					TaskID:               assign.TaskID,
+					ChunkIndex:           0,
+					TotalChunks:          1,
+					IsLastChunk:          true,
+					SHA256Checksum:       shaHex,
+					Data:                 evBody,
+					AttestationPublicKey: attPub,
+					AttestationSignature: sig,
+				})
+
+			case protocol.FrameCleanupOrder:
+				cleanOrd, _ := protocol.DecodeJSON[protocol.CleanupOrderPayload](pt)
+				tid := ""
+				if cleanOrd != nil {
+					tid = cleanOrd.TaskID
+				}
+				seq++
+				_ = sendEncrypted(seq, protocol.FrameCleanupAck, protocol.FlagEncrypted, protocol.CleanupAckPayload{
+					TaskID:       tid,
+					Success:      true,
+					ResidualZero: true,
+				})
+			}
+		}
+	}()
+
+	return func() {
+		cancel()
+		_ = conn.Close()
+		wg.Wait()
+	}
+}
+
+func TestCluster_Port5099AndMTLSFailClosed(t *testing.T) {
+	repos := store.NewMemoryRepositories()
+	pki, err := GenerateClusterPKI(nil)
+	if err != nil {
+		t.Fatalf("GenerateClusterPKI failed: %v", err)
+	}
+
+	// Non-5099 DB port must fail-closed per GEMINI.md
+	_, err = NewMasterServer(MasterConfig{
+		ListenAddr: "127.0.0.1:0",
+		TLS:        pki.MasterTLSConfig(),
+		Repos:      repos,
+		DBPort:     5432,
+	})
+	if err == nil {
+		t.Fatal("expected non-5099 DBPort to fail-closed")
+	}
+
+	// Missing mTLS credentials must fail-closed
+	badMaster, err := NewMasterServer(MasterConfig{
+		ListenAddr: "127.0.0.1:0",
+		Repos:      repos,
+	})
+	if err != nil {
+		t.Fatalf("NewMasterServer unexpected err: %v", err)
+	}
+	if err := badMaster.Start(); !errors.Is(err, ErrMTLSConfigMissing) {
+		t.Fatalf("expected ErrMTLSConfigMissing on Start, got: %v", err)
+	}
+
+	// Start valid mTLS Master
+	master, err := NewMasterServer(MasterConfig{
+		ListenAddr: "127.0.0.1:0",
+		TLS:        pki.MasterTLSConfig(),
+		Repos:      repos,
+	})
+	if err != nil {
+		t.Fatalf("NewMasterServer failed: %v", err)
+	}
+	if err := master.Start(); err != nil {
+		t.Fatalf("Master Start failed: %v", err)
+	}
+	defer master.Stop()
+
+	// Alien PKI client must fail TLS handshake
+	alienPKI, err := GenerateClusterPKI(nil)
+	if err != nil {
+		t.Fatalf("alien GenerateClusterPKI failed: %v", err)
+	}
+	alienCreds, err := LoadClientTLSCredentials(alienPKI.SlaveTLSConfig())
+	if err != nil {
+		t.Fatalf("LoadClientTLSCredentials failed: %v", err)
+	}
+	conn, err := grpc.NewClient(master.Addr(), grpc.WithTransportCredentials(alienCreds))
+	if err != nil {
+		t.Fatalf("grpc.NewClient failed: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	client := ricov3.NewMasterClusterServiceClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, rpcErr := client.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{}); rpcErr == nil {
+		t.Fatal("expected mTLS Master to reject alien CA client certificate")
+	}
+}
+
+func TestCluster_SlaveConnectHeartbeatAndReconnect(t *testing.T) {
+	repos := store.NewMemoryRepositories()
+	pki, err := GenerateClusterPKI(nil)
+	if err != nil {
+		t.Fatalf("GenerateClusterPKI failed: %v", err)
+	}
+
+	master, err := NewMasterServer(MasterConfig{
+		MasterID:          "master-reconn-test",
+		ListenAddr:        "127.0.0.1:0",
+		TLS:               pki.MasterTLSConfig(),
+		Repos:             repos,
+		HeartbeatInterval: 1 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewMasterServer failed: %v", err)
+	}
+	if err := master.Start(); err != nil {
+		t.Fatalf("Master Start failed: %v", err)
+	}
+	masterAddr := master.Addr()
+
+	slaveA, err := NewSlaveNode(SlaveConfig{
+		SlaveID:           "slave-dmz-a",
+		Zone:              "dmz-a",
+		Region:            "eu-west-1",
+		MasterAddr:        masterAddr,
+		TLS:               pki.SlaveTLSConfig(),
+		WireListenAddr:    "127.0.0.1:0",
+		HeartbeatInterval: 200 * time.Millisecond,
+		ReconnectBackoff:  50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode A failed: %v", err)
+	}
+	slaveB, err := NewSlaveNode(SlaveConfig{
+		SlaveID:           "slave-cloud-b",
+		Zone:              "cloud-b",
+		Region:            "us-east-1",
+		MasterAddr:        masterAddr,
+		TLS:               pki.SlaveTLSConfig(),
+		WireListenAddr:    "127.0.0.1:0",
+		HeartbeatInterval: 200 * time.Millisecond,
+		ReconnectBackoff:  50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode B failed: %v", err)
+	}
+	if err := slaveA.Start(); err != nil {
+		t.Fatalf("Slave A Start failed: %v", err)
+	}
+	defer func() { _ = slaveA.Stop() }()
+	if err := slaveB.Start(); err != nil {
+		t.Fatalf("Slave B Start failed: %v", err)
+	}
+	defer func() { _ = slaveB.Stop() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := slaveA.WaitConnected(ctx); err != nil {
+		t.Fatalf("slaveA WaitConnected failed: %v", err)
+	}
+	if err := slaveB.WaitConnected(ctx); err != nil {
+		t.Fatalf("slaveB WaitConnected failed: %v", err)
+	}
+
+	st, err := master.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{})
+	if err != nil {
+		t.Fatalf("GetClusterStatus failed: %v", err)
+	}
+	if st.GetTotalSlaves() != 2 || st.GetHealthySlaves() != 2 || st.GetMandatoryDbPort() != 5099 {
+		t.Fatalf("unexpected cluster status: %+v", st)
+	}
+
+	stFiltered, err := master.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{Zone: "dmz-a"})
+	if err != nil || stFiltered.GetTotalSlaves() != 1 || stFiltered.GetSlaves()[0].GetSlaveId() != "slave-dmz-a" {
+		t.Fatalf("expected zone filter dmz-a to return 1 slave, got %+v (err=%v)", stFiltered, err)
+	}
+
+	// Simulate Master restart on same port and verify Slaves automatically reconnect
+	master.Stop()
+	master2, err := NewMasterServer(MasterConfig{
+		MasterID:   "master-reconn-test-2",
+		ListenAddr: masterAddr,
+		TLS:        pki.MasterTLSConfig(),
+		Repos:      repos,
+	})
+	if err != nil {
+		t.Fatalf("master2 creation failed: %v", err)
+	}
+	if err := master2.Start(); err != nil {
+		t.Fatalf("master2 Start failed: %v", err)
+	}
+	defer master2.Stop()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		st2, _ := master2.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{})
+		if st2 != nil && st2.GetHealthySlaves() == 2 {
+			return
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	st2, _ := master2.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{})
+	t.Fatalf("expected 2 slaves to reconnect after master restart, got %+v", st2)
+}
+
+func TestCluster_TaskRoutingAttestedEvidenceAndScopeFailClosed(t *testing.T) {
+	repos := store.NewMemoryRepositories()
+	pki, err := GenerateClusterPKI(nil)
+	if err != nil {
+		t.Fatalf("GenerateClusterPKI failed: %v", err)
+	}
+	master, err := NewMasterServer(MasterConfig{
+		ListenAddr: "127.0.0.1:0",
+		TLS:        pki.MasterTLSConfig(),
+		Repos:      repos,
+	})
+	if err != nil {
+		t.Fatalf("NewMasterServer failed: %v", err)
+	}
+	if err := master.Start(); err != nil {
+		t.Fatalf("Master Start failed: %v", err)
+	}
+	defer master.Stop()
+
+	scopeID := seedScopeRepo(t, repos, master.TokenSigner(), []string{"127.0.0.0/8"})
+
+	slaveA, err := NewSlaveNode(SlaveConfig{
+		SlaveID:        "slave-dmz-a",
+		Zone:           "dmz-a",
+		MasterAddr:     master.Addr(),
+		TLS:            pki.SlaveTLSConfig(),
+		WireListenAddr: "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode A failed: %v", err)
+	}
+	slaveB, err := NewSlaveNode(SlaveConfig{
+		SlaveID:        "slave-cloud-b",
+		Zone:           "cloud-b",
+		MasterAddr:     master.Addr(),
+		TLS:            pki.SlaveTLSConfig(),
+		WireListenAddr: "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode B failed: %v", err)
+	}
+	if err := slaveA.Start(); err != nil {
+		t.Fatalf("slaveA Start failed: %v", err)
+	}
+	defer func() { _ = slaveA.Stop() }()
+	if err := slaveB.Start(); err != nil {
+		t.Fatalf("slaveB Start failed: %v", err)
+	}
+	defer func() { _ = slaveB.Stop() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = slaveA.WaitConnected(ctx)
+	_ = slaveB.WaitConnected(ctx)
+
+	stopRunnerA := startSimulatedRunner(t, slaveA.WireListenAddr(), slaveA.WirePubKeyHex(), master.TokenSigner().PublicKey(), simRunnerBehavior{})
+	defer stopRunnerA()
+	stopRunnerB := startSimulatedRunner(t, slaveB.WireListenAddr(), slaveB.WirePubKeyHex(), master.TokenSigner().PublicKey(), simRunnerBehavior{})
+	defer stopRunnerB()
+
+	// Wait until Master sees 2 runners across 2 slaves
+	for {
+		st, _ := master.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{})
+		if st.GetTotalRunners() == 2 {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("timeout waiting for runners in cluster status: %+v", st)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Execute targeted task to zone cloud-b with AppSec parameters
+	resp, err := master.ExecuteRemoteTask(ctx, &ricov3.RemoteTaskRequest{
+		ScopeId:    scopeID,
+		PluginId:   "appsec_026",
+		TargetHost: "http://127.0.0.1:8080",
+		Zone:       "cloud-b",
+		Parameters: map[string]string{
+			"target_port": "8080",
+			"api_prefix":  "/api",
+		},
+		TerminateAfterRun: false,
+	})
+	if err != nil {
+		t.Fatalf("ExecuteRemoteTask failed: %v", err)
+	}
+	if !resp.GetSuccess() || resp.GetSlaveId() != "slave-cloud-b" || !resp.GetAttestationVerified() || !resp.GetCleanupSuccessful() || !resp.GetResidualZero() || !resp.GetDbPersisted() {
+		t.Fatalf("unexpected task response: %+v", resp)
+	}
+	if resp.GetLedgerBlockHash() == "" {
+		t.Fatal("expected WORM LedgerBlockHash to be populated")
+	}
+
+	// Verify WORM chain integrity in store
+	chain, err := repos.AuditLedger.ReadChain(ctx, 0, 100)
+	if err != nil || len(chain) < 2 {
+		t.Fatalf("ReadChain failed or missing evidence block: err=%v len=%d", err, len(chain))
+	}
+	if err := master.ledgerSvc.VerifyFullChain(ctx, 100); err != nil {
+		t.Fatalf("WORM ledger chain integrity verification failed: %v", err)
+	}
+
+	// Fail-closed scope test: out-of-scope IP 8.8.8.8 must be rejected BEFORE dispatch
+	_, scopeErr := master.ExecuteRemoteTask(ctx, &ricov3.RemoteTaskRequest{
+		ScopeId:    scopeID,
+		PluginId:   "appsec_026",
+		TargetHost: "8.8.8.8",
+		Zone:       "dmz-a",
+	})
+	if scopeErr == nil || errors.Is(scopeErr, context.DeadlineExceeded) {
+		t.Fatalf("expected immediate SCOPE_VIOLATION for out-of-scope IP, got: %v", scopeErr)
+	}
+}
+
+func TestCluster_RunRemoteCampaignSharding(t *testing.T) {
+	repos := store.NewMemoryRepositories()
+	pki, _ := GenerateClusterPKI(nil)
+	master, err := NewMasterServer(MasterConfig{
+		ListenAddr: "127.0.0.1:0",
+		TLS:        pki.MasterTLSConfig(),
+		Repos:      repos,
+	})
+	if err != nil {
+		t.Fatalf("NewMasterServer failed: %v", err)
+	}
+	if err := master.Start(); err != nil {
+		t.Fatalf("Master Start failed: %v", err)
+	}
+	defer master.Stop()
+
+	scopeID := seedScopeRepo(t, repos, master.TokenSigner(), []string{"127.0.0.0/8"})
+
+	slaveA, _ := NewSlaveNode(SlaveConfig{
+		SlaveID:        "slave-dmz-a",
+		Zone:           "dmz-a",
+		MasterAddr:     master.Addr(),
+		TLS:            pki.SlaveTLSConfig(),
+		WireListenAddr: "127.0.0.1:0",
+	})
+	slaveB, _ := NewSlaveNode(SlaveConfig{
+		SlaveID:        "slave-cloud-b",
+		Zone:           "cloud-b",
+		MasterAddr:     master.Addr(),
+		TLS:            pki.SlaveTLSConfig(),
+		WireListenAddr: "127.0.0.1:0",
+	})
+	_ = slaveA.Start()
+	defer func() { _ = slaveA.Stop() }()
+	_ = slaveB.Start()
+	defer func() { _ = slaveB.Stop() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = slaveA.WaitConnected(ctx)
+	_ = slaveB.WaitConnected(ctx)
+
+	stopA := startSimulatedRunner(t, slaveA.WireListenAddr(), slaveA.WirePubKeyHex(), master.TokenSigner().PublicKey(), simRunnerBehavior{})
+	defer stopA()
+	stopB := startSimulatedRunner(t, slaveB.WireListenAddr(), slaveB.WirePubKeyHex(), master.TokenSigner().PublicKey(), simRunnerBehavior{})
+	defer stopB()
+
+	for {
+		st, _ := master.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{})
+		if st.GetTotalRunners() == 2 {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("timeout waiting for 2 runners")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	campResp, err := master.RunRemoteCampaign(ctx, &ricov3.RemoteCampaignRequest{
+		Name:           "multi-zone-validation",
+		ScopeId:        scopeID,
+		Tactic:         "discovery",
+		PluginIds:      []string{"T1082_sysinfo", "appsec_026"},
+		MaxConcurrency: 2,
+		Targets: []*ricov3.CampaignTargetSpec{
+			{TargetId: "t1", TargetHost: "127.0.0.1", Zone: "dmz-a"},
+			{TargetId: "t2", TargetHost: "127.0.0.2", Zone: "cloud-b"},
+			{TargetId: "t3", TargetHost: "1.1.1.1", Zone: "dmz-a"}, // out of scope
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunRemoteCampaign failed: %v", err)
+	}
+	if campResp.GetTotalRuns() != 6 || campResp.GetCompletedRuns() != 4 || campResp.GetScopeViolations() != 2 {
+		t.Fatalf("unexpected campaign counts: total=%d completed=%d failed=%d scopeViol=%d",
+			campResp.GetTotalRuns(), campResp.GetCompletedRuns(), campResp.GetFailedRuns(), campResp.GetScopeViolations())
+	}
+	if campResp.GetSlaveDistribution()["slave-dmz-a"] != 2 || campResp.GetSlaveDistribution()["slave-cloud-b"] != 2 {
+		t.Fatalf("expected balanced slave distribution 2/2, got %+v", campResp.GetSlaveDistribution())
+	}
+}
+
+func TestCluster_RevokeRemoteScopeInBandKillswitch(t *testing.T) {
+	repos := store.NewMemoryRepositories()
+	pki, _ := GenerateClusterPKI(nil)
+	master, _ := NewMasterServer(MasterConfig{
+		ListenAddr: "127.0.0.1:0",
+		TLS:        pki.MasterTLSConfig(),
+		Repos:      repos,
+	})
+	if err := master.Start(); err != nil {
+		t.Fatalf("Master Start failed: %v", err)
+	}
+	defer master.Stop()
+
+	scopeID := seedScopeRepo(t, repos, master.TokenSigner(), []string{"127.0.0.0/8"})
+	slave, _ := NewSlaveNode(SlaveConfig{
+		SlaveID:        "slave-killswitch",
+		Zone:           "dmz-a",
+		MasterAddr:     master.Addr(),
+		TLS:            pki.SlaveTLSConfig(),
+		WireListenAddr: "127.0.0.1:0",
+	})
+	_ = slave.Start()
+	defer func() { _ = slave.Stop() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = slave.WaitConnected(ctx)
+
+	stopRunner := startSimulatedRunner(t, slave.WireListenAddr(), slave.WirePubKeyHex(), master.TokenSigner().PublicKey(), simRunnerBehavior{
+		blockUntilRevoke: true,
+	})
+	defer stopRunner()
+
+	for {
+		st, _ := master.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{})
+		if st.GetTotalRunners() == 1 {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("timeout waiting for runner")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	taskDone := make(chan *ricov3.RemoteTaskResponse, 1)
+	go func() {
+		resp, _ := master.ExecuteRemoteTask(ctx, &ricov3.RemoteTaskRequest{
+			ScopeId:        scopeID,
+			PluginId:       "T1082_sysinfo",
+			TargetHost:     "127.0.0.1",
+			Zone:           "dmz-a",
+			TimeoutSeconds: 15,
+		})
+		taskDone <- resp
+	}()
+
+	// Wait until slave reports active task
+	var activeRunID string
+	for {
+		st, _ := master.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{})
+		if len(st.GetSlaves()) == 1 && st.GetSlaves()[0].GetActiveTasks() == 1 {
+			runs, _ := repos.ValidationRuns.GetByCampaignID(ctx, func() string {
+				list, _ := repos.Campaigns.GetByWorkspaceID(ctx, func() string {
+					ws, _ := repos.Workspaces.List(ctx)
+					return ws[0].ID
+				}())
+				return list[0].ID
+			}())
+			if len(runs) > 0 {
+				activeRunID = runs[0].ID
+				break
+			}
+		}
+		if ctx.Err() != nil {
+			t.Fatal("timeout waiting for active task")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	revResp, err := master.RevokeRemoteScope(ctx, &ricov3.RemoteRevokeRequest{
+		TaskId:    activeRunID,
+		ScopeId:   scopeID,
+		Reason:    "emergency test revoke",
+		RevokedBy: "unit-test",
+	})
+	if err != nil {
+		t.Fatalf("RevokeRemoteScope failed: %v", err)
+	}
+	if !revResp.GetPersisted() || revResp.GetSlavesNotified() != 1 || revResp.GetSessionsRevoked() != 1 || revResp.GetSignatureHex() == "" {
+		t.Fatalf("unexpected revoke response: %+v", revResp)
+	}
+
+	select {
+	case resp := <-taskDone:
+		if resp == nil || resp.GetSuccess() {
+			t.Fatalf("expected revoked task to abort without success, got %+v", resp)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out awaiting revoked task termination")
+	}
+}
