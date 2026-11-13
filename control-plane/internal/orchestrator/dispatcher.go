@@ -91,6 +91,7 @@ type WireSession struct {
 	replayWindow *protocol.ReplayWindow
 	writeMu      sync.Mutex
 	readMu       sync.Mutex
+	busy         atomic.Bool
 
 	closeOnce sync.Once
 	closed    atomic.Bool
@@ -136,6 +137,25 @@ func (s *WireSession) StreamID() uint16 {
 // IsClosed, oturumun kapanıp kapanmadığını bildirir.
 func (s *WireSession) IsClosed() bool {
 	return s.closed.Load()
+}
+
+// TryAcquire attempts to reserve the session for a single validation task.
+// Returns false if the session is closed or already occupied.
+func (s *WireSession) TryAcquire() bool {
+	if s.IsClosed() {
+		return false
+	}
+	return s.busy.CompareAndSwap(false, true)
+}
+
+// Release releases the session reservation after a task completes.
+func (s *WireSession) Release() {
+	s.busy.Store(false)
+}
+
+// IsBusy reports whether the session is currently executing a task.
+func (s *WireSession) IsBusy() bool {
+	return s.busy.Load()
 }
 
 // Close, TCP bağlantısını ve oturumu güvenli biçimde sonlandırır.
@@ -529,20 +549,83 @@ func (d *WireDispatcher) GetSession(id string) (*WireSession, bool) {
 	return s, ok
 }
 
+// RemoteIP extracts the IP/host component from the runner's remote address.
+func (s *WireSession) RemoteIP() string {
+	if s.conn == nil || s.conn.RemoteAddr() == nil {
+		return ""
+	}
+	raw := s.conn.RemoteAddr().String()
+	host, _, err := net.SplitHostPort(raw)
+	if err == nil {
+		return host
+	}
+	return raw
+}
+
+// ListSessions returns a snapshot of all currently active WireSessions.
+func (d *WireDispatcher) ListSessions() []*WireSession {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	out := make([]*WireSession, 0, len(d.sessions))
+	for _, s := range d.sessions {
+		if !s.IsClosed() {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// ListenAddr returns the bound Wire v3 TCP listener address, or configured address if not started.
+func (d *WireDispatcher) ListenAddr() string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.listener != nil {
+		return d.listener.Addr().String()
+	}
+	return d.cfg.ListenAddr
+}
+
+// MasterPubKey returns a copy of the 32-byte Ed25519 public key used by this dispatcher's Wire v3 handshakes.
+func (d *WireDispatcher) MasterPubKey() []byte {
+	if len(d.cfg.MasterPrivKey) != protocol.Ed25519PrivKeySize {
+		return nil
+	}
+	pub := make([]byte, 32)
+	copy(pub, d.cfg.MasterPrivKey[32:])
+	return pub
+}
+
 // FindSessionByIP searches for an active WireSession whose remote address matches the given target IP.
 func (d *WireDispatcher) FindSessionByIP(targetIP string) (*WireSession, bool) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
 	for _, s := range d.sessions {
-		if s.conn == nil || s.conn.RemoteAddr() == nil {
-			continue
-		}
-		host, _, err := net.SplitHostPort(s.conn.RemoteAddr().String())
-		if err == nil && host == targetIP {
+		if !s.IsClosed() && s.RemoteIP() == targetIP {
 			return s, true
 		}
-		if s.conn.RemoteAddr().String() == targetIP {
+	}
+	return nil, false
+}
+
+// FindIdleSessionByIP searches for an active, idle WireSession matching targetIP (or any idle session if targetIP is empty)
+// and atomically reserves it with TryAcquire(). Caller MUST call Release() when done.
+func (d *WireDispatcher) FindIdleSessionByIP(targetIP string) (*WireSession, bool) {
+	d.mu.RLock()
+	candidates := make([]*WireSession, 0, len(d.sessions))
+	for _, s := range d.sessions {
+		if s.IsClosed() {
+			continue
+		}
+		if targetIP == "" || s.RemoteIP() == targetIP {
+			candidates = append(candidates, s)
+		}
+	}
+	d.mu.RUnlock()
+
+	for _, s := range candidates {
+		if s.TryAcquire() {
 			return s, true
 		}
 	}

@@ -55,6 +55,7 @@ type ValidationJob struct {
 	Priority         Priority
 	SignedScopeToken []byte
 	Payload          []byte
+	Parameters       map[string]string
 	Timeout          time.Duration
 	CreatedAt        time.Time
 

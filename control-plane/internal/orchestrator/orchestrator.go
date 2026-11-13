@@ -37,6 +37,7 @@ type StartValidationRequest struct {
 	PluginID     string
 	Priority     jobqueue.Priority
 	Payload      []byte
+	Parameters   map[string]string
 	BundleSHA256 string
 	Timeout      time.Duration
 }
@@ -197,6 +198,7 @@ func (o *Orchestrator) StartValidation(ctx context.Context, req StartValidationR
 		Priority:         req.Priority,
 		SignedScopeToken: tokenBytes,
 		Payload:          req.Payload,
+		Parameters:       req.Parameters,
 		Timeout:          req.Timeout,
 		CreatedAt:        created.CreatedAt,
 	}
@@ -330,6 +332,7 @@ func (o *Orchestrator) ExecuteJob(ctx context.Context, job *jobqueue.ValidationJ
 		PluginID:         job.PluginID,
 		PayloadType:      "script",
 		PayloadData:      job.Payload,
+		Parameters:       job.Parameters,
 		TimeoutSeconds:   int64(job.Timeout.Seconds()),
 		SignedScopeToken: job.SignedScopeToken,
 	}
