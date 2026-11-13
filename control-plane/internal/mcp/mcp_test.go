@@ -114,8 +114,8 @@ func TestMCP_ToolsList(t *testing.T) {
 		t.Fatalf("expected tools array, got %T", resultMap["tools"])
 	}
 
-	if len(toolsList) != 18 {
-		t.Errorf("expected exactly 18 tools, got %d", len(toolsList))
+	if len(toolsList) != 19 {
+		t.Errorf("expected exactly 19 tools, got %d", len(toolsList))
 	}
 
 	// Verify key tools exist
@@ -138,6 +138,7 @@ func TestMCP_ToolsList(t *testing.T) {
 		"rico_db_status":            false,
 		"rico_skills_list":          false,
 		"rico_server_status":        false,
+		"rico_cluster_status":       false,
 	}
 
 	for _, toolItem := range toolsList {

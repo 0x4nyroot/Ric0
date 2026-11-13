@@ -13,16 +13,22 @@ import (
 	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rric00/control-plane/internal/cluster"
 	"github.com/rric00/control-plane/internal/scope"
 	"github.com/rric00/control-plane/internal/store"
+	ricov3 "github.com/rric00/control-plane/pkg/proto/v3"
+	"google.golang.org/grpc"
 )
 
 // ServerOptions configures the MCP server instance.
 type ServerOptions struct {
-	ProjectRoot string
-	Logger      *log.Logger
-	TokenSigner *scope.TokenSigner
-	DBPool      *pgxpool.Pool
+	ProjectRoot    string
+	Logger         *log.Logger
+	TokenSigner    *scope.TokenSigner
+	DBPool         *pgxpool.Pool
+	MasterGRPCAddr string
+	ClusterTLS     cluster.ClusterTLSConfig
+	ClusterClient  ricov3.MasterClusterServiceClient
 }
 
 // Server implements the Native Go Model Context Protocol (MCP) server.
@@ -34,6 +40,12 @@ type Server struct {
 	dbMu       sync.Mutex
 	dbPool     *pgxpool.Pool
 	ownsDBPool bool
+
+	clusterMu      sync.Mutex
+	masterGRPCAddr string
+	clusterTLS     cluster.ClusterTLSConfig
+	clusterConn    *grpc.ClientConn
+	clusterClient  ricov3.MasterClusterServiceClient
 
 	toolsMu   sync.RWMutex
 	tools     map[string]RegisteredTool
@@ -67,14 +79,17 @@ func NewServer(opts ServerOptions) *Server {
 	}
 
 	s := &Server{
-		projectRoot: root,
-		logger:      logger,
-		tokenSigner: signer,
-		dbPool:      opts.DBPool,
-		ownsDBPool:  false,
-		tools:       make(map[string]RegisteredTool),
-		resources:   make(map[string]RegisteredResource),
-		prompts:     make(map[string]RegisteredPrompt),
+		projectRoot:    root,
+		logger:         logger,
+		tokenSigner:    signer,
+		dbPool:         opts.DBPool,
+		ownsDBPool:     false,
+		masterGRPCAddr: opts.MasterGRPCAddr,
+		clusterTLS:     opts.ClusterTLS,
+		clusterClient:  opts.ClusterClient,
+		tools:          make(map[string]RegisteredTool),
+		resources:      make(map[string]RegisteredResource),
+		prompts:        make(map[string]RegisteredPrompt),
 	}
 
 	// Register builtin tools
@@ -100,15 +115,22 @@ func (s *Server) TokenSigner() *scope.TokenSigner {
 	return s.tokenSigner
 }
 
-// Close releases server-managed resources (such as a lazily initialized DB pool).
+// Close releases server-managed resources (DB pool and Master gRPC client connection).
 func (s *Server) Close() {
 	s.dbMu.Lock()
-	defer s.dbMu.Unlock()
 	if s.ownsDBPool && s.dbPool != nil {
 		s.dbPool.Close()
 		s.dbPool = nil
 		s.ownsDBPool = false
 	}
+	s.dbMu.Unlock()
+
+	s.clusterMu.Lock()
+	if s.clusterConn != nil {
+		_ = s.clusterConn.Close()
+		s.clusterConn = nil
+	}
+	s.clusterMu.Unlock()
 }
 
 // getDBPool loads policy-validated config (strictly Port 5099, ResolveDefaultSSLMode)

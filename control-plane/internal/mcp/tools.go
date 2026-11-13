@@ -36,7 +36,7 @@ type RegisteredTool struct {
 	Handler ToolHandler
 }
 
-// BuiltinTools returns all 16 native Rico MCP tools.
+// BuiltinTools returns all 19 native Rico MCP tools.
 func BuiltinTools() []RegisteredTool {
 	return []RegisteredTool{
 		{
@@ -270,6 +270,30 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "integer",
 							Description: "Execution timeout in seconds (default: 30)",
 						},
+						"zone": {
+							Type:        "string",
+							Description: "Target regional Slave zone (e.g. dmz-a, cloud-b) when dispatching via Master gRPC cluster",
+						},
+						"slave_id": {
+							Type:        "string",
+							Description: "Explicit regional Slave Control Plane ID when dispatching remotely",
+						},
+						"runner_target_ip": {
+							Type:        "string",
+							Description: "Optional specific C Runner NIC IP on the target Slave",
+						},
+						"scope_id": {
+							Type:        "string",
+							Description: "Global Scope Policy UUID enforced fail-closed by Master Control Plane",
+						},
+						"execution_mode": {
+							Type:        "string",
+							Description: "Execution routing: 'auto' (remote if Master configured, else local), 'local', or 'remote' (fail-closed)",
+						},
+						"terminate_after_run": {
+							Type:        "boolean",
+							Description: "When true, sends FRAME_TERMINATE to the remote C Runner immediately after cleanup",
+						},
 					},
 					Required: []string{"plugin_id"},
 				},
@@ -351,6 +375,38 @@ func BuiltinTools() []RegisteredTool {
 						"plugins": {
 							Type:        "array",
 							Description: "Optional list of plugin IDs or MITRE technique IDs to execute sequentially",
+						},
+						"targets": {
+							Type:        "array",
+							Description: "Optional array of targets (strings or objects with target_host/zone/slave_id/runner_target_ip) for sharded cluster campaigns",
+						},
+						"zone": {
+							Type:        "string",
+							Description: "Default regional Slave zone for cluster campaign sharding",
+						},
+						"slave_id": {
+							Type:        "string",
+							Description: "Default Slave Control Plane ID for cluster campaign execution",
+						},
+						"runner_target_ip": {
+							Type:        "string",
+							Description: "Default C Runner NIC IP filter for cluster execution",
+						},
+						"scope_id": {
+							Type:        "string",
+							Description: "Global Scope Policy UUID enforced fail-closed by Master Control Plane",
+						},
+						"execution_mode": {
+							Type:        "string",
+							Description: "Execution routing: 'auto', 'local', or 'remote' (fail-closed)",
+						},
+						"max_concurrency": {
+							Type:        "integer",
+							Description: "Maximum concurrent sharded tasks across Slaves in cluster mode (default: 8)",
+						},
+						"terminate_after_run": {
+							Type:        "boolean",
+							Description: "Terminate remote C Runners immediately after each probe completes",
 						},
 					},
 					Required: []string{"campaign_id"},
@@ -486,6 +542,22 @@ func BuiltinTools() []RegisteredTool {
 				},
 			},
 			Handler: handleServerStatus,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_cluster_status",
+				Description: "Inspect Master/Slave Control Plane gRPC mTLS topology, regional Slave zones, Wire v3 C Runner fleet, Port 5099 DB status, and WORM audit chain tip.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"zone": {
+							Type:        "string",
+							Description: "Optional regional zone filter (e.g. dmz-a, cloud-b)",
+						},
+					},
+				},
+			},
+			Handler: handleClusterStatus,
 		},
 	}
 }
@@ -1366,6 +1438,11 @@ func runNativeProbe(ctx context.Context, s *Server, cleanPluginID, targetHost, p
 }
 
 func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
+	useCluster, modeErr := shouldRouteToCluster(s, args)
+	if modeErr != nil {
+		return errorResult(fmt.Sprintf("execute_probe: %v", modeErr)), nil
+	}
+
 	pluginID, _ := args["plugin_id"].(string)
 	cleanPluginID, err := validateProbeID(pluginID)
 	if err != nil {
@@ -1378,16 +1455,26 @@ func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*C
 	}
 
 	tokenStr, _ := args["scope_token"].(string)
-	if err := verifyScopeAuthorization(s, targetHost, tokenStr); err != nil {
-		return errorResult(err.Error()), nil
+	if !useCluster || tokenStr != "" {
+		if err := verifyScopeAuthorization(s, targetHost, tokenStr); err != nil {
+			return errorResult(err.Error()), nil
+		}
 	}
 
-	paramsJSON, _, err := mergeProbeRuntimeParams(args, targetHost)
+	paramsJSON, mergedParams, err := mergeProbeRuntimeParams(args, targetHost)
 	if err != nil {
 		return errorResult(fmt.Sprintf("execute_probe: %v", err)), nil
 	}
 
 	timeoutSec := parseTimeoutArg(args["timeout_seconds"], 30)
+
+	if useCluster {
+		probeResult, cErr := s.executeProbeViaCluster(ctx, cleanPluginID, targetHost, args, mergedParams, timeoutSec)
+		if cErr != nil {
+			return errorResult(cErr.Error()), nil
+		}
+		return jsonResult(probeResult), nil
+	}
 
 	probeResult, err := runNativeProbe(ctx, s, cleanPluginID, targetHost, paramsJSON, timeoutSec, args)
 	if err != nil {
@@ -1751,6 +1838,11 @@ func selectNativeProbesForTactics(tacticsCSV string, limit int) []string {
 }
 
 func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
+	useCluster, modeErr := shouldRouteToCluster(s, args)
+	if modeErr != nil {
+		return errorResult(fmt.Sprintf("campaign_run: %v", modeErr)), nil
+	}
+
 	campaignID, _ := args["campaign_id"].(string)
 	if strings.TrimSpace(campaignID) == "" {
 		return errorResult("campaign_run: campaign_id is required"), nil
@@ -1761,8 +1853,10 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		targetHost = "127.0.0.1"
 	}
 	tokenStr, _ := args["scope_token"].(string)
-	if err := verifyScopeAuthorization(s, targetHost, tokenStr); err != nil {
-		return errorResult(err.Error()), nil
+	if !useCluster || tokenStr != "" {
+		if err := verifyScopeAuthorization(s, targetHost, tokenStr); err != nil {
+			return errorResult(err.Error()), nil
+		}
 	}
 
 	pluginIDs, err := resolveCampaignPlugins(args["plugins"])
@@ -1802,6 +1896,14 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		if len(pluginIDs) == 0 {
 			return errorResult(fmt.Sprintf("campaign_run: no native C probes matched campaign profile '%s'", camp.MitreProfile)), nil
 		}
+	}
+
+	if useCluster {
+		clusterRes, cErr := s.runCampaignViaCluster(ctx, campaignID, pluginIDs, targetHost, args, mergedParams, timeoutSec)
+		if cErr != nil {
+			return errorResult(cErr.Error()), nil
+		}
+		return jsonResult(clusterRes), nil
 	}
 
 	results := make([]map[string]any, 0, len(pluginIDs))
@@ -2374,17 +2476,30 @@ func handleServerStatus(ctx context.Context, s *Server, args map[string]any) (*C
 	}
 
 	return jsonResult(map[string]any{
-		"server_role":           "Control Plane Wire Protocol v3 Engine",
-		"wire_port":             serverPort,
-		"listener_active":       listenerActive,
-		"protocol_version":      "v3",
-		"encryption":            "X25519 + ChaCha20-Poly1305 (RFC 8439) with Ed25519 Mutually Authenticated Handshake",
-		"master_public_key":     pubKeyHex,
-		"postgres_port":         5099,
-		"postgres_compliance":   "STRICT (Port 5099 mandatory per GEMINI.md)",
-		"scope_policy":          "FAIL_CLOSED",
-		"zero_residue_enforced": true,
+		"server_role":               "Control Plane Wire Protocol v3 Engine",
+		"wire_port":                 serverPort,
+		"listener_active":           listenerActive,
+		"master_cluster_configured": s.HasMasterCluster(),
+		"protocol_version":          "v3",
+		"encryption":                "X25519 + ChaCha20-Poly1305 (RFC 8439) with Ed25519 Mutually Authenticated Handshake",
+		"master_public_key":         pubKeyHex,
+		"postgres_port":             5099,
+		"postgres_compliance":       "STRICT (Port 5099 mandatory per GEMINI.md)",
+		"scope_policy":              "FAIL_CLOSED",
+		"zero_residue_enforced":     true,
 	}), nil
+}
+
+func handleClusterStatus(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
+	if !s.HasMasterCluster() {
+		return errorResult("cluster_status: Master gRPC cluster is not configured (set --master-grpc with mTLS certificates)"), nil
+	}
+	zone := strArg(args, "zone")
+	res, err := s.fetchClusterStatus(ctx, zone)
+	if err != nil {
+		return errorResult(err.Error()), nil
+	}
+	return jsonResult(res), nil
 }
 
 // Helpers
