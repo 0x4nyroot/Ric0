@@ -467,6 +467,8 @@ func (s *SlaveNode) snapshotRunners() []*ricov3.RunnerInfo {
 			Busy:            sess.IsBusy(),
 			LastRttMicros:   sess.LastRTT().Microseconds(),
 			ScopeVerifyMode: "ed25519-master",
+			LocalIps:        sess.LocalIPs(),
+			NatDetected:     sess.NATDetected(),
 		})
 	}
 	return out

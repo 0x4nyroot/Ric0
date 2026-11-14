@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/credentials"
@@ -225,20 +226,20 @@ func GenerateClusterPKI(extraHosts []string) (*GeneratedClusterPKI, error) {
 		}
 	}
 
-	masterCert, masterKey, err := signLeafCert(caCert, caKey, "master.rico.internal", dnsNames, ipAddrs,
-		[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth})
+	masterCert, masterKey, err := signLeafCert(caCert, caKey, "master.rico.internal", nil, dnsNames, ipAddrs,
+		[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}, 180)
 	if err != nil {
 		return nil, err
 	}
-	slaveCert, slaveKey, err := signLeafCert(caCert, caKey, "slave.rico.internal",
+	slaveCert, slaveKey, err := signLeafCert(caCert, caKey, "slave.rico.internal", nil,
 		[]string{"localhost", "slave.rico.internal"}, ipAddrs,
-		[]x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth})
+		[]x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}, 180)
 	if err != nil {
 		return nil, err
 	}
-	mcpCert, mcpKey, err := signLeafCert(caCert, caKey, "mcp.rico.internal",
+	mcpCert, mcpKey, err := signLeafCert(caCert, caKey, "mcp.rico.internal", nil,
 		[]string{"localhost", "mcp.rico.internal"}, ipAddrs,
-		[]x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
+		[]x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, 180)
 	if err != nil {
 		return nil, err
 	}
@@ -262,9 +263,9 @@ func (p *GeneratedClusterPKI) SignAdditionalSlaveCert(slaveID string) (ClusterTL
 	if p.caCert == nil || p.caKey == nil {
 		return ClusterTLSConfig{}, errors.New("cluster: PKI missing signing CA state")
 	}
-	certPEM, keyPEM, err := signLeafCert(p.caCert, p.caKey, slaveID,
+	certPEM, keyPEM, err := signLeafCert(p.caCert, p.caKey, slaveID, nil,
 		[]string{"localhost", slaveID}, []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
-		[]x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
+		[]x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, 180)
 	if err != nil {
 		return ClusterTLSConfig{}, err
 	}
@@ -275,7 +276,217 @@ func (p *GeneratedClusterPKI) SignAdditionalSlaveCert(slaveID string) (ClusterTL
 	}, nil
 }
 
-func signLeafCert(caCert *x509.Certificate, caKey *ecdsa.PrivateKey, cn string, dnsNames []string, ipAddrs []net.IP, eku []x509.ExtKeyUsage) ([]byte, []byte, error) {
+// ClusterCA holds a persistent ECDSA P-256 Certificate Authority used to mint
+// production mTLS certificates for Master, Slave, and MCP nodes across real domains and VPN/public IPs.
+type ClusterCA struct {
+	CertPEM []byte
+	KeyPEM  []byte
+	Cert    *x509.Certificate
+	Key     *ecdsa.PrivateKey
+}
+
+// NodeCertOptions parameterizes issuing an mTLS leaf certificate for a cluster node or tenant gateway.
+type NodeCertOptions struct {
+	Role       string // master, slave, or mcp
+	CommonName string
+	TenantID   string
+	Zone       string
+	Hosts      []string // Arbitrary DNS SANs and IP SANs
+	ValidDays  int
+}
+
+// InitClusterCA creates a new persistent ECDSA P-256 cluster CA under caDir (if caDir is non-empty)
+// and writes ca.crt (0644) and ca.key (0600).
+func InitClusterCA(caDir, org string, validDays int) (*ClusterCA, error) {
+	if strings.TrimSpace(org) == "" {
+		org = "Rric00 Cluster Authority"
+	}
+	if validDays <= 0 {
+		validDays = 1095
+	}
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("failed generating CA key: %w", err)
+	}
+	caSerial, err := randSerial()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().Add(-5 * time.Minute)
+	caTmpl := &x509.Certificate{
+		SerialNumber:          caSerial,
+		Subject:               pkix.Name{CommonName: "rric00-cluster-ca", Organization: []string{org}},
+		NotBefore:             now,
+		NotAfter:              now.Add(time.Duration(validDays) * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed creating cluster CA cert: %w", err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		return nil, err
+	}
+	caPEM := encodeCertPEM(caDER)
+	caKeyPEM, err := encodeECKeyPEM(caKey)
+	if err != nil {
+		return nil, err
+	}
+	ca := &ClusterCA{
+		CertPEM: caPEM,
+		KeyPEM:  caKeyPEM,
+		Cert:    caCert,
+		Key:     caKey,
+	}
+	if strings.TrimSpace(caDir) != "" {
+		if err := os.MkdirAll(caDir, 0o700); err != nil {
+			return nil, fmt.Errorf("create CA dir: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(caDir, "ca.crt"), caPEM, 0o644); err != nil {
+			return nil, fmt.Errorf("write ca.crt: %w", err)
+		}
+		if err := os.WriteFile(filepath.Join(caDir, "ca.key"), caKeyPEM, 0o600); err != nil {
+			return nil, fmt.Errorf("write ca.key: %w", err)
+		}
+	}
+	return ca, nil
+}
+
+// LoadClusterCA loads an existing ca.crt and ca.key pair from caDir.
+func LoadClusterCA(caDir string) (*ClusterCA, error) {
+	caPEM, err := os.ReadFile(filepath.Join(caDir, "ca.crt"))
+	if err != nil {
+		return nil, fmt.Errorf("read ca.crt: %w", err)
+	}
+	caKeyPEM, err := os.ReadFile(filepath.Join(caDir, "ca.key"))
+	if err != nil {
+		return nil, fmt.Errorf("read ca.key: %w", err)
+	}
+	certBlock, _ := pem.Decode(caPEM)
+	if certBlock == nil {
+		return nil, errors.New("invalid ca.crt PEM")
+	}
+	caCert, err := x509.ParseCertificate(certBlock.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("parse ca.crt: %w", err)
+	}
+	keyBlock, _ := pem.Decode(caKeyPEM)
+	if keyBlock == nil {
+		return nil, errors.New("invalid ca.key PEM")
+	}
+	caKey, err := x509.ParseECPrivateKey(keyBlock.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("parse ca.key: %w", err)
+	}
+	return &ClusterCA{
+		CertPEM: caPEM,
+		KeyPEM:  caKeyPEM,
+		Cert:    caCert,
+		Key:     caKey,
+	}, nil
+}
+
+// IssueNodeCertificate signs a role-scoped mTLS leaf certificate containing arbitrary DNS/IP SANs
+// and embedded X.509 OrganizationalUnit metadata (`role:...`, `tenant:...`, `zone:...`).
+func (ca *ClusterCA) IssueNodeCertificate(opts NodeCertOptions) (certPEM []byte, keyPEM []byte, err error) {
+	if ca == nil || ca.Cert == nil || ca.Key == nil {
+		return nil, nil, errors.New("cluster CA not initialized")
+	}
+	role := strings.ToLower(strings.TrimSpace(opts.Role))
+	if role == "" {
+		return nil, nil, errors.New("node certificate role is required (master, slave, or mcp)")
+	}
+	var eku []x509.ExtKeyUsage
+	switch role {
+	case "master":
+		eku = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
+	case "slave":
+		eku = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}
+	case "mcp":
+		eku = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+	default:
+		return nil, nil, fmt.Errorf("invalid node certificate role %q (want master, slave, or mcp)", opts.Role)
+	}
+
+	cn := strings.TrimSpace(opts.CommonName)
+	if cn == "" {
+		cn = role + ".rico.internal"
+	}
+
+	var ous []string
+	ous = append(ous, "role:"+role)
+	if tid := strings.TrimSpace(opts.TenantID); tid != "" {
+		ous = append(ous, "tenant:"+tid)
+	}
+	if z := strings.TrimSpace(opts.Zone); z != "" {
+		ous = append(ous, "zone:"+z)
+	}
+
+	dnsSeen := make(map[string]struct{})
+	ipSeen := make(map[string]struct{})
+	var dnsNames []string
+	var ipAddrs []net.IP
+	addHost := func(h string) {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			return
+		}
+		if host, _, splitErr := net.SplitHostPort(h); splitErr == nil {
+			h = host
+		}
+		if ip := net.ParseIP(h); ip != nil {
+			c := ip.String()
+			if _, ok := ipSeen[c]; !ok {
+				ipSeen[c] = struct{}{}
+				ipAddrs = append(ipAddrs, ip)
+			}
+			return
+		}
+		if _, ok := dnsSeen[h]; !ok {
+			dnsSeen[h] = struct{}{}
+			dnsNames = append(dnsNames, h)
+		}
+	}
+	for _, h := range opts.Hosts {
+		addHost(h)
+	}
+	if role == "master" && len(dnsNames) == 0 && len(ipAddrs) == 0 {
+		addHost("localhost")
+		addHost("127.0.0.1")
+	}
+
+	days := opts.ValidDays
+	if days <= 0 {
+		days = 365
+	}
+	return signLeafCert(ca.Cert, ca.Key, cn, ous, dnsNames, ipAddrs, eku, days)
+}
+
+// ParseNodeCertificateMetadata extracts Rric00 role, tenant, and zone metadata from X.509 OU fields.
+func ParseNodeCertificateMetadata(cert *x509.Certificate) (role, tenantID, zone string) {
+	if cert == nil {
+		return "", "", ""
+	}
+	for _, ou := range cert.Subject.OrganizationalUnit {
+		switch {
+		case strings.HasPrefix(ou, "role:"):
+			role = strings.TrimPrefix(ou, "role:")
+		case strings.HasPrefix(ou, "tenant:"):
+			tenantID = strings.TrimPrefix(ou, "tenant:")
+		case strings.HasPrefix(ou, "zone:"):
+			zone = strings.TrimPrefix(ou, "zone:")
+		}
+	}
+	return role, tenantID, zone
+}
+
+func signLeafCert(caCert *x509.Certificate, caKey *ecdsa.PrivateKey, cn string, ous []string, dnsNames []string, ipAddrs []net.IP, eku []x509.ExtKeyUsage, validDays int) ([]byte, []byte, error) {
+	if validDays <= 0 {
+		validDays = 180
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, nil, err
@@ -286,10 +497,14 @@ func signLeafCert(caCert *x509.Certificate, caKey *ecdsa.PrivateKey, cn string, 
 	}
 	now := time.Now().Add(-5 * time.Minute)
 	tmpl := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: cn, Organization: []string{"Rric00 Cluster Node"}},
+		SerialNumber: serial,
+		Subject: pkix.Name{
+			CommonName:         cn,
+			Organization:       []string{"Rric00 Cluster Node"},
+			OrganizationalUnit: ous,
+		},
 		NotBefore:             now,
-		NotAfter:              now.Add(180 * 24 * time.Hour),
+		NotAfter:              now.Add(time.Duration(validDays) * 24 * time.Hour),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:           eku,
 		DNSNames:              dnsNames,

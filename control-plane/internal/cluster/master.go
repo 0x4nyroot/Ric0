@@ -50,6 +50,8 @@ type MasterConfig struct {
 	EvidenceIngester  *evidence.EvidenceIngester
 	WormStreamer      *evidence.StreamingIngester
 	TokenSigner       *scope.TokenSigner
+	ScopeKeyFile      string
+	SyncScopeKeys     bool
 	DBPort            int
 	CheckDB           func(context.Context) bool
 	HeartbeatInterval time.Duration
@@ -81,6 +83,7 @@ func (cs *connectedSlave) snapshot(staleWindow time.Duration, now time.Time) *ri
 	runnersCopy := make([]*ricov3.RunnerInfo, 0, len(cs.runners))
 	for _, r := range cs.runners {
 		cp := *r
+		cp.LocalIps = append([]string(nil), r.GetLocalIps()...)
 		runnersCopy = append(runnersCopy, &cp)
 	}
 	caps := append([]string(nil), cs.hello.GetCapabilities()...)
@@ -173,16 +176,35 @@ func NewMasterServer(cfg MasterConfig) (*MasterServer, error) {
 
 	signer := cfg.TokenSigner
 	if signer == nil {
-		var err error
-		signer, err = scope.GenerateTokenSigner()
-		if err != nil {
-			return nil, fmt.Errorf("cluster master: failed generating Ed25519 signer: %w", err)
+		if strings.TrimSpace(cfg.ScopeKeyFile) != "" ||
+			strings.TrimSpace(os.Getenv("RICO_MASTER_SCOPE_KEY")) != "" ||
+			strings.TrimSpace(os.Getenv("RICO_MASTER_PRIVATE_KEY")) != "" ||
+			strings.TrimSpace(os.Getenv("RICO_SCOPE_KEY_FILE")) != "" {
+			var err error
+			signer, _, err = scope.ResolveTokenSigner(cfg.ScopeKeyFile, false)
+			if err != nil {
+				return nil, fmt.Errorf("cluster master: failed loading persistent Ed25519 signer: %w", err)
+			}
+		} else {
+			var err error
+			signer, err = scope.GenerateTokenSigner()
+			if err != nil {
+				return nil, fmt.Errorf("cluster master: failed generating Ed25519 signer: %w", err)
+			}
 		}
 	}
 
 	scopeSvc := cfg.ScopeSvc
 	if scopeSvc == nil {
 		scopeSvc = scope.NewScopeService(cfg.Repos.Scopes, nil)
+	}
+	if cfg.SyncScopeKeys && cfg.Repos.Scopes != nil {
+		syncCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, syncErr := scopeSvc.SyncSigningPubkeys(syncCtx, signer.PublicKeyHex())
+		cancel()
+		if syncErr != nil {
+			return nil, fmt.Errorf("cluster master: failed syncing scopes.signing_pubkey: %w", syncErr)
+		}
 	}
 
 	ledgerSvc := cfg.LedgerSvc
@@ -466,16 +488,27 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 		timeout = defaultTaskTimeout
 	}
 
+	// 0. Fail-closed Multi-Tenant Workspace isolation check (when caller specifies tenant workspace_id)
+	if _, err := m.enforceTenantWorkspace(ctx, req.GetScopeId(), req.GetWorkspaceId()); err != nil {
+		return nil, err
+	}
+
 	// 1. Select eligible healthy Slave and Runner (waiting briefly only if matching runner is busy)
-	cs, runnerIP, err := m.waitForEligibleSlave(ctx, req.GetZone(), req.GetSlaveId(), runnerTargetIP, 2*time.Second)
+	cs, runnerInfo, err := m.waitForEligibleSlave(ctx, req.GetZone(), req.GetSlaveId(), runnerTargetIP, 2*time.Second)
 	if err != nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
 	}
-	if runnerIP == "" {
-		runnerIP = "127.0.0.1"
+	runnerPeerIP := ""
+	var runnerLocalIPs []string
+	if runnerInfo != nil {
+		runnerPeerIP = strings.TrimSpace(runnerInfo.GetRunnerIp())
+		runnerLocalIPs = runnerInfo.GetLocalIps()
+	}
+	if runnerPeerIP == "" && len(runnerLocalIPs) == 0 {
+		runnerPeerIP = "127.0.0.1"
 	}
 
-	// 2. Fail-closed Global Scope Evaluation on both target_host and executing runner IP
+	// 2. Fail-closed Global Scope Evaluation on both target_host and executing runner (SNAT/NAT-aware local NIC binding)
 	now := time.Now()
 	scopeTargetStr, targetIPForDB := normalizeScopeTarget(targetHost, req.GetParameters())
 	if scopeTargetStr != "" {
@@ -483,9 +516,11 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 			return nil, status.Errorf(codes.PermissionDenied, "%v", err)
 		}
 	}
-	if err := m.scopeSvc.EvaluateTarget(ctx, req.GetScopeId(), runnerIP, now); err != nil {
-		return nil, status.Errorf(codes.PermissionDenied, "SCOPE_VIOLATION: executing runner IP %s outside scope: %v", runnerIP, err)
+	runnerBindIP, _, err := m.scopeSvc.EvaluateRunnerHost(ctx, req.GetScopeId(), runnerPeerIP, runnerLocalIPs, runnerTargetIP, now)
+	if err != nil {
+		return nil, status.Errorf(codes.PermissionDenied, "%v", err)
 	}
+	runnerIP := firstNonEmpty(runnerBindIP, runnerPeerIP)
 
 	if targetIPForDB == "" {
 		targetIPForDB = runnerIP
@@ -627,7 +662,7 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 		SlaveId:             cs.hello.GetSlaveId(),
 		Zone:                cs.hello.GetZone(),
 		RunnerSessionId:     taskRes.GetRunnerSessionId(),
-		RunnerIp:            firstNonEmpty(taskRes.GetRunnerIp(), runnerIP),
+		RunnerIp:            firstNonEmpty(runnerIP, taskRes.GetRunnerIp()),
 		State:               string(pfsm.CurrentState()),
 		Success:             finalSuccess,
 		CleanupSuccessful:   taskRes.GetCleanupSuccessful(),
@@ -659,9 +694,9 @@ func (m *MasterServer) RunRemoteCampaign(ctx context.Context, req *ricov3.Remote
 
 	campaignID := strings.TrimSpace(req.GetCampaignId())
 	if campaignID == "" {
-		sc, err := m.repos.Scopes.GetByID(ctx, req.GetScopeId())
+		sc, err := m.enforceTenantWorkspace(ctx, req.GetScopeId(), req.GetWorkspaceId())
 		if err != nil {
-			return nil, status.Errorf(codes.PermissionDenied, "SCOPE_VIOLATION: cannot resolve scope '%s': %v", req.GetScopeId(), err)
+			return nil, err
 		}
 		wsID, err := m.ensureWorkspace(ctx, sc.WorkspaceID)
 		if err != nil {
@@ -727,6 +762,7 @@ func (m *MasterServer) RunRemoteCampaign(ctx context.Context, req *ricov3.Remote
 				Parameters:        req.GetParameters(),
 				TimeoutSeconds:    req.GetTimeoutSeconds(),
 				TerminateAfterRun: req.GetTerminateAfterRun(),
+				WorkspaceId:       req.GetWorkspaceId(),
 			}
 			resp, err := m.ExecuteRemoteTask(ctx, taskReq)
 			if err != nil {
@@ -931,25 +967,63 @@ func (m *MasterServer) GetClusterStatus(ctx context.Context, req *ricov3.Cluster
 	}, nil
 }
 
-func (m *MasterServer) waitForEligibleSlave(ctx context.Context, zone, slaveID, runnerTargetIP string, maxWait time.Duration) (*connectedSlave, string, error) {
+func (m *MasterServer) enforceTenantWorkspace(ctx context.Context, scopeID, requiredWorkspaceID string) (*store.Scope, error) {
+	sc, err := m.repos.Scopes.GetByID(ctx, scopeID)
+	if err != nil {
+		return nil, status.Errorf(codes.PermissionDenied, "SCOPE_VIOLATION: cannot resolve scope '%s': %v", scopeID, err)
+	}
+	reqWS := strings.TrimSpace(requiredWorkspaceID)
+	if reqWS != "" && sc.WorkspaceID != reqWS {
+		return nil, status.Errorf(codes.PermissionDenied, "TENANT_ISOLATION_VIOLATION: scope '%s' does not belong to tenant workspace '%s'", scopeID, reqWS)
+	}
+	return sc, nil
+}
+
+func (m *MasterServer) waitForEligibleSlave(ctx context.Context, zone, slaveID, runnerTargetIP string, maxWait time.Duration) (*connectedSlave, *ricov3.RunnerInfo, error) {
 	deadline := time.Now().Add(maxWait)
 	for {
-		cs, runnerIP, allBusy, err := m.pickEligibleSlave(zone, slaveID, runnerTargetIP)
+		cs, runnerInfo, allBusy, err := m.pickEligibleSlave(zone, slaveID, runnerTargetIP)
 		if err == nil {
-			return cs, runnerIP, nil
+			return cs, runnerInfo, nil
 		}
 		if !allBusy || time.Now().After(deadline) {
-			return nil, "", err
+			return nil, nil, err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, "", ctx.Err()
+			return nil, nil, ctx.Err()
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
 }
 
-func (m *MasterServer) pickEligibleSlave(zone, slaveID, runnerTargetIP string) (*connectedSlave, string, bool, error) {
+func runnerMatchesTargetIP(r *ricov3.RunnerInfo, filterIP string) bool {
+	if filterIP == "" {
+		return true
+	}
+	target := net.ParseIP(strings.TrimSpace(filterIP))
+	if r.GetRunnerIp() == filterIP {
+		return true
+	}
+	if target != nil {
+		if p := net.ParseIP(strings.TrimSpace(r.GetRunnerIp())); p != nil && p.Equal(target) {
+			return true
+		}
+	}
+	for _, lip := range r.GetLocalIps() {
+		if lip == filterIP {
+			return true
+		}
+		if target != nil {
+			if p := net.ParseIP(strings.TrimSpace(lip)); p != nil && p.Equal(target) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (m *MasterServer) pickEligibleSlave(zone, slaveID, runnerTargetIP string) (*connectedSlave, *ricov3.RunnerInfo, bool, error) {
 	now := time.Now()
 	zone = strings.TrimSpace(zone)
 	slaveID = strings.TrimSpace(slaveID)
@@ -963,13 +1037,13 @@ func (m *MasterServer) pickEligibleSlave(zone, slaveID, runnerTargetIP string) (
 	m.mu.RUnlock()
 
 	if len(candidates) == 0 {
-		return nil, "", false, errors.New("no Slave Control Planes connected to Master")
+		return nil, nil, false, errors.New("no Slave Control Planes connected to Master")
 	}
 
 	type scored struct {
-		cs       *connectedSlave
-		runnerIP string
-		active   int32
+		cs     *connectedSlave
+		runner *ricov3.RunnerInfo
+		active int32
 	}
 	var idleMatches []scored
 	var matchedAnySlave bool
@@ -997,27 +1071,27 @@ func (m *MasterServer) pickEligibleSlave(zone, slaveID, runnerTargetIP string) (
 		matchedAnySlave = true
 
 		for _, r := range runners {
-			rIP := r.GetRunnerIp()
-			if runnerTargetIP != "" && rIP != runnerTargetIP {
+			if !runnerMatchesTargetIP(r, runnerTargetIP) {
 				continue
 			}
 			if r.GetBusy() {
 				sawBusyRunner = true
 				continue
 			}
-			idleMatches = append(idleMatches, scored{cs: cs, runnerIP: rIP, active: active})
+			cp := *r
+			idleMatches = append(idleMatches, scored{cs: cs, runner: &cp, active: active})
 			break
 		}
 	}
 
 	if len(idleMatches) == 0 {
 		if sawBusyRunner {
-			return nil, "", true, fmt.Errorf("matching C runners busy (zone=%q slave_id=%q runner_ip=%q)", zone, slaveID, runnerTargetIP)
+			return nil, nil, true, fmt.Errorf("matching C runners busy (zone=%q slave_id=%q runner_ip=%q)", zone, slaveID, runnerTargetIP)
 		}
 		if !matchedAnySlave {
-			return nil, "", false, fmt.Errorf("no healthy Slave matched filter (zone=%q slave_id=%q)", zone, slaveID)
+			return nil, nil, false, fmt.Errorf("no healthy Slave matched filter (zone=%q slave_id=%q)", zone, slaveID)
 		}
-		return nil, "", false, fmt.Errorf("healthy Slave matched (zone=%q slave_id=%q) but has no connected idle C runner matching IP %q", zone, slaveID, runnerTargetIP)
+		return nil, nil, false, fmt.Errorf("healthy Slave matched (zone=%q slave_id=%q) but has no connected idle C runner matching IP %q", zone, slaveID, runnerTargetIP)
 	}
 
 	sort.Slice(idleMatches, func(i, j int) bool {
@@ -1026,7 +1100,7 @@ func (m *MasterServer) pickEligibleSlave(zone, slaveID, runnerTargetIP string) (
 		}
 		return idleMatches[i].cs.hello.GetSlaveId() < idleMatches[j].cs.hello.GetSlaveId()
 	})
-	return idleMatches[0].cs, idleMatches[0].runnerIP, false, nil
+	return idleMatches[0].cs, idleMatches[0].runner, false, nil
 }
 
 func (m *MasterServer) verifyAndPersistEvidence(ctx context.Context, runID, pluginID string, res *ricov3.TaskEvidenceResult) (attestOK bool, shaHex string, ledgerHash string, dbPersisted bool, err error) {

@@ -5,11 +5,14 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,6 +27,8 @@ import (
 type simRunnerBehavior struct {
 	blockUntilRevoke bool
 	rejectBadScope   bool
+	localIPs         []string
+	expectedBindIP   string
 }
 
 func seedScopeRepo(t *testing.T, repos *store.Repositories, signer *scope.TokenSigner, allowedCIDRs []string) string {
@@ -89,7 +94,7 @@ func startSimulatedRunner(
 	if err := hs.HandleResp(respFrame); err != nil {
 		t.Fatalf("HandleResp failed: %v", err)
 	}
-	estFrame, err := hs.BuildEstablishedFrame(streamID)
+	estFrame, err := hs.BuildEstablishedFrameWithLocalIPs(streamID, behavior.localIPs)
 	if err != nil {
 		t.Fatalf("BuildEstablishedFrame failed: %v", err)
 	}
@@ -188,12 +193,22 @@ func startSimulatedRunner(
 					})
 					continue
 				}
-				if _, err := verifier.VerifyToken(signedTok.RawJSON, signedTok.Signature); err != nil {
+				payload, err := verifier.VerifyToken(signedTok.RawJSON, signedTok.Signature)
+				if err != nil {
 					seq++
 					_ = sendEncrypted(seq, protocol.FrameTaskAck, protocol.FlagEncrypted, protocol.TaskAckPayload{
 						TaskID:       assign.TaskID,
 						Status:       "REJECTED",
 						ErrorMessage: "SCOPE_VIOLATION: master token signature invalid",
+					})
+					continue
+				}
+				if behavior.expectedBindIP != "" && payload.TargetIP != behavior.expectedBindIP {
+					seq++
+					_ = sendEncrypted(seq, protocol.FrameTaskAck, protocol.FlagEncrypted, protocol.TaskAckPayload{
+						TaskID:       assign.TaskID,
+						Status:       "REJECTED",
+						ErrorMessage: fmt.Sprintf("RICO_SCOPE_ERR_HOST_MISMATCH: bound target_ip=%s want=%s", payload.TargetIP, behavior.expectedBindIP),
 					})
 					continue
 				}
@@ -749,5 +764,153 @@ func TestCluster_RevokeRemoteScopeInBandKillswitch(t *testing.T) {
 		}
 	case <-time.After(4 * time.Second):
 		t.Fatal("timed out awaiting revoked task termination")
+	}
+}
+
+func TestCluster_NATRunnerScopeBindingAndSpoofRejection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	repos := store.NewMemoryRepositories()
+	pki, err := GenerateClusterPKI(nil)
+	if err != nil {
+		t.Fatalf("GenerateClusterPKI failed: %v", err)
+	}
+
+	master, err := NewMasterServer(MasterConfig{
+		MasterID:          "master-nat-test",
+		ListenAddr:        "127.0.0.1:0",
+		TLS:               pki.MasterTLSConfig(),
+		Repos:             repos,
+		HeartbeatInterval: 80 * time.Millisecond,
+		StaleSlaveTimeout: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewMasterServer failed: %v", err)
+	}
+	if err := master.Start(); err != nil {
+		t.Fatalf("master Start failed: %v", err)
+	}
+	defer master.Stop()
+
+	// Note: 127.0.0.1 (the Slave TCP peer IP) is intentionally NOT in AllowedCIDRs!
+	// Only the Runner's advertised internal NIC (10.77.0.88) and target host are allowed.
+	authorizedScopeID := seedScopeRepo(t, repos, master.TokenSigner(), []string{"10.77.0.0/24"})
+	outOfScopeNICScopeID := seedScopeRepo(t, repos, master.TokenSigner(), []string{"127.0.0.0/8"})
+
+	slave, err := NewSlaveNode(SlaveConfig{
+		SlaveID:           "slave-nat-a",
+		Zone:              "dmz-nat",
+		MasterAddr:        master.Addr(),
+		WireListenAddr:    "127.0.0.1:0",
+		TLS:               pki.SlaveTLSConfig(),
+		HeartbeatInterval: 60 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode failed: %v", err)
+	}
+	if err := slave.Start(); err != nil {
+		t.Fatalf("slave Start failed: %v", err)
+	}
+	defer func() { _ = slave.Stop() }()
+
+	if err := slave.WaitConnected(ctx); err != nil {
+		t.Fatalf("slave WaitConnected failed: %v", err)
+	}
+
+	stopRunner := startSimulatedRunner(t, slave.WireListenAddr(), slave.WirePubKeyHex(), master.TokenSigner().PublicKey(), simRunnerBehavior{
+		localIPs:       []string{"10.77.0.88"},
+		expectedBindIP: "10.77.0.88",
+	})
+	defer stopRunner()
+
+	for {
+		st, err := master.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{Zone: "dmz-nat"})
+		if err == nil && st.GetTotalRunners() == 1 && st.GetSlaves()[0].GetRunners()[0].GetNatDetected() {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("timeout waiting for NAT-detected runner registration: %+v", st)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// 1. Authorized task executes with token TargetIP bound to Runner's real NIC IP 10.77.0.88
+	resp, err := master.ExecuteRemoteTask(ctx, &ricov3.RemoteTaskRequest{
+		ScopeId:    authorizedScopeID,
+		PluginId:   "T1082_sysinfo",
+		TargetHost: "10.77.0.50",
+		Zone:       "dmz-nat",
+	})
+	if err != nil {
+		t.Fatalf("NAT ExecuteRemoteTask failed: %v", err)
+	}
+	if !resp.GetSuccess() || !resp.GetAttestationVerified() || resp.GetRunnerIp() != "10.77.0.88" {
+		t.Fatalf("unexpected NAT task response: %+v", resp)
+	}
+
+	// 2. Fail-closed check: even though TCP peer IP 127.0.0.1 is in 127.0.0.0/8,
+	// the Runner's NAT NIC IP (10.77.0.88) is NOT in 127.0.0.0/8, so Master must reject!
+	_, err = master.ExecuteRemoteTask(ctx, &ricov3.RemoteTaskRequest{
+		ScopeId:    outOfScopeNICScopeID,
+		PluginId:   "T1082_sysinfo",
+		TargetHost: "127.0.0.1",
+		Zone:       "dmz-nat",
+	})
+	if err == nil || !strings.Contains(err.Error(), "SCOPE_VIOLATION") {
+		t.Fatalf("expected SCOPE_VIOLATION when NAT runner NIC IP is out of scope, got: %v", err)
+	}
+}
+
+func TestCluster_ProductionCAAndTenantSANs(t *testing.T) {
+	caDir := t.TempDir()
+	ca, err := InitClusterCA(caDir, "Acme SecOps CA", 730)
+	if err != nil {
+		t.Fatalf("InitClusterCA failed: %v", err)
+	}
+	reloaded, err := LoadClusterCA(caDir)
+	if err != nil {
+		t.Fatalf("LoadClusterCA failed: %v", err)
+	}
+
+	certPEM, keyPEM, err := reloaded.IssueNodeCertificate(NodeCertOptions{
+		Role:       "slave",
+		CommonName: "slave-acme-eu",
+		TenantID:   "ws-tenant-acme",
+		Zone:       "eu-west-dmz",
+		Hosts:      []string{"slave.acme-corp.internal", "203.0.113.45", "master.rico.internal:9443"},
+		ValidDays:  180,
+	})
+	if err != nil {
+		t.Fatalf("IssueNodeCertificate failed: %v", err)
+	}
+	if len(keyPEM) == 0 {
+		t.Fatal("expected non-empty private key PEM")
+	}
+
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		t.Fatal("failed decoding issued certificate PEM")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatalf("x509.ParseCertificate: %v", err)
+	}
+
+	pool := x509.NewCertPool()
+	pool.AddCert(ca.Cert)
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool}); err != nil {
+		t.Fatalf("leaf certificate failed CA chain verification: %v", err)
+	}
+
+	role, tenantID, zone := ParseNodeCertificateMetadata(leaf)
+	if role != "slave" || tenantID != "ws-tenant-acme" || zone != "eu-west-dmz" {
+		t.Fatalf("unexpected OU metadata: role=%q tenant=%q zone=%q", role, tenantID, zone)
+	}
+	if len(leaf.DNSNames) != 2 || leaf.DNSNames[0] != "slave.acme-corp.internal" || leaf.DNSNames[1] != "master.rico.internal" {
+		t.Fatalf("unexpected DNS SANs: %v", leaf.DNSNames)
+	}
+	if len(leaf.IPAddresses) != 1 || leaf.IPAddresses[0].String() != "203.0.113.45" {
+		t.Fatalf("unexpected IP SANs: %v", leaf.IPAddresses)
 	}
 }
