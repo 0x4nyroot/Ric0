@@ -345,6 +345,28 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/credential_access/t1557_002_arp_cache_poisoning_canary/probe.c"
 #include "../../plugins/credential_access/t1557_003_dhcp_spoofing_canary/probe.c"
 
+/* Parti 4 Group 2: Trust Store, Integrity Manipulation & C2 Egress Native C Probes (20 Probes) */
+#include "../../plugins/defense_evasion/t1553_002_install_root_certificate_canary/probe.c"
+#include "../../plugins/defense_evasion/t1553_003_sip_trust_provider_hijacking/probe.c"
+#include "../../plugins/defense_evasion/t1553_004_install_digital_certificate/probe.c"
+#include "../../plugins/defense_evasion/t1553_005_mark_of_the_web_bypass_canary/probe.c"
+#include "../../plugins/defense_evasion/t1553_006_code_signing_policy_bypass/probe.c"
+#include "../../plugins/defense_evasion/t1222_002_linux_file_permissions_audit/probe.c"
+#include "../../plugins/impact/t1565_001_stored_data_manipulation_canary/probe.c"
+#include "../../plugins/impact/t1565_002_transmitted_data_manipulation_canary/probe.c"
+#include "../../plugins/impact/t1565_003_runtime_data_manipulation_canary/probe.c"
+#include "../../plugins/impact/t1491_001_internal_defacement_canary/probe.c"
+#include "../../plugins/c2/t1071_002_file_transfer_protocols_egress/probe.c"
+#include "../../plugins/c2/t1071_003_mail_protocols_egress/probe.c"
+#include "../../plugins/c2/t1095_raw_icmp_non_app_protocol/probe.c"
+#include "../../plugins/c2/t1572_protocol_tunneling_canary/probe.c"
+#include "../../plugins/c2/t1001_001_data_obfuscation_junk_data/probe.c"
+#include "../../plugins/c2/t1001_002_steganography_size_randomization/probe.c"
+#include "../../plugins/c2/t1001_003_protocol_impersonation_handshake/probe.c"
+#include "../../plugins/c2/t1568_001_fast_flux_dns_canary/probe.c"
+#include "../../plugins/c2/t1568_002_domain_generation_algorithms/probe.c"
+#include "../../plugins/c2/t1573_001_symmetric_encrypted_channel/probe.c"
+
 /* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
@@ -564,6 +586,27 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1557_001);
     probe_engine_register(&g_probe_t1557_002);
     probe_engine_register(&g_probe_t1557_003);
+    /* Parti 4 Group 2 (20 Probes) */
+    probe_engine_register(&g_probe_t1553_002);
+    probe_engine_register(&g_probe_t1553_003);
+    probe_engine_register(&g_probe_t1553_004);
+    probe_engine_register(&g_probe_t1553_005);
+    probe_engine_register(&g_probe_t1553_006);
+    probe_engine_register(&g_probe_t1222_002);
+    probe_engine_register(&g_probe_t1565_001);
+    probe_engine_register(&g_probe_t1565_002);
+    probe_engine_register(&g_probe_t1565_003);
+    probe_engine_register(&g_probe_t1491_001);
+    probe_engine_register(&g_probe_t1071_002);
+    probe_engine_register(&g_probe_t1071_003);
+    probe_engine_register(&g_probe_t1095);
+    probe_engine_register(&g_probe_t1572);
+    probe_engine_register(&g_probe_t1001_001);
+    probe_engine_register(&g_probe_t1001_002);
+    probe_engine_register(&g_probe_t1001_003);
+    probe_engine_register(&g_probe_t1568_001);
+    probe_engine_register(&g_probe_t1568_002);
+    probe_engine_register(&g_probe_t1573_001);
 
     /* 100 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
