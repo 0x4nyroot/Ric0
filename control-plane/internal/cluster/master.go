@@ -27,6 +27,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -82,9 +83,14 @@ func (cs *connectedSlave) snapshot(staleWindow time.Duration, now time.Time) *ri
 
 	runnersCopy := make([]*ricov3.RunnerInfo, 0, len(cs.runners))
 	for _, r := range cs.runners {
-		cp := *r
-		cp.LocalIps = append([]string(nil), r.GetLocalIps()...)
-		runnersCopy = append(runnersCopy, &cp)
+		if r == nil {
+			continue
+		}
+		cp, ok := proto.Clone(r).(*ricov3.RunnerInfo)
+		if !ok || cp == nil {
+			continue
+		}
+		runnersCopy = append(runnersCopy, cp)
 	}
 	caps := append([]string(nil), cs.hello.GetCapabilities()...)
 	healthy := now.Sub(cs.lastHeartbeat) <= staleWindow
@@ -1078,8 +1084,14 @@ func (m *MasterServer) pickEligibleSlave(zone, slaveID, runnerTargetIP string) (
 				sawBusyRunner = true
 				continue
 			}
-			cp := *r
-			idleMatches = append(idleMatches, scored{cs: cs, runner: &cp, active: active})
+			if r == nil {
+				continue
+			}
+			cp, ok := proto.Clone(r).(*ricov3.RunnerInfo)
+			if !ok || cp == nil {
+				continue
+			}
+			idleMatches = append(idleMatches, scored{cs: cs, runner: cp, active: active})
 			break
 		}
 	}

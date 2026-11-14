@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,8 +21,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/minio/minio-go/v7"
+	"github.com/rric00/control-plane/internal/detection"
 	"github.com/rric00/control-plane/internal/evidence"
 	"github.com/rric00/control-plane/internal/store"
+	"github.com/rric00/control-plane/internal/store/worm"
 )
 
 func newTestServer() *Server {
@@ -1403,5 +1408,194 @@ func TestMCP_Batch4Probes_ExecuteAndCatalog(t *testing.T) {
 		if !strings.Contains(execText, `"status": "SUCCESS"`) || !strings.Contains(execText, `"system_residue_detected": false`) {
 			t.Errorf("expected SUCCESS and zero residue for Batch 4 probe %s, got: %s", techID, execText)
 		}
+	}
+}
+
+type mockMCPWORMStorage struct {
+	bucket   string
+	stored   map[string][]byte
+	tagged   map[string]map[string]string
+	lastMeta map[string]string
+}
+
+func newMockMCPWORMStorage(bucket string) *mockMCPWORMStorage {
+	return &mockMCPWORMStorage{
+		bucket: bucket,
+		stored: make(map[string][]byte),
+		tagged: make(map[string]map[string]string),
+	}
+}
+
+func (m *mockMCPWORMStorage) EnsureBucket(_ context.Context) error { return nil }
+
+func (m *mockMCPWORMStorage) PutObjectStream(_ context.Context, objectKey string, reader io.Reader, _ int64, contentType string, metadata map[string]string, retentionUntil time.Time) (*worm.WORMObjectInfo, error) {
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	m.stored[objectKey] = data
+	m.lastMeta = metadata
+	return &worm.WORMObjectInfo{
+		BucketName:     m.bucket,
+		ObjectKey:      objectKey,
+		Size:           int64(len(data)),
+		ETag:           "mock-etag-1",
+		VersionID:      "v1",
+		ContentType:    contentType,
+		UserMetadata:   metadata,
+		RetentionUntil: retentionUntil,
+		RetentionMode:  "COMPLIANCE",
+	}, nil
+}
+
+func (m *mockMCPWORMStorage) GetObjectStream(_ context.Context, objectKey string) (io.ReadCloser, *worm.WORMObjectInfo, error) {
+	data, ok := m.stored[objectKey]
+	if !ok {
+		return nil, nil, worm.ErrObjectNotFound
+	}
+	return io.NopCloser(bytes.NewReader(data)), &worm.WORMObjectInfo{
+		BucketName: m.bucket,
+		ObjectKey:  objectKey,
+		Size:       int64(len(data)),
+	}, nil
+}
+
+func (m *mockMCPWORMStorage) StatObject(_ context.Context, objectKey string) (*worm.WORMObjectInfo, error) {
+	data, ok := m.stored[objectKey]
+	if !ok {
+		return nil, worm.ErrObjectNotFound
+	}
+	return &worm.WORMObjectInfo{
+		BucketName: m.bucket,
+		ObjectKey:  objectKey,
+		Size:       int64(len(data)),
+	}, nil
+}
+
+func (m *mockMCPWORMStorage) SetLegalHold(_ context.Context, _ string, _ string, _ bool) error {
+	return nil
+}
+
+func (m *mockMCPWORMStorage) TagObject(_ context.Context, objectKey string, _ string, tags map[string]string) error {
+	m.tagged[objectKey] = tags
+	return nil
+}
+
+func (m *mockMCPWORMStorage) DeleteObject(_ context.Context, _ string, _ string) error {
+	return nil
+}
+
+func (m *mockMCPWORMStorage) RawClient() *minio.Client { return nil }
+func (m *mockMCPWORMStorage) BucketName() string       { return m.bucket }
+
+func TestMCP_LabTargetContainerConfigAndBypass(t *testing.T) {
+	parsed := parseLabTargetMapEnv("10.0.0.10=lab_lin, 10.0.0.11=lab_hard:65534:65534, 10.0.0.12=lab_wine:wine, 10.0.0.13=lab_wine2:1000:1000:wine, malformed")
+	if len(parsed) != 4 {
+		t.Fatalf("expected 4 parsed entries, got %d", len(parsed))
+	}
+	if parsed["10.0.0.10"].ContainerName != "lab_lin" || parsed["10.0.0.10"].UserSpec != "" || parsed["10.0.0.10"].IsWindowsWine {
+		t.Errorf("unexpected entry for 10.0.0.10: %+v", parsed["10.0.0.10"])
+	}
+	if parsed["10.0.0.11"].ContainerName != "lab_hard" || parsed["10.0.0.11"].UserSpec != "65534:65534" {
+		t.Errorf("unexpected entry for 10.0.0.11: %+v", parsed["10.0.0.11"])
+	}
+	if !parsed["10.0.0.12"].IsWindowsWine || parsed["10.0.0.12"].UserSpec != "" {
+		t.Errorf("unexpected entry for 10.0.0.12: %+v", parsed["10.0.0.12"])
+	}
+	if !parsed["10.0.0.13"].IsWindowsWine || parsed["10.0.0.13"].UserSpec != "1000:1000" {
+		t.Errorf("unexpected entry for 10.0.0.13: %+v", parsed["10.0.0.13"])
+	}
+
+	if got := resolveLabTargetContainer("127.0.0.1", "t1082", nil); got != nil {
+		t.Errorf("expected loopback target not to resolve container, got %+v", got)
+	}
+	if got := resolveLabTargetContainer("172.38.0.9", "appsec_001_sqli", nil); got != nil {
+		t.Errorf("expected appsec plugin not to resolve container, got %+v", got)
+	}
+	if got := resolveLabTargetContainer("172.38.0.9", "t1082", map[string]any{"target_port": 8080}); got != nil {
+		t.Errorf("expected target_port override not to resolve container, got %+v", got)
+	}
+
+	t.Setenv("RICO_MCP_DOCKER_LAB", "false")
+	if got := resolveLabTargetContainer("172.38.0.9", "t1082", nil); got != nil {
+		t.Errorf("expected RICO_MCP_DOCKER_LAB=false to disable container resolution, got %+v", got)
+	}
+}
+
+func TestMCP_GetDetectionEngineModes(t *testing.T) {
+	for _, envKey := range []string{
+		"RICO_DETECTION_PROVIDER",
+		"RICO_WAZUH_URL",
+		"RICO_CROWDSTRIKE_CLIENT_ID",
+		"RICO_DEFENDER_TENANT_ID",
+		"RICO_SPLUNK_URL",
+	} {
+		t.Setenv(envKey, "")
+	}
+
+	sDefault := NewServer(ServerOptions{ProjectRoot: findProjectRoot()})
+	engDefault, _ := sDefault.getDetectionEngine()
+	if engDefault == nil || len(engDefault.Providers()) != 0 {
+		t.Fatalf("expected 0 default detection providers without config, got %v", engDefault.Providers())
+	}
+
+	t.Setenv("RICO_DETECTION_PROVIDER", "simulated")
+	sEnv := NewServer(ServerOptions{ProjectRoot: findProjectRoot()})
+	engEnv, errs := sEnv.getDetectionEngine()
+	if len(errs) != 0 {
+		t.Fatalf("unexpected env factory errors: %v", errs)
+	}
+	if names := engEnv.Providers(); len(names) != 1 || names[0] != detection.SourceSimulated {
+		t.Fatalf("expected [simulated] provider from env, got %v", names)
+	}
+
+	injected := detection.NewEngine()
+	injected.RegisterProvider(detection.NewSimulatedProvider())
+	sInjected := NewServer(ServerOptions{
+		ProjectRoot:     findProjectRoot(),
+		DetectionEngine: injected,
+	})
+	engInjected, _ := sInjected.getDetectionEngine()
+	if engInjected != injected {
+		t.Errorf("expected injected DetectionEngine instance to be returned directly")
+	}
+}
+
+func TestMCP_WORMIngesterStreaming(t *testing.T) {
+	mockWORM := newMockMCPWORMStorage("rric00-test-worm")
+	s := NewServer(ServerOptions{
+		ProjectRoot: findProjectRoot(),
+		WORMStorage: mockWORM,
+	})
+
+	ingester := s.getWORMIngester(context.Background())
+	if ingester == nil {
+		t.Fatalf("expected non-nil StreamingIngester when WORMStorage is configured")
+	}
+	if ingester.Storage() != mockWORM {
+		t.Fatalf("expected ingester storage to match injected WORMStorage")
+	}
+
+	payload := []byte(`{"probe":"t1082","status":"SUCCESS"}`)
+	sum := sha256.Sum256(payload)
+	expectedHex := hex.EncodeToString(sum[:])
+
+	res, err := ingester.IngestEvidenceStream(context.Background(), "run-123", "telemetry", bytes.NewReader(payload), expectedHex)
+	if err != nil {
+		t.Fatalf("IngestEvidenceStream failed: %v", err)
+	}
+	if res.SHA256Digest != expectedHex || res.BucketName != "rric00-test-worm" {
+		t.Errorf("unexpected upload result: %+v", res)
+	}
+	if string(mockWORM.stored[res.ObjectKey]) != string(payload) {
+		t.Errorf("stored payload mismatch: got %q, want %q", string(mockWORM.stored[res.ObjectKey]), string(payload))
+	}
+
+	// Mismatching checksum must fail closed and quarantine object with corruption tags.
+	if _, err := ingester.IngestEvidenceStream(context.Background(), "run-123", "telemetry", bytes.NewReader(payload), strings.Repeat("0", 64)); err == nil {
+		t.Fatalf("expected ErrChecksumMismatch on invalid SHA-256")
+	}
+	if len(mockWORM.tagged) == 0 {
+		t.Errorf("expected corrupted object to be tagged for quarantine")
 	}
 }

@@ -25,10 +25,10 @@ type DetectionAPI struct {
 }
 
 // NewDetectionAPI initializes a new DetectionAPI.
+// When engine is nil, it loads providers from environment variables without silently synthesizing fake providers.
 func NewDetectionAPI(engine *detection.Engine, repo store.DetectionRepository) *DetectionAPI {
 	if engine == nil {
-		engine = detection.NewEngine()
-		engine.RegisterProvider(detection.NewSimulatedProvider())
+		engine, _ = detection.NewEngineFromEnv()
 	}
 	return &DetectionAPI{
 		engine: engine,

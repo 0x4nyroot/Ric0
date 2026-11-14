@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,12 +19,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rric00/control-plane/internal/detection"
 	"github.com/rric00/control-plane/internal/evidence"
 	"github.com/rric00/control-plane/internal/manifest"
 	"github.com/rric00/control-plane/internal/scope"
 	"github.com/rric00/control-plane/internal/statemachine"
 	"github.com/rric00/control-plane/internal/store"
 	"github.com/rric00/control-plane/internal/store/repository"
+	"github.com/rric00/control-plane/internal/store/worm"
 	"gopkg.in/yaml.v3"
 )
 
@@ -1491,6 +1494,10 @@ type labContainerTarget struct {
 }
 
 func resolveLabTargetContainer(targetHost string, cleanPluginID string, persistArgs map[string]any) *labContainerTarget {
+	if rawFlag := strings.ToLower(strings.TrimSpace(os.Getenv("RICO_MCP_DOCKER_LAB"))); rawFlag == "false" || rawFlag == "0" || rawFlag == "off" || rawFlag == "disabled" {
+		return nil
+	}
+
 	host := strings.ToLower(strings.TrimSpace(targetHost))
 	if host == "" || host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "0.0.0.0" {
 		return nil
@@ -1506,16 +1513,24 @@ func resolveLabTargetContainer(targetHost string, cleanPluginID string, persistA
 	}
 
 	var target *labContainerTarget
-	switch host {
-	case "172.38.0.9", "rico_lab_target_linux_standard":
-		target = &labContainerTarget{ContainerName: "rico_lab_target_linux_standard"}
-	case "172.38.0.4", "rico_lab_target_linux_hardened":
-		target = &labContainerTarget{ContainerName: "rico_lab_target_linux_hardened", UserSpec: "65534:65534"}
-	case "172.38.0.8", "rico_lab_target_windows_wine":
-		target = &labContainerTarget{ContainerName: "rico_lab_target_windows_wine", IsWindowsWine: true}
-	case "172.38.0.2", "rico_lab_control_plane":
-		target = &labContainerTarget{ContainerName: "rico_lab_control_plane"}
-	default:
+	if customMap := parseLabTargetMapEnv(os.Getenv("RICO_MCP_DOCKER_LAB_MAP")); len(customMap) > 0 {
+		target = customMap[host]
+	} else {
+		switch host {
+		case "172.38.0.9", "rico_lab_target_linux_standard":
+			target = &labContainerTarget{ContainerName: "rico_lab_target_linux_standard"}
+		case "172.38.0.4", "rico_lab_target_linux_hardened":
+			target = &labContainerTarget{ContainerName: "rico_lab_target_linux_hardened", UserSpec: "65534:65534"}
+		case "172.38.0.8", "rico_lab_target_windows_wine":
+			target = &labContainerTarget{ContainerName: "rico_lab_target_windows_wine", IsWindowsWine: true}
+		case "172.38.0.2", "rico_lab_control_plane":
+			target = &labContainerTarget{ContainerName: "rico_lab_control_plane"}
+		}
+	}
+	if target == nil || target.ContainerName == "" {
+		return nil
+	}
+	if _, err := exec.LookPath("docker"); err != nil {
 		return nil
 	}
 
@@ -1526,6 +1541,42 @@ func resolveLabTargetContainer(targetHost string, cleanPluginID string, persistA
 		return nil
 	}
 	return target
+}
+
+// parseLabTargetMapEnv parses entries formatted as "host=container[:user[:wine]],...".
+func parseLabTargetMapEnv(raw string) map[string]*labContainerTarget {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	out := make(map[string]*labContainerTarget)
+	for _, entry := range strings.Split(trimmed, ",") {
+		host, spec, ok := strings.Cut(strings.TrimSpace(entry), "=")
+		if !ok {
+			continue
+		}
+		h := strings.ToLower(strings.TrimSpace(host))
+		parts := strings.Split(strings.TrimSpace(spec), ":")
+		if h == "" || len(parts) == 0 || strings.TrimSpace(parts[0]) == "" {
+			continue
+		}
+		t := &labContainerTarget{ContainerName: strings.TrimSpace(parts[0])}
+		if len(parts) >= 2 && strings.TrimSpace(parts[1]) != "" {
+			p1 := strings.TrimSpace(parts[1])
+			if strings.EqualFold(p1, "wine") {
+				t.IsWindowsWine = true
+			} else if len(parts) >= 3 && strings.TrimSpace(parts[2]) != "" {
+				t.UserSpec = p1 + ":" + strings.TrimSpace(parts[2])
+			} else {
+				t.UserSpec = p1
+			}
+		}
+		if len(parts) >= 4 && strings.EqualFold(strings.TrimSpace(parts[3]), "wine") {
+			t.IsWindowsWine = true
+		}
+		out[h] = t
+	}
+	return out
 }
 
 func extractJSONPayload(raw []byte) []byte {
@@ -1828,15 +1879,48 @@ func persistRunToDB(ctx context.Context, s *Server, probeResult map[string]any, 
 		}
 
 		objKey := fmt.Sprintf("evidence/%s/%s/%02d_%s.json", campaignID, runUUID, idx, artType)
+		storageBackend := "memory_dev"
+		bucketName := store.DefaultS3Bucket
+		if b := strings.TrimSpace(os.Getenv("RICO_S3_BUCKET")); b != "" {
+			bucketName = b
+		}
+		s3ETag := shaDigest
+		sizeBytes := int64(len(metaBytes))
+
+		if ingester := s.getWORMIngester(poolCtx); ingester != nil {
+			upRes, upErr := ingester.IngestEvidenceStream(poolCtx, runUUID, artType, bytes.NewReader(metaBytes), shaDigest)
+			if upErr == nil && upRes != nil {
+				storageBackend = "s3_worm"
+				bucketName = upRes.BucketName
+				objKey = upRes.ObjectKey
+				if upRes.ETag != "" {
+					s3ETag = upRes.ETag
+				}
+				sizeBytes = upRes.Size
+				probeResult["worm_storage"] = "s3_worm"
+				probeResult["worm_bucket"] = bucketName
+				probeResult["worm_object_key"] = objKey
+				probeResult["worm_etag"] = s3ETag
+			} else if upErr != nil {
+				s.logger.Printf("[WARN] MCP WORM upload failed for run %s: %v\n", runUUID, upErr)
+				probeResult["worm_upload_error"] = upErr.Error()
+				if strings.EqualFold(strings.TrimSpace(os.Getenv("RICO_WORM_STRICT")), "true") {
+					probeResult["db_persisted"] = false
+					probeResult["db_error"] = fmt.Sprintf("WORM strict upload failed: %v", upErr)
+					return
+				}
+			}
+		}
+
 		artifact := &store.EvidenceArtifact{
 			RunID:          runUUID,
 			ArtifactType:   artType,
-			StorageBackend: "memory_dev",
-			BucketName:     "rric00-evidence-vault",
+			StorageBackend: storageBackend,
+			BucketName:     bucketName,
 			ObjectKey:      objKey,
 			ContentType:    "application/json",
-			SizeBytes:      int64(len(metaBytes)),
-			S3ETag:         shaDigest,
+			SizeBytes:      sizeBytes,
+			S3ETag:         s3ETag,
 			WORMLockMode:   "COMPLIANCE",
 			SHA256Digest:   shaDigest,
 			Metadata:       json.RawMessage(metaBytes),
@@ -2494,6 +2578,64 @@ func severityRank(sev string) int {
 	}
 }
 
+func (s *Server) getWORMIngester(ctx context.Context) *evidence.StreamingIngester {
+	s.wormMu.Lock()
+	defer s.wormMu.Unlock()
+
+	if s.wormIngester != nil {
+		if !s.wormBucketReady && s.wormStorage != nil {
+			bCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			if err := s.wormStorage.EnsureBucket(bCtx); err != nil {
+				s.logger.Printf("[WARN] WORM EnsureBucket failed: %v\n", err)
+			} else {
+				s.wormBucketReady = true
+			}
+		}
+		return s.wormIngester
+	}
+
+	if strings.TrimSpace(os.Getenv("RICO_S3_ENDPOINT")) == "" {
+		return nil
+	}
+	cfg, err := store.LoadWORMConfigFromEnv()
+	if err != nil {
+		s.logger.Printf("[WARN] WORM env config invalid: %v\n", err)
+		return nil
+	}
+	wClient, err := worm.NewWORMClient(cfg.ToWORMClientConfig())
+	if err != nil {
+		s.logger.Printf("[WARN] WORM client init failed: %v\n", err)
+		return nil
+	}
+	bCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := wClient.EnsureBucket(bCtx); err != nil {
+		s.logger.Printf("[WARN] WORM EnsureBucket(%s) failed: %v\n", cfg.Bucket, err)
+	} else {
+		s.wormBucketReady = true
+	}
+	s.wormStorage = wClient
+	s.wormIngester = evidence.NewStreamingIngester(wClient, evidence.WORMStorageConfig{
+		BucketName:    cfg.Bucket,
+		Endpoint:      cfg.Endpoint,
+		UseSSL:        cfg.UseSSL,
+		RetentionDays: cfg.RetentionDays,
+	})
+	return s.wormIngester
+}
+
+func (s *Server) getDetectionEngine() (*detection.Engine, []error) {
+	s.detectionMu.Lock()
+	defer s.detectionMu.Unlock()
+
+	if s.detectionEngine != nil && len(s.detectionEngine.Providers()) > 0 {
+		return s.detectionEngine, nil
+	}
+	eng, errs := detection.NewEngineFromEnv()
+	return eng, errs
+}
+
 func handleDetectionCorrelate(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
 	runID, _ := args["run_id"].(string)
 	runID = strings.TrimSpace(runID)
@@ -2529,12 +2671,93 @@ func handleDetectionCorrelate(ctx context.Context, s *Server, args map[string]an
 		return errorResult(fmt.Sprintf("detection_correlate: query detection_records failed: %v", err)), nil
 	}
 
+	// Query external SIEM/EDR providers when configured via ServerOptions or RICO_* env vars.
+	var queriedProviders []string
+	var extDossierHash string
+	if eng, _ := s.getDetectionEngine(); eng != nil && len(eng.Providers()) > 0 {
+		for _, p := range eng.Providers() {
+			queriedProviders = append(queriedProviders, string(p))
+		}
+		sort.Strings(queriedProviders)
+
+		targetIP, _ := args["target_ip"].(string)
+		targetHost, _ := args["target_host"].(string)
+		if targetIP == "" && run.TargetID != "" {
+			_ = pool.QueryRow(poolCtx, `SELECT ip_address, COALESCE(hostname, '') FROM targets WHERE id = $1`, run.TargetID).Scan(&targetIP, &targetHost)
+		}
+		techniqueID, _ := args["technique_id"].(string)
+		if techniqueID == "" && run.PluginID != "" {
+			_ = pool.QueryRow(poolCtx, `SELECT mitre_technique_id FROM plugins WHERE id = $1`, run.PluginID).Scan(&techniqueID)
+		}
+		if techniqueID == "" {
+			techniqueID = run.PluginID
+		}
+
+		query := detection.DetectionQuery{
+			RunID:           runID,
+			CampaignID:      run.CampaignID,
+			TargetIP:        targetIP,
+			TargetHost:      targetHost,
+			TechniqueID:     techniqueID,
+			StartTime:       run.CreatedAt,
+			EndTime:         time.Now().UTC(),
+			ToleranceWindow: time.Duration(windowSec) * time.Second,
+		}
+		if summary, cErr := eng.Correlate(ctx, query); cErr == nil && summary != nil {
+			extDossierHash = summary.DossierHash
+			existingKeys := make(map[string]struct{}, len(records))
+			for _, ex := range records {
+				existingKeys[ex.Source+"|"+ex.AlertID] = struct{}{}
+			}
+			var toInsert []store.DetectionRecord
+			for _, rec := range summary.Records {
+				key := string(rec.Source) + "|" + rec.AlertID
+				if _, dup := existingKeys[key]; dup {
+					continue
+				}
+				existingKeys[key] = struct{}{}
+				rawJSON, _ := json.Marshal(rec.RawTelemetry)
+				if len(rawJSON) == 0 || string(rawJSON) == "null" {
+					rawJSON = []byte("{}")
+				}
+				recID := rec.ID
+				if !store.IsValidUUID(recID) {
+					recID = uuid.New().String()
+				}
+				stRec := store.DetectionRecord{
+					ID:           recID,
+					RunID:        runID,
+					Source:       string(rec.Source),
+					AlertID:      rec.AlertID,
+					AlertTitle:   rec.AlertTitle,
+					Severity:     rec.Severity,
+					Verdict:      string(rec.Verdict),
+					DetectedAt:   rec.DetectedAt,
+					LatencyMs:    rec.LatencyMs,
+					RawTelemetry: rawJSON,
+					MatchedRule:  rec.MatchedRule,
+					CreatedAt:    rec.CreatedAt,
+				}
+				toInsert = append(toInsert, stRec)
+				records = append(records, stRec)
+			}
+			if len(toInsert) > 0 {
+				_ = detRepo.CreateBatch(poolCtx, toInsert)
+			}
+		}
+	}
+
 	windowEnd := run.CreatedAt.Add(time.Duration(windowSec) * time.Second)
 	matched := make([]store.DetectionRecord, 0, len(records))
 	var minLatency int64 = -1
 	highestSev := "NONE"
 	ruleSet := make(map[string]struct{})
 	sourceSet := make(map[string]struct{})
+	hasBlocked := false
+	hasDetected := false
+	hasMissed := false
+	hasExternalTelemetry := false
+	externalAlertCount := 0
 
 	for _, rec := range records {
 		if rec.DetectedAt.After(windowEnd) {
@@ -2552,6 +2775,18 @@ func handleDetectionCorrelate(ctx context.Context, s *Server, args map[string]an
 		}
 		if rec.Source != "" {
 			sourceSet[rec.Source] = struct{}{}
+			if rec.Source != "rico_in_situ_telemetry" {
+				hasExternalTelemetry = true
+				externalAlertCount++
+			}
+		}
+		switch strings.ToUpper(strings.TrimSpace(rec.Verdict)) {
+		case "BLOCKED":
+			hasBlocked = true
+		case "DETECTED":
+			hasDetected = true
+		case "MISSED":
+			hasMissed = true
 		}
 	}
 
@@ -2568,25 +2803,40 @@ func handleDetectionCorrelate(ctx context.Context, s *Server, args map[string]an
 	sort.Strings(sources)
 
 	finalVerdict := "UNDETECTED"
-	if len(matched) > 0 {
+	switch {
+	case hasBlocked:
+		finalVerdict = "BLOCKED"
+	case hasDetected:
 		finalVerdict = "DETECTED"
+	case hasMissed || len(queriedProviders) > 0:
+		finalVerdict = "MISSED"
+	}
+
+	dossierHash := extDossierHash
+	if dossierHash == "" && len(matched) > 0 {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d:%d", runID, finalVerdict, len(matched), minLatency)))
+		dossierHash = hex.EncodeToString(sum[:])
 	}
 
 	correlatedAt := time.Now().UTC()
-	if updErr := detRepo.UpdateRunDetectionVerdict(poolCtx, runID, finalVerdict, "", correlatedAt); updErr != nil {
+	if updErr := detRepo.UpdateRunDetectionVerdict(poolCtx, runID, finalVerdict, dossierHash, correlatedAt); updErr != nil {
 		return errorResult(fmt.Sprintf("detection_correlate: failed persisting verdict: %v", updErr)), nil
 	}
 
 	correlation := map[string]any{
-		"run_id":           runID,
-		"window_seconds":   windowSec,
-		"final_verdict":    finalVerdict,
-		"total_alerts":     len(matched),
-		"highest_severity": highestSev,
-		"matched_rules":    rules,
-		"sources":          sources,
-		"db_port":          cfg.Port,
-		"timestamp":        correlatedAt.Format(time.RFC3339),
+		"run_id":                      runID,
+		"window_seconds":              windowSec,
+		"final_verdict":               finalVerdict,
+		"total_alerts":                len(matched),
+		"external_alerts":             externalAlertCount,
+		"has_external_siem_telemetry": hasExternalTelemetry,
+		"external_providers_queried":  queriedProviders,
+		"highest_severity":            highestSev,
+		"matched_rules":               rules,
+		"sources":                     sources,
+		"dossier_hash":                dossierHash,
+		"db_port":                     cfg.Port,
+		"timestamp":                   correlatedAt.Format(time.RFC3339),
 	}
 	if minLatency >= 0 {
 		correlation["cldt_latency_ms"] = minLatency

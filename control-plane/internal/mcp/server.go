@@ -14,21 +14,26 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rric00/control-plane/internal/cluster"
+	"github.com/rric00/control-plane/internal/detection"
+	"github.com/rric00/control-plane/internal/evidence"
 	"github.com/rric00/control-plane/internal/scope"
 	"github.com/rric00/control-plane/internal/store"
+	"github.com/rric00/control-plane/internal/store/worm"
 	ricov3 "github.com/rric00/control-plane/pkg/proto/v3"
 	"google.golang.org/grpc"
 )
 
 // ServerOptions configures the MCP server instance.
 type ServerOptions struct {
-	ProjectRoot    string
-	Logger         *log.Logger
-	TokenSigner    *scope.TokenSigner
-	DBPool         *pgxpool.Pool
-	MasterGRPCAddr string
-	ClusterTLS     cluster.ClusterTLSConfig
-	ClusterClient  ricov3.MasterClusterServiceClient
+	ProjectRoot     string
+	Logger          *log.Logger
+	TokenSigner     *scope.TokenSigner
+	DBPool          *pgxpool.Pool
+	MasterGRPCAddr  string
+	ClusterTLS      cluster.ClusterTLSConfig
+	ClusterClient   ricov3.MasterClusterServiceClient
+	WORMStorage     worm.WORMStorage
+	DetectionEngine *detection.Engine
 }
 
 // Server implements the Native Go Model Context Protocol (MCP) server.
@@ -40,6 +45,14 @@ type Server struct {
 	dbMu       sync.Mutex
 	dbPool     *pgxpool.Pool
 	ownsDBPool bool
+
+	wormMu          sync.Mutex
+	wormStorage     worm.WORMStorage
+	wormIngester    *evidence.StreamingIngester
+	wormBucketReady bool
+
+	detectionMu     sync.Mutex
+	detectionEngine *detection.Engine
 
 	clusterMu      sync.Mutex
 	masterGRPCAddr string
@@ -86,17 +99,24 @@ func NewServer(opts ServerOptions) *Server {
 	}
 
 	s := &Server{
-		projectRoot:    root,
-		logger:         logger,
-		tokenSigner:    signer,
-		dbPool:         opts.DBPool,
-		ownsDBPool:     false,
-		masterGRPCAddr: opts.MasterGRPCAddr,
-		clusterTLS:     opts.ClusterTLS,
-		clusterClient:  opts.ClusterClient,
-		tools:          make(map[string]RegisteredTool),
-		resources:      make(map[string]RegisteredResource),
-		prompts:        make(map[string]RegisteredPrompt),
+		projectRoot:     root,
+		logger:          logger,
+		tokenSigner:     signer,
+		dbPool:          opts.DBPool,
+		ownsDBPool:      false,
+		wormStorage:     opts.WORMStorage,
+		detectionEngine: opts.DetectionEngine,
+		masterGRPCAddr:  opts.MasterGRPCAddr,
+		clusterTLS:      opts.ClusterTLS,
+		clusterClient:   opts.ClusterClient,
+		tools:           make(map[string]RegisteredTool),
+		resources:       make(map[string]RegisteredResource),
+		prompts:         make(map[string]RegisteredPrompt),
+	}
+	if s.wormStorage != nil {
+		s.wormIngester = evidence.NewStreamingIngester(s.wormStorage, evidence.WORMStorageConfig{
+			BucketName: s.wormStorage.BucketName(),
+		})
 	}
 
 	// Register builtin tools

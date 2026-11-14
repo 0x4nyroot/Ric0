@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rric00/control-plane/internal/cluster"
+	"github.com/rric00/control-plane/internal/detection"
 	"github.com/rric00/control-plane/internal/evidence"
 	"github.com/rric00/control-plane/internal/jobqueue"
 	"github.com/rric00/control-plane/internal/orchestrator"
@@ -408,7 +409,16 @@ func main() {
 		pluginAPI := NewPluginAPI(pluginReg, pluginPipeline)
 		pluginAPI.RegisterRoutes(mux)
 
-		detectionAPI := NewDetectionAPI(nil, repos.Detections)
+		detEngine, detErrs := detection.NewEngineFromEnv()
+		for _, detErr := range detErrs {
+			log.Printf("[WARN] Detection provider initialization: %v\n", detErr)
+		}
+		if len(detEngine.Providers()) > 0 {
+			log.Printf("[INFO] Closed-loop detection providers registered: %v\n", detEngine.Providers())
+		} else {
+			log.Printf("[INFO] No closed-loop detection providers configured (fail-closed; set RICO_DETECTION_PROVIDER or provider credentials)\n")
+		}
+		detectionAPI := NewDetectionAPI(detEngine, repos.Detections)
 		detectionAPI.RegisterRoutes(mux)
 
 		httpServer = &http.Server{
