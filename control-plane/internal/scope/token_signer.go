@@ -8,8 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 )
+
+// DefaultScopeKeyFile is the default persistent Ed25519 master scope key path in non-dev mode.
+const DefaultScopeKeyFile = ".rric00/scope_master.key"
 
 var (
 	ErrInvalidPrivateKey          = errors.New("invalid Ed25519 private key")
@@ -100,6 +106,151 @@ func (s *TokenSigner) PrivateKey() ed25519.PrivateKey {
 	cp := make(ed25519.PrivateKey, ed25519.PrivateKeySize)
 	copy(cp, s.masterPrivKey)
 	return cp
+}
+
+// PublicKeyHex returns the lowercase hexadecimal representation of the 32-byte Ed25519 public key.
+func (s *TokenSigner) PublicKeyHex() string {
+	return hex.EncodeToString(s.masterPubKey)
+}
+
+// PrivateKeyHex returns the lowercase hexadecimal representation of the 64-byte Ed25519 private key,
+// or an empty string for verifier-only instances.
+func (s *TokenSigner) PrivateKeyHex() string {
+	if len(s.masterPrivKey) != ed25519.PrivateKeySize {
+		return ""
+	}
+	return hex.EncodeToString(s.masterPrivKey)
+}
+
+// LoadTokenSignerFromHex parses either a 64-byte Ed25519 private key (128 hex chars)
+// or a 32-byte Ed25519 private seed (64 hex chars) into a persistent TokenSigner.
+func LoadTokenSignerFromHex(hexKey string) (*TokenSigner, error) {
+	cleaned := strings.TrimSpace(hexKey)
+	cleaned = strings.TrimPrefix(cleaned, "0x")
+	cleaned = strings.TrimPrefix(cleaned, "0X")
+	if cleaned == "" {
+		return nil, fmt.Errorf("%w: empty hex key", ErrInvalidPrivateKey)
+	}
+	raw, err := hex.DecodeString(cleaned)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid hex encoding: %v", ErrInvalidPrivateKey, err)
+	}
+	switch len(raw) {
+	case ed25519.PrivateKeySize:
+		return NewTokenSigner(ed25519.PrivateKey(raw))
+	case ed25519.SeedSize:
+		return NewTokenSigner(ed25519.NewKeyFromSeed(raw))
+	default:
+		return nil, fmt.Errorf("%w: got %d decoded bytes (want 32-byte seed or 64-byte private key)", ErrInvalidPrivateKey, len(raw))
+	}
+}
+
+// SaveTokenSignerToFile persists the Ed25519 private key hex to keyPath (mode 0600)
+// and writes the corresponding public verification key hex to <keyPath>.pub (mode 0644).
+func SaveTokenSignerToFile(keyPath string, signer *TokenSigner) error {
+	if signer == nil || len(signer.masterPrivKey) != ed25519.PrivateKeySize {
+		return fmt.Errorf("%w: signer has no private key to persist", ErrInvalidPrivateKey)
+	}
+	cleaned := strings.TrimSpace(keyPath)
+	if cleaned == "" {
+		return fmt.Errorf("%w: empty key file path", ErrInvalidPrivateKey)
+	}
+	if dir := filepath.Dir(cleaned); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("create scope key directory: %w", err)
+		}
+	}
+	privContent := []byte(signer.PrivateKeyHex() + "\n")
+	if err := os.WriteFile(cleaned, privContent, 0o600); err != nil {
+		return fmt.Errorf("write scope private key file: %w", err)
+	}
+	if err := writePubKeySibling(cleaned, signer.PublicKeyHex()); err != nil {
+		return err
+	}
+	return nil
+}
+
+func writePubKeySibling(keyPath string, pubHex string) error {
+	pubPath := keyPath + ".pub"
+	if err := os.WriteFile(pubPath, []byte(pubHex+"\n"), 0o644); err != nil {
+		return fmt.Errorf("write scope public key file %s: %w", pubPath, err)
+	}
+	return nil
+}
+
+// LoadTokenSignerFromFile reads a persisted Ed25519 key (64-char seed or 128-char private key hex).
+func LoadTokenSignerFromFile(keyPath string) (*TokenSigner, error) {
+	raw, err := os.ReadFile(strings.TrimSpace(keyPath))
+	if err != nil {
+		return nil, err
+	}
+	return LoadTokenSignerFromHex(string(raw))
+}
+
+// LoadOrCreateTokenSigner loads a persistent Ed25519 signing key from keyPath if it exists,
+// or generates and saves a new keypair atomically when keyPath does not yet exist.
+func LoadOrCreateTokenSigner(keyPath string) (signer *TokenSigner, created bool, err error) {
+	cleaned := strings.TrimSpace(keyPath)
+	if cleaned == "" {
+		return nil, false, fmt.Errorf("%w: key path cannot be empty", ErrInvalidPrivateKey)
+	}
+	signer, err = LoadTokenSignerFromFile(cleaned)
+	if err == nil {
+		_ = writePubKeySibling(cleaned, signer.PublicKeyHex())
+		return signer, false, nil
+	}
+	if !os.IsNotExist(err) {
+		return nil, false, fmt.Errorf("read persistent scope key %s: %w", cleaned, err)
+	}
+
+	signer, err = GenerateTokenSigner()
+	if err != nil {
+		return nil, false, err
+	}
+	if err := SaveTokenSignerToFile(cleaned, signer); err != nil {
+		return nil, false, err
+	}
+	return signer, true, nil
+}
+
+// ResolveTokenSigner loads the Master Ed25519 scope signing key using explicit config,
+// environment variables, or persistent on-disk storage so restarts do not invalidate running Runners.
+// Precedence: RICO_MASTER_SCOPE_KEY -> RICO_MASTER_PRIVATE_KEY -> explicitFile / RICO_SCOPE_KEY_FILE
+// -> DefaultScopeKeyFile (when !devMode) -> ephemeral GenerateTokenSigner (only in devMode).
+func ResolveTokenSigner(explicitFile string, devMode bool) (*TokenSigner, string, error) {
+	for _, envName := range []string{"RICO_MASTER_SCOPE_KEY", "RICO_MASTER_PRIVATE_KEY"} {
+		if val := strings.TrimSpace(os.Getenv(envName)); val != "" {
+			signer, err := LoadTokenSignerFromHex(val)
+			if err != nil {
+				return nil, "", fmt.Errorf("invalid %s: %w", envName, err)
+			}
+			return signer, "env:" + envName, nil
+		}
+	}
+
+	keyPath := strings.TrimSpace(explicitFile)
+	if keyPath == "" {
+		keyPath = strings.TrimSpace(os.Getenv("RICO_SCOPE_KEY_FILE"))
+	}
+	if keyPath == "" && !devMode {
+		keyPath = DefaultScopeKeyFile
+	}
+	if keyPath == "" {
+		signer, err := GenerateTokenSigner()
+		if err != nil {
+			return nil, "", err
+		}
+		return signer, "ephemeral-dev", nil
+	}
+
+	signer, created, err := LoadOrCreateTokenSigner(keyPath)
+	if err != nil {
+		return nil, "", err
+	}
+	if created {
+		return signer, "file:" + keyPath + " (created)", nil
+	}
+	return signer, "file:" + keyPath + " (loaded)", nil
 }
 
 // IssueToken creates a cryptographically signed scope token with fail-closed parameter validation.

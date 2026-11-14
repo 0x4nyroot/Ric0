@@ -167,6 +167,32 @@ func (m *memoryScopeRepo) GetByWorkspaceID(ctx context.Context, workspaceID stri
 	return result, nil
 }
 
+func (m *memoryScopeRepo) List(ctx context.Context) ([]Scope, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	result := make([]Scope, 0, len(m.data))
+	for _, sc := range m.data {
+		result = append(result, *sc)
+	}
+	return result, nil
+}
+
+func (m *memoryScopeRepo) UpdateSigningPubkey(ctx context.Context, id string, signingPubkey string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if signingPubkey == "" {
+		return fmt.Errorf("%w: signing_pubkey cannot be empty", ErrValidation)
+	}
+	sc, ok := m.data[id]
+	if !ok {
+		return ErrNotFound
+	}
+	sc.SigningPubkey = signingPubkey
+	return nil
+}
+
 func (m *memoryScopeRepo) Delete(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -4,6 +4,9 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -197,5 +200,67 @@ func TestTokenSigner_AttestDigest(t *testing.T) {
 	verifier, _ := NewTokenVerifier(signer.PublicKey())
 	if _, _, err := verifier.AttestDigest(digest); !errors.Is(err, ErrInvalidPrivateKey) {
 		t.Fatalf("expected ErrInvalidPrivateKey for verifier, got: %v", err)
+	}
+}
+
+func TestTokenSigner_PersistentKeyAndEnv(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "keys", "master_scope.key")
+
+	// First boot creates persistent key + .pub sibling
+	s1, created, err := LoadOrCreateTokenSigner(keyPath)
+	if err != nil {
+		t.Fatalf("LoadOrCreateTokenSigner create failed: %v", err)
+	}
+	if !created {
+		t.Fatal("expected created=true on initial LoadOrCreateTokenSigner")
+	}
+	pubRaw, err := os.ReadFile(keyPath + ".pub")
+	if err != nil {
+		t.Fatalf("expected sibling .pub file: %v", err)
+	}
+	if strings.TrimSpace(string(pubRaw)) != s1.PublicKeyHex() {
+		t.Fatalf(".pub mismatch: got %q want %q", strings.TrimSpace(string(pubRaw)), s1.PublicKeyHex())
+	}
+
+	// Second boot reloads exact same keypair across restarts
+	s2, created, err := LoadOrCreateTokenSigner(keyPath)
+	if err != nil {
+		t.Fatalf("LoadOrCreateTokenSigner reload failed: %v", err)
+	}
+	if created {
+		t.Fatal("expected created=false on reload")
+	}
+	if s2.PublicKeyHex() != s1.PublicKeyHex() {
+		t.Fatalf("pubkey changed across reload: got %s want %s", s2.PublicKeyHex(), s1.PublicKeyHex())
+	}
+
+	// Token signed by s2 verifies cleanly against s1 (previously started runner holding --scope-key)
+	tok, rawJSON, err := s2.IssueToken("task-restart", "scope-1", "127.0.0.1", "http_header_audit", 5*time.Minute)
+	if err != nil {
+		t.Fatalf("IssueToken s2 failed: %v", err)
+	}
+	verifier, err := NewTokenVerifier(s1.PublicKey())
+	if err != nil {
+		t.Fatalf("NewTokenVerifier failed: %v", err)
+	}
+	if _, err := verifier.VerifyToken(rawJSON, tok.Signature); err != nil {
+		t.Fatalf("token signed after restart failed verification against pre-restart pubkey: %v", err)
+	}
+
+	// 32-byte seed hex loading + env override via ResolveTokenSigner
+	seedHex := s1.PrivateKeyHex()[:64]
+	t.Setenv("RICO_MASTER_SCOPE_KEY", seedHex)
+	sEnv, src, err := ResolveTokenSigner("", true)
+	if err != nil {
+		t.Fatalf("ResolveTokenSigner env failed: %v", err)
+	}
+	if !strings.HasPrefix(src, "env:") || sEnv.PublicKeyHex() != s1.PublicKeyHex() {
+		t.Fatalf("expected env signer matching pubkey, src=%s got=%s want=%s", src, sEnv.PublicKeyHex(), s1.PublicKeyHex())
+	}
+
+	// Malformed hex must fail closed
+	if _, err := LoadTokenSignerFromHex("deadbeef"); !errors.Is(err, ErrInvalidPrivateKey) {
+		t.Fatalf("expected ErrInvalidPrivateKey for malformed key length, got: %v", err)
 	}
 }

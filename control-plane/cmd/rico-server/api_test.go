@@ -40,6 +40,23 @@ func (m *mockAPIScopeRepo) GetByWorkspaceID(ctx context.Context, workspaceID str
 	return nil, nil
 }
 
+func (m *mockAPIScopeRepo) List(ctx context.Context) ([]store.Scope, error) {
+	var res []store.Scope
+	for _, sc := range m.scopes {
+		res = append(res, *sc)
+	}
+	return res, nil
+}
+
+func (m *mockAPIScopeRepo) UpdateSigningPubkey(ctx context.Context, id string, signingPubkey string) error {
+	sc, ok := m.scopes[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	sc.SigningPubkey = signingPubkey
+	return nil
+}
+
 func (m *mockAPIScopeRepo) Delete(ctx context.Context, id string) error {
 	delete(m.scopes, id)
 	return nil

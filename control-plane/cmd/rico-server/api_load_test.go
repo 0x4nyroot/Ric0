@@ -39,6 +39,21 @@ func (m *loadTestScopeRepo) GetByID(ctx context.Context, id string) (*store.Scop
 func (m *loadTestScopeRepo) GetByWorkspaceID(ctx context.Context, wid string) ([]store.Scope, error) {
 	return nil, nil
 }
+func (m *loadTestScopeRepo) List(ctx context.Context) ([]store.Scope, error) {
+	var res []store.Scope
+	for _, sc := range m.scopes {
+		res = append(res, *sc)
+	}
+	return res, nil
+}
+func (m *loadTestScopeRepo) UpdateSigningPubkey(ctx context.Context, id string, signingPubkey string) error {
+	sc, ok := m.scopes[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	sc.SigningPubkey = signingPubkey
+	return nil
+}
 func (m *loadTestScopeRepo) Delete(ctx context.Context, id string) error {
 	delete(m.scopes, id)
 	return nil
