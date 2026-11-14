@@ -1,0 +1,14 @@
+id: "plugin-mitre-t1578-002-delete-cloud-snapshot"
+name: "Delete Cloud Snapshot Guardrail Audit"
+version: "2.0.0"
+mitre_technique: "T1578.002"
+tactic: "Defense Evasion"
+privilege_level: "unprivileged"
+execution_engine: "native_c_probe"
+symbol: "g_probe_t1578_002"
+timeout_seconds: 5
+description: "Audits privileged cloud CLI configuration DAC boundaries (/etc/boto.cfg, /root/.aws/config) against snapshot deletion."
+expected_evidence:
+  control: "DELETE_CLOUD_SNAPSHOT_GUARDRAIL"
+cleanup:
+  required: false
