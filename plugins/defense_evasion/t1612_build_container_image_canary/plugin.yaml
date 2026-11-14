@@ -1,0 +1,14 @@
+id: "plugin-mitre-t1612-build-container-image"
+name: "Build Image on Host Policy Audit"
+version: "2.0.0"
+mitre_technique: "T1612"
+tactic: "Defense Evasion"
+privilege_level: "unprivileged"
+execution_engine: "native_c_probe"
+symbol: "g_probe_t1612"
+timeout_seconds: 5
+description: "Audits DAC write protection on /etc/containers/policy.json and /etc/docker/daemon.json against rogue image builds."
+expected_evidence:
+  control: "BUILD_IMAGE_ON_HOST_DAC"
+cleanup:
+  required: false
