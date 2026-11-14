@@ -49,3 +49,8 @@ evidence_contract:
     - "cpu_info"
     - "os_release"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1082"
+  source: "probe.c"

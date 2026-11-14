@@ -74,6 +74,13 @@ func (v *Validator) Validate(m *Manifest) error {
 		return err
 	}
 
+	// 7. Execution contract validation (when present)
+	if m.Execution != nil {
+		if err := v.validateExecutionContract(m.Execution); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
@@ -194,6 +201,23 @@ func (v *Validator) validateEvidenceContract(evidence *EvidenceContract) error {
 		if strings.TrimSpace(key) == "" {
 			return fmt.Errorf("%w: expected evidence key cannot be blank", ErrMissingEvidenceKeys)
 		}
+	}
+	return nil
+}
+
+var reProbeSymbol = regexp.MustCompile(`^g_probe_[a-zA-Z0-9_]+$`)
+
+func (v *Validator) validateExecutionContract(exec *ExecutionContract) error {
+	switch exec.Engine {
+	case "native_c_probe", "c11":
+	default:
+		return fmt.Errorf("%w: execution.engine must be 'native_c_probe' or 'c11', got '%s'", ErrValidation, exec.Engine)
+	}
+	if !reProbeSymbol.MatchString(exec.Symbol) {
+		return fmt.Errorf("%w: execution.symbol must match '^g_probe_[a-zA-Z0-9_]+$', got '%s'", ErrValidation, exec.Symbol)
+	}
+	if strings.TrimSpace(exec.Source) == "" {
+		return fmt.Errorf("%w: execution.source cannot be empty", ErrValidation)
 	}
 	return nil
 }

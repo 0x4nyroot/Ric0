@@ -72,9 +72,16 @@ func NewServer(opts ServerOptions) *Server {
 	signer := opts.TokenSigner
 	if signer == nil {
 		var err error
-		signer, err = scope.GenerateTokenSigner()
+		defaultKeyPath := scope.DefaultScopeKeyFile
+		if root != "" {
+			defaultKeyPath = filepath.Join(root, scope.DefaultScopeKeyFile)
+		}
+		signer, _, err = scope.ResolveTokenSigner(defaultKeyPath, false)
 		if err != nil {
-			logger.Printf("[WARN] Failed to initialize master Ed25519 token signer: %v\n", err)
+			signer, err = scope.GenerateTokenSigner()
+			if err != nil {
+				logger.Printf("[WARN] Failed to initialize master Ed25519 token signer: %v\n", err)
+			}
 		}
 	}
 

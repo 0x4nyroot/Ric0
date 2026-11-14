@@ -48,3 +48,8 @@ evidence_contract:
     - "cleaned_up"
     - "residue_free"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1505_webshell"
+  source: "probe.c"

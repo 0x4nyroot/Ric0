@@ -45,3 +45,8 @@ evidence_contract:
     - "imdsv1_blocked"
     - "verdict"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1552_imds"
+  source: "probe.c"

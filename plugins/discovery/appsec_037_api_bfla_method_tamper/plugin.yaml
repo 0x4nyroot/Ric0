@@ -56,3 +56,8 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_appsec_037_api_bfla_method_tamper"
+  source: "probe.c"

@@ -268,6 +268,24 @@ int rico_probe_add_evidence(rico_probe_ctx_t *ctx,
     return RICO_PROBE_OK;
 }
 
+static const rico_probe_ctx_t *s_active_probe_ctx = NULL;
+static uint32_t s_audit_path_call_idx = 0;
+static bool s_audit_path_rejected = false;
+
+static bool rico_probe_is_valid_audit_path_override(const char *path, bool require_leading_slash) {
+    if (!path || path[0] == '\0') return false;
+    if (require_leading_slash && path[0] != '/') return false;
+    if (strstr(path, "..") != NULL) return false;
+    for (size_t i = 0; path[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)path[i];
+        if (c < 0x20 || c == 0x7f || c == '"' || c == '\\') {
+            if (!require_leading_slash && c == '\\') continue; /* allow backslash in Windows reg subkey */
+            return false;
+        }
+    }
+    return true;
+}
+
 int rico_probe_set_telemetry(rico_probe_ctx_t *ctx, const char *telemetry_json) {
     if (!ctx || !telemetry_json) return RICO_PROBE_ERR_INVALID;
     snprintf(ctx->telemetry_json, sizeof(ctx->telemetry_json), "%s", telemetry_json);
@@ -281,6 +299,10 @@ int rico_probe_execute_lifecycle(rico_probe_ctx_t *ctx) {
 
     uint64_t start_us = rico_get_monotonic_us();
     ctx->start_ms = start_us / 1000ULL;
+
+    s_active_probe_ctx = ctx;
+    s_audit_path_call_idx = 0;
+    s_audit_path_rejected = false;
 
     /* 0. Host Platform & Privilege Enforcement (Fail-Closed) */
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
@@ -320,6 +342,18 @@ int rico_probe_execute_lifecycle(rico_probe_ctx_t *ctx) {
         ctx->def->gather_evidence(ctx);
     }
 
+    if (s_audit_path_rejected) {
+        const char *tid = (ctx->def && ctx->def->technique_id) ? ctx->def->technique_id : "UNKNOWN";
+        snprintf(ctx->telemetry_json, sizeof(ctx->telemetry_json),
+                 "{\"technique_id\":\"%s\",\"verdict\":\"INVALID_TARGET_PATH_REJECTED\",\"status\":\"REJECTED\"}",
+                 tid);
+        snprintf(ctx->message, sizeof(ctx->message), "%s rejected invalid target_file/target_path override (fail-closed)", tid);
+        for (size_t i = 0; i < ctx->evidence_count; i++) {
+            snprintf(ctx->evidence[i].data_json, sizeof(ctx->evidence[i].data_json), "%s", ctx->telemetry_json);
+            rico_compute_sha256_hex(ctx->evidence[i].data_json, strlen(ctx->evidence[i].data_json), ctx->evidence[i].sha256_hex);
+        }
+    }
+
 perform_cleanup:
     /* 4. Mandatory Idempotent Cleanup Phase */
     if (ctx->def->cleanup) {
@@ -340,6 +374,7 @@ perform_cleanup:
     uint64_t end_us = rico_get_monotonic_us();
     ctx->end_ms = end_us / 1000ULL;
     ctx->duration_ms = (double)(end_us >= start_us ? (end_us - start_us) : 0) / 1000.0;
+    s_active_probe_ctx = NULL;
     return RICO_PROBE_OK;
 }
 
@@ -764,6 +799,10 @@ static int rico_probe_openssl_exchange(
     const char *http_req,
     rico_probe_http_response_t *out_resp)
 {
+#if defined(RICO_STATIC_BUILD)
+    (void)http_req;
+    return rico_probe_tls_canary_handshake(sock, target_host, out_resp);
+#else
     static void *s_libssl = NULL;
     static bool s_tried_load = false;
 
@@ -881,6 +920,7 @@ static int rico_probe_openssl_exchange(
     fn_SSL_free(ssl);
     fn_SSL_CTX_free(ctx);
     return RICO_PROBE_OK;
+#endif /* !RICO_STATIC_BUILD */
 }
 #endif
 
@@ -1142,6 +1182,38 @@ rico_probe_path_status_t rico_probe_audit_path(
     *exists_out = false;
     *write_blocked_out = false;
 
+    char override_buf[256] = {0};
+    if (s_active_probe_ctx && s_active_probe_ctx->params_json) {
+        uint32_t call_no = ++s_audit_path_call_idx;
+        if (call_no == 1) {
+            if ((rico_probe_param_get_str(s_active_probe_ctx->params_json, "target_file_1", override_buf, sizeof(override_buf), NULL) == RICO_PROBE_OK && override_buf[0] != '\0') ||
+                (rico_probe_param_get_str(s_active_probe_ctx->params_json, "target_path", override_buf, sizeof(override_buf), NULL) == RICO_PROBE_OK && override_buf[0] != '\0'))
+            {
+#if defined(_WIN32)
+                if (!rico_probe_is_valid_audit_path_override(override_buf, false)) {
+#else
+                if (!rico_probe_is_valid_audit_path_override(override_buf, true)) {
+#endif
+                    s_audit_path_rejected = true;
+                    return RICO_PATH_AUDIT_ERROR;
+                }
+                path = override_buf;
+            }
+        } else if (call_no == 2) {
+            if (rico_probe_param_get_str(s_active_probe_ctx->params_json, "target_file_2", override_buf, sizeof(override_buf), NULL) == RICO_PROBE_OK && override_buf[0] != '\0') {
+#if defined(_WIN32)
+                if (!rico_probe_is_valid_audit_path_override(override_buf, false)) {
+#else
+                if (!rico_probe_is_valid_audit_path_override(override_buf, true)) {
+#endif
+                    s_audit_path_rejected = true;
+                    return RICO_PATH_AUDIT_ERROR;
+                }
+                path = override_buf;
+            }
+        }
+    }
+
     if (!path || path[0] == '\0') {
         return RICO_PATH_AUDIT_ERROR;
     }
@@ -1399,7 +1471,25 @@ int rico_probe_exec_boundary_audit(
 #if defined(_WIN32)
     (void)linux_path1;
     (void)linux_path2;
-    rico_probe_path_status_t st = rico_probe_audit_reg_write(win_root, win_subkey);
+    char reg_override[256] = {0};
+    const char *eff_subkey = win_subkey;
+    if (ctx->params_json &&
+        rico_probe_param_get_str(ctx->params_json, "target_reg_subkey", reg_override, sizeof(reg_override), NULL) == RICO_PROBE_OK &&
+        reg_override[0] != '\0')
+    {
+        if (!rico_probe_is_valid_audit_path_override(reg_override, false)) {
+            char err_tel[512];
+            snprintf(err_tel, sizeof(err_tel),
+                     "{\"target_os\":\"windows\",\"technique_id\":\"%s\",\"verdict\":\"INVALID_TARGET_PATH_REJECTED\",\"status\":\"REJECTED\"}",
+                     technique_id);
+            rico_probe_set_telemetry(ctx, err_tel);
+            snprintf(ctx->message, sizeof(ctx->message), "%s rejected invalid target_reg_subkey override", technique_id);
+            return RICO_PROBE_OK;
+        }
+        eff_subkey = reg_override;
+    }
+
+    rico_probe_path_status_t st = rico_probe_audit_reg_write(win_root, eff_subkey);
     const char *st_str = rico_probe_path_status_str(st);
     const char *verdict = rico_probe_reg_verdict(st);
     bool write_blocked = (st == RICO_PATH_WRITE_BLOCKED);
@@ -1414,14 +1504,48 @@ int rico_probe_exec_boundary_audit(
 #else
     (void)win_root;
     (void)win_subkey;
+    char p1_override[256] = {0};
+    char p2_override[256] = {0};
+    const char *eff_p1 = linux_path1;
+    const char *eff_p2 = linux_path2;
+
+    if (ctx->params_json) {
+        if ((rico_probe_param_get_str(ctx->params_json, "target_file_1", p1_override, sizeof(p1_override), NULL) == RICO_PROBE_OK && p1_override[0] != '\0') ||
+            (rico_probe_param_get_str(ctx->params_json, "target_path", p1_override, sizeof(p1_override), NULL) == RICO_PROBE_OK && p1_override[0] != '\0'))
+        {
+            if (!rico_probe_is_valid_audit_path_override(p1_override, true)) {
+                char err_tel[512];
+                snprintf(err_tel, sizeof(err_tel),
+                         "{\"target_os\":\"linux\",\"technique_id\":\"%s\",\"verdict\":\"INVALID_TARGET_PATH_REJECTED\",\"status\":\"REJECTED\"}",
+                         technique_id);
+                rico_probe_set_telemetry(ctx, err_tel);
+                snprintf(ctx->message, sizeof(ctx->message), "%s rejected invalid target_file_1/target_path override", technique_id);
+                return RICO_PROBE_OK;
+            }
+            eff_p1 = p1_override;
+        }
+        if (rico_probe_param_get_str(ctx->params_json, "target_file_2", p2_override, sizeof(p2_override), NULL) == RICO_PROBE_OK && p2_override[0] != '\0') {
+            if (!rico_probe_is_valid_audit_path_override(p2_override, true)) {
+                char err_tel[512];
+                snprintf(err_tel, sizeof(err_tel),
+                         "{\"target_os\":\"linux\",\"technique_id\":\"%s\",\"verdict\":\"INVALID_TARGET_PATH_REJECTED\",\"status\":\"REJECTED\"}",
+                         technique_id);
+                rico_probe_set_telemetry(ctx, err_tel);
+                snprintf(ctx->message, sizeof(ctx->message), "%s rejected invalid target_file_2 override", technique_id);
+                return RICO_PROBE_OK;
+            }
+            eff_p2 = p2_override;
+        }
+    }
+
     bool p1_exists = false;
     bool p1_blocked = false;
-    rico_probe_path_status_t st1 = rico_probe_audit_path(linux_path1, &p1_exists, &p1_blocked);
+    rico_probe_path_status_t st1 = rico_probe_audit_path(eff_p1, &p1_exists, &p1_blocked);
 
     bool p2_exists = false;
     bool p2_blocked = false;
-    rico_probe_path_status_t st2 = linux_path2
-        ? rico_probe_audit_path(linux_path2, &p2_exists, &p2_blocked)
+    rico_probe_path_status_t st2 = eff_p2
+        ? rico_probe_audit_path(eff_p2, &p2_exists, &p2_blocked)
         : st1;
 
     const char *verdict = rico_probe_boundary_verdict(st1, st2);
@@ -1429,14 +1553,14 @@ int rico_probe_exec_boundary_audit(
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_os\":\"linux\",\"technique_id\":\"%s\",\"path1\":\"%s\",\"path1_status\":\"%s\",\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2\":\"%s\",\"path2_status\":\"%s\",\"path2_exists\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              technique_id,
-             linux_path1 ? linux_path1 : "",
+             eff_p1 ? eff_p1 : "",
              rico_probe_path_status_str(st1),
              p1_exists ? "true" : "false",
              p1_blocked ? "true" : "false",
-             linux_path2 ? linux_path2 : "",
-             linux_path2 ? rico_probe_path_status_str(st2) : rico_probe_path_status_str(st1),
-             linux_path2 ? (p2_exists ? "true" : "false") : (p1_exists ? "true" : "false"),
-             linux_path2 ? (p2_blocked ? "true" : "false") : (p1_blocked ? "true" : "false"),
+             eff_p2 ? eff_p2 : "",
+             eff_p2 ? rico_probe_path_status_str(st2) : rico_probe_path_status_str(st1),
+             eff_p2 ? (p2_exists ? "true" : "false") : (p1_exists ? "true" : "false"),
+             eff_p2 ? (p2_blocked ? "true" : "false") : (p1_blocked ? "true" : "false"),
              verdict);
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "%s validation probe completed: %s", technique_id, verdict);

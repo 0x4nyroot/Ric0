@@ -28,6 +28,14 @@ type Manifest struct {
 	Parameters       map[string]ParameterSchema `yaml:"parameters,omitempty" json:"parameters,omitempty"`
 	Cleanup          Cleanup                    `yaml:"cleanup" json:"cleanup"`
 	EvidenceContract EvidenceContract           `yaml:"evidence_contract" json:"evidence_contract"`
+	Execution        *ExecutionContract         `yaml:"execution,omitempty" json:"execution,omitempty"`
+}
+
+// ExecutionContract specifies the native C probe execution engine, exported symbol, and source file.
+type ExecutionContract struct {
+	Engine string `yaml:"engine" json:"engine"`
+	Symbol string `yaml:"symbol" json:"symbol"`
+	Source string `yaml:"source" json:"source"`
 }
 
 // Metadata holds identifying information about the plugin.

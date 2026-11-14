@@ -56,3 +56,8 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_appsec_049_oauth_state_missing"
+  source: "probe.c"

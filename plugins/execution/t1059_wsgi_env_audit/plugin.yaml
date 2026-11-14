@@ -43,3 +43,8 @@ evidence_contract:
     - "env_vars_count"
     - "verdict"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1059_wsgi"
+  source: "probe.c"

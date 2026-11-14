@@ -56,3 +56,8 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_appsec_072_leak_web_config"
+  source: "probe.c"

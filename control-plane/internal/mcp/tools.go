@@ -262,6 +262,18 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "string",
 							Description: "Optional API prefix rewrite for AppSec probes (e.g. /api, /v2, or / to rewrite /api/v1 or /api routes)",
 						},
+						"target_file_1": {
+							Type:        "string",
+							Description: "Optional primary filesystem path override for host boundary audit probes (must be absolute, no '..')",
+						},
+						"target_file_2": {
+							Type:        "string",
+							Description: "Optional secondary filesystem path override for host boundary audit probes (must be absolute, no '..')",
+						},
+						"target_reg_subkey": {
+							Type:        "string",
+							Description: "Optional Windows registry subkey override for Win32 boundary audit probes",
+						},
 						"parameters": {
 							Type:        "string",
 							Description: "JSON formatted string or object of runtime parameters for the probe",
@@ -1040,10 +1052,23 @@ func handlePluginValidate(ctx context.Context, s *Server, args map[string]any) (
 	cSource, _ := args["c_source"].(string)
 	filePath, _ := args["file_path"].(string)
 
-	if manifestYAML == "" && filePath != "" {
-		bytes, err := os.ReadFile(filePath)
-		if err == nil {
-			manifestYAML = string(bytes)
+	var pluginDir string
+	if filePath != "" {
+		info, statErr := os.Stat(filePath)
+		if statErr == nil && info.IsDir() {
+			pluginDir = filePath
+			if manifestYAML == "" {
+				if b, err := os.ReadFile(filepath.Join(pluginDir, "plugin.yaml")); err == nil {
+					manifestYAML = string(b)
+				}
+			}
+		} else {
+			pluginDir = filepath.Dir(filePath)
+			if manifestYAML == "" {
+				if b, err := os.ReadFile(filePath); err == nil {
+					manifestYAML = string(b)
+				}
+			}
 		}
 	}
 
@@ -1053,28 +1078,58 @@ func handlePluginValidate(ctx context.Context, s *Server, args map[string]any) (
 
 	checks := []map[string]any{}
 	valid := true
+	var expectedSymbol string
 
 	if manifestYAML != "" {
-		parsedManifest, err := manifest.ParseYAMLStrict([]byte(manifestYAML))
+		parsedManifest, err := manifest.ValidateYAML([]byte(manifestYAML))
 		if err != nil {
 			valid = false
 			checks = append(checks, map[string]any{
-				"check":  "YAML Strict Schema Validation",
+				"check":  "YAML Strict Schema & Safety Validation",
 				"passed": false,
 				"error":  err.Error(),
 			})
 		} else {
-			checks = append(checks, map[string]any{
-				"check":        "YAML Strict Schema Validation",
+			checkInfo := map[string]any{
+				"check":        "YAML Strict Schema & Safety Validation",
 				"passed":       true,
 				"plugin_id":    parsedManifest.Metadata.ID,
 				"name":         parsedManifest.Metadata.Name,
 				"technique_id": parsedManifest.MitreAttack.TechniqueID,
-			})
+			}
+			if parsedManifest.Execution != nil {
+				checkInfo["execution_engine"] = parsedManifest.Execution.Engine
+				checkInfo["execution_symbol"] = parsedManifest.Execution.Symbol
+				checkInfo["execution_source"] = parsedManifest.Execution.Source
+				expectedSymbol = parsedManifest.Execution.Symbol
+				if cSource == "" && pluginDir != "" && parsedManifest.Execution.Source != "" {
+					if b, err := os.ReadFile(filepath.Join(pluginDir, parsedManifest.Execution.Source)); err == nil {
+						cSource = string(b)
+					}
+				}
+			}
+			checks = append(checks, checkInfo)
 		}
 	}
 
 	if cSource != "" {
+		if expectedSymbol != "" {
+			if !strings.Contains(cSource, expectedSymbol) {
+				valid = false
+				checks = append(checks, map[string]any{
+					"check":           "C Probe Symbol Binding",
+					"passed":          false,
+					"expected_symbol": expectedSymbol,
+					"error":           "declared execution.symbol not found in C source",
+				})
+			} else {
+				checks = append(checks, map[string]any{
+					"check":  "C Probe Symbol Binding",
+					"passed": true,
+					"symbol": expectedSymbol,
+				})
+			}
+		}
 		// Verify required 5 lifecycle methods exist
 		requiredMethods := []string{
 			"pre_check",
@@ -1385,6 +1440,32 @@ func mergeProbeRuntimeParams(args map[string]any, targetHost string) (string, ma
 		}
 	}
 
+	for _, key := range []string{"target_file_1", "target_file_2", "target_reg_subkey"} {
+		if rawVal, exists := merged[key]; exists && rawVal != nil {
+			s, ok := rawVal.(string)
+			if !ok {
+				return "", nil, fmt.Errorf("%s must be a string", key)
+			}
+			trimmed := strings.TrimSpace(s)
+			if trimmed == "" {
+				delete(merged, key)
+			} else {
+				merged[key] = trimmed
+			}
+			continue
+		}
+		if rawTop, ok := args[key]; ok && rawTop != nil {
+			s, ok := rawTop.(string)
+			if !ok {
+				return "", nil, fmt.Errorf("%s must be a string", key)
+			}
+			trimmed := strings.TrimSpace(s)
+			if trimmed != "" {
+				merged[key] = trimmed
+			}
+		}
+	}
+
 	if targetHost != "" {
 		if _, hasHost := merged["target_host"]; !hasHost {
 			if _, topHostProvided := args["target_host"]; topHostProvided || targetHost != "127.0.0.1" {
@@ -1403,12 +1484,61 @@ func mergeProbeRuntimeParams(args map[string]any, targetHost string) (string, ma
 	return string(b), merged, nil
 }
 
-func runNativeProbe(ctx context.Context, s *Server, cleanPluginID, targetHost, paramsJSON string, timeoutSec int, persistArgs map[string]any) (map[string]any, error) {
-	runnerBin, err := locateRunnerBinary(s.projectRoot)
-	if err != nil {
-		return nil, err
+type labContainerTarget struct {
+	ContainerName string
+	UserSpec      string
+	IsWindowsWine bool
+}
+
+func resolveLabTargetContainer(targetHost string, cleanPluginID string, persistArgs map[string]any) *labContainerTarget {
+	host := strings.ToLower(strings.TrimSpace(targetHost))
+	if host == "" || host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "0.0.0.0" {
+		return nil
+	}
+	lowerID := strings.ToLower(cleanPluginID)
+	if strings.HasPrefix(lowerID, "appsec_") || strings.Contains(lowerID, "plugin-appsec-") {
+		return nil
+	}
+	if persistArgs != nil {
+		if _, ok, _ := parsePortArg(persistArgs["target_port"]); ok {
+			return nil
+		}
 	}
 
+	var target *labContainerTarget
+	switch host {
+	case "172.38.0.9", "rico_lab_target_linux_standard":
+		target = &labContainerTarget{ContainerName: "rico_lab_target_linux_standard"}
+	case "172.38.0.4", "rico_lab_target_linux_hardened":
+		target = &labContainerTarget{ContainerName: "rico_lab_target_linux_hardened", UserSpec: "65534:65534"}
+	case "172.38.0.8", "rico_lab_target_windows_wine":
+		target = &labContainerTarget{ContainerName: "rico_lab_target_windows_wine", IsWindowsWine: true}
+	case "172.38.0.2", "rico_lab_control_plane":
+		target = &labContainerTarget{ContainerName: "rico_lab_control_plane"}
+	default:
+		return nil
+	}
+
+	chkCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(chkCtx, "docker", "inspect", "-f", "{{.State.Running}}", target.ContainerName).Output()
+	if err != nil || strings.TrimSpace(string(out)) != "true" {
+		return nil
+	}
+	return target
+}
+
+func extractJSONPayload(raw []byte) []byte {
+	trimmed := strings.TrimSpace(string(raw))
+	start := strings.Index(trimmed, "{")
+	end := strings.LastIndex(trimmed, "}")
+	if start >= 0 && end > start {
+		return []byte(trimmed[start : end+1])
+	}
+	return raw
+}
+
+func runNativeProbe(ctx context.Context, s *Server, cleanPluginID, targetHost, paramsJSON string, timeoutSec int, persistArgs map[string]any) (map[string]any, error) {
 	execArgs := []string{"--probe", cleanPluginID}
 	if paramsJSON != "" {
 		execArgs = append(execArgs, "--params", paramsJSON)
@@ -1421,19 +1551,43 @@ func runNativeProbe(ctx context.Context, s *Server, cleanPluginID, targetHost, p
 		defer cancel()
 	}
 
-	cmd := exec.CommandContext(runCtx, runnerBin, execArgs...)
+	var cmd *exec.Cmd
+	executionLocation := "local_host"
+	if containerTarget := resolveLabTargetContainer(targetHost, cleanPluginID, persistArgs); containerTarget != nil {
+		dockerArgs := []string{"exec"}
+		if containerTarget.UserSpec != "" {
+			dockerArgs = append(dockerArgs, "-u", containerTarget.UserSpec)
+		}
+		if containerTarget.IsWindowsWine {
+			dockerArgs = append(dockerArgs, "-e", "WINEDEBUG=-all", containerTarget.ContainerName, "wine", "/tmp/rico_runner.exe")
+			executionLocation = fmt.Sprintf("container:%s:wine (%s)", containerTarget.ContainerName, targetHost)
+		} else {
+			dockerArgs = append(dockerArgs, containerTarget.ContainerName, "/usr/local/bin/rico-runner")
+			executionLocation = fmt.Sprintf("container:%s (%s)", containerTarget.ContainerName, targetHost)
+		}
+		dockerArgs = append(dockerArgs, execArgs...)
+		cmd = exec.CommandContext(runCtx, "docker", dockerArgs...)
+	} else {
+		runnerBin, err := locateRunnerBinary(s.projectRoot)
+		if err != nil {
+			return nil, err
+		}
+		cmd = exec.CommandContext(runCtx, runnerBin, execArgs...)
+	}
+
 	out, cmdErr := cmd.CombinedOutput()
 	if cmdErr != nil && len(out) == 0 {
 		return nil, fmt.Errorf("C runner process failed: %w", cmdErr)
 	}
 
 	var probeResult map[string]any
-	if err := json.Unmarshal(out, &probeResult); err != nil {
+	if err := json.Unmarshal(extractJSONPayload(out), &probeResult); err != nil {
 		return nil, fmt.Errorf("C runner probe execution failed: %s", string(out))
 	}
 
 	runID := uuid.New().String()
 	probeResult["target_host"] = targetHost
+	probeResult["execution_location"] = executionLocation
 	probeResult["run_id"] = runID
 	probeResult["execution_model"] = "In-Situ Bounded Memory Arena (Zero-Residue Verified)"
 	if cmdErr != nil {
@@ -1712,6 +1866,45 @@ func persistRunToDB(ctx context.Context, s *Server, probeResult map[string]any, 
 		}
 	}
 
+	// 4. Closed-Loop Bipartite Detection Correlation (detection_records + validation_runs)
+	detRepo := repository.NewDetectionRepository(tx)
+	rawVerdict, detVerdict, detSeverity := classifyClosedLoopTelemetryVerdict(probeResult)
+	telemetryJSON, err := json.Marshal(probeResult["telemetry"])
+	if err != nil || len(telemetryJSON) == 0 || string(telemetryJSON) == "null" {
+		telemetryJSON = []byte("{}")
+	}
+	shortRun := runUUID
+	if len(shortRun) > 8 {
+		shortRun = shortRun[:8]
+	}
+	alertID := fmt.Sprintf("DET-%s-%s", pluginID, shortRun)
+	if len(alertID) > 128 {
+		alertID = alertID[:128]
+	}
+	matchedRule := fmt.Sprintf("rico.control.%s.%s", strings.ToLower(pluginID), strings.ToLower(rawVerdict))
+	detRec := &store.DetectionRecord{
+		RunID:        runUUID,
+		Source:       "rico_in_situ_telemetry",
+		AlertID:      alertID,
+		AlertTitle:   fmt.Sprintf("[%s] Closed-Loop Security Control Evaluation (%s)", pluginID, rawVerdict),
+		Severity:     detSeverity,
+		Verdict:      detVerdict,
+		DetectedAt:   finishedAt,
+		LatencyMs:    int64(durMs),
+		RawTelemetry: telemetryJSON,
+		MatchedRule:  matchedRule,
+	}
+	if err := detRepo.Create(poolCtx, detRec); err == nil {
+		dossierInput := fmt.Sprintf("%s:%s:1:%d:rico_in_situ_telemetry:%s:%s:%s:%d",
+			runUUID, detVerdict, durMs, alertID, detSeverity, detVerdict, durMs)
+		dossierSum := sha256.Sum256([]byte(dossierInput))
+		dossierHash := hex.EncodeToString(dossierSum[:])
+		if err := detRepo.UpdateRunDetectionVerdict(poolCtx, runUUID, detVerdict, dossierHash, finishedAt); err == nil {
+			probeResult["detection_verdict"] = detVerdict
+			probeResult["detection_dossier_hash"] = dossierHash
+		}
+	}
+
 	if err := tx.Commit(poolCtx); err != nil {
 		probeResult["db_persisted"] = false
 		probeResult["db_error"] = err.Error()
@@ -1722,6 +1915,43 @@ func persistRunToDB(ctx context.Context, s *Server, probeResult map[string]any, 
 	probeResult["db_run_id"] = runUUID
 	probeResult["run_id"] = runUUID
 	probeResult["db_campaign_id"] = campaignID
+}
+
+func classifyClosedLoopTelemetryVerdict(probeResult map[string]any) (rawVerdict string, detVerdict string, severity string) {
+	rawVerdict = "OBSERVED"
+	if telMap, ok := probeResult["telemetry"].(map[string]any); ok {
+		if v, ok := telMap["verdict"].(string); ok && strings.TrimSpace(v) != "" {
+			rawVerdict = strings.TrimSpace(v)
+		}
+	}
+	upper := strings.ToUpper(rawVerdict)
+	switch {
+	case strings.Contains(upper, "PROTECTED"),
+		strings.Contains(upper, "BLOCKED"),
+		strings.Contains(upper, "REJECTED"),
+		strings.Contains(upper, "HARDENED"),
+		strings.Contains(upper, "ENFORCED"),
+		strings.Contains(upper, "RATE_LIMITED"),
+		strings.Contains(upper, "SANITIZED"),
+		strings.Contains(upper, "ISOLATED"),
+		strings.Contains(upper, "DISABLED"),
+		strings.Contains(upper, "LOCKED"),
+		strings.Contains(upper, "READ_ONLY"),
+		strings.Contains(upper, "FILTERED"):
+		return rawVerdict, "BLOCKED", "MEDIUM"
+	case strings.Contains(upper, "WRITABLE"),
+		strings.Contains(upper, "EXPOSED"),
+		strings.Contains(upper, "VULNERABLE"),
+		strings.Contains(upper, "ACCEPTED"),
+		strings.Contains(upper, "ALLOWED"),
+		strings.Contains(upper, "BYPASSED"),
+		strings.Contains(upper, "WEAK"),
+		strings.Contains(upper, "PERMISSIVE"),
+		strings.Contains(upper, "SPOOFABLE"):
+		return rawVerdict, "MISSED", "HIGH"
+	default:
+		return rawVerdict, "DETECTED", "INFORMATIONAL"
+	}
 }
 
 func handleCampaignCreate(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {

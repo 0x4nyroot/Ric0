@@ -76,7 +76,8 @@ check_tools: check_toolchain
 musl: check_musl $(MUSL_BIN)
 
 $(MUSL_BIN): src/main.c $(COMMON_SRC) | bin
-	$(MUSL_CC) $(CFLAGS) -static $^ -o $@
+	$(MUSL_CC) $(CFLAGS) -DRICO_STATIC_BUILD -static $^ -o $@
+	strip $@
 
 windows: check_windows_cc $(WIN_BIN) $(WIN_TEST_BIN)
 
@@ -300,8 +301,9 @@ lint:
 		-- -I include -I include/crypto
 	@echo "✓ Strict static analysis (cppcheck & clang-tidy) passed with zero warnings."
 
-static: CFLAGS += -static
-static: clean $(RUNNER_BIN)
+static: CC = $(MUSL_CC)
+static: CFLAGS += -DRICO_STATIC_BUILD -static
+static: check_musl clean $(RUNNER_BIN)
 	strip $(RUNNER_BIN)
 
 clean:

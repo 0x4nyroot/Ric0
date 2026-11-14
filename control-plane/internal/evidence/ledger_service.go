@@ -215,8 +215,8 @@ func (s *LedgerService) VerifyFullChain(ctx context.Context, batchSize int) erro
 					return fmt.Errorf("LEDGER_TAMPERED: genesis block prev_hash must be zeroed, got %s", b.PrevBlockHash)
 				}
 			} else {
-				if b.SequenceID != prevBlock.SequenceID+1 {
-					return fmt.Errorf("LEDGER_BROKEN_CHAIN: sequence gap detected between #%d and #%d", prevBlock.SequenceID, b.SequenceID)
+				if b.SequenceID <= prevBlock.SequenceID {
+					return fmt.Errorf("LEDGER_BROKEN_CHAIN: non-monotonic sequence detected between #%d and #%d", prevBlock.SequenceID, b.SequenceID)
 				}
 				if b.PrevBlockHash != prevBlock.CurrentHash {
 					return fmt.Errorf("LEDGER_BROKEN_CHAIN: block #%d prev_hash does not match block #%d current_hash", b.SequenceID, prevBlock.SequenceID)

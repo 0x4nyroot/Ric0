@@ -49,3 +49,8 @@ evidence_contract:
     - "has_samesite"
     - "verdict"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1539_cookie"
+  source: "probe.c"
