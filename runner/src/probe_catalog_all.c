@@ -323,6 +323,28 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/defense_evasion/t1218_003_electron_app_canary/probe.c"
 #include "../../plugins/defense_evasion/t1218_004_installutil_canary/probe.c"
 
+/* Parti 4 Group 1: Active Directory, Kerberos, Cloud IAM & Network Poisoning Native C Probes (20 Probes) */
+#include "../../plugins/credential_access/t1558_001_golden_ticket_indicator/probe.c"
+#include "../../plugins/credential_access/t1558_002_silver_ticket_indicator/probe.c"
+#include "../../plugins/credential_access/t1558_004_asrep_roasting_canary/probe.c"
+#include "../../plugins/lateral_movement/t1550_002_pass_the_hash_indicator/probe.c"
+#include "../../plugins/lateral_movement/t1550_003_pass_the_ticket_indicator/probe.c"
+#include "../../plugins/defense_evasion/t1550_004_web_session_cookie_replay/probe.c"
+#include "../../plugins/credential_access/t1556_002_password_filter_dll_audit/probe.c"
+#include "../../plugins/credential_access/t1556_003_pam_backdoor_audit/probe.c"
+#include "../../plugins/credential_access/t1556_004_network_provider_dll_audit/probe.c"
+#include "../../plugins/defense_evasion/t1207_rogue_domain_controller_audit/probe.c"
+#include "../../plugins/persistence/t1098_001_additional_cloud_credentials/probe.c"
+#include "../../plugins/persistence/t1098_002_email_delegate_permissions/probe.c"
+#include "../../plugins/persistence/t1098_003_additional_cloud_roles/probe.c"
+#include "../../plugins/persistence/t1098_004_ssh_authorized_keys_audit/probe.c"
+#include "../../plugins/persistence/t1098_005_device_registration_audit/probe.c"
+#include "../../plugins/credential_access/t1187_forced_authentication_canary/probe.c"
+#include "../../plugins/credential_access/t1212_exploitation_credential_access/probe.c"
+#include "../../plugins/credential_access/t1557_001_llmnr_nbtns_poisoning_canary/probe.c"
+#include "../../plugins/credential_access/t1557_002_arp_cache_poisoning_canary/probe.c"
+#include "../../plugins/credential_access/t1557_003_dhcp_spoofing_canary/probe.c"
+
 /* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
@@ -521,6 +543,27 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1218_002);
     probe_engine_register(&g_probe_t1218_003);
     probe_engine_register(&g_probe_t1218_004);
+    /* Parti 4 Group 1 (20 Probes) */
+    probe_engine_register(&g_probe_t1558_001);
+    probe_engine_register(&g_probe_t1558_002);
+    probe_engine_register(&g_probe_t1558_004);
+    probe_engine_register(&g_probe_t1550_002);
+    probe_engine_register(&g_probe_t1550_003);
+    probe_engine_register(&g_probe_t1550_004);
+    probe_engine_register(&g_probe_t1556_002);
+    probe_engine_register(&g_probe_t1556_003);
+    probe_engine_register(&g_probe_t1556_004);
+    probe_engine_register(&g_probe_t1207);
+    probe_engine_register(&g_probe_t1098_001);
+    probe_engine_register(&g_probe_t1098_002);
+    probe_engine_register(&g_probe_t1098_003);
+    probe_engine_register(&g_probe_t1098_004);
+    probe_engine_register(&g_probe_t1098_005);
+    probe_engine_register(&g_probe_t1187);
+    probe_engine_register(&g_probe_t1212);
+    probe_engine_register(&g_probe_t1557_001);
+    probe_engine_register(&g_probe_t1557_002);
+    probe_engine_register(&g_probe_t1557_003);
 
     /* 100 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
