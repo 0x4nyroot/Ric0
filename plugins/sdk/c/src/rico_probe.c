@@ -1658,19 +1658,17 @@ int rico_probe_resolve_http_path(
 
         char norm_prefix[258] = {0};
         size_t pos = 0;
-        if (raw_prefix[0] != '\0') {
-            if (raw_prefix[0] != '/') {
-                norm_prefix[pos++] = '/';
-            }
-            size_t rlen = strlen(raw_prefix);
-            if (pos + rlen >= sizeof(norm_prefix)) {
-                return RICO_PROBE_ERR_INVALID;
-            }
-            memcpy(norm_prefix + pos, raw_prefix, rlen + 1);
-            pos += rlen;
-            while (pos > 0 && norm_prefix[pos - 1] == '/') {
-                norm_prefix[--pos] = '\0';
-            }
+        if (raw_prefix[0] != '/') {
+            norm_prefix[pos++] = '/';
+        }
+        size_t rlen = strlen(raw_prefix);
+        if (pos + rlen >= sizeof(norm_prefix)) {
+            return RICO_PROBE_ERR_INVALID;
+        }
+        memcpy(norm_prefix + pos, raw_prefix, rlen + 1);
+        pos += rlen;
+        while (pos > 0 && norm_prefix[pos - 1] == '/') {
+            norm_prefix[--pos] = '\0';
         }
 
         const char *rest = NULL;
@@ -1703,4 +1701,23 @@ int rico_probe_resolve_http_path(
         return RICO_PROBE_ERR_INVALID;
     }
     return RICO_PROBE_OK;
+}
+
+int rico_probe_set_nonblock(int sock) {
+    if (sock < 0) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+#if defined(_WIN32)
+    u_long mode = 1;
+    return (ioctlsocket((SOCKET)(uintptr_t)sock, FIONBIO, &mode) == 0) ? RICO_PROBE_OK : RICO_PROBE_ERR_FAILED;
+#else
+    int flags = fcntl(sock, F_GETFL, 0);
+    if (flags < 0) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    if (fcntl(sock, F_SETFL, flags | O_NONBLOCK) < 0) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    return RICO_PROBE_OK;
+#endif
 }

@@ -43,10 +43,7 @@ static int probe_t1021_004_execute(rico_probe_ctx_t *ctx) {
     memset(banner, 0, sizeof(banner));
 
     if (sock >= 0) {
-        int flags = fcntl(sock, F_GETFL, 0);
-        if (flags >= 0) {
-            fcntl(sock, F_SETFL, flags | O_NONBLOCK);
-        }
+        (void)rico_probe_set_nonblock(sock);
 
         struct sockaddr_in target;
         memset(&target, 0, sizeof(target));

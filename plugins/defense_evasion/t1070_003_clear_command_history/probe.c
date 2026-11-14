@@ -35,9 +35,9 @@ static int probe_t1070_003_execute(rico_probe_ctx_t *ctx) {
 
 #if defined(_WIN32)
     const char *appdata = getenv("APPDATA");
-    char ps_hist[MAX_PATH] = {0};
     bool hist_present = false;
     if (appdata) {
+        char ps_hist[MAX_PATH] = {0};
         snprintf(ps_hist, sizeof(ps_hist), "%s\\Microsoft\\Windows\\PowerShell\\PSReadLine\\ConsoleHost_history.txt", appdata);
         hist_present = (access(ps_hist, 0) == 0);
     }

@@ -73,7 +73,7 @@ static int probe_t1557_hsts_execute(rico_probe_ctx_t *ctx) {
                     if (hsts_header) {
                         has_hsts = true;
                         has_subdomains = (strcasestr(hsts_header, "includeSubDomains") != NULL);
-                        char *ma = strstr(hsts_header, "max-age=");
+                        const char *ma = strstr(hsts_header, "max-age=");
                         if (ma) {
                             max_age = atoi(ma + 8);
                         }

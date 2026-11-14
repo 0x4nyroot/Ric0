@@ -66,12 +66,16 @@ static int probe_appsec_053_backend_actuator_beans_execute(rico_probe_ctx_t *ctx
         http_status = resp.http_status;
         if (http_status == 200 && (strstr(resp.resp_buf, "\"beans\"") || strstr(resp.resp_buf, "\"contexts\""))) {
             verdict = "ACTUATOR_BEANS_EXPOSED";
+        } else if (http_status == 200) {
+            verdict = "ACTUATOR_BEANS_UNEXPECTED_200";
         } else if (http_status == 404) {
             verdict = "ACTUATOR_BEANS_NOT_FOUND_404";
+        } else if (http_status == 429) {
+            verdict = "RATE_LIMITED_429";
         } else if (http_status == 401 || http_status == 403) {
             verdict = "ACTUATOR_BEANS_PROTECTED";
         } else {
-            verdict = "ACTUATOR_BEANS_PROTECTED";
+            verdict = "ACTUATOR_BEANS_UNEXPECTED_STATUS";
         }
     } else if (resp.timeout_or_reset) {
         verdict = "DEFENSE_CONNECTION_RESET";

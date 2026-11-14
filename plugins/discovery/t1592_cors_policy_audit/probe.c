@@ -72,7 +72,7 @@ static int probe_t1592_cors_execute(rico_probe_ctx_t *ctx) {
                     if (ao) {
                         ao += 28;
                         while (*ao == ' ') ao++;
-                        char *eol = strpbrk(ao, "\r\n");
+                        const char *eol = strpbrk(ao, "\r\n");
                         if (eol) {
                             size_t l = (size_t)(eol - ao);
                             if (l >= sizeof(allow_origin)) l = sizeof(allow_origin) - 1;

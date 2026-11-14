@@ -50,10 +50,9 @@ static int probe_t1070_006_execute(rico_probe_ctx_t *ctx) {
 #if defined(_WIN32)
     HANDLE hFile = (HANDLE)_get_osfhandle(fd);
     FILETIME ft;
-    ULARGE_INTEGER ull;
-    ull.QuadPart = (946684800LL + 11644473600LL) * 10000000LL;
-    ft.dwLowDateTime = ull.LowPart;
-    ft.dwHighDateTime = ull.HighPart;
+    uint64_t ticks = (946684800ULL + 11644473600ULL) * 10000000ULL;
+    ft.dwLowDateTime = (DWORD)(ticks & 0xFFFFFFFFULL);
+    ft.dwHighDateTime = (DWORD)(ticks >> 32);
     bool stomped = (SetFileTime(hFile, NULL, &ft, &ft) != 0);
 #else
     struct timespec ts[2];

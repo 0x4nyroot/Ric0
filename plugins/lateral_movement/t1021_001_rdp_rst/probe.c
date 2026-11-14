@@ -39,13 +39,9 @@ static int probe_t1021_001_execute(rico_probe_ctx_t *ctx) {
 
     int sock = socket(AF_INET, SOCK_STREAM, 0);
     bool rdp_open = false;
-    int err_code = 0;
 
     if (sock >= 0) {
-        int flags = fcntl(sock, F_GETFL, 0);
-        if (flags >= 0) {
-            fcntl(sock, F_SETFL, flags | O_NONBLOCK);
-        }
+        (void)rico_probe_set_nonblock(sock);
 
         struct sockaddr_in target;
         memset(&target, 0, sizeof(target));
@@ -57,7 +53,7 @@ static int probe_t1021_001_execute(rico_probe_ctx_t *ctx) {
         if (res == 0) {
             rdp_open = true;
         } else {
-            err_code = errno;
+            int err_code = errno;
             if (err_code == EINPROGRESS) {
                 fd_set wfds;
                 FD_ZERO(&wfds);

@@ -37,7 +37,7 @@ static int probe_t1119_execute(rico_probe_ctx_t *ctx) {
     int scanned_count = 0;
     DIR *d = opendir("/tmp");
     if (d) {
-        struct dirent *dir;
+        const struct dirent *dir;
         while ((dir = readdir(d)) != NULL) {
             scanned_count++;
             if (scanned_count >= 100) break;

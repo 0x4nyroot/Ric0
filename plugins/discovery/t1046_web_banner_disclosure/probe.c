@@ -73,7 +73,7 @@ static int probe_t1046_banner_execute(rico_probe_ctx_t *ctx) {
                     if (srv) {
                         srv += 7;
                         while (*srv == ' ') srv++;
-                        char *eol = strpbrk(srv, "\r\n");
+                        const char *eol = strpbrk(srv, "\r\n");
                         if (eol) {
                             size_t l = (size_t)(eol - srv);
                             if (l >= sizeof(server_banner)) l = sizeof(server_banner) - 1;
@@ -86,7 +86,7 @@ static int probe_t1046_banner_execute(rico_probe_ctx_t *ctx) {
                     if (xpow) {
                         xpow += 13;
                         while (*xpow == ' ') xpow++;
-                        char *eol = strpbrk(xpow, "\r\n");
+                        const char *eol = strpbrk(xpow, "\r\n");
                         if (eol) {
                             size_t l = (size_t)(eol - xpow);
                             if (l >= sizeof(powered_by)) l = sizeof(powered_by) - 1;

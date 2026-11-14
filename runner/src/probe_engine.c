@@ -42,8 +42,8 @@ static bool probe_id_normalized_match(const char *probe_id, const char *target) 
 
     /* Normalize underscores and hyphens (fail-closed, full length match) */
     for (size_t i = 0; i < len1; i++) {
-        char c1 = (p_sub[i] == '_') ? '-' : (char)tolower((unsigned char)p_sub[i]);
-        char c2 = (t_sub[i] == '_') ? '-' : (char)tolower((unsigned char)t_sub[i]);
+        int c1 = (p_sub[i] == '_') ? '-' : tolower((unsigned char)p_sub[i]);
+        int c2 = (t_sub[i] == '_') ? '-' : tolower((unsigned char)t_sub[i]);
         if (c1 != c2) return false;
     }
     return true;
@@ -54,7 +54,7 @@ int probe_engine_init(void) {
         return 0;
     }
 
-    memset(s_registry, 0, sizeof(s_registry));
+    memset((void *)s_registry, 0, sizeof(s_registry));
     s_registry_count = 0;
     s_initialized = true;
 
@@ -262,7 +262,7 @@ int probe_engine_export_catalog_json(const probe_engine_filter_t *filter,
     if (!s_initialized) probe_engine_init();
 
     size_t avail = (arena->capacity > arena->offset) ? (arena->capacity - arena->offset) : 0;
-    size_t cap = (avail < (256 * 1024)) ? avail : (256 * 1024);
+    size_t cap = (avail < ((size_t)256U * 1024U)) ? avail : ((size_t)256U * 1024U);
     if (cap < 1024) return -2;
 
     char *buf = (char *)arena_alloc(arena, cap);
@@ -404,7 +404,7 @@ int probe_engine_execute(const char *probe_id,
 }
 
 void probe_engine_shutdown(void) {
-    memset(s_registry, 0, sizeof(s_registry));
+    memset((void *)s_registry, 0, sizeof(s_registry));
     s_registry_count = 0;
     s_initialized = false;
 }

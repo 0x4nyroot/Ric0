@@ -38,7 +38,7 @@ static int probe_t1563_002_execute(rico_probe_ctx_t *ctx) {
     DIR *d = opendir("/dev/pts");
     int session_count = 0;
     if (d) {
-        struct dirent *dir;
+        const struct dirent *dir;
         while ((dir = readdir(d)) != NULL) {
             if (dir->d_name[0] >= '0' && dir->d_name[0] <= '9') {
                 session_count++;

@@ -37,7 +37,7 @@ static int probe_t1056_001_execute(rico_probe_ctx_t *ctx) {
 
     DIR *d = opendir("/dev/input");
     if (d) {
-        struct dirent *dir;
+        const struct dirent *dir;
         while ((dir = readdir(d)) != NULL) {
             if (strncmp(dir->d_name, "event", 5) == 0) {
                 event_device_count++;

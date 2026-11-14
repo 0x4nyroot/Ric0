@@ -32,11 +32,11 @@ static int probe_t1555_003_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1555_003_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-const char *home = getenv("HOME");
-    char path_buf[256] = {0};
+    const char *home = getenv("HOME");
     bool world_accessible = false;
     bool profile_found = false;
     if (home && home[0] != '\0') {
+        char path_buf[256] = {0};
         snprintf(path_buf, sizeof(path_buf), "%s/.mozilla/firefox", home);
         struct stat st;
         if (stat(path_buf, &st) == 0) {

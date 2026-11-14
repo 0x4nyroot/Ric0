@@ -36,7 +36,7 @@ static int probe_t1125_execute(rico_probe_ctx_t *ctx) {
 
     DIR *d = opendir("/dev");
     if (d) {
-        struct dirent *dir;
+        const struct dirent *dir;
         while ((dir = readdir(d)) != NULL) {
             if (strncmp(dir->d_name, "video", 5) == 0) {
                 video_devices_found++;
@@ -50,10 +50,10 @@ static int probe_t1125_execute(rico_probe_ctx_t *ctx) {
         closedir(d);
     }
 
-    const char *verdict = (video_devices_found > 0 && video_readable) ?
-                          "VIDEO_CAPTURE_DEVICE_EXPOSED" :
-                          (video_devices_found > 0) ? "VIDEO_CAPTURE_DEVICE_RESTRICTED" :
-                          "NO_VIDEO_CAPTURE_DEVICES";
+    const char *verdict = "NO_VIDEO_CAPTURE_DEVICES";
+    if (video_devices_found > 0) {
+        verdict = video_readable ? "VIDEO_CAPTURE_DEVICE_EXPOSED" : "VIDEO_CAPTURE_DEVICE_RESTRICTED";
+    }
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),

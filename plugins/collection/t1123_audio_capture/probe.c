@@ -36,7 +36,7 @@ static int probe_t1123_execute(rico_probe_ctx_t *ctx) {
 
     DIR *d = opendir("/dev/snd");
     if (d) {
-        struct dirent *dir;
+        const struct dirent *dir;
         while ((dir = readdir(d)) != NULL) {
             /* Look for capture nodes: pcm*c or controlC* */
             if (strncmp(dir->d_name, "pcm", 3) == 0 || strncmp(dir->d_name, "control", 7) == 0) {
@@ -51,10 +51,10 @@ static int probe_t1123_execute(rico_probe_ctx_t *ctx) {
         closedir(d);
     }
 
-    const char *verdict = (audio_devices_found > 0 && audio_readable) ?
-                          "AUDIO_CAPTURE_DEVICE_EXPOSED" :
-                          (audio_devices_found > 0) ? "AUDIO_CAPTURE_DEVICE_RESTRICTED" :
-                          "NO_AUDIO_CAPTURE_DEVICES";
+    const char *verdict = "NO_AUDIO_CAPTURE_DEVICES";
+    if (audio_devices_found > 0) {
+        verdict = audio_readable ? "AUDIO_CAPTURE_DEVICE_EXPOSED" : "AUDIO_CAPTURE_DEVICE_RESTRICTED";
+    }
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),

@@ -546,7 +546,7 @@ bool executor_run_payload(const uint8_t *payload, size_t payload_len,
 
 #if defined(_WIN32)
     bool is_pe = (payload_len >= 2 && payload[0] == 'M' && payload[1] == 'Z');
-    bool is_script = (payload_len >= 1 && (payload[0] == '@' || payload[0] == '#'));
+    bool is_script = (payload[0] == '@' || payload[0] == '#');
 
     if (!is_pe && !is_script) {
         static const char ECHO_OFF[] = "@echo off\r\n";

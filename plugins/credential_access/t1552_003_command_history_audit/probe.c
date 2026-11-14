@@ -32,10 +32,10 @@ static int probe_t1552_003_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1552_003_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-const char *home = getenv("HOME");
-    char hist_path[256] = {0};
+    const char *home = getenv("HOME");
     bool history_safe = true;
     if (home && home[0] != '\0') {
+        char hist_path[256] = {0};
         snprintf(hist_path, sizeof(hist_path), "%s/.bash_history", home);
         struct stat st;
         if (stat(hist_path, &st) == 0) {

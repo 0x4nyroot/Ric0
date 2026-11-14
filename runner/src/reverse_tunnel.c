@@ -35,8 +35,16 @@ static void base64_encode(const unsigned char *src, size_t len, char *out, size_
 
         out[j++] = b64_table[(triple >> 18) & 0x3F];
         out[j++] = b64_table[(triple >> 12) & 0x3F];
-        out[j++] = (rem > 1) ? b64_table[(triple >> 6) & 0x3F] : '=';
-        out[j++] = (rem > 2) ? b64_table[triple & 0x3F] : '=';
+        if (rem > 1) {
+            out[j++] = b64_table[(triple >> 6) & 0x3F];
+        } else {
+            out[j++] = '=';
+        }
+        if (rem > 2) {
+            out[j++] = b64_table[triple & 0x3F];
+        } else {
+            out[j++] = '=';
+        }
     }
     out[j] = '\0';
 }
@@ -75,16 +83,25 @@ static int read_http_line(rico_socket_t sock, char *buf, size_t max_len, int tim
 }
 
 static int read_http_response_status(rico_socket_t sock, int timeout_ms) {
-    char line[1024];
+    char line[1024] = {0};
     int rc = read_http_line(sock, line, sizeof(line), timeout_ms);
     if (rc <= 0) return rc;
 
     /* Parse status code from e.g. "HTTP/1.1 200 Connection established" */
-    char proto[32] = {0};
-    int status_code = 0;
-    if (sscanf(line, "%31s %d", proto, &status_code) < 2) {
+    const char *p = line;
+    while (*p != '\0' && *p != ' ' && *p != '\t') {
+        p++;
+    }
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+    char *endptr = NULL;
+    long parsed_status = strtol(p, &endptr, 10);
+    if (p == line || endptr == p || (*endptr != '\0' && *endptr != ' ' && *endptr != '\r' && *endptr != '\n') ||
+        parsed_status < 100 || parsed_status > 599) {
         return RICO_NET_ERR_FRAME_BAD;
     }
+    int status_code = (int)parsed_status;
 
     /* Consume remaining headers until empty line \r\n */
     while (1) {
@@ -263,7 +280,7 @@ int ws_send_binary_frame(rico_socket_t sock, const uint8_t *data, size_t len, in
     }
 
     /* Generate 4-byte masking key */
-    uint8_t mask_key[4] = {0x1A, 0x2B, 0x3C, 0x4D};
+    const uint8_t mask_key[4] = {0x1A, 0x2B, 0x3C, 0x4D};
     memcpy(hdr + hdr_len, mask_key, 4);
     hdr_len += 4;
 

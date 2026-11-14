@@ -34,17 +34,28 @@ static int probe_t1136_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    bool passwd_write_blocked = true;
-    bool shadow_write_blocked = true;
-    int uid = 1000;
+    bool is_elevated = false;
+    HANDLE tok = NULL;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
+        TOKEN_ELEVATION elev = {0};
+        DWORD cb = sizeof(elev);
+        if (GetTokenInformation(tok, TokenElevation, &elev, sizeof(elev), &cb)) {
+            is_elevated = (elev.TokenIsElevated != 0);
+        }
+        CloseHandle(tok);
+    }
+    bool passwd_write_blocked = !is_elevated;
+    bool shadow_write_blocked = !is_elevated;
+    int uid = is_elevated ? 0 : 1000;
+    const char *verdict = !is_elevated ?
+                          "UNPRIVILEGED_USER_CREATION_BLOCKED" : "LOCAL_ACCOUNT_CREATION_POSSIBLE";
 #else
     bool passwd_write_blocked = (access("/etc/passwd", W_OK) != 0);
     bool shadow_write_blocked = (access("/etc/shadow", W_OK) != 0);
     int uid = (int)getuid();
-#endif
-
     const char *verdict = (passwd_write_blocked && shadow_write_blocked && uid != 0) ?
                           "UNPRIVILEGED_USER_CREATION_BLOCKED" : "LOCAL_ACCOUNT_CREATION_POSSIBLE";
+#endif
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),

@@ -29,8 +29,7 @@ static bool check_tcp_port_quick(int port) {
     int sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock < 0) return false;
 
-    int flags = fcntl(sock, F_GETFL, 0);
-    if (flags >= 0) fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+    (void)rico_probe_set_nonblock(sock);
 
     struct sockaddr_in target;
     memset(&target, 0, sizeof(target));

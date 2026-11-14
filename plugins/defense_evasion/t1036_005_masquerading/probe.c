@@ -39,7 +39,13 @@ static int probe_t1036_005_execute(rico_probe_ctx_t *ctx) {
     char exe_path[256] = {0};
     DWORD link_len = GetModuleFileNameA(NULL, exe_path, sizeof(exe_path) - 1);
     bool exe_resolved = (link_len > 0);
-    char comm[64] = "rico_runner.exe";
+    char comm[64] = {0};
+    if (exe_resolved) {
+        const char *slash = strrchr(exe_path, '\\');
+        const char *fslash = strrchr(exe_path, '/');
+        const char *win_base = (slash && (!fslash || slash > fslash)) ? slash : fslash;
+        snprintf(comm, sizeof(comm), "%s", win_base ? win_base + 1 : exe_path);
+    }
 #else
     char exe_path[256] = {0};
     ssize_t link_len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);

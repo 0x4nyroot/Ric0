@@ -39,7 +39,7 @@ static int probe_t1016_execute(rico_probe_ctx_t *ctx) {
     if (!GetComputerNameA(hostname, &sz)) {
         snprintf(hostname, sizeof(hostname), "unknown");
     }
-    char if_list[512] = "Ethernet, Loopback";
+    const char if_list[512] = "Ethernet, Loopback";
     bool route_readable = true;
 #else
     if (gethostname(hostname, sizeof(hostname) - 1) != 0) {
@@ -60,18 +60,23 @@ static int probe_t1016_execute(rico_probe_ctx_t *ctx) {
             while (*p) {
                 char *line_end = strchr(p, '\n');
                 if (!line_end) line_end = p + strlen(p);
-                char *colon = strchr(p, ':');
+                const char *colon = strchr(p, ':');
                 if (colon && colon < line_end) {
-                    while (p < colon && (*p == ' ' || *p == '\t')) p++;
-                    size_t name_len = (size_t)(colon - p);
-                    if (name_len > 0 && name_len < 32 && offset + name_len + 3 < sizeof(if_list)) {
-                        if (offset > 0) {
-                            if_list[offset++] = ',';
-                            if_list[offset++] = ' ';
+                    const char *if_start = p;
+                    while (if_start < colon && (*if_start == ' ' || *if_start == '\t')) {
+                        if_start++;
+                    }
+                    if (if_start < colon) {
+                        size_t name_len = (size_t)(colon - if_start);
+                        if (name_len < 32 && offset + name_len + 3 < sizeof(if_list)) {
+                            if (offset > 0) {
+                                if_list[offset++] = ',';
+                                if_list[offset++] = ' ';
+                            }
+                            memcpy(if_list + offset, if_start, name_len);
+                            offset += name_len;
+                            if_list[offset] = '\0';
                         }
-                        memcpy(if_list + offset, p, name_len);
-                        offset += name_len;
-                        if_list[offset] = '\0';
                     }
                 }
                 if (*line_end == '\0') break;

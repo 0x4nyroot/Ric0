@@ -387,6 +387,7 @@ int rico_probe_stage_canary_file(
     bool *staged_out
 );
 void rico_probe_remove_canary_file(const char *path);
+int rico_probe_set_nonblock(int sock);
 
 /* ============================================================================
  * STANDALONE PROBE HARNESS

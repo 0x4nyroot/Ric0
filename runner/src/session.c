@@ -701,16 +701,10 @@ static int runner_session_run_with_fd(rico_socket_t fd,
                 runner_extract_json_string(p_pid, (const char *)decrypted + rx_frame.payload_len, plugin_id, sizeof(plugin_id));
             }
             if (plugin_id[0] == '\0') {
-                const char *p_tid = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "technique_id");
-                if (p_tid) {
-                    runner_extract_json_string(p_tid, (const char *)decrypted + rx_frame.payload_len, plugin_id, sizeof(plugin_id));
+                const char *p_tech_id = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "technique_id");
+                if (p_tech_id) {
+                    runner_extract_json_string(p_tech_id, (const char *)decrypted + rx_frame.payload_len, plugin_id, sizeof(plugin_id));
                 }
-            }
-
-            char entrypoint[128] = "plugin.py";
-            const char *p_ep = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "entrypoint");
-            if (p_ep) {
-                runner_extract_json_string(p_ep, (const char *)decrypted + rx_frame.payload_len, entrypoint, sizeof(entrypoint));
             }
 
             char params_buf[4096] = {0};

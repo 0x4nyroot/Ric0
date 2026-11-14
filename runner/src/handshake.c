@@ -225,7 +225,7 @@ int handshake_client_create_estab_frame_with_ips(handshake_client_ctx_t *ctx,
     if (pos + 4 >= sizeof(plaintext) || pos + 4 > enc_payload_cap) {
         return -1;
     }
-    memcpy(plaintext, prefix, pos);
+    memcpy(plaintext, prefix, pos + 1);
 
     size_t emitted = 0;
     for (size_t i = 0; i < ip_count && i < RICO_HANDSHAKE_MAX_LOCAL_IPS; i++) {

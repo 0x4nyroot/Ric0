@@ -37,7 +37,7 @@ static int probe_t1055_002_execute(rico_probe_ctx_t *ctx) {
         char line[512];
         while (fgets(line, sizeof(line), f)) {
             /* Check permissions column (e.g. "rwxp") */
-            char *perms = strchr(line, ' ');
+            const char *perms = strchr(line, ' ');
             if (perms && strlen(perms) >= 5) {
                 if (perms[1] == 'r' && perms[2] == 'w' && perms[3] == 'x') {
                     rwx_segments++;
