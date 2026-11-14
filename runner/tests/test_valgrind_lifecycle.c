@@ -222,12 +222,12 @@ static void test_hal_monotonic_and_memory_zero_leak(void) {
 
 
 static void test_batch3_catalog_probes_zero_leak(void) {
-    printf("[VALGRIND] Subsystem 6: Batch 3 (190+ Native C Probes) Full Catalog Zero-Leak Audit...\n");
+    printf("[VALGRIND] Subsystem 6: Batch 4 (275 MITRE + 100 AppSec = 375 Native C Probes) Full Catalog Zero-Leak Audit...\n");
 
     probe_engine_init();
     size_t total = probe_engine_count();
     printf("  -> Auditing %zu registered native C probes under Valgrind...\n", total);
-    assert(total >= 190);
+    assert(total >= 375);
 
     test_http_mock_t http_mock;
     assert(test_http_mock_start(&http_mock) == 0);
@@ -258,17 +258,19 @@ static void test_batch3_catalog_probes_zero_leak(void) {
         assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
     }
 
-    /* Multi-cycle stress check on Batch 3 token, PAM, and injection probes */
-    const char *b3_focus[] = {
+    /* Multi-cycle stress check on Batch 3 & Batch 4 AD, Kerberos, C2, Ransomware & Container probes */
+    const char *b4_focus[] = {
         "T1548.002", "T1547.002", "T1055.008", "T1574.006",
-        "T1134.001", "T1134.003", "T1040", "T1497.003", "T1218.004"
+        "T1134.001", "T1134.003", "T1040", "T1497.003", "T1218.004",
+        "T1558.001", "T1558.004", "T1550.002", "T1001.002", "T1568.002",
+        "T1573.001", "T1041", "T1486", "T1498.001", "T1613"
     };
     for (int cycle = 0; cycle < 3; cycle++) {
-        for (size_t k = 0; k < sizeof(b3_focus) / sizeof(b3_focus[0]); k++) {
+        for (size_t k = 0; k < sizeof(b4_focus) / sizeof(b4_focus[0]); k++) {
             arena.offset = 0;
             char *out_json = NULL;
             size_t out_len = 0;
-            int rc = probe_engine_execute(b3_focus[k], params, &arena, &out_json, &out_len);
+            int rc = probe_engine_execute(b4_focus[k], params, &arena, &out_json, &out_len);
             assert(rc == 0);
             assert(out_json != NULL);
             assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
