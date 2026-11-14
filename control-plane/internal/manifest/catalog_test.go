@@ -83,13 +83,13 @@ func TestUnifiedCatalog_Registration(t *testing.T) {
 	if Phase14ACatalog["T1543.001"].Name != "Launch Agent and User Daemon Persistence Audit Probe" {
 		t.Errorf("unexpected Phase14A T1543.001 Name: %q", Phase14ACatalog["T1543.001"].Name)
 	}
-	for _, id := range []string{"T1552.005", "T1046", "T1071.001", "T1190", "T1539", "T1557.002", "plugin-appsec-001-waf_smuggling_clte"} {
+	for _, id := range []string{"T1552.005", "T1046", "T1071.001", "T1190", "T1539", "T1557.002", "T1498.001", "plugin-appsec-001-waf_smuggling_clte"} {
 		if !IsNativeCProbe(id) {
 			t.Errorf("expected IsNativeCProbe(%q) == true", id)
 		}
 	}
-	if IsNativeCProbe("T1498.001") || IsNativeCProbe("T9999") {
-		t.Errorf("expected uncompiled Phase17 stub T1498.001 and unknown T9999 to return IsNativeCProbe == false")
+	if IsNativeCProbe("T1003.006") || IsNativeCProbe("T9999") {
+		t.Errorf("expected uncompiled Phase14A stub T1003.006 and unknown T9999 to return IsNativeCProbe == false")
 	}
 }
 
@@ -182,5 +182,29 @@ func TestBatch3Catalog_Registration(t *testing.T) {
 	assertBatchPreservedInUnified(t, "Batch3", Batch3Catalog)
 	if IsBatch3Technique("T9999") {
 		t.Errorf("expected IsBatch3Technique(T9999) to be false")
+	}
+}
+
+func TestBatch4Catalog_Registration(t *testing.T) {
+	if len(Batch4Catalog) != 85 {
+		t.Fatalf("expected exactly 85 Batch 4 techniques, got %d", len(Batch4Catalog))
+	}
+	for techID, entry := range Batch4Catalog {
+		if techID != entry.TechniqueID {
+			t.Errorf("mismatched key %s != %s", techID, entry.TechniqueID)
+		}
+		if entry.Tactic == "" || entry.TacticName == "" || entry.Name == "" || entry.Category == "" {
+			t.Errorf("incomplete catalog entry for Batch 4 technique %s", techID)
+		}
+		if entry.Phase != "Batch4" {
+			t.Errorf("expected Phase 'Batch4' for technique %s, got %s", techID, entry.Phase)
+		}
+		if !IsBatch4Technique(techID) {
+			t.Errorf("expected IsBatch4Technique(%s) to be true", techID)
+		}
+	}
+	assertBatchPreservedInUnified(t, "Batch4", Batch4Catalog)
+	if IsBatch4Technique("T9999") {
+		t.Errorf("expected IsBatch4Technique(T9999) to be false")
 	}
 }
