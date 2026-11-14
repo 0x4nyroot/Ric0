@@ -1,0 +1,29 @@
+[Unit]
+Description=Rric00 Validation Probe Agent (Authorized Regional Egress/DMZ Appliance Only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Note: Only install on authorized regional validation appliances / DMZ jump nodes.
+# Ephemeral C runners deployed into ad-hoc target environments run purely in-memory
+# without target-side persistence services (GEMINI.md Section 5).
+Type=simple
+User=rric00
+Group=rric00
+EnvironmentFile=/etc/rric00/runner.env
+ExecStart=/usr/local/bin/rico-runner \
+  --server ${RICO_SLAVE_HOST} \
+  --port ${RICO_SLAVE_PORT} \
+  --cp-key ${RICO_WIRE_CP_PUBKEY_HEX} \
+  --scope-key ${RICO_MASTER_SCOPE_PUBKEY_HEX} \
+  --websocket \
+  --ws-path /wire/v3
+Restart=on-failure
+RestartSec=10s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
