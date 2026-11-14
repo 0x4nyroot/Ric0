@@ -1,0 +1,14 @@
+id: "plugin-mitre-t1609-container-admin-command"
+name: "Container Administration Command Kubelet Config Audit"
+version: "2.0.0"
+mitre_technique: "T1609"
+tactic: "Execution"
+privilege_level: "unprivileged"
+execution_engine: "native_c_probe"
+symbol: "g_probe_t1609"
+timeout_seconds: 5
+description: "Audits kubelet administration configuration DAC boundaries against unauthorized exec/admin commands."
+expected_evidence:
+  control: "CONTAINER_ADMIN_COMMAND_DAC"
+cleanup:
+  required: false
