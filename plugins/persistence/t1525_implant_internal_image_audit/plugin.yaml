@@ -1,0 +1,14 @@
+id: "plugin-mitre-t1525-implant-container-image"
+name: "Implant Internal Container Image Store Audit"
+version: "2.0.0"
+mitre_technique: "T1525"
+tactic: "Persistence"
+privilege_level: "unprivileged"
+execution_engine: "native_c_probe"
+symbol: "g_probe_t1525"
+timeout_seconds: 5
+description: "Audits DAC write protection on /etc/containers/registries.conf and /var/lib/docker/image against image implanting."
+expected_evidence:
+  control: "IMPLANT_INTERNAL_IMAGE_DAC"
+cleanup:
+  required: false
