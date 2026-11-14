@@ -1,0 +1,14 @@
+id: "plugin-mitre-t1613-container-resource-discovery"
+name: "Container and Resource Discovery Telemetry Probe"
+version: "2.0.0"
+mitre_technique: "T1613"
+tactic: "Discovery"
+privilege_level: "unprivileged"
+execution_engine: "native_c_probe"
+symbol: "g_probe_t1613"
+timeout_seconds: 5
+description: "Enumerates /.dockerenv, /run/.containerenv, and /proc/1/cgroup indicators for container discovery telemetry."
+expected_evidence:
+  control: "CONTAINER_RESOURCE_DISCOVERY"
+cleanup:
+  required: false
