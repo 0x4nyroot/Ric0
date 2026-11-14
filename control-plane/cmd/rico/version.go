@@ -9,9 +9,9 @@ import (
 )
 
 var (
-	Version   = "3.0.0-phase7"
-	GitCommit = "HEAD"
-	BuildDate = "2026-10-18"
+	Version   = "3.0.0-dev"
+	GitCommit = "unknown"
+	BuildDate = "unknown"
 )
 
 type VersionInfo struct {
