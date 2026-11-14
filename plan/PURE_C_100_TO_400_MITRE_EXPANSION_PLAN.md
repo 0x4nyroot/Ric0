@@ -4,8 +4,8 @@
 > **Temel Hedef:** En az 100 barajını aşarak, toplam 375+ adet saf C (C11 / musl-static) MITRE ATT&CK doğrulama probunun kademeli geliştirilmesi.  
 > **MCP Entegrasyonu:** Native Go Model Context Protocol (MCP 2024-11-05 / JSON-RPC 2.0) ile tam uyumluluk (`rico_execute_probe`, `rico_plugin_catalog`, `rico_recommend_probes`, `rico_plugin_info`).  
 > **Bağlayıcı Standart:** [`GEMINI.md`](../GEMINI.md) — Mühendislik Dürüstlüğü, Sıfır Harici Bağımlılık, Sıfır Kalıntı (`explicit_bzero`), Fail-Closed Kapsam Denetimi, PostgreSQL Port `5099`.  
-> **Planlanan Commit Hacmi:** 5 Partide Hedef **408 Atomik Commit** (Parti 4 ve Parti 5 henüz geliştirilmemiştir).  
-> **Mevcut Doğrulanmış Envanter:** `runner/src/probe_catalog_all.c` ve `probe_catalog_appsec.inc` içinde derlenmiş **190 MITRE + 100 AppSec = 290 saf C probu** (Parti 1, 2 ve 3 tamamlandı; Parti 4 ve 5 olan 185 MITRE tekniği plan aşamasındadır ve Go tarafındaki birleşik katalogda `pure_c_probe: false` olarak işaretlenir).
+> **Planlanan Commit Hacmi:** 5 Partide Hedef **408 Atomik Commit** (Parti 1, 2, 3 ve 4 tamamlandı; Parti 5 henüz geliştirilmemiştir).  
+> **Mevcut Doğrulanmış Envanter:** `runner/src/probe_catalog_all.c` ve `probe_catalog_appsec.inc` içinde derlenmiş **275 MITRE + 100 AppSec = 375 saf C probu** (Parti 1, 2, 3 ve 4 tamamlandı; Parti 5 olan 100 MITRE tekniği plan aşamasındadır ve Go tarafındaki birleşik katalogda `pure_c_probe: false` olarak işaretlenir).
 
 ---
 
@@ -34,9 +34,9 @@ Native Go MCP Server (`control-plane/internal/mcp/`) ile kurulan sözleşme:
 | **Parti 1 ✅** | Discovery, Credential Access, Defense Evasion, Execution | **+50** | **65** | **58 Commit (Tamamlandı)** | Sıfır riskli çekirdek endpoint denetimlerinin tamamlanması ✅ |
 | **Parti 2 ✅** | Persistence, Lateral Movement, Collection, Initial Access | **+50** | **115** | **58 Commit (Tamamlandı)** | **100+ Saf C Probu Eşiğinin Aşılması** (Milestone) ✅ |
 | **Parti 3 ✅** | Privilege Escalation, Windows DACL/Token, Linux PAM/Caps | **+75** | **190** | **85 Commit (Tamamlandı)** | Derin işletim sistemi yetki ve kimlik denetimleri ✅ |
-| **Parti 4 (Planlanan)** | Active Directory, Kerberos, Egress C2, Network Segmentation | **+85** | **275** | **95 Commit (Beklemede)** | Henüz geliştirilmedi (sadece metadata kataloğunda planlandı) |
+| **Parti 4 ✅** | Active Directory, Kerberos, Egress C2, Network Segmentation | **+85** | **275** | **95 Commit (Tamamlandı)** | AD/Kerberos, C2 Egress, Exfiltration, Impact & Container/Cloud denetimleri ✅ |
 | **Parti 5 (Planlanan)** | Impact Canaries, Container/Cloud, Evasion, Full Matrix | **+100** | **375** | **112 Commit (Beklemede)** | Henüz geliştirilmedi (sadece metadata kataloğunda planlandı) |
-| **TOPLAM (Hedef)**| **12 Kurumsal MITRE Taktiği** | **+360** | **375** | **408 Commit (Plan)** | **Mevcut derlenmiş: 190 MITRE + 100 AppSec = 290 Saf C Probu** |
+| **TOPLAM (Hedef)**| **12 Kurumsal MITRE Taktiği** | **+360** | **375** | **408 Commit (Plan)** | **Mevcut derlenmiş: 275 MITRE + 100 AppSec = 375 Saf C Probu** |
 
 $$\sum \text{Mevcut} (15) + \sum \text{Parti 1-5} (360) = \mathbf{375 \text{ Saf C Probu}} \quad (\mathbf{408 \text{ Atomik Commit}})$$
 
@@ -198,8 +198,8 @@ $$\sum \text{Mevcut} (15) + \sum \text{Parti 1-5} (360) = \mathbf{375 \text{ Saf
 
 ---
 
-### 🔵 PARTİ 4: Active Directory, Kerberos, Egress C2, Network Segmentation (85 Prob | 95 Commit)
-*Hedef:* Kurumsal Active Directory, Kerberos protokolleri, ağ segmentasyonu ve C2 çıkış filtrelemelerinin ampirik denetimi. Toplam sayı **275'e** çıkarılır.
+### ✅ PARTİ 4: Active Directory, Kerberos, Egress C2, Network Segmentation (85 Prob | 95 Commit) — TAMAMLANDI
+*Hedef:* Kurumsal Active Directory, Kerberos protokolleri, ağ segmentasyonu ve C2 çıkış filtrelemelerinin ampirik denetimi. Toplam MITRE saf C prob sayısı **275'e** (100 AppSec probu ile birlikte toplam **375'e**) çıkarılmıştır.
 
 #### A. Kapsanan 85 MITRE Tekniği:
 - **Active Directory & Kerberos (30 Prob):** `T1558.001` (Golden Ticket Indicator), `T1558.002` (Silver Ticket Indicator), `T1558.004` (AS-REP Roasting Canary), `T1550.002` (Pass the Hash Indicator), `T1550.003` (Pass the Ticket Indicator), `T1550.004` (Web Session Cookie Replay), `T1556.002` (Password Filter DLL Audit), `T1556.003` (Pluggable Authentication Modules - PAM Backdoor Audit), `T1556.004` (Network Provider DLL Audit), `T1207` (Rogue Domain Controller / DCShadow Audit), `T1098.001` (Additional Cloud Credentials), `T1098.002` (Additional Email Delegate Permissions), `T1098.003` (Additional Cloud Roles), `T1098.004` (SSH Authorized Keys Modification), `T1098.005` (Device Registration), `T1187` (Forced Authentication - WebDAV/SMB Canary), `T1212` (Exploitation for Credential Access), `T1557.001` (LLMNR/NBT-NS Poisoning Canary), `T1557.002` (ARP Cache Poisoning Canary), `T1557.003` (DHCP Spoofing Canary), `T1553.002` (Install Root Certificate Canary), `T1553.003` (SIP and Trust Provider Hijacking), `T1553.004` (Install Digital Certificate), `T1553.005` (Mark-of-the-Web Bypass Canary), `T1553.006` (Code Signing Policy Bypass), `T1222.002` (Linux File Permission Modification), `T1565.001` (Stored Data Manipulation Canary), `T1565.002` (Transmitted Data Manipulation Canary), `T1565.003` (Runtime Data Manipulation Canary), `T1491.001` (Internal Defacement Canary).
