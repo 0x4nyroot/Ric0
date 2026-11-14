@@ -1,0 +1,39 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1498-002-reflection-flood"
+  name: "Reflection Amplification rp_filter and Broadcast ICMP Probe"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "In-memory atomic probe auditing Linux rp_filter (BCP38 source validation) and icmp_echo_ignore_broadcasts anti-amplification guardrails"
+  category: "Impact"
+
+mitre_attack:
+  tactic: "TA0040 - Impact"
+  technique_id: "T1498.002"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "In-situ LIFO cleanup and bounded arena memory wipe."
+
+evidence_contract:
+  expected_keys:
+    - "verdict"
+    - "status"
+  sha256_hashing: true
