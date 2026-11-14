@@ -51,6 +51,8 @@ var (
 	serverMTLSKey       string
 	serverMTLSSrvName   string
 	serverAutoPKIDir    string
+	serverScopeKeyFile  string
+	serverSyncScopeKeys bool
 )
 
 var serverCmd = &cobra.Command{
@@ -92,6 +94,8 @@ func init() {
 	serverStartCmd.Flags().StringVar(&serverMTLSKey, "mtls-key", "", "Path to node mTLS private key PEM (or RICO_MTLS_KEY)")
 	serverStartCmd.Flags().StringVar(&serverMTLSSrvName, "mtls-server-name", "", "Expected Master gRPC TLS server name")
 	serverStartCmd.Flags().StringVar(&serverAutoPKIDir, "mtls-auto-gen-dir", "", "Optional dev directory to auto-generate mTLS PKI")
+	serverStartCmd.Flags().StringVar(&serverScopeKeyFile, "scope-key-file", "", "Persistent Ed25519 master scope signing key path (or RICO_SCOPE_KEY_FILE)")
+	serverStartCmd.Flags().BoolVar(&serverSyncScopeKeys, "sync-scope-keys", true, "Synchronize Master Ed25519 public key into scopes.signing_pubkey on boot")
 
 	serverCmd.AddCommand(serverStartCmd)
 	rootCmd.AddCommand(serverCmd)
@@ -243,9 +247,17 @@ func runServerStart() error {
 	// 5. Wire Protocol Dispatcher & Orchestrator
 	gatekeeper := scope.NewGatekeeper()
 	scopeSvc := scope.NewScopeService(repos.Scopes, gatekeeper)
-	tokenSigner, err := scope.GenerateTokenSigner()
+	tokenSigner, keySrc, err := scope.ResolveTokenSigner(serverScopeKeyFile, serverDevMode)
 	if err != nil {
-		return fmt.Errorf("failed generating token signer: %w", err)
+		return fmt.Errorf("failed resolving persistent scope signing key: %w", err)
+	}
+	log.Printf("[INFO] Master scope Ed25519 signing key loaded (%s) pubkey=%s\n", keySrc, tokenSigner.PublicKeyHex())
+	if serverSyncScopeKeys && repos.Scopes != nil {
+		if updated, syncErr := scopeSvc.SyncSigningPubkeys(context.Background(), tokenSigner.PublicKeyHex()); syncErr != nil {
+			log.Printf("[WARN] Failed synchronizing scopes.signing_pubkey: %v\n", syncErr)
+		} else if updated > 0 {
+			log.Printf("[INFO] Synchronized scopes.signing_pubkey across %d existing scope(s)\n", updated)
+		}
 	}
 
 	jobQueue := jobqueue.NewPriorityJobQueue(1000)
@@ -297,6 +309,8 @@ func runServerStart() error {
 			LedgerSvc:        ledgerSvc,
 			EvidenceIngester: evidenceIngester,
 			TokenSigner:      tokenSigner,
+			ScopeKeyFile:     serverScopeKeyFile,
+			SyncScopeKeys:    serverSyncScopeKeys,
 			DBPort:           port,
 			CheckDB: func(c context.Context) bool {
 				return pinger == nil || pinger(c) == nil

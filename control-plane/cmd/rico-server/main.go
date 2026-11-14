@@ -94,6 +94,8 @@ func main() {
 		mtlsKey        = flag.String("mtls-key", "", "Path to node mTLS private key PEM (or RICO_MTLS_KEY)")
 		mtlsSrvName    = flag.String("mtls-server-name", "", "Expected Master gRPC TLS server name")
 		mtlsAutoDir    = flag.String("mtls-auto-gen-dir", "", "Optional dev directory to auto-generate mTLS PKI")
+		scopeKeyFile   = flag.String("scope-key-file", "", "Persistent Ed25519 master scope signing key path (or RICO_SCOPE_KEY_FILE)")
+		syncScopeKeys  = flag.Bool("sync-scope-keys", true, "Synchronize Master Ed25519 public key into scopes.signing_pubkey on boot")
 	)
 	flag.Parse()
 
@@ -260,9 +262,17 @@ func main() {
 	gatekeeper := scope.NewGatekeeper()
 	scopeSvc := scope.NewScopeService(repos.Scopes, gatekeeper)
 
-	tokenSigner, err := scope.GenerateTokenSigner()
+	tokenSigner, keySrc, err := scope.ResolveTokenSigner(*scopeKeyFile, *devMode)
 	if err != nil {
-		log.Fatalf("[FATAL] Failed to generate cryptographic scope token signer: %v", err)
+		log.Fatalf("[FATAL] Failed to resolve cryptographic scope token signer: %v", err)
+	}
+	log.Printf("[INFO] Master scope Ed25519 signing key loaded (%s) pubkey=%s\n", keySrc, tokenSigner.PublicKeyHex())
+	if *syncScopeKeys && repos.Scopes != nil {
+		if updated, syncErr := scopeSvc.SyncSigningPubkeys(ctx, tokenSigner.PublicKeyHex()); syncErr != nil {
+			log.Printf("[WARN] Failed synchronizing scopes.signing_pubkey: %v\n", syncErr)
+		} else if updated > 0 {
+			log.Printf("[INFO] Synchronized scopes.signing_pubkey across %d existing scope(s)\n", updated)
+		}
 	}
 
 	jobQueue := jobqueue.NewPriorityJobQueue(1000)
@@ -316,6 +326,8 @@ func main() {
 			LedgerSvc:        ledgerSvc,
 			EvidenceIngester: evidenceIngester,
 			TokenSigner:      tokenSigner,
+			ScopeKeyFile:     *scopeKeyFile,
+			SyncScopeKeys:    *syncScopeKeys,
 			DBPort:           activePort,
 			CheckDB: func(c context.Context) bool {
 				return pinger == nil || pinger.Ping(c) == nil
