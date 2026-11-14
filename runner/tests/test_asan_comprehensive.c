@@ -198,11 +198,11 @@ static void test_cleanup_edge_cases(void) {
 
 
 static void test_batch3_probes_asan_safety(void) {
-    printf("[ASAN/UBSAN] Test 5: Batch 3 (190+ Native C Probes) Memory Safety Verification...\n");
+    printf("[ASAN/UBSAN] Test 5: Batch 4 (275 MITRE + 100 AppSec = 375 Native C Probes) Memory Safety Verification...\n");
 
     assert(probe_engine_init() == 0);
     size_t count = probe_engine_count();
-    assert(count >= 190);
+    assert(count >= 375);
 
     test_http_mock_t http_mock;
     assert(test_http_mock_start(&http_mock) == 0);
@@ -230,6 +230,23 @@ static void test_batch3_probes_asan_safety(void) {
         assert(strstr(out_json, "\"status\": \"SUCCESS\"") != NULL);
         assert(strstr(out_json, "\"cleanup_success\": true") != NULL);
         assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+    }
+
+    /* Repeated ASan/UBSan stress on Batch 4 crypto, canary, and network probes */
+    const char *b4_stress[] = {
+        "T1558.001", "T1550.002", "T1557.002", "T1001.002", "T1568.002",
+        "T1573.001", "T1573.002", "T1041", "T1486", "T1498.001", "T1613"
+    };
+    for (int iter = 0; iter < 5; iter++) {
+        for (size_t k = 0; k < sizeof(b4_stress) / sizeof(b4_stress[0]); k++) {
+            arena.offset = 0;
+            char *out_json = NULL;
+            size_t out_len = 0;
+            int rc = probe_engine_execute(b4_stress[k], params, &arena, &out_json, &out_len);
+            assert(rc == 0);
+            assert(out_json != NULL);
+            assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+        }
     }
 
     arena_destroy_and_wipe(&arena);

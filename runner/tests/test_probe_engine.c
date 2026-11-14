@@ -99,7 +99,7 @@ static void test_engine_init_and_catalog_count(void) {
     assert(probe_engine_register(&s_mock_probe) == 0);
     size_t count = probe_engine_count();
     printf("    -> Found %zu registered probes in engine catalog\n", count);
-    assert(count >= 190);
+    assert(count >= 375);
     printf("    ✓ Engine loaded successfully.\n");
 }
 
@@ -143,6 +143,16 @@ static void test_probe_lookup(void) {
     assert(p_t1190 != NULL);
     assert(strncmp(p_t1190->plugin_id, "plugin-mitre-", 13) == 0);
 
+    /* Batch 4 canonical lookup & T1557.002 collision avoidance */
+    const rico_probe_def_t *p_t1557_002 = probe_engine_find("T1557.002");
+    assert(p_t1557_002 != NULL);
+    assert(strcmp(p_t1557_002->plugin_id, "plugin-mitre-t1557-002-arp-poisoning") == 0);
+
+    const rico_probe_def_t *p_t1486 = probe_engine_find("T1486");
+    assert(p_t1486 != NULL);
+    assert(strcmp(p_t1486->plugin_id, "plugin-mitre-t1486-ransomware-file-canary") == 0);
+
+    assert(probe_engine_find("plugin-mitre-t1557-hsts-audit") != NULL);
     assert(probe_engine_find("plugin-mitre-t1562-waf-desync") != NULL);
     assert(probe_engine_find("plugin-mitre-t1110-rate-limit") != NULL);
     assert(probe_engine_find("plugin-mitre-t1059-wsgi-env") != NULL);
