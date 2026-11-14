@@ -1,0 +1,39 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1567-002-exfil-cloud-storage"
+  name: "Exfiltration to Cloud Storage Rclone/S3 Config Boundary Probe"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "In-memory atomic probe auditing Windows OneDrive policy and Linux /etc/rclone.conf + /etc/s3cfg cloud storage sync boundaries"
+  category: "Exfiltration"
+
+mitre_attack:
+  tactic: "TA0010 - Exfiltration"
+  technique_id: "T1567.002"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "In-situ LIFO cleanup and bounded arena memory wipe."
+
+evidence_contract:
+  expected_keys:
+    - "verdict"
+    - "status"
+  sha256_hashing: true
