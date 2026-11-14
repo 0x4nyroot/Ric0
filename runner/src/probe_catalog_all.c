@@ -389,6 +389,33 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/impact/t1486_data_encrypted_for_impact_canary/probe.c"
 #include "../../plugins/impact/t1489_service_stop_privilege_audit/probe.c"
 
+/* Parti 4 Group 4: Impact Guardrails, Crypto/System Image Hardening, Container & Cloud Snapshot Native C Probes (25 Probes) */
+#include "../../plugins/impact/t1531_account_access_removal_audit/probe.c"
+#include "../../plugins/impact/t1561_001_disk_content_wipe_guardrail/probe.c"
+#include "../../plugins/impact/t1561_002_disk_structure_wipe_guardrail/probe.c"
+#include "../../plugins/impact/t1499_001_os_exhaustion_flood_guardrail/probe.c"
+#include "../../plugins/impact/t1499_002_service_exhaustion_flood_guardrail/probe.c"
+#include "../../plugins/impact/t1499_003_application_exhaustion_flood_guardrail/probe.c"
+#include "../../plugins/impact/t1499_004_application_exploitation_guardrail/probe.c"
+#include "../../plugins/impact/t1498_001_direct_network_flood_guardrail/probe.c"
+#include "../../plugins/impact/t1498_002_reflection_amplification_guardrail/probe.c"
+#include "../../plugins/impact/t1490_inhibit_system_recovery_audit/probe.c"
+#include "../../plugins/impact/t1496_resource_hijacking_compute_audit/probe.c"
+#include "../../plugins/impact/t1495_firmware_corruption_guardrail/probe.c"
+#include "../../plugins/defense_evasion/t1600_001_reduce_key_space_canary/probe.c"
+#include "../../plugins/defense_evasion/t1600_002_disable_crypto_hardware_canary/probe.c"
+#include "../../plugins/defense_evasion/t1601_001_patch_system_image_audit/probe.c"
+#include "../../plugins/defense_evasion/t1601_002_downgrade_system_image_audit/probe.c"
+#include "../../plugins/defense_evasion/t1211_exploitation_defense_evasion_guard/probe.c"
+#include "../../plugins/execution/t1610_deploy_container_canary/probe.c"
+#include "../../plugins/defense_evasion/t1612_build_container_image_canary/probe.c"
+#include "../../plugins/discovery/t1613_container_resource_discovery/probe.c"
+#include "../../plugins/execution/t1609_container_administration_command/probe.c"
+#include "../../plugins/persistence/t1525_implant_internal_image_audit/probe.c"
+#include "../../plugins/defense_evasion/t1578_001_create_cloud_snapshot_audit/probe.c"
+#include "../../plugins/defense_evasion/t1578_002_delete_cloud_snapshot_guardrail/probe.c"
+#include "../../plugins/defense_evasion/t1578_003_revert_cloud_instance_audit/probe.c"
+
 /* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
@@ -650,6 +677,32 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1485);
     probe_engine_register(&g_probe_t1486);
     probe_engine_register(&g_probe_t1489);
+    /* Parti 4 Group 4 (25 Probes) */
+    probe_engine_register(&g_probe_t1531);
+    probe_engine_register(&g_probe_t1561_001);
+    probe_engine_register(&g_probe_t1561_002);
+    probe_engine_register(&g_probe_t1499_001);
+    probe_engine_register(&g_probe_t1499_002);
+    probe_engine_register(&g_probe_t1499_003);
+    probe_engine_register(&g_probe_t1499_004);
+    probe_engine_register(&g_probe_t1498_001);
+    probe_engine_register(&g_probe_t1498_002);
+    probe_engine_register(&g_probe_t1490);
+    probe_engine_register(&g_probe_t1496);
+    probe_engine_register(&g_probe_t1495);
+    probe_engine_register(&g_probe_t1600_001);
+    probe_engine_register(&g_probe_t1600_002);
+    probe_engine_register(&g_probe_t1601_001);
+    probe_engine_register(&g_probe_t1601_002);
+    probe_engine_register(&g_probe_t1211);
+    probe_engine_register(&g_probe_t1610);
+    probe_engine_register(&g_probe_t1612);
+    probe_engine_register(&g_probe_t1613);
+    probe_engine_register(&g_probe_t1609);
+    probe_engine_register(&g_probe_t1525);
+    probe_engine_register(&g_probe_t1578_001);
+    probe_engine_register(&g_probe_t1578_002);
+    probe_engine_register(&g_probe_t1578_003);
 
     /* 100 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
