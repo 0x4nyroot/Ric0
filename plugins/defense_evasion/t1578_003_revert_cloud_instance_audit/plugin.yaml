@@ -1,0 +1,14 @@
+id: "plugin-mitre-t1578-003-revert-cloud-instance"
+name: "Revert Cloud Instance Identity State Boundary Audit"
+version: "2.0.0"
+mitre_technique: "T1578.003"
+tactic: "Defense Evasion"
+privilege_level: "unprivileged"
+execution_engine: "native_c_probe"
+symbol: "g_probe_t1578_003"
+timeout_seconds: 5
+description: "Audits DAC write protection on /var/lib/cloud/data/instance-id and /etc/machine-id against state revert spoofing."
+expected_evidence:
+  control: "REVERT_CLOUD_INSTANCE_DAC"
+cleanup:
+  required: false
