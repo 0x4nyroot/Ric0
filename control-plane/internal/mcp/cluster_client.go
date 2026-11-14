@@ -82,20 +82,43 @@ func shouldRouteToCluster(s *Server, args map[string]any) (bool, error) {
 }
 
 func (s *Server) resolveClusterScopeID(ctx context.Context, args map[string]any, tokenStr string) (string, error) {
+	p := PrincipalFromContext(ctx)
+	workspaceID, wsErr := p.ValidateWorkspace(strArg(args, "workspace_id"))
+	if wsErr != nil {
+		return "", wsErr
+	}
+
 	if sid := strings.TrimSpace(strArg(args, "scope_id")); sid != "" {
-		return sid, nil
+		return p.ValidateScope(sid)
 	}
 
 	if sid := extractScopeIDFromToken(tokenStr); sid != "" {
-		return sid, nil
+		return p.ValidateScope(sid)
+	}
+
+	if p != nil && len(p.AllowedScopeIDs) > 0 {
+		return p.ValidateScope("")
 	}
 
 	poolCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	if pool, _, err := s.getDBPool(poolCtx); err == nil && pool != nil {
 		var dbScopeID string
-		if qErr := pool.QueryRow(poolCtx, `SELECT id FROM scopes ORDER BY created_at DESC LIMIT 1`).Scan(&dbScopeID); qErr == nil && dbScopeID != "" {
-			return dbScopeID, nil
+		var qErr error
+		if workspaceID != "" {
+			qErr = pool.QueryRow(
+				poolCtx,
+				`SELECT id FROM scopes WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 1`,
+				workspaceID,
+			).Scan(&dbScopeID)
+		} else {
+			qErr = pool.QueryRow(
+				poolCtx,
+				`SELECT id FROM scopes ORDER BY created_at DESC LIMIT 1`,
+			).Scan(&dbScopeID)
+		}
+		if qErr == nil && dbScopeID != "" {
+			return p.ValidateScope(dbScopeID)
 		}
 	}
 
@@ -144,6 +167,16 @@ func (s *Server) executeProbeViaCluster(
 		return nil, err
 	}
 
+	p := PrincipalFromContext(ctx)
+	workspaceID, wsErr := p.ValidateWorkspace(strArg(args, "workspace_id"))
+	if wsErr != nil {
+		return nil, wsErr
+	}
+	zone, zoneErr := p.ResolveExecutionZone(strArg(args, "zone"))
+	if zoneErr != nil {
+		return nil, zoneErr
+	}
+
 	tokenStr := strArg(args, "scope_token")
 	scopeID, err := s.resolveClusterScopeID(ctx, args, tokenStr)
 	if err != nil {
@@ -154,11 +187,12 @@ func (s *Server) executeProbeViaCluster(
 	req := &ricov3.RemoteTaskRequest{
 		CampaignId:        strArg(args, "campaign_id"),
 		ScopeId:           scopeID,
+		WorkspaceId:       workspaceID,
 		PluginId:          pluginID,
 		TargetHost:        targetHost,
 		RunnerTargetIp:    strArg(args, "runner_target_ip"),
 		SlaveId:           strArg(args, "slave_id"),
-		Zone:              strArg(args, "zone"),
+		Zone:              zone,
 		Parameters:        stringifyParamMap(mergedParams, args),
 		TimeoutSeconds:    int64(timeoutSec),
 		TerminateAfterRun: termAfterRun,
@@ -187,12 +221,25 @@ func (s *Server) runCampaignViaCluster(
 		return nil, err
 	}
 
+	p := PrincipalFromContext(ctx)
+	workspaceID, wsErr := p.ValidateWorkspace(strArg(args, "workspace_id"))
+	if wsErr != nil {
+		return nil, wsErr
+	}
+
 	scopeID, err := s.resolveClusterScopeID(ctx, args, strArg(args, "scope_token"))
 	if err != nil {
 		return nil, err
 	}
 
 	targets := parseCampaignClusterTargets(args, targetHost)
+	for _, tgt := range targets {
+		resolvedZone, zErr := p.ResolveExecutionZone(tgt.Zone)
+		if zErr != nil {
+			return nil, zErr
+		}
+		tgt.Zone = resolvedZone
+	}
 	conc := int32(parseTimeoutArg(args["max_concurrency"], 8))
 	termAfterRun, _ := args["terminate_after_run"].(bool)
 
@@ -205,6 +252,7 @@ func (s *Server) runCampaignViaCluster(
 		CampaignId:        campUUID,
 		Name:              campaignID,
 		ScopeId:           scopeID,
+		WorkspaceId:       workspaceID,
 		PluginIds:         pluginIDs,
 		Targets:           targets,
 		Parameters:        stringifyParamMap(mergedParams, args),
@@ -249,24 +297,39 @@ func (s *Server) runCampaignViaCluster(
 }
 
 func (s *Server) fetchClusterStatus(ctx context.Context, zone string) (map[string]any, error) {
+	p := PrincipalFromContext(ctx)
+	validatedZone, zoneErr := p.ValidateZone(zone)
+	if zoneErr != nil {
+		return nil, zoneErr
+	}
+
 	client, err := s.getClusterClient()
 	if err != nil {
 		return nil, err
 	}
 
-	st, err := client.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{Zone: zone})
+	st, err := client.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{Zone: validatedZone})
 	if err != nil {
 		return nil, fmt.Errorf("cluster GetClusterStatus failed: %w", err)
 	}
 
-	slavesOut := make([]map[string]any, 0, len(st.GetSlaves()))
-	for _, sl := range st.GetSlaves() {
+	visibleSlaves := p.FilterSlavesByZone(st.GetSlaves())
+	slavesOut := make([]map[string]any, 0, len(visibleSlaves))
+	healthySlaves := int32(0)
+	totalRunners := int32(0)
+	for _, sl := range visibleSlaves {
+		if sl.GetHealthy() {
+			healthySlaves++
+		}
 		runnersOut := make([]map[string]any, 0, len(sl.GetRunners()))
 		for _, rn := range sl.GetRunners() {
+			totalRunners++
 			runnersOut = append(runnersOut, map[string]any{
 				"session_id":        rn.GetSessionId(),
 				"runner_ip":         rn.GetRunnerIp(),
 				"remote_addr":       rn.GetRemoteAddr(),
+				"local_ips":         rn.GetLocalIps(),
+				"nat_detected":      rn.GetNatDetected(),
 				"busy":              rn.GetBusy(),
 				"last_rtt_micros":   rn.GetLastRttMicros(),
 				"scope_verify_mode": rn.GetScopeVerifyMode(),
@@ -290,9 +353,9 @@ func (s *Server) fetchClusterStatus(ctx context.Context, zone string) (map[strin
 		"mandatory_db_port":       st.GetMandatoryDbPort(),
 		"db_connected":            st.GetDbConnected(),
 		"worm_chain_tip":          st.GetWormChainTip(),
-		"total_slaves":            st.GetTotalSlaves(),
-		"healthy_slaves":          st.GetHealthySlaves(),
-		"total_runners":           st.GetTotalRunners(),
+		"total_slaves":            int32(len(visibleSlaves)),
+		"healthy_slaves":          healthySlaves,
+		"total_runners":           totalRunners,
 		"slaves":                  slavesOut,
 	}, nil
 }

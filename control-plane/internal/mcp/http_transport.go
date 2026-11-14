@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -29,6 +28,9 @@ const (
 // HTTPTransportOptions configures MCP Streamable HTTP and SSE transport.
 type HTTPTransportOptions struct {
 	BearerToken    string
+	AuthFile       string
+	Principals     []AuthPrincipal
+	AuthPolicy     *AuthPolicy
 	AllowedOrigins []string
 	SessionTimeout time.Duration
 	Logger         *log.Logger
@@ -36,6 +38,7 @@ type HTTPTransportOptions struct {
 
 type httpSession struct {
 	id         string
+	ownerID    string
 	createdAt  time.Time
 	lastActive time.Time
 	events     chan []byte
@@ -43,10 +46,11 @@ type httpSession struct {
 	closeOnce  sync.Once
 }
 
-func newHTTPSession(id string) *httpSession {
+func newHTTPSession(id, ownerID string) *httpSession {
 	now := time.Now().UTC()
 	return &httpSession{
 		id:         id,
+		ownerID:    ownerID,
 		createdAt:  now,
 		lastActive: now,
 		events:     make(chan []byte, defaultSSESendQueueCap),
@@ -81,14 +85,16 @@ func (s *httpSession) pushEvent(payload []byte) error {
 //   - Classic MCP HTTP+SSE (GET /mcp/sse + POST /mcp/message?sessionId=...)
 //   - Health inspection (GET /healthz)
 type HTTPTransport struct {
-	server    *Server
-	opts      HTTPTransportOptions
-	logger    *log.Logger
-	mu        sync.RWMutex
-	sessions  map[string]*httpSession
-	closeCh   chan struct{}
-	closeOnce sync.Once
-	mux       *http.ServeMux
+	server     *Server
+	opts       HTTPTransportOptions
+	authPolicy *AuthPolicy
+	authErr    error
+	logger     *log.Logger
+	mu         sync.RWMutex
+	sessions   map[string]*httpSession
+	closeCh    chan struct{}
+	closeOnce  sync.Once
+	mux        *http.ServeMux
 }
 
 // NewHTTPTransport creates a concurrent Streamable HTTP + SSE MCP transport wrapping s.
@@ -104,12 +110,25 @@ func NewHTTPTransport(s *Server, opts HTTPTransportOptions) *HTTPTransport {
 		logger = log.New(io.Discard, "", 0)
 	}
 
+	var authPolicy *AuthPolicy
+	var authErr error
+	if opts.AuthPolicy != nil {
+		authPolicy = opts.AuthPolicy
+	} else {
+		authPolicy, authErr = BuildAuthPolicy(opts.BearerToken, opts.AuthFile, opts.Principals)
+		if authErr != nil {
+			logger.Printf("[MCP-AUTH] Fail-closed: invalid MCP auth policy: %v", authErr)
+		}
+	}
+
 	ht := &HTTPTransport{
-		server:   s,
-		opts:     opts,
-		logger:   logger,
-		sessions: make(map[string]*httpSession),
-		closeCh:  make(chan struct{}),
+		server:     s,
+		opts:       opts,
+		authPolicy: authPolicy,
+		authErr:    authErr,
+		logger:     logger,
+		sessions:   make(map[string]*httpSession),
+		closeCh:    make(chan struct{}),
 	}
 
 	mux := http.NewServeMux()
@@ -151,6 +170,9 @@ func (ht *HTTPTransport) ActiveSessionCount() int {
 func (s *Server) ServeHTTP(ctx context.Context, listenAddr string, opts HTTPTransportOptions) error {
 	ht := NewHTTPTransport(s, opts)
 	defer ht.Close()
+	if ht.authErr != nil {
+		return ht.authErr
+	}
 
 	ln, err := net.Listen("tcp", listenAddr)
 	if err != nil {
@@ -229,7 +251,7 @@ func (s *Server) ServeTransport(
 	}
 }
 
-func (ht *HTTPTransport) authorize(w http.ResponseWriter, r *http.Request) bool {
+func (ht *HTTPTransport) authorize(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
 	if len(ht.opts.AllowedOrigins) > 0 {
 		origin := r.Header.Get("Origin")
 		if origin != "" {
@@ -242,7 +264,7 @@ func (ht *HTTPTransport) authorize(w http.ResponseWriter, r *http.Request) bool 
 			}
 			if !allowed {
 				http.Error(w, "forbidden origin", http.StatusForbidden)
-				return false
+				return r, false
 			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Mcp-Session-Id")
@@ -251,21 +273,46 @@ func (ht *HTTPTransport) authorize(w http.ResponseWriter, r *http.Request) bool 
 	}
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
-		return false
+		return r, false
 	}
-	if ht.opts.BearerToken != "" {
+	if ht.authErr != nil {
+		http.Error(w, "mcp auth configuration error (fail-closed)", http.StatusServiceUnavailable)
+		return r, false
+	}
+	if ht.authPolicy != nil && ht.authPolicy.RequiresAuth() {
 		auth := strings.TrimSpace(r.Header.Get("Authorization"))
 		const prefix = "Bearer "
 		if !strings.HasPrefix(auth, prefix) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="rric00-mcp"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return false
+			return r, false
 		}
 		provided := auth[len(prefix):]
-		if subtle.ConstantTimeCompare([]byte(provided), []byte(ht.opts.BearerToken)) != 1 {
+		principal, ok := ht.authPolicy.AuthenticateBearer(provided)
+		if !ok {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="rric00-mcp"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return false
+			return r, false
 		}
+		r = r.WithContext(ContextWithPrincipal(r.Context(), principal))
+	}
+	return r, true
+}
+
+func requestPrincipalID(r *http.Request) string {
+	if p := PrincipalFromContext(r.Context()); p != nil {
+		return p.ID
+	}
+	return ""
+}
+
+func (ht *HTTPTransport) validateSessionOwner(sess *httpSession, r *http.Request, w http.ResponseWriter) bool {
+	if sess == nil || sess.ownerID == "" {
+		return true
+	}
+	if ownerID := requestPrincipalID(r); ownerID != "" && sess.ownerID != ownerID {
+		http.Error(w, "forbidden: session belongs to another tenant principal", http.StatusForbidden)
+		return false
 	}
 	return true
 }
@@ -286,7 +333,8 @@ func (ht *HTTPTransport) handleHealthz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (ht *HTTPTransport) handleStreamableMCP(w http.ResponseWriter, r *http.Request) {
-	if !ht.authorize(w, r) {
+	var ok bool
+	if r, ok = ht.authorize(w, r); !ok {
 		return
 	}
 
@@ -299,6 +347,14 @@ func (ht *HTTPTransport) handleStreamableMCP(w http.ResponseWriter, r *http.Requ
 		sid := strings.TrimSpace(r.Header.Get(HeaderMCPSessionID))
 		if sid == "" {
 			http.Error(w, "missing Mcp-Session-Id header", http.StatusBadRequest)
+			return
+		}
+		sess := ht.getSession(sid)
+		if sess == nil {
+			http.Error(w, "session not found", http.StatusNotFound)
+			return
+		}
+		if !ht.validateSessionOwner(sess, r, w) {
 			return
 		}
 		if !ht.deleteSession(sid) {
@@ -322,19 +378,30 @@ func (ht *HTTPTransport) handleStreamablePost(w http.ResponseWriter, r *http.Req
 	var reqPeek Request
 	_ = json.Unmarshal(body, &reqPeek)
 
+	ownerID := requestPrincipalID(r)
 	sid := strings.TrimSpace(r.Header.Get(HeaderMCPSessionID))
 	if reqPeek.Method == "initialize" {
 		if sid == "" {
-			sess := ht.createSession()
+			sess := ht.createSession(ownerID)
 			sid = sess.id
-		} else if ht.getSession(sid) == nil {
-			ht.ensureSessionWithID(sid)
+		} else {
+			existing := ht.getSession(sid)
+			if existing == nil {
+				ht.ensureSessionWithID(sid, ownerID)
+			} else if !ht.validateSessionOwner(existing, r, w) {
+				return
+			}
 		}
 	} else if sid != "" {
-		if !ht.touchSession(sid) {
+		sess := ht.getSession(sid)
+		if sess == nil {
 			http.Error(w, "invalid or expired Mcp-Session-Id", http.StatusNotFound)
 			return
 		}
+		if !ht.validateSessionOwner(sess, r, w) {
+			return
+		}
+		ht.touchSession(sid)
 	}
 
 	respBytes, handleErr := ht.server.HandleMessage(r.Context(), body)
@@ -373,12 +440,15 @@ func (ht *HTTPTransport) handleStreamableGetSSE(w http.ResponseWriter, r *http.R
 	sid := strings.TrimSpace(r.Header.Get(HeaderMCPSessionID))
 	var sess *httpSession
 	if sid == "" {
-		sess = ht.createSession()
+		sess = ht.createSession(requestPrincipalID(r))
 		sid = sess.id
 	} else {
 		sess = ht.getSession(sid)
 		if sess == nil {
 			http.Error(w, "invalid or expired Mcp-Session-Id", http.StatusNotFound)
+			return
+		}
+		if !ht.validateSessionOwner(sess, r, w) {
 			return
 		}
 	}
@@ -388,7 +458,8 @@ func (ht *HTTPTransport) handleStreamableGetSSE(w http.ResponseWriter, r *http.R
 }
 
 func (ht *HTTPTransport) handleLegacySSE(w http.ResponseWriter, r *http.Request) {
-	if !ht.authorize(w, r) {
+	var ok bool
+	if r, ok = ht.authorize(w, r); !ok {
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -396,13 +467,14 @@ func (ht *HTTPTransport) handleLegacySSE(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	sess := ht.createSession()
+	sess := ht.createSession(requestPrincipalID(r))
 	w.Header().Set(HeaderMCPSessionID, sess.id)
 	ht.streamSSE(w, r, sess, true)
 }
 
 func (ht *HTTPTransport) handleLegacyMessage(w http.ResponseWriter, r *http.Request) {
-	if !ht.authorize(w, r) {
+	var ok bool
+	if r, ok = ht.authorize(w, r); !ok {
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -417,6 +489,9 @@ func (ht *HTTPTransport) handleLegacyMessage(w http.ResponseWriter, r *http.Requ
 	sess := ht.getSession(sid)
 	if sess == nil {
 		http.Error(w, "unknown or closed SSE sessionId", http.StatusNotFound)
+		return
+	}
+	if !ht.validateSessionOwner(sess, r, w) {
 		return
 	}
 
@@ -485,12 +560,12 @@ func (ht *HTTPTransport) streamSSE(w http.ResponseWriter, r *http.Request, sess 
 	}
 }
 
-func (ht *HTTPTransport) createSession() *httpSession {
+func (ht *HTTPTransport) createSession(ownerID string) *httpSession {
 	var raw [16]byte
 	_, _ = rand.Read(raw[:])
 	sid := hex.EncodeToString(raw[:])
 
-	sess := newHTTPSession(sid)
+	sess := newHTTPSession(sid, ownerID)
 	ht.mu.Lock()
 	ht.pruneExpiredLocked(time.Now().UTC())
 	ht.sessions[sid] = sess
@@ -498,14 +573,14 @@ func (ht *HTTPTransport) createSession() *httpSession {
 	return sess
 }
 
-func (ht *HTTPTransport) ensureSessionWithID(sid string) *httpSession {
+func (ht *HTTPTransport) ensureSessionWithID(sid, ownerID string) *httpSession {
 	ht.mu.Lock()
 	defer ht.mu.Unlock()
 	if s, ok := ht.sessions[sid]; ok {
 		s.lastActive = time.Now().UTC()
 		return s
 	}
-	s := newHTTPSession(sid)
+	s := newHTTPSession(sid, ownerID)
 	ht.sessions[sid] = s
 	return s
 }

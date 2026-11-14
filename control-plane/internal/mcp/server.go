@@ -397,6 +397,18 @@ func (s *Server) handleToolsCall(ctx context.Context, req Request) ([]byte, erro
 		return json.Marshal(errResp)
 	}
 
+	if authErr := AuthorizeToolCall(ctx, params.Name); authErr != nil {
+		errResp := ErrorResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Error: JSONRPCError{
+				Code:    -32003,
+				Message: authErr.Error(),
+			},
+		}
+		return json.Marshal(errResp)
+	}
+
 	args := params.Arguments
 	if args == nil {
 		args = make(map[string]any)

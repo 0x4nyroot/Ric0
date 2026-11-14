@@ -695,7 +695,14 @@ func handleScopeGenerateToken(ctx context.Context, s *Server, args map[string]an
 
 func handleScopeInspect(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
 	scopeID, _ := args["scope_id"].(string)
-	if scopeID == "" {
+	p := PrincipalFromContext(ctx)
+	if p != nil && len(p.AllowedScopeIDs) > 0 {
+		validated, vErr := p.ValidateScope(scopeID)
+		if vErr != nil {
+			return errorResult(vErr.Error()), nil
+		}
+		scopeID = validated
+	} else if scopeID == "" {
 		scopeID = "scope-default"
 	}
 
@@ -1442,6 +1449,19 @@ func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*C
 	if modeErr != nil {
 		return errorResult(fmt.Sprintf("execute_probe: %v", modeErr)), nil
 	}
+	if p := PrincipalFromContext(ctx); p != nil {
+		if _, wsErr := p.ValidateWorkspace(strArg(args, "workspace_id")); wsErr != nil {
+			return errorResult(wsErr.Error()), nil
+		}
+		if _, zErr := p.ResolveExecutionZone(strArg(args, "zone")); zErr != nil {
+			return errorResult(zErr.Error()), nil
+		}
+		if sid := strArg(args, "scope_id"); sid != "" {
+			if _, sErr := p.ValidateScope(sid); sErr != nil {
+				return errorResult(sErr.Error()), nil
+			}
+		}
+	}
 
 	pluginID, _ := args["plugin_id"].(string)
 	cleanPluginID, err := validateProbeID(pluginID)
@@ -1719,6 +1739,18 @@ func handleCampaignCreate(ctx context.Context, s *Server, args map[string]any) (
 
 	campaignID := uuid.New().String()
 	const defaultWorkspaceID = "00000000-0000-0000-0000-000000000001"
+	workspaceID := defaultWorkspaceID
+	if p := PrincipalFromContext(ctx); p != nil {
+		validatedWS, wsErr := p.ValidateWorkspace(strArg(args, "workspace_id"))
+		if wsErr != nil {
+			return errorResult(wsErr.Error()), nil
+		}
+		if validatedWS != "" {
+			workspaceID = validatedWS
+		}
+	} else if reqWS := strArg(args, "workspace_id"); reqWS != "" {
+		workspaceID = reqWS
+	}
 
 	poolCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -1735,7 +1767,7 @@ func handleCampaignCreate(ctx context.Context, s *Server, args map[string]any) (
 	} else {
 		now := time.Now().UTC()
 		created, cErr := repository.NewCampaignRepository(pool).Create(poolCtx, &store.Campaign{
-			WorkspaceID:  defaultWorkspaceID,
+			WorkspaceID:  workspaceID,
 			Name:         name,
 			MitreProfile: tactics,
 			Status:       store.CampaignStatusActive,
@@ -1891,6 +1923,9 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		camp, campErr := repository.NewCampaignRepository(pool).GetByID(poolCtx, campaignID)
 		if campErr != nil {
 			return errorResult(fmt.Sprintf("campaign_run: failed loading campaign '%s': %v", campaignID, campErr)), nil
+		}
+		if p := PrincipalFromContext(ctx); p != nil && p.WorkspaceID != "" && camp.WorkspaceID != p.WorkspaceID {
+			return errorResult(fmt.Sprintf("campaign_run: TENANT_ISOLATION_VIOLATION: campaign %q belongs to workspace %q, not %q", campaignID, camp.WorkspaceID, p.WorkspaceID)), nil
 		}
 		pluginIDs = selectNativeProbesForTactics(camp.MitreProfile, probeLimit)
 		if len(pluginIDs) == 0 {

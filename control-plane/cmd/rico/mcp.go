@@ -19,6 +19,7 @@ var (
 	mcpTransport      string
 	mcpHTTPAddr       string
 	mcpBearerToken    string
+	mcpAuthFile       string
 	mcpMasterGRPC     string
 	mcpMTLSCA         string
 	mcpMTLSCert       string
@@ -47,6 +48,7 @@ func init() {
 	mcpCmd.Flags().StringVar(&mcpTransport, "transport", "stdio", "MCP transport mode: stdio, http, or both")
 	mcpCmd.Flags().StringVar(&mcpHTTPAddr, "http-addr", "127.0.0.1:8090", "Listen address for Streamable HTTP/SSE transport")
 	mcpCmd.Flags().StringVar(&mcpBearerToken, "mcp-token", "", "Optional Bearer token for HTTP/SSE transport (or RICO_MCP_TOKEN)")
+	mcpCmd.Flags().StringVar(&mcpAuthFile, "mcp-auth-file", "", "Path to multi-tenant MCP RBAC JSON policy file (or RICO_MCP_AUTH_FILE)")
 	mcpCmd.Flags().StringVar(&mcpMasterGRPC, "master-grpc", "", "Master Control Plane gRPC mTLS address (e.g. 127.0.0.1:9443)")
 	mcpCmd.Flags().StringVar(&mcpMTLSCA, "mtls-ca", "", "Path to cluster CA certificate PEM (or RICO_MTLS_CA)")
 	mcpCmd.Flags().StringVar(&mcpMTLSCert, "mtls-cert", "", "Path to MCP client certificate PEM (or RICO_MTLS_CERT)")
@@ -85,6 +87,15 @@ func runMCPServer(cmd *cobra.Command, ctx context.Context, args []string) error 
 	if bearer == "" {
 		bearer = os.Getenv("RICO_MCP_TOKEN")
 	}
+	authFile := mcpAuthFile
+	if authFile == "" {
+		authFile = os.Getenv("RICO_MCP_AUTH_FILE")
+	}
+	if authFile != "" {
+		if _, err := mcp.LoadAuthPolicyFromFile(authFile); err != nil {
+			return fmt.Errorf("invalid --mcp-auth-file %q: %w", authFile, err)
+		}
+	}
 	tlsCfg := cluster.ResolveTLSConfig(mcpMTLSCA, mcpMTLSCert, mcpMTLSKey, mcpMTLSServerName)
 
 	server := mcp.NewServer(mcp.ServerOptions{
@@ -105,6 +116,7 @@ func runMCPServer(cmd *cobra.Command, ctx context.Context, args []string) error 
 
 	return server.ServeTransport(sigCtx, mode, mcpHTTPAddr, mcp.HTTPTransportOptions{
 		BearerToken: bearer,
+		AuthFile:    authFile,
 		Logger:      logger,
 	}, os.Stdin, os.Stdout)
 }
