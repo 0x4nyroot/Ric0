@@ -1,0 +1,14 @@
+id: "plugin-mitre-t1578-001-create-cloud-snapshot"
+name: "Create Cloud Snapshot Configuration Boundary Audit"
+version: "2.0.0"
+mitre_technique: "T1578.001"
+tactic: "Defense Evasion"
+privilege_level: "unprivileged"
+execution_engine: "native_c_probe"
+symbol: "g_probe_t1578_001"
+timeout_seconds: 5
+description: "Audits cloud-init configuration and instance metadata DAC boundaries against unauthorized snapshot staging."
+expected_evidence:
+  control: "CREATE_CLOUD_SNAPSHOT_DAC"
+cleanup:
+  required: false
