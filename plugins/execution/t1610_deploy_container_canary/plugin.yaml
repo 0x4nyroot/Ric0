@@ -1,0 +1,14 @@
+id: "plugin-mitre-t1610-deploy-container-audit"
+name: "Deploy Container Socket Boundary Audit"
+version: "2.0.0"
+mitre_technique: "T1610"
+tactic: "Execution"
+privilege_level: "unprivileged"
+execution_engine: "native_c_probe"
+symbol: "g_probe_t1610"
+timeout_seconds: 5
+description: "Audits Docker and containerd runtime socket DAC boundaries against unprivileged container deployment."
+expected_evidence:
+  control: "DEPLOY_CONTAINER_SOCKET_DAC"
+cleanup:
+  required: false
