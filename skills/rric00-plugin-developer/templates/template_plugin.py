@@ -15,7 +15,7 @@ import hashlib
 import json
 import os
 import platform
-import subprocess
+import tempfile
 import time
 from typing import Any
 
@@ -76,7 +76,9 @@ class TemplateValidationPlugin(SecurityValidationPlugin):
         """
         # Formulate deterministic temporary path
         timestamp = int(time.time() * 1000)
-        self.canary_path = f"/tmp/rric00_template_canary_{timestamp}.tmp"
+        self.canary_path = os.path.join(
+            tempfile.gettempdir(), f"rric00_template_canary_{timestamp}.tmp"
+        )
 
         try:
             # Register LIFO rollback hook BEFORE resource creation

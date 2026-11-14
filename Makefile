@@ -1,7 +1,13 @@
 # Rric00 (Rico) — Evidence-Driven Security Validation Platform
 # Master v3 Makefile
 
-.PHONY: all clean test test_control_plane test_runner test_runner_asan test_plugins test_all db_up db_down db_migrate db_status proto legacy_all
+RICO_VERSION ?= 3.0.0
+GIT_COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+BUILD_DATE ?= $(shell date -u +%Y-%m-%d 2>/dev/null || echo unknown)
+GO_LDFLAGS := -s -w
+RICO_LDFLAGS := $(GO_LDFLAGS) -X main.Version=$(RICO_VERSION) -X main.GitCommit=$(GIT_COMMIT) -X main.BuildDate=$(BUILD_DATE)
+
+.PHONY: all clean test test_control_plane test_runner test_runner_asan test_plugins test_all db_up db_down db_migrate db_status proto legacy_all bin/rico-server bin/rico-runner bin/rico bin/rico-mcp
 
 all: bin/rico-server bin/rico-runner bin/rico bin/rico-mcp
 
@@ -9,7 +15,7 @@ bin:
 	mkdir -p bin
 
 bin/rico-server: | bin
-	cd control-plane && go build -o ../bin/rico-server ./cmd/rico-server
+	cd control-plane && go build -ldflags "$(GO_LDFLAGS)" -o ../bin/rico-server ./cmd/rico-server
 
 bin/rico-runner: | bin
 	$(MAKE) -C runner bin/rico-runner
@@ -17,13 +23,13 @@ bin/rico-runner: | bin
 
 bin/rico: | bin
 	@if [ -d control-plane/cmd/rico ]; then \
-		cd control-plane && go build -o ../bin/rico ./cmd/rico; \
+		cd control-plane && go build -ldflags "$(RICO_LDFLAGS)" -o ../bin/rico ./cmd/rico; \
 	else \
 		echo "[INFO] cmd/rico not yet present; skipping until scaffolded"; \
 	fi
 
 bin/rico-mcp: | bin
-	cd control-plane && go build -o ../bin/rico-mcp ./cmd/rico-mcp
+	cd control-plane && go build -ldflags "$(GO_LDFLAGS)" -o ../bin/rico-mcp ./cmd/rico-mcp
 
 # Unified Test Suites
 test: test_control_plane test_runner test_plugins
@@ -42,7 +48,7 @@ test_plugins:
 	@if [ -d plugins/tests ]; then \
 		PYTHONPATH=plugins/sdk/python pytest plugins/tests; \
 	elif [ -d skills/tests ]; then \
-		pytest skills/tests; \
+		pytest skills/tests skills/rric00-claude-red-bridge/tests; \
 	fi
 
 test_all: test

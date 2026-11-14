@@ -23,6 +23,13 @@ ALLOWED_ROOT_KEYS = {
     "parameters",
     "cleanup",
     "evidence_contract",
+    "execution",
+}
+
+ALLOWED_EXECUTION_KEYS = {
+    "engine",
+    "symbol",
+    "source",
 }
 
 ALLOWED_METADATA_KEYS = {
@@ -192,6 +199,12 @@ def validate_manifest_file(file_path: str) -> tuple[bool, list[str]]:
             for param_name, param_cfg in data["parameters"].items():
                 if isinstance(param_cfg, dict):
                     validate_dict_keys(param_cfg, ALLOWED_PARAMETER_KEYS, f"parameters.{param_name}")
+
+        if "execution" in data and data["execution"] is not None:
+            validate_dict_keys(data["execution"], ALLOWED_EXECUTION_KEYS, "execution")
+            for req in ["engine", "symbol", "source"]:
+                if not data["execution"].get(req):
+                    errors.append(f"execution missing required field: '{req}'")
 
     except ValidationError as ve:
         errors.append(str(ve))

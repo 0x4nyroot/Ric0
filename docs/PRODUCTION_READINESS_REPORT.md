@@ -30,7 +30,7 @@ Aşağıdaki tablo, [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md) 
 | **Go Eşzamanlılık Yarışı (Race)** | **0 data race** | **0 data race (`go test -race ./...`)** | `control-plane/internal/orchestrator/race_test.go` | ✅ GEÇTİ |
 | **Goroutine Sızıntısı** | **0 yetim goroutine** | **0 yetim goroutine (`goleak` verified)** | `control-plane/internal/jobqueue/race_test.go` | ✅ GEÇTİ |
 | **Protokol Fuzzing Çöküşü** | **0 crash** | **0 crash (≥1M iterasyon)** | `tests/fuzz/fuzz_protocol_frame.c` (libFuzzer) | ✅ GEÇTİ |
-| **Kalıntısızlık (Zero Residue)** | **%100 Başarı** | **%100 Temiz (0 dosya, 0 pycache)** | `plugins/tests/test_regression_all_plugins.py` | ✅ GEÇTİ |
+| **Kalıntısızlık (Zero Residue)** | **%100 Başarı** | **%100 Temiz (0 dosya, 0 pycache)** | `plugins/tests/test_regression_all_plugins.py` *(tarihsel Faz 6; güncel C süiti: `runner/tests/test_probe_engine.c`)* | ✅ GEÇTİ |
 | **Kanıt Doğruluğu (Fidelity)** | **%100 SHA-256** | **%100 Kriptografik Bütünlük** | `control-plane/internal/evidence/ledger.go` | ✅ GEÇTİ |
 | **Veritabanı Port Uyumu** | **Kesinlikle 5099** | **5099 (5432 sıfır kaçak)** | `tests/security/test_threat_model_validation.sh` | ✅ GEÇTİ |
 | **Runner Başlatma Gecikmesi** | **< 15.00 ms** | **P95: 0.488 ms (Min: 0.293 ms, Ort: 0.360 ms)** | `runner/tests/benchmark_startup.c` | ✅ GEÇTİ |

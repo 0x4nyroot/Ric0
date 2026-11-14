@@ -22,10 +22,10 @@ ignore = [
 ]
 
 [tool.bandit]
-targets = ["plugins"]
-skips = ["B101", "B105", "B310", "B404", "B602", "B603", "B607", "B108", "B110", "B112", "B307"]
+targets = ["plugins", "skills"]
+skips = ["B101", "B105", "B310", "B404", "B602", "B603", "B607", "B110", "B112", "B307"]
 
 [tool.pytest.ini_options]
-testpaths = ["plugins/tests"]
+testpaths = ["skills/tests", "skills/rric00-claude-red-bridge/tests", "skills/rric00-plugin-developer/tests"]
 python_files = ["test_*.py"]
 pythonpath = ["plugins/sdk/python"]

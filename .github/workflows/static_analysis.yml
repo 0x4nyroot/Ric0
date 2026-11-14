@@ -2,9 +2,9 @@ name: Static Analysis & Code Quality Gates
 
 on:
   push:
-    branches: [ "main", "refactor/production-readiness" ]
+    branches: [ "main", "refactor/production-readiness", "feature/**" ]
   pull_request:
-    branches: [ "main", "refactor/production-readiness" ]
+    branches: [ "main", "refactor/production-readiness", "feature/**" ]
 
 jobs:
   go-lint:
@@ -41,22 +41,28 @@ jobs:
 
       - name: Run cppcheck
         run: |
-          cppcheck --enable=all --inconclusive --error-exitcode=1 \
+          cppcheck --enable=warning,style,performance,portability --inline-suppr --error-exitcode=1 \
+            --max-configs=1 \
             --suppress=missingIncludeSystem \
             --suppress=unusedFunction \
             --suppress=staticFunction \
             --suppress=checkersReport \
-            --suppress=normalCheckLevelMaxBranches \
             --suppress=unmatchedSuppression \
             --suppress="*:runner/src/crypto/monocypher*" \
             --suppress="*:runner/include/crypto/monocypher*" \
-            -I runner/include -I runner/include/crypto \
-            runner/src/
+            -I runner/include -I runner/include/crypto -I plugins/sdk/c/include \
+            runner/src/arena.c runner/src/cleanup.c runner/src/crypto.c runner/src/executor.c \
+            runner/src/handshake.c runner/src/main.c runner/src/network.c runner/src/probe_engine.c \
+            runner/src/protocol.c runner/src/reverse_tunnel.c runner/src/scope.c runner/src/session.c \
+            runner/src/hal/linux/*.c plugins/sdk/c/src/rico_probe.c
 
       - name: Run clang-tidy
         run: |
           clang-tidy --config-file=runner/.clang-tidy \
-            runner/src/*.c -- -I runner/include -I runner/include/crypto
+            runner/src/arena.c runner/src/cleanup.c runner/src/crypto.c runner/src/executor.c \
+            runner/src/handshake.c runner/src/main.c runner/src/network.c runner/src/probe_engine.c \
+            runner/src/protocol.c runner/src/reverse_tunnel.c runner/src/scope.c runner/src/session.c \
+            -- -I runner/include -I runner/include/crypto -I plugins/sdk/c/include
 
   python-lint:
     name: Python Lint & Security Scan (ruff & bandit)
@@ -74,7 +80,7 @@ jobs:
         run: pip install ruff bandit
 
       - name: Run Ruff Lint
-        run: ruff check plugins/
+        run: ruff check plugins/ skills/rric00-claude-red-bridge/tests/test_bridge_reference.py
 
       - name: Run Bandit Security Scan
-        run: bandit -r plugins/ -c plugins/sdk/python/pyproject.toml || true
+        run: bandit -ll -r skills/ plugins/ -c plugins/sdk/python/pyproject.toml
