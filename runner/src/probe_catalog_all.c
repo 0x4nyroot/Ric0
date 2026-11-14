@@ -367,6 +367,28 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/c2/t1568_002_domain_generation_algorithms/probe.c"
 #include "../../plugins/c2/t1573_001_symmetric_encrypted_channel/probe.c"
 
+/* Parti 4 Group 3: Asymmetric C2, Exfiltration & Impact Ransomware Canary Native C Probes (20 Probes) */
+#include "../../plugins/c2/t1573_002_asymmetric_encrypted_channel/probe.c"
+#include "../../plugins/c2/t1105_ingress_tool_transfer_verification/probe.c"
+#include "../../plugins/c2/t1104_multi_stage_channels_probe/probe.c"
+#include "../../plugins/c2/t1092_removable_media_communication/probe.c"
+#include "../../plugins/exfiltration/t1041_exfiltration_over_c2_channel/probe.c"
+#include "../../plugins/exfiltration/t1011_001_exfiltration_over_bluetooth/probe.c"
+#include "../../plugins/exfiltration/t1052_001_exfiltration_over_usb/probe.c"
+#include "../../plugins/exfiltration/t1567_001_exfiltration_code_repository/probe.c"
+#include "../../plugins/exfiltration/t1567_002_exfiltration_cloud_storage/probe.c"
+#include "../../plugins/exfiltration/t1048_001_exfil_symmetric_encrypted_non_c2/probe.c"
+#include "../../plugins/exfiltration/t1048_002_exfil_asymmetric_encrypted_non_c2/probe.c"
+#include "../../plugins/exfiltration/t1048_003_exfil_unencrypted_non_c2/probe.c"
+#include "../../plugins/exfiltration/t1029_scheduled_transfer_canary/probe.c"
+#include "../../plugins/exfiltration/t1030_data_transfer_size_limits/probe.c"
+#include "../../plugins/exfiltration/t1537_transfer_data_cloud_account/probe.c"
+#include "../../plugins/exfiltration/t1020_automated_exfiltration_canary/probe.c"
+#include "../../plugins/impact/t1529_system_shutdown_reboot_audit/probe.c"
+#include "../../plugins/impact/t1485_data_destruction_guardrail_audit/probe.c"
+#include "../../plugins/impact/t1486_data_encrypted_for_impact_canary/probe.c"
+#include "../../plugins/impact/t1489_service_stop_privilege_audit/probe.c"
+
 /* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
@@ -607,6 +629,27 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1568_001);
     probe_engine_register(&g_probe_t1568_002);
     probe_engine_register(&g_probe_t1573_001);
+    /* Parti 4 Group 3 (20 Probes) */
+    probe_engine_register(&g_probe_t1573_002);
+    probe_engine_register(&g_probe_t1105);
+    probe_engine_register(&g_probe_t1104);
+    probe_engine_register(&g_probe_t1092);
+    probe_engine_register(&g_probe_t1041);
+    probe_engine_register(&g_probe_t1011_001);
+    probe_engine_register(&g_probe_t1052_001);
+    probe_engine_register(&g_probe_t1567_001);
+    probe_engine_register(&g_probe_t1567_002);
+    probe_engine_register(&g_probe_t1048_001);
+    probe_engine_register(&g_probe_t1048_002);
+    probe_engine_register(&g_probe_t1048_003);
+    probe_engine_register(&g_probe_t1029);
+    probe_engine_register(&g_probe_t1030);
+    probe_engine_register(&g_probe_t1537);
+    probe_engine_register(&g_probe_t1020);
+    probe_engine_register(&g_probe_t1529);
+    probe_engine_register(&g_probe_t1485);
+    probe_engine_register(&g_probe_t1486);
+    probe_engine_register(&g_probe_t1489);
 
     /* 100 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
