@@ -14,4 +14,4 @@ USER squid
 HEALTHCHECK --interval=3s --timeout=3s --retries=5 \
     CMD nc -z 127.0.0.1 3128 || exit 1
 
-CMD ["squid", "-N", "-f", "/etc/squid/squid.conf"]
+CMD ["sh", "-c", "rm -f /tmp/squid.pid && exec squid -N -f /etc/squid/squid.conf"]
