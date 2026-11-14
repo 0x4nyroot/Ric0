@@ -8,6 +8,7 @@
 #include "probe_engine.h"
 #include "reverse_tunnel.h"
 #include "hal/rico_hal.h"
+#include "hal/rico_hal_interface.h"
 #include <stdio.h>
 #include <string.h>
 #if defined(__linux__) || !defined(_WIN32)
@@ -371,17 +372,37 @@ static int runner_session_run_with_fd(rico_socket_t fd,
         return -1;
     }
 
-    // 5. FRAME_SESSION_ESTABLISHED Gönder
+    // 5. FRAME_SESSION_ESTABLISHED Gönder (NAT arkasındaki gerçek arayüz IP'leri dahil)
     frame_header_t estab_hdr;
-    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
+    size_t enc_estab_len = 0;
     uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
-    if (handshake_client_create_estab_frame(&hs_ctx, &estab_hdr, enc_estab, estab_tag) != HANDSHAKE_OK) {
+    char local_ips[RICO_HANDSHAKE_MAX_LOCAL_IPS][64];
+    memset(local_ips, 0, sizeof(local_ips));
+    int ip_count = rico_hal_get_interface_ips(local_ips, RICO_HANDSHAKE_MAX_LOCAL_IPS);
+    if (ip_count < 0) {
+        ip_count = 0;
+    }
+    int estab_rc = handshake_client_create_estab_frame_with_ips(
+        &hs_ctx,
+        (const char (*)[64])local_ips,
+        (size_t)ip_count,
+        &estab_hdr,
+        enc_estab,
+        sizeof(enc_estab),
+        &enc_estab_len,
+        estab_tag);
+    crypto_secure_wipe(local_ips, sizeof(local_ips));
+    if (estab_rc != HANDSHAKE_OK || enc_estab_len == 0 || enc_estab_len > sizeof(enc_estab)) {
+        crypto_secure_wipe(enc_estab, sizeof(enc_estab));
         runner_socket_close(fd);
         handshake_client_wipe(&hs_ctx);
         return -1;
     }
 
-    if (runner_socket_send_frame(fd, &estab_hdr, enc_estab, estab_tag) != RICO_NET_OK) {
+    int estab_send_rc = runner_socket_send_frame(fd, &estab_hdr, enc_estab, estab_tag);
+    crypto_secure_wipe(enc_estab, sizeof(enc_estab));
+    if (estab_send_rc != RICO_NET_OK) {
         runner_socket_close(fd);
         handshake_client_wipe(&hs_ctx);
         return -1;

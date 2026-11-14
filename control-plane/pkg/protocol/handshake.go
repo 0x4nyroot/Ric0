@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"strings"
 )
 
 /* ============================================================================
@@ -79,10 +82,11 @@ type ServerHandshakeSession struct {
 	clientPubKey  []byte
 	clientNonce   [AEADNonceSize]byte
 
-	sharedSecret []byte
-	sessionKey   []byte
-	keyC2S       []byte
-	keyS2C       []byte
+	sharedSecret   []byte
+	sessionKey     []byte
+	keyC2S         []byte
+	keyS2C         []byte
+	clientLocalIPs []string
 }
 
 // NewServerHandshakeSession, verilen Ed25519 master gizli anahtarı ile yeni bir sunucu oturumu başlatır.
@@ -241,13 +245,50 @@ func (s *ServerHandshakeSession) HandleEstablished(estabFrame *Frame) error {
 	}
 
 	tokStr := string(bytes.TrimRight(decrypted, "\x00"))
-	if tokStr != EstablishedToken && tokStr != "RICO_SESSION_OK_V3" {
+	s.clientLocalIPs = nil
+	switch {
+	case tokStr == EstablishedToken || tokStr == "RICO_SESSION_OK_V3":
+		// Legacy fixed-token session establishment without local interface metadata
+	case strings.HasPrefix(tokStr, "RICO_SESSION_OK_V3|"):
+		metaJSON := strings.TrimPrefix(tokStr, "RICO_SESSION_OK_V3|")
+		var meta struct {
+			LocalIPs []string `json:"local_ips"`
+		}
+		if err := json.Unmarshal([]byte(metaJSON), &meta); err != nil {
+			s.state = StateFailed
+			return fmt.Errorf("%w: malformed session metadata JSON: %v", ErrSessionTokenMismatch, err)
+		}
+		seen := make(map[string]struct{}, len(meta.LocalIPs))
+		for _, rawIP := range meta.LocalIPs {
+			parsed := net.ParseIP(strings.TrimSpace(rawIP))
+			if parsed == nil {
+				continue
+			}
+			canon := parsed.String()
+			if _, ok := seen[canon]; ok {
+				continue
+			}
+			seen[canon] = struct{}{}
+			s.clientLocalIPs = append(s.clientLocalIPs, canon)
+		}
+	default:
 		s.state = StateFailed
 		return fmt.Errorf("%w: got %q, want %q", ErrSessionTokenMismatch, string(decrypted), EstablishedToken)
 	}
 
 	s.state = StateEstablished
 	return nil
+}
+
+// ClientLocalIPs returns the validated list of local interface IPs reported by the Runner
+// inside the encrypted FRAME_SESSION_ESTABLISHED payload (supporting NAT traversal).
+func (s *ServerHandshakeSession) ClientLocalIPs() []string {
+	if len(s.clientLocalIPs) == 0 {
+		return nil
+	}
+	out := make([]string, len(s.clientLocalIPs))
+	copy(out, s.clientLocalIPs)
+	return out
 }
 
 /* ============================================================================
@@ -398,13 +439,30 @@ func (c *ClientHandshakeSession) HandleResp(respFrame *Frame) error {
 
 // BuildEstablishedFrame, el sıkışmayı tamamlayan şifreli FRAME_SESSION_ESTABLISHED çerçevesini üretir.
 func (c *ClientHandshakeSession) BuildEstablishedFrame(streamID uint16) (*Frame, error) {
+	return c.BuildEstablishedFrameWithLocalIPs(streamID, nil)
+}
+
+// BuildEstablishedFrameWithLocalIPs encrypts FRAME_SESSION_ESTABLISHED optionally embedding
+// the Runner's local interface IPs so Slave/Master Control Planes can handle SNAT/NAT safely.
+func (c *ClientHandshakeSession) BuildEstablishedFrameWithLocalIPs(streamID uint16, localIPs []string) (*Frame, error) {
 	if c.state != StateAwaitingEstablished {
 		return nil, fmt.Errorf("%w: expected %s, got %s", ErrInvalidHandshakeState, StateAwaitingEstablished, c.state)
 	}
 
+	payload := []byte(EstablishedToken)
+	if len(localIPs) > 0 {
+		encoded, err := json.Marshal(struct {
+			LocalIPs []string `json:"local_ips"`
+		}{LocalIPs: localIPs})
+		if err != nil {
+			return nil, fmt.Errorf("failed marshaling session metadata: %w", err)
+		}
+		payload = append([]byte("RICO_SESSION_OK_V3|"), encoded...)
+	}
+
 	nonce := ConstructRFC8439Nonce(uint32(streamID), true, 0)
 	frame := NewEncryptedFrame(FrameSessionEstablished, streamID, 0, nonce, nil, nil, 0)
-	if err := EncryptFrame(frame, []byte(EstablishedToken), c.sessionKey); err != nil {
+	if err := EncryptFrame(frame, payload, c.sessionKey); err != nil {
 		c.state = StateFailed
 		return nil, fmt.Errorf("failed to encrypt established token: %w", err)
 	}

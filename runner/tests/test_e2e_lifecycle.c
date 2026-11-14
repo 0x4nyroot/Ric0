@@ -117,13 +117,15 @@ static void test_complete_e2e_lifecycle(void) {
     assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
 
     frame_header_t estab_hdr;
-    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
     uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
     assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 3000) == RICO_NET_OK);
     assert(estab_hdr.frame_type == FRAME_SESSION_ESTABLISHED);
+    assert(estab_hdr.payload_length <= sizeof(enc_estab));
 
-    uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
-    assert(helper_decrypt_frame(dec_estab, enc_estab, sizeof(enc_estab), estab_tag, session_key, &estab_hdr) == 0);
+    uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD + 1];
+    memset(dec_estab, 0, sizeof(dec_estab));
+    assert(helper_decrypt_frame(dec_estab, enc_estab, estab_hdr.payload_length, estab_tag, session_key, &estab_hdr) == 0);
     assert(memcmp(dec_estab, "RICO_SESSION_OK_V3", 18) == 0);
     printf("    ✓ Step 1: Mutual X25519 ECDH + Ed25519 wire handshake completed.\n");
 
@@ -351,13 +353,15 @@ static void test_native_c_probe_e2e_lifecycle(void) {
     assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
 
     frame_header_t estab_hdr;
-    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
     uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
     assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 3000) == RICO_NET_OK);
     assert(estab_hdr.frame_type == FRAME_SESSION_ESTABLISHED);
+    assert(estab_hdr.payload_length <= sizeof(enc_estab));
 
-    uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
-    assert(helper_decrypt_frame(dec_estab, enc_estab, sizeof(enc_estab), estab_tag, session_key, &estab_hdr) == 0);
+    uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD + 1];
+    memset(dec_estab, 0, sizeof(dec_estab));
+    assert(helper_decrypt_frame(dec_estab, enc_estab, estab_hdr.payload_length, estab_tag, session_key, &estab_hdr) == 0);
     assert(memcmp(dec_estab, "RICO_SESSION_OK_V3", 18) == 0);
 
     // Issue Cryptographic Ed25519 Scope Authorization Token for plugin-test-e2e
@@ -541,13 +545,15 @@ static void test_nonexistent_probe_fail_closed(void) {
     assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
 
     frame_header_t estab_hdr;
-    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
     uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
     assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 3000) == RICO_NET_OK);
     assert(estab_hdr.frame_type == FRAME_SESSION_ESTABLISHED);
+    assert(estab_hdr.payload_length <= sizeof(enc_estab));
 
-    uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
-    assert(helper_decrypt_frame(dec_estab, enc_estab, sizeof(enc_estab), estab_tag, session_key, &estab_hdr) == 0);
+    uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD + 1];
+    memset(dec_estab, 0, sizeof(dec_estab));
+    assert(helper_decrypt_frame(dec_estab, enc_estab, estab_hdr.payload_length, estab_tag, session_key, &estab_hdr) == 0);
     assert(memcmp(dec_estab, "RICO_SESSION_OK_V3", 18) == 0);
 
     // Issue scope for non-existent probe
@@ -692,13 +698,15 @@ static void test_batch3_wire_v3_multi_probe_e2e(void) {
     assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
 
     frame_header_t estab_hdr;
-    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
     uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
     assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 3000) == RICO_NET_OK);
     assert(estab_hdr.frame_type == FRAME_SESSION_ESTABLISHED);
+    assert(estab_hdr.payload_length <= sizeof(enc_estab));
 
-    uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
-    assert(helper_decrypt_frame(dec_estab, enc_estab, sizeof(enc_estab), estab_tag, session_key, &estab_hdr) == 0);
+    uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD + 1];
+    memset(dec_estab, 0, sizeof(dec_estab));
+    assert(helper_decrypt_frame(dec_estab, enc_estab, estab_hdr.payload_length, estab_tag, session_key, &estab_hdr) == 0);
     assert(memcmp(dec_estab, "RICO_SESSION_OK_V3", 18) == 0);
 
     const char *wire_batch3[] = {

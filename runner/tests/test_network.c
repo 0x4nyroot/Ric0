@@ -227,15 +227,17 @@ static void test_e2e_wire_session_and_evidence_stream(void) {
 
     // 3. FRAME_SESSION_ESTABLISHED Oku ve Çöz
     frame_header_t estab_hdr;
-    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
     uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
     assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 2000) == RICO_NET_OK);
     assert(estab_hdr.frame_type == FRAME_SESSION_ESTABLISHED);
+    assert(estab_hdr.payload_length <= sizeof(enc_estab));
 
-    uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
-    assert(helper_decrypt_frame(dec_estab, enc_estab, sizeof(enc_estab),
+    uint8_t dec_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD + 1];
+    memset(dec_estab, 0, sizeof(dec_estab));
+    assert(helper_decrypt_frame(dec_estab, enc_estab, estab_hdr.payload_length,
                                 estab_tag, server_session_key, &estab_hdr) == 0);
-    assert(strcmp((const char*)dec_estab, "RICO_SESSION_OK_V3") == 0);
+    assert(memcmp(dec_estab, "RICO_SESSION_OK_V3", 18) == 0);
 
     // 4. Sunucu -> Runner: Görev Ata (`FRAME_TASK_ASSIGN`)
     time_t now = time(NULL);
@@ -423,7 +425,7 @@ static void test_e2e_emergency_abort_killswitch(void) {
     assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
 
     frame_header_t estab_hdr;
-    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
     uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
     assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 2000) == RICO_NET_OK);
 
@@ -503,7 +505,7 @@ static void test_e2e_signed_scope_validation_and_violation(void) {
     assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
 
     frame_header_t estab_hdr;
-    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
     uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
     assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 2000) == RICO_NET_OK);
 
@@ -763,7 +765,7 @@ static void test_e2e_plugin_bundle_execution_and_hash_verification(void) {
     assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
 
     frame_header_t estab_hdr;
-    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
     uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
     assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 2000) == RICO_NET_OK);
 
@@ -965,7 +967,7 @@ static void test_e2e_mitm_header_tampering_rejection(void) {
     assert(runner_socket_send_frame(server_fd, &resp_hdr, resp_payload, NULL) == RICO_NET_OK);
 
     frame_header_t estab_hdr;
-    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
     uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
     assert(runner_socket_recv_frame(server_fd, &estab_hdr, enc_estab, sizeof(enc_estab), estab_tag, 2000) == RICO_NET_OK);
 

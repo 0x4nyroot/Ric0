@@ -66,6 +66,24 @@ static void test_normal_handshake_flow(void) {
                                tag, server_session_key, estab_hdr.nonce, estab_aad, sizeof(estab_aad)) == 0);
     assert(strcmp((const char*)dec_payload, "RICO_SESSION_OK_V3") == 0);
 
+    // Clean up local metadata handshake test
+    char local_ips[2][64] = {"127.0.0.1", "10.20.30.40"};
+    uint8_t meta_enc[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
+    size_t meta_len = 0;
+    frame_header_t meta_hdr;
+    uint8_t meta_tag[RICO_AEAD_TAG_SIZE];
+    assert(handshake_client_create_estab_frame_with_ips(&client, (const char (*)[64])local_ips, 2,
+                                                        &meta_hdr, meta_enc, sizeof(meta_enc),
+                                                        &meta_len, meta_tag) == HANDSHAKE_OK);
+    assert(meta_len > RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE);
+    uint8_t meta_dec[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
+    uint8_t meta_aad[RICO_AAD_SIZE];
+    assert(frame_header_serialize_aad(&meta_hdr, meta_aad, sizeof(meta_aad)) == 0);
+    assert(crypto_aead_decrypt(meta_dec, meta_enc, meta_len,
+                               meta_tag, server_session_key, meta_hdr.nonce, meta_aad, sizeof(meta_aad)) == 0);
+    meta_dec[meta_len] = '\0';
+    assert(strstr((const char*)meta_dec, "RICO_SESSION_OK_V3|{\"local_ips\":[\"127.0.0.1\",\"10.20.30.40\"]}") != NULL);
+
     // Clean up
     handshake_client_wipe(&client);
     crypto_secure_wipe(cp_priv, sizeof(cp_priv));

@@ -33,6 +33,8 @@ message RunnerInfo {
     bool busy = 6;
     int64 last_rtt_micros = 7;
     string scope_verify_mode = 8;
+    repeated string local_ips = 9;
+    bool nat_detected = 10;
 }
 
 message SlaveHello {
@@ -153,6 +155,7 @@ message RemoteTaskRequest {
     int64 timeout_seconds = 9;
     bool terminate_after_run = 10;
     string signed_scope_token = 11;
+    string workspace_id = 12;
 }
 
 message RemoteTaskResponse {
@@ -194,6 +197,7 @@ message RemoteCampaignRequest {
     int32 max_concurrency = 8;
     int64 timeout_seconds = 9;
     bool terminate_after_run = 10;
+    string workspace_id = 11;
 }
 
 message RemoteCampaignResponse {

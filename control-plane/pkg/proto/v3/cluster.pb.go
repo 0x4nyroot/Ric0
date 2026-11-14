@@ -31,6 +31,8 @@ type RunnerInfo struct {
 	Busy            bool                   `protobuf:"varint,6,opt,name=busy,proto3" json:"busy,omitempty"`
 	LastRttMicros   int64                  `protobuf:"varint,7,opt,name=last_rtt_micros,json=lastRttMicros,proto3" json:"last_rtt_micros,omitempty"`
 	ScopeVerifyMode string                 `protobuf:"bytes,8,opt,name=scope_verify_mode,json=scopeVerifyMode,proto3" json:"scope_verify_mode,omitempty"`
+	LocalIps        []string               `protobuf:"bytes,9,rep,name=local_ips,json=localIps,proto3" json:"local_ips,omitempty"`
+	NatDetected     bool                   `protobuf:"varint,10,opt,name=nat_detected,json=natDetected,proto3" json:"nat_detected,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -119,6 +121,20 @@ func (x *RunnerInfo) GetScopeVerifyMode() string {
 		return x.ScopeVerifyMode
 	}
 	return ""
+}
+
+func (x *RunnerInfo) GetLocalIps() []string {
+	if x != nil {
+		return x.LocalIps
+	}
+	return nil
+}
+
+func (x *RunnerInfo) GetNatDetected() bool {
+	if x != nil {
+		return x.NatDetected
+	}
+	return false
 }
 
 type SlaveHello struct {
@@ -1182,6 +1198,7 @@ type RemoteTaskRequest struct {
 	TimeoutSeconds    int64                  `protobuf:"varint,9,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`
 	TerminateAfterRun bool                   `protobuf:"varint,10,opt,name=terminate_after_run,json=terminateAfterRun,proto3" json:"terminate_after_run,omitempty"`
 	SignedScopeToken  string                 `protobuf:"bytes,11,opt,name=signed_scope_token,json=signedScopeToken,proto3" json:"signed_scope_token,omitempty"`
+	WorkspaceId       string                 `protobuf:"bytes,12,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -1289,6 +1306,13 @@ func (x *RemoteTaskRequest) GetTerminateAfterRun() bool {
 func (x *RemoteTaskRequest) GetSignedScopeToken() string {
 	if x != nil {
 		return x.SignedScopeToken
+	}
+	return ""
+}
+
+func (x *RemoteTaskRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
 	}
 	return ""
 }
@@ -1553,6 +1577,7 @@ type RemoteCampaignRequest struct {
 	MaxConcurrency    int32                  `protobuf:"varint,8,opt,name=max_concurrency,json=maxConcurrency,proto3" json:"max_concurrency,omitempty"`
 	TimeoutSeconds    int64                  `protobuf:"varint,9,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`
 	TerminateAfterRun bool                   `protobuf:"varint,10,opt,name=terminate_after_run,json=terminateAfterRun,proto3" json:"terminate_after_run,omitempty"`
+	WorkspaceId       string                 `protobuf:"bytes,11,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -1655,6 +1680,13 @@ func (x *RemoteCampaignRequest) GetTerminateAfterRun() bool {
 		return x.TerminateAfterRun
 	}
 	return false
+}
+
+func (x *RemoteCampaignRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
 }
 
 type RemoteCampaignResponse struct {
@@ -2189,7 +2221,7 @@ var File_cluster_proto protoreflect.FileDescriptor
 
 const file_cluster_proto_rawDesc = "" +
 	"\n" +
-	"\rcluster.proto\x12\arico.v3\"\x8e\x02\n" +
+	"\rcluster.proto\x12\arico.v3\"\xce\x02\n" +
 	"\n" +
 	"RunnerInfo\x12\x1d\n" +
 	"\n" +
@@ -2201,7 +2233,10 @@ const file_cluster_proto_rawDesc = "" +
 	"\farchitecture\x18\x05 \x01(\tR\farchitecture\x12\x12\n" +
 	"\x04busy\x18\x06 \x01(\bR\x04busy\x12&\n" +
 	"\x0flast_rtt_micros\x18\a \x01(\x03R\rlastRttMicros\x12*\n" +
-	"\x11scope_verify_mode\x18\b \x01(\tR\x0fscopeVerifyMode\"\xba\x02\n" +
+	"\x11scope_verify_mode\x18\b \x01(\tR\x0fscopeVerifyMode\x12\x1b\n" +
+	"\tlocal_ips\x18\t \x03(\tR\blocalIps\x12!\n" +
+	"\fnat_detected\x18\n" +
+	" \x01(\bR\vnatDetected\"\xba\x02\n" +
 	"\n" +
 	"SlaveHello\x12\x19\n" +
 	"\bslave_id\x18\x01 \x01(\tR\aslaveId\x12\x12\n" +
@@ -2298,7 +2333,7 @@ const file_cluster_proto_rawDesc = "" +
 	"\vrevoke_task\x18\x03 \x01(\v2\x18.rico.v3.RevokeTaskOrderH\x00R\n" +
 	"revokeTask\x12)\n" +
 	"\x04ping\x18\x04 \x01(\v2\x13.rico.v3.MasterPingH\x00R\x04pingB\x06\n" +
-	"\x04body\"\xf8\x03\n" +
+	"\x04body\"\x9b\x04\n" +
 	"\x11RemoteTaskRequest\x12\x1f\n" +
 	"\vcampaign_id\x18\x01 \x01(\tR\n" +
 	"campaignId\x12\x19\n" +
@@ -2315,7 +2350,8 @@ const file_cluster_proto_rawDesc = "" +
 	"\x0ftimeout_seconds\x18\t \x01(\x03R\x0etimeoutSeconds\x12.\n" +
 	"\x13terminate_after_run\x18\n" +
 	" \x01(\bR\x11terminateAfterRun\x12,\n" +
-	"\x12signed_scope_token\x18\v \x01(\tR\x10signedScopeToken\x1a=\n" +
+	"\x12signed_scope_token\x18\v \x01(\tR\x10signedScopeToken\x12!\n" +
+	"\fworkspace_id\x18\f \x01(\tR\vworkspaceId\x1a=\n" +
 	"\x0fParametersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd6\x04\n" +
@@ -2345,7 +2381,7 @@ const file_cluster_proto_rawDesc = "" +
 	"targetHost\x12(\n" +
 	"\x10runner_target_ip\x18\x03 \x01(\tR\x0erunnerTargetIp\x12\x12\n" +
 	"\x04zone\x18\x04 \x01(\tR\x04zone\x12\x19\n" +
-	"\bslave_id\x18\x05 \x01(\tR\aslaveId\"\xe6\x03\n" +
+	"\bslave_id\x18\x05 \x01(\tR\aslaveId\"\x89\x04\n" +
 	"\x15RemoteCampaignRequest\x12\x1f\n" +
 	"\vcampaign_id\x18\x01 \x01(\tR\n" +
 	"campaignId\x12\x12\n" +
@@ -2361,7 +2397,8 @@ const file_cluster_proto_rawDesc = "" +
 	"\x0fmax_concurrency\x18\b \x01(\x05R\x0emaxConcurrency\x12'\n" +
 	"\x0ftimeout_seconds\x18\t \x01(\x03R\x0etimeoutSeconds\x12.\n" +
 	"\x13terminate_after_run\x18\n" +
-	" \x01(\bR\x11terminateAfterRun\x1a=\n" +
+	" \x01(\bR\x11terminateAfterRun\x12!\n" +
+	"\fworkspace_id\x18\v \x01(\tR\vworkspaceId\x1a=\n" +
 	"\x0fParametersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe8\x03\n" +
