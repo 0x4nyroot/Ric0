@@ -1,14 +1,39 @@
-id: "plugin-mitre-t1609-container-admin-command"
-name: "Container Administration Command Kubelet Config Audit"
-version: "2.0.0"
-mitre_technique: "T1609"
-tactic: "Execution"
-privilege_level: "unprivileged"
-execution_engine: "native_c_probe"
-symbol: "g_probe_t1609"
-timeout_seconds: 5
-description: "Audits kubelet administration configuration DAC boundaries against unauthorized exec/admin commands."
-expected_evidence:
-  control: "CONTAINER_ADMIN_COMMAND_DAC"
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1609-container-admin-command"
+  name: "Container Administration Command Kubelet Config Audit"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Audits kubelet administration configuration DAC boundaries against unauthorized exec/admin commands."
+  category: "Execution"
+
+mitre_attack:
+  tactic: "TA0002 - Execution"
+  technique_id: "T1609"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
 cleanup:
-  required: false
+  mandatory: true
+  action_type: "in_situ"
+  description: "In-situ LIFO cleanup and bounded arena memory wipe."
+
+evidence_contract:
+  expected_keys:
+    - "verdict"
+    - "status"
+  sha256_hashing: true

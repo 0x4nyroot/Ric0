@@ -225,6 +225,34 @@ size_t probe_engine_filter(const probe_engine_filter_t *filter,
     return matched;
 }
 
+static void probe_json_escape(const char *src, char *dst, size_t dst_cap) {
+    if (!dst || dst_cap == 0) return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t j = 0;
+    for (size_t i = 0; src[i] != '\0' && j + 2 < dst_cap; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '"' || c == '\\') {
+            dst[j++] = '\\';
+            dst[j++] = (char)c;
+        } else if (c == '\n') {
+            dst[j++] = '\\';
+            dst[j++] = 'n';
+        } else if (c == '\r') {
+            dst[j++] = '\\';
+            dst[j++] = 'r';
+        } else if (c == '\t') {
+            dst[j++] = '\\';
+            dst[j++] = 't';
+        } else if (c >= 0x20) {
+            dst[j++] = (char)c;
+        }
+    }
+    dst[j] = '\0';
+}
+
 int probe_engine_export_catalog_json(const probe_engine_filter_t *filter,
                                      memory_arena_t *arena,
                                      char **out_json,
@@ -283,6 +311,11 @@ int probe_engine_export_catalog_json(const probe_engine_filter_t *filter,
         bool supported_on_host = rico_probe_is_supported_on_current_host(p);
         const char *priv_str = (p->required_privilege == RICO_PRIVILEGE_ELEVATED) ? "elevated" : "unprivileged";
 
+        char esc_name[256];
+        char esc_desc[512];
+        probe_json_escape(p->name, esc_name, sizeof(esc_name));
+        probe_json_escape(p->description, esc_desc, sizeof(esc_desc));
+
         n = snprintf(buf + off, cap - off,
                      "%s{\"plugin_id\":\"%s\","
                      "\"name\":\"%s\","
@@ -295,10 +328,10 @@ int probe_engine_export_catalog_json(const probe_engine_filter_t *filter,
                      "\"supported_on_host\":%s}",
                      (written_probes > 0) ? "," : "",
                      p->plugin_id ? p->plugin_id : "",
-                     p->name ? p->name : "",
+                     esc_name,
                      p->technique_id ? p->technique_id : "",
                      p->tactic ? p->tactic : "",
-                     p->description ? p->description : "",
+                     esc_desc,
                      p->version ? p->version : "1.0.0",
                      p->supported_platforms,
                      priv_str,
