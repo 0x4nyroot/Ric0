@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1124.001 - System Time Discovery: NTP Server Spoofing Indicator Probe
+ * T1124.001 - System Time Discovery: NTP Server Spoofing & Config Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -32,57 +32,108 @@ static int probe_t1124_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1124.001", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters",
-        "/etc/systemd/timesyncd.conf", "/etc/ntp.conf");
+    char ntp_server[256] = {0};
+    char ntp_type[64] = {0};
+    rico_probe_path_status_t st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters");
+    (void)rico_probe_read_reg_str(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters",
+        "NtpServer", ntp_server, sizeof(ntp_server));
+    (void)rico_probe_read_reg_str(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters",
+        "Type", ntp_type, sizeof(ntp_type));
+    char safe_srv[256] = {0};
+    rico_probe_sanitize_json_ascii(ntp_server, safe_srv, sizeof(safe_srv));
+    const char *verdict = (st == RICO_PATH_WRITABLE) ? "W32TIME_REGISTRY_WRITABLE" : "W32TIME_PARAMETERS_HARDENED";
+    char telemetry[768];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1124.001\","
+             "\"w32time_reg_status\":\"%s\",\"ntp_server\":\"%s\",\"w32time_type\":\"%s\","
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st), safe_srv, ntp_type, verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1124.001 Windows W32Time NTP audit: %s", verdict);
+    return RICO_PROBE_OK;
 #else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1124.001", RICO_REG_HKLM,
-            "SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters",
-            "/etc/systemd/timesyncd.conf", "/etc/ntp.conf");
-    }
-
-    bool p1_exists = false;
-    bool p1_blocked = true;
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/systemd/timesyncd.conf", &p1_exists, &p1_blocked);
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/ntp.conf", &p2_exists, &p2_blocked);
 
-    /* RFC 5905 48-byte NTPv4 packet: byte 0 = (LI=3 << 6) | (VN=4 << 3) | (Mode=4 Server) = 0xE4, Stratum=0 (KoD) */
-    uint8_t ntp_pkt[48];
-    memset(ntp_pkt, 0, sizeof(ntp_pkt));
-    ntp_pkt[0] = 0xE4U;
-    ntp_pkt[1] = 0x00U; /* Stratum 0 Kiss-o'-Death */
-    memcpy(ntp_pkt + 12, "RATE", 4);
+    static const char *const k_nts_toks[] = { "nts", "NTS", "kod", "restrict default" };
+    bool nts_or_restrict = false;
+    bool chrony_nts = false;
+    (void)rico_probe_scan_file_tokens("/etc/ntp.conf", k_nts_toks, 4, &nts_or_restrict, NULL, NULL, 0);
+    (void)rico_probe_scan_file_tokens("/etc/chrony/chrony.conf", k_nts_toks, 2, &chrony_nts, NULL, NULL, 0);
 
-    uint8_t li = (uint8_t)((ntp_pkt[0] >> 6U) & 0x03U);
-    uint8_t vn = (uint8_t)((ntp_pkt[0] >> 3U) & 0x07U);
-    uint8_t mode = (uint8_t)(ntp_pkt[0] & 0x07U);
-    bool spoof_kod_detected = (li == 3U && vn == 4U && mode == 4U && ntp_pkt[1] == 0U);
-    rico_probe_secure_zero(ntp_pkt, sizeof(ntp_pkt));
+    bool timesync_ntp_line = false;
+    static const char *const k_ts_toks[] = { "NTP=", "FallbackNTP=" };
+    (void)rico_probe_scan_file_tokens("/etc/systemd/timesyncd.conf", k_ts_toks, 2, &timesync_ntp_line, NULL, NULL, 0);
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    int ntp_port = (int)rico_probe_param_get_int(ctx->params_json, "ntp_port", 0);
+    bool udp_attempted = false, udp_replied = false;
+    uint8_t srv_stratum = 0, srv_mode = 0;
+    if (ntp_port > 0 && ntp_port <= 65535) {
+        char ntp_host[128] = "127.0.0.1";
+        (void)rico_probe_param_get_str(ctx->params_json, "ntp_server", ntp_host, sizeof(ntp_host), "127.0.0.1");
+        uint8_t req[48];
+        memset(req, 0, sizeof(req));
+        req[0] = 0x23U; /* LI=0, VN=4, Mode=3 (Client) */
+        uint8_t resp[64];
+        size_t rlen = 0;
+        memset(resp, 0, sizeof(resp));
+        udp_attempted = true;
+        (void)rico_probe_udp_exchange(ntp_host, ntp_port, 1200, req, sizeof(req),
+                                      &udp_replied, resp, sizeof(resp), &rlen);
+        if (udp_replied && rlen >= 2) {
+            srv_mode = (uint8_t)(resp[0] & 0x07U);
+            srv_stratum = resp[1];
+        }
+        rico_probe_secure_zero(resp, sizeof(resp));
+        if (!udp_replied) {
+            char telemetry[512];
+            snprintf(telemetry, sizeof(telemetry),
+                     "{\"technique_id\":\"T1124.001\",\"ntp_udp_attempted\":true,"
+                     "\"ntp_server\":\"%s\",\"ntp_port\":%d,\"target_reachable\":false,"
+                     "\"verdict\":\"NTP_SERVER_UNREACHABLE\",\"status\":\"FAILED\"}",
+                     ntp_host, ntp_port);
+            rico_probe_set_telemetry(ctx, telemetry);
+            snprintf(ctx->message, sizeof(ctx->message), "T1124.001 NTP server %s:%d unreachable", ntp_host, ntp_port);
+            return RICO_PROBE_ERR_FAILED;
+        }
+    }
+
+    const char *verdict;
+    if (!p1_blocked || !p2_blocked) {
+        verdict = "NTP_CONFIG_BOUNDARY_WRITABLE";
+    } else if (udp_replied) {
+        verdict = (srv_stratum == 0) ? "NTP_KOD_STRATUM0_RECEIVED" : "NTP_UDP_SERVER_RESPONDED";
+    } else if (!nts_or_restrict && !chrony_nts) {
+        verdict = "NTP_UNAUTHENTICATED_NO_NTS_HARDENING";
+    } else {
+        verdict = "NTP_TIME_SYNC_CONFIG_HARDENED";
+    }
+
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1124.001\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"ntpv4_kod_spoof_guard_verified\":%s,"
+             "{\"technique_id\":\"T1124.001\",\"chrony_nts_configured\":%s,\"ntp_restrict_or_nts\":%s,"
+             "\"timesyncd_ntp_configured\":%s,\"ntp_udp_attempted\":%s,\"ntp_udp_replied\":%s,"
+             "\"ntp_srv_mode\":%u,\"ntp_srv_stratum\":%u,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             chrony_nts ? "true" : "false", nts_or_restrict ? "true" : "false",
+             timesync_ntp_line ? "true" : "false",
+             udp_attempted ? "true" : "false", udp_replied ? "true" : "false",
+             (unsigned int)srv_mode, (unsigned int)srv_stratum,
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             spoof_kod_detected ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1124.001 NTP Server Spoofing Indicator Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1124.001 NTP time sync & NTS audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }
@@ -109,7 +160,7 @@ const rico_probe_def_t g_probe_t1124_001 = {
     .name                = "System Time Discovery: NTP Server Spoofing Indicator Probe",
     .technique_id        = "T1124.001",
     .tactic              = "discovery",
-    .description         = "In-memory atomic probe auditing /etc/systemd/timesyncd.conf and validating RFC 5905 NTPv4 Stratum/Kiss-o-Death spoofing packet guards",
+    .description         = "Atomic probe auditing chrony/ntpd/timesyncd/W32Time NTS authentication settings, config ACLs, and optional live RFC 5905 UDP NTP response behavior",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

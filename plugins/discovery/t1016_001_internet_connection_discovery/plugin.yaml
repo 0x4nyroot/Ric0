@@ -4,7 +4,7 @@ metadata:
   name: "System Network Configuration Discovery: Internet Connection Discovery Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe inspecting /proc/net/route default gateway entries (00000000) and /etc/resolv.conf egress reachability indicators"
+  description: "Atomic probe parsing /proc/net/route default gateway tables, Windows NLA active probing registry, /etc/resolv.conf ACLs, and optional target HTTP egress reachability"
   category: "Discovery"
 
 mitre_attack:

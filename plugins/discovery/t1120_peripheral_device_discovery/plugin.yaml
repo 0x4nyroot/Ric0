@@ -4,7 +4,7 @@ metadata:
   name: "Peripheral Device Discovery USB and PCI Bus Enumeration Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe enumerating /proc/bus/input/devices and /etc/udev/udev.conf peripheral bus boundaries"
+  description: "Empirical probe counting /proc/bus/input/devices entries, /sys/bus/usb/devices nodes, /sys/block devices, and udev DAC boundaries"
   category: "Discovery"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

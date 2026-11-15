@@ -4,7 +4,7 @@ metadata:
   name: "System Time Discovery: NTP Server Spoofing Indicator Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing /etc/systemd/timesyncd.conf and validating RFC 5905 NTPv4 Stratum/Kiss-o-Death spoofing packet guards"
+  description: "Atomic probe auditing chrony/ntpd/timesyncd/W32Time NTS authentication settings, config ACLs, and optional live RFC 5905 UDP NTP response behavior"
   category: "Discovery"
 
 mitre_attack:
@@ -26,7 +26,7 @@ safety_contract:
   timeout_seconds: 15
   reversibility: "read_only"
   impact_level: "low"
-  requires_network: false
+  requires_network: true
 
 cleanup:
   mandatory: true

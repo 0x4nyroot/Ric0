@@ -4,7 +4,7 @@ metadata:
   name: "System Network Configuration Discovery: Wi-Fi Discovery Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing /proc/net/wireless 802.11 interface telemetry and NetworkManager wireless profile boundaries"
+  description: "Atomic probe enumerating /proc/net/wireless interfaces and auditing NetworkManager/wpa_supplicant profile permissions for unprivileged PSK leakage"
   category: "Discovery"
 
 mitre_attack:

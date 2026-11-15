@@ -31,54 +31,111 @@ static int probe_t1016_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1016.001", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Services\\NlaSvc\\Parameters\\Internet",
-        "/proc/net/route", "/etc/resolv.conf");
+    uint32_t active_probe = 0;
+    rico_probe_path_status_t st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Services\\NlaSvc\\Parameters\\Internet");
+    (void)rico_probe_read_reg_dword(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Services\\NlaSvc\\Parameters\\Internet",
+        "EnableActiveProbing", &active_probe);
+    const char *verdict = (st == RICO_PATH_WRITABLE)
+        ? "NLASVC_INTERNET_PROBE_REG_WRITABLE"
+        : (active_probe ? "WINDOWS_NLA_ACTIVE_PROBING_ENABLED" : "WINDOWS_NLA_CONFIG_HARDENED");
+    char telemetry[768];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1016.001\","
+             "\"nla_reg_status\":\"%s\",\"enable_active_probing\":%u,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st), (unsigned int)active_probe, verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1016.001 Windows NLA internet probing audit: %s", verdict);
+    return RICO_PROBE_OK;
 #else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1016.001", RICO_REG_HKLM,
-            "SYSTEM\\CurrentControlSet\\Services\\NlaSvc\\Parameters\\Internet",
-            "/proc/net/route", "/etc/resolv.conf");
-    }
-
-    bool p1_exists = false;
-    bool p1_blocked = true;
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/proc/net/route", &p1_exists, &p1_blocked);
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/resolv.conf", &p2_exists, &p2_blocked);
 
-    char route_buf[2048];
-    size_t sampled = 0;
-    bool default_gw_present = false;
-    if (rico_probe_read_text_bounded("/proc/net/route", route_buf, sizeof(route_buf), &sampled) == 0 && sampled > 0) {
-        if (strstr(route_buf, "\t00000000\t") != NULL) {
-            default_gw_present = true;
+    int total_routes = 0, default_gw_count = 0;
+    char default_iface[32] = {0};
+    FILE *fp = fopen("/proc/net/route", "r");
+    if (fp) {
+        char line[256];
+        int lineno = 0;
+        while (fgets(line, sizeof(line), fp) != NULL) {
+            lineno++;
+            if (lineno == 1) continue; /* header */
+            char iface[32] = {0}, dest[32] = {0};
+            if (sscanf(line, "%31s %31s", iface, dest) == 2) {
+                total_routes++;
+                if (strcmp(dest, "00000000") == 0) {
+                    default_gw_count++;
+                    if (default_iface[0] == '\0') {
+                        snprintf(default_iface, sizeof(default_iface), "%s", iface);
+                    }
+                }
+            }
+        }
+        fclose(fp);
+    }
+
+    char host[128] = {0};
+    int port = 443;
+    bool port_explicit = false;
+    rico_probe_resolve_target_params(ctx, host, sizeof(host), &port, &port_explicit, 443);
+
+    bool live_attempted = false, live_reachable = false;
+    int http_status = 0;
+    if (port_explicit) {
+        live_attempted = true;
+        char req[512];
+        snprintf(req, sizeof(req), "HEAD / HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n", host, port);
+        rico_probe_http_response_t resp;
+        memset(&resp, 0, sizeof(resp));
+        (void)rico_probe_http_exchange(host, port, req, 2, &resp);
+        live_reachable = resp.connection_success;
+        http_status = resp.http_status;
+        rico_probe_secure_zero(&resp, sizeof(resp));
+        if (!live_reachable) {
+            char telemetry[512];
+            snprintf(telemetry, sizeof(telemetry),
+                     "{\"technique_id\":\"T1016.001\",\"live_probe_attempted\":true,"
+                     "\"target_host\":\"%s\",\"target_port\":%d,\"target_reachable\":false,"
+                     "\"verdict\":\"TARGET_UNREACHABLE\",\"status\":\"FAILED\"}",
+                     host, port);
+            rico_probe_set_telemetry(ctx, telemetry);
+            snprintf(ctx->message, sizeof(ctx->message), "T1016.001 target %s:%d unreachable", host, port);
+            return RICO_PROBE_ERR_FAILED;
         }
     }
-    rico_probe_secure_zero(route_buf, sizeof(route_buf));
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    const char *verdict;
+    if (!p2_blocked) {
+        verdict = "RESOLV_CONF_WRITABLE_WEAKNESS";
+    } else if (live_reachable) {
+        verdict = "DEFAULT_GATEWAY_AND_HTTP_EGRESS_REACHABLE";
+    } else if (default_gw_count > 0) {
+        verdict = "DEFAULT_GATEWAY_ROUTE_ACTIVE";
+    } else {
+        verdict = "NO_DEFAULT_GATEWAY_ROUTE_ISOLATED";
+    }
+
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1016.001\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"default_gateway_route_detected\":%s,\"route_bytes_sampled\":%zu,"
+             "{\"technique_id\":\"T1016.001\",\"total_routes\":%d,\"default_gateway_count\":%d,"
+             "\"default_gateway_iface\":\"%s\",\"live_probe_attempted\":%s,\"target_reachable\":%s,\"http_status\":%d,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             total_routes, default_gw_count, default_iface,
+             live_attempted ? "true" : "false", live_reachable ? "true" : "false", http_status,
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             default_gw_present ? "true" : "false", sampled,
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
-
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1016.001 Internet Connection Discovery Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1016.001 routing & internet connectivity audit (routes=%d, default_gw=%d, iface=%s): %s",
+             total_routes, default_gw_count, default_iface[0] ? default_iface : "none", verdict);
     return RICO_PROBE_OK;
 #endif
 }
@@ -105,7 +162,7 @@ const rico_probe_def_t g_probe_t1016_001 = {
     .name                = "System Network Configuration Discovery: Internet Connection Discovery Probe",
     .technique_id        = "T1016.001",
     .tactic              = "discovery",
-    .description         = "In-memory atomic probe inspecting /proc/net/route default gateway entries (00000000) and /etc/resolv.conf egress reachability indicators",
+    .description         = "Atomic probe parsing /proc/net/route default gateway tables, Windows NLA active probing registry, /etc/resolv.conf ACLs, and optional target HTTP egress reachability",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
