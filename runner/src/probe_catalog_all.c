@@ -416,6 +416,28 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/defense_evasion/t1578_002_delete_cloud_snapshot_guardrail/probe.c"
 #include "../../plugins/defense_evasion/t1578_003_revert_cloud_instance_audit/probe.c"
 
+/* Parti 5 Group 1: Cloud Guardrails, Archive Canaries, IPC & Event-Triggered Persistence Native C Probes (20 Probes) */
+#include "../../plugins/defense_evasion/t1578_004_modify_cloud_instance/probe.c"
+#include "../../plugins/defense_evasion/t1578_005_delete_cloud_instance_guardrail/probe.c"
+#include "../../plugins/collection/t1560_001_archive_via_utility_canary/probe.c"
+#include "../../plugins/collection/t1560_002_archive_via_library_zlib/probe.c"
+#include "../../plugins/collection/t1560_003_archive_via_custom_method/probe.c"
+#include "../../plugins/discovery/t1120_peripheral_device_discovery/probe.c"
+#include "../../plugins/defense_evasion/t1497_virtualization_sandbox_evasion/probe.c"
+#include "../../plugins/lateral_movement/t1534_internal_spearphishing_canary/probe.c"
+#include "../../plugins/execution/t1559_001_ipc_com_object_audit/probe.c"
+#include "../../plugins/execution/t1559_002_dynamic_data_exchange_dde/probe.c"
+#include "../../plugins/execution/t1559_003_xpc_services_audit/probe.c"
+#include "../../plugins/execution/t1569_001_launchctl_service_execution/probe.c"
+#include "../../plugins/privilege_escalation/t1548_abuse_elevation_control_mechanism/probe.c"
+#include "../../plugins/persistence/t1546_001_file_association_hijacking/probe.c"
+#include "../../plugins/persistence/t1546_003_wmi_event_subscription_canary/probe.c"
+#include "../../plugins/persistence/t1546_007_netsh_helper_dll/probe.c"
+#include "../../plugins/persistence/t1546_011_application_shimming_audit/probe.c"
+#include "../../plugins/persistence/t1546_014_emond_persistence/probe.c"
+#include "../../plugins/persistence/t1546_016_installer_packages/probe.c"
+#include "../../plugins/persistence/t1547_007_boot_logon_init_scripts/probe.c"
+
 /* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
@@ -703,6 +725,27 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1578_001);
     probe_engine_register(&g_probe_t1578_002);
     probe_engine_register(&g_probe_t1578_003);
+    /* Parti 5 Group 1 (20 Probes) */
+    probe_engine_register(&g_probe_t1578_004);
+    probe_engine_register(&g_probe_t1578_005);
+    probe_engine_register(&g_probe_t1560_001);
+    probe_engine_register(&g_probe_t1560_002);
+    probe_engine_register(&g_probe_t1560_003);
+    probe_engine_register(&g_probe_t1120);
+    probe_engine_register(&g_probe_t1497);
+    probe_engine_register(&g_probe_t1534);
+    probe_engine_register(&g_probe_t1559_001);
+    probe_engine_register(&g_probe_t1559_002);
+    probe_engine_register(&g_probe_t1559_003);
+    probe_engine_register(&g_probe_t1569_001);
+    probe_engine_register(&g_probe_t1548);
+    probe_engine_register(&g_probe_t1546_001);
+    probe_engine_register(&g_probe_t1546_003);
+    probe_engine_register(&g_probe_t1546_007);
+    probe_engine_register(&g_probe_t1546_011);
+    probe_engine_register(&g_probe_t1546_014);
+    probe_engine_register(&g_probe_t1546_016);
+    probe_engine_register(&g_probe_t1547_007);
 
     /* 100 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
