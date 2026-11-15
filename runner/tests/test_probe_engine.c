@@ -896,6 +896,150 @@ static void test_sdk_audit_and_canary_helpers(void) {
     printf("    ✓ SDK audit_path, read_text_bounded, secure_zero, and canary helpers verified.\n");
 }
 
+static void test_batch5_and_hardened_probes_telemetry(void) {
+    printf("  [TEST] Batch 5 + Batch 1-4 upgraded probes empirical telemetry & platform gating...\n");
+
+    test_http_mock_t http_mock;
+    assert(test_http_mock_start(&http_mock) == 0);
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 2 * 1024 * 1024));
+
+    char *out_json = NULL;
+    size_t out_len = 0;
+
+#ifdef __linux__
+    /* Windows-only and macOS-only probes must fail-closed with PRECHECK (-7) on Linux */
+    static const char *const k_non_linux_probes[] = {
+        "plugin-mitre-t1218-007-msiexec-proxy",
+        "plugin-mitre-t1559-003-xpc-services",
+        "plugin-mitre-t1647-plist-modification",
+        "plugin-mitre-t1546-003-wmi-subscription"
+    };
+    for (size_t i = 0; i < sizeof(k_non_linux_probes) / sizeof(k_non_linux_probes[0]); i++) {
+        arena.offset = 0;
+        out_json = NULL;
+        out_len = 0;
+        int rc = probe_engine_execute(k_non_linux_probes[i], "{}", &arena, &out_json, &out_len);
+        assert(rc == -7);
+    }
+#endif
+
+    /* T1557 AiTM: real kernel sysctl & ARP neighbor table telemetry */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1557-aitm-canary", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"ip_forward\":") != NULL);
+    assert(strstr(out_json, "\"rp_filter\":") != NULL);
+    assert(strstr(out_json, "\"arp_entries\":") != NULL);
+
+    /* T1556.005 Reversible Encryption: real /etc/login.defs byte & KDF audit */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1556-005-reversible-encryption", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"login_defs_bytes_scanned\":") != NULL);
+    assert(strstr(out_json, "\"strong_kdf_detected\":") != NULL);
+
+    /* T1027.001 Binary Padding & T1027.008 Stripped Payloads: ELF inspection on /proc/self/exe */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1027-001-binary-padding", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"section_end_offset\":") != NULL);
+    assert(strstr(out_json, "\"overlay_bytes\":") != NULL);
+    assert(strstr(out_json, "\"trailing_entropy\":") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1027-008-stripped-payloads", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"elf_parsed\":true") != NULL);
+    assert(strstr(out_json, "\"section_header_count\":") != NULL);
+    assert(strstr(out_json, "\"has_symtab\":") != NULL);
+
+    /* T1027.003 Steganography: ephemeral PNG canary roundtrip + custom PNG with 8 trailing bytes */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1027-003-steganography", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"png_trailing_bytes\":16") != NULL);
+    assert(strstr(out_json, "\"canary_roundtrip_verified\":true") != NULL);
+
+    char stego_tmp[128];
+    snprintf(stego_tmp, sizeof(stego_tmp), "/tmp/rric00_test_t1027_003_%ld.png", (long)getpid());
+    static const unsigned char k_png_with_overlay[] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00,
+        0x1F, 0x15, 0xC4, 0x89,
+        0x00, 0x00, 0x00, 0x00, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82,
+        'R', 'I', 'C', 'O', 'P', 'A', 'D', '8'
+    };
+    FILE *fp = fopen(stego_tmp, "wb");
+    assert(fp != NULL);
+    assert(fwrite(k_png_with_overlay, 1, sizeof(k_png_with_overlay), fp) == sizeof(k_png_with_overlay));
+    fclose(fp);
+    char stego_params[256];
+    snprintf(stego_params, sizeof(stego_params), "{\"target_path\":\"%s\"}", stego_tmp);
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1027-003-steganography", stego_params, &arena, &out_json, &out_len) == 0);
+    (void)unlink(stego_tmp);
+    assert(strstr(out_json, "\"png_trailing_bytes\":8") != NULL);
+
+    /* T1560.001 & T1074.001: USTAR tar & local staging canary roundtrip with zero residue */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1560-001-archive-utility", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"tar_canary_verified\":true") != NULL);
+    assert(strstr(out_json, "\"ustar_checksum\":") != NULL);
+    assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1074-001-local-data-staging", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"canary_staged\":true") != NULL);
+    assert(strstr(out_json, "\"canary_verified\":true") != NULL);
+    assert(strstr(out_json, "\"cleanup_success\": true") != NULL);
+    assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+
+    /* T1119 & T1570: Honest Batch 1-4 non-simulated probes */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1119-automated-collection", "{\"target_path\":\"/tmp\"}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"directory_opened\":true") != NULL);
+    assert(strstr(out_json, "\"scanned_entries\":") != NULL);
+    assert(strstr(out_json, "SIMULATED") == NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1570-tool-transfer", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"write_success\":true") != NULL);
+    assert(strstr(out_json, "\"file_verified\":true") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"STAGE_WRITABLE_VERIFIED\"") != NULL);
+    assert(strstr(out_json, "SIMULATED") == NULL);
+
+    /* Live HTTP probes against local mock server: T1552.005 (IMDSv2 PUT+GET), T1539.001 (Set-Cookie & /login 429), T1001.003 */
+    char live_params[192];
+    snprintf(live_params, sizeof(live_params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%u}", http_mock.port);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1552-005-cloud-imds-token", live_params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"imdsv2_put_status\":200") != NULL);
+    assert(strstr(out_json, "\"imdsv1_unauth_get_status\":200") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1539-001-httponly-cookie", live_params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"set_cookie_count\":1") != NULL);
+    assert(strstr(out_json, "\"httponly_present_count\":1") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"HTTPONLY_COOKIE_FLAG_ENFORCED\"") != NULL);
+
+    char login_params[224];
+    snprintf(login_params, sizeof(login_params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%u,\"target_path\":\"/login\"}", http_mock.port);
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1539-001-httponly-cookie", login_params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"http_status\":429") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"RATE_LIMITED_429\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1001-003-protocol-impersonation", live_params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"live_probe_attempted\":true") != NULL);
+    assert(strstr(out_json, "\"target_reachable\":true") != NULL);
+    assert(strstr(out_json, "\"tls_server_hello\":false") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"NON_TLS_PLAINTEXT_PROTOCOL_RESPONSE\"") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    test_http_mock_stop(&http_mock);
+    printf("    ✓ Batch 5 + hardened Batch 1-4 probes empirical telemetry, fail-closed gating, and zero residue verified.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -905,6 +1049,7 @@ int main(void) {
     test_probe_engine_catalog_export();
     test_probe_lifecycle_execution();
     test_all_probes_lifecycle();
+    test_batch5_and_hardened_probes_telemetry();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();

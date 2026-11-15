@@ -1,6 +1,11 @@
 package manifest
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestPhase14ACatalog_Registration(t *testing.T) {
 	if len(Phase14ACatalog) != 25 {
@@ -230,5 +235,62 @@ func TestBatch5Catalog_Registration(t *testing.T) {
 	assertBatchPreservedInUnified(t, "Batch5", Batch5Catalog)
 	if IsBatch5Technique("T9999") {
 		t.Errorf("expected IsBatch5Technique(T9999) to be false")
+	}
+}
+
+func TestBatch5Catalog_ManifestSync(t *testing.T) {
+	pattern := filepath.Join("..", "..", "..", "plugins", "*", "*", "plugin.yaml")
+	matches, err := filepath.Glob(pattern)
+	if err != nil {
+		t.Fatalf("failed to glob plugin manifests: %v", err)
+	}
+	if len(matches) < 475 {
+		t.Fatalf("expected at least 475 plugin manifests on disk, got %d", len(matches))
+	}
+
+	byTech := make(map[string][]*Manifest, len(matches))
+	for _, path := range matches {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("failed reading manifest %s: %v", path, err)
+		}
+		m, err := ValidateYAML(data)
+		if err != nil {
+			t.Fatalf("manifest %s failed ValidateYAML: %v", path, err)
+		}
+		key := m.MitreAttack.TechniqueID
+		if m.MitreAttack.SubtechniqueID != nil && *m.MitreAttack.SubtechniqueID != "" {
+			key = *m.MitreAttack.SubtechniqueID
+		}
+		if key != "" {
+			byTech[key] = append(byTech[key], m)
+		}
+	}
+
+	for techID, entry := range Batch5Catalog {
+		manifests, ok := byTech[techID]
+		if !ok || len(manifests) == 0 {
+			t.Errorf("Batch5Catalog technique %s missing plugin.yaml on disk", techID)
+			continue
+		}
+		expectedRev := entry.DefaultReversibility
+		if expectedRev == "auto_cleanup" {
+			expectedRev = "full"
+		}
+		matched := false
+		for _, m := range manifests {
+			if entry.Name == m.Metadata.Name &&
+				strings.EqualFold(entry.TacticName, m.MitreAttack.Tactic) &&
+				expectedRev == m.SafetyContract.Reversibility {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			m := manifests[0]
+			t.Errorf("Batch5 %s manifest mismatch: catalog=(name=%q, tactic=%q, rev=%q) vs yaml[0]=(id=%q, name=%q, tactic=%q, rev=%q)",
+				techID, entry.Name, entry.TacticName, expectedRev,
+				m.Metadata.ID, m.Metadata.Name, m.MitreAttack.Tactic, m.SafetyContract.Reversibility)
+		}
 	}
 }

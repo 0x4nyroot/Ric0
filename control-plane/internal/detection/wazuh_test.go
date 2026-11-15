@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 )
 
+// TestWazuhProvider_AuthAndPing exercises JWT auth & ping parsing against an in-process HTTP mock (not a live Wazuh manager).
 func TestWazuhProvider_AuthAndPing(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -236,6 +238,7 @@ func TestWazuhProvider_Batch4NetworkAndADProbesCorrelation(t *testing.T) {
 	}
 }
 
+// TestWazuhProvider_Batch5ProbesCorrelation validates alert JSON decoding & verdict correlation using synthetic HTTP mock fixtures (not live SIEM telemetry).
 func TestWazuhProvider_Batch5ProbesCorrelation(t *testing.T) {
 	batch5Techniques := []struct {
 		techID string
@@ -328,5 +331,23 @@ func TestWazuhProvider_Batch5ProbesCorrelation(t *testing.T) {
 		if records[0].Verdict != VerdictDetected {
 			t.Errorf("expected VerdictDetected for %s, got %s", b.techID, records[0].Verdict)
 		}
+	}
+}
+
+func TestWazuhProvider_LiveIntegration(t *testing.T) {
+	baseURL := os.Getenv("RICO_LIVE_WAZUH_URL")
+	if baseURL == "" {
+		t.Skip("RICO_LIVE_WAZUH_URL not set; skipping live Wazuh API integration test")
+	}
+	provider, err := NewWazuhProvider(WazuhConfig{
+		BaseURL:  baseURL,
+		Username: os.Getenv("RICO_LIVE_WAZUH_USER"),
+		Password: os.Getenv("RICO_LIVE_WAZUH_PASSWORD"),
+	})
+	if err != nil {
+		t.Fatalf("NewWazuhProvider failed: %v", err)
+	}
+	if err := provider.Ping(context.Background()); err != nil {
+		t.Fatalf("live Wazuh Ping failed: %v", err)
 	}
 }

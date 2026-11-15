@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -613,7 +614,6 @@ func TestMCP_ServeStdio(t *testing.T) {
 		t.Errorf("unexpected response IDs: %v, %v", resp1.ID, resp2.ID)
 	}
 }
-
 
 func TestMCP_Batch1Probes_ExecuteAndCatalog(t *testing.T) {
 	s := newTestServer()
@@ -1659,5 +1659,90 @@ func TestMCP_WORMIngesterStreaming(t *testing.T) {
 	}
 	if len(mockWORM.tagged) == 0 {
 		t.Errorf("expected corrupted object to be tagged for quarantine")
+	}
+}
+
+func TestMCP_Batch5UpgradedTelemetryAndRunnerLocator(t *testing.T) {
+	// 1. locateRunnerBinary must deterministically select the newest existing binary.
+	tmpRoot := t.TempDir()
+	binDir := filepath.Join(tmpRoot, "bin")
+	runnerBinDir := filepath.Join(tmpRoot, "runner", "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatalf("mkdir bin: %v", err)
+	}
+	if err := os.MkdirAll(runnerBinDir, 0o755); err != nil {
+		t.Fatalf("mkdir runner/bin: %v", err)
+	}
+	rootBin := filepath.Join(binDir, "rico-runner")
+	subBin := filepath.Join(runnerBinDir, "rico-runner")
+	if err := os.WriteFile(rootBin, []byte("old"), 0o755); err != nil {
+		t.Fatalf("write rootBin: %v", err)
+	}
+	if err := os.WriteFile(subBin, []byte("new"), 0o755); err != nil {
+		t.Fatalf("write subBin: %v", err)
+	}
+	older := time.Now().Add(-2 * time.Hour)
+	newer := time.Now().Add(-1 * time.Minute)
+	_ = os.Chtimes(rootBin, older, older)
+	_ = os.Chtimes(subBin, newer, newer)
+
+	chosen, err := locateRunnerBinary(tmpRoot)
+	if err != nil {
+		t.Fatalf("locateRunnerBinary returned unexpected error: %v", err)
+	}
+	if chosen != subBin {
+		t.Errorf("expected newest runner binary %q, got %q", subBin, chosen)
+	}
+
+	_ = os.Chtimes(rootBin, time.Now(), time.Now())
+	chosen, err = locateRunnerBinary(tmpRoot)
+	if err != nil || chosen != rootBin {
+		t.Errorf("expected rootBin %q once newer, got %q (err=%v)", rootBin, chosen, err)
+	}
+
+	// 2. Verify live MCP execution produces empirical telemetry fields (and fail-closed on incompatible OS)
+	s := newTestServer()
+	defer s.Close()
+	ctx := context.Background()
+
+	checks := []struct {
+		techID   string
+		expected []string
+	}{
+		{"T1074.001", []string{`"canary_staged": true`, `"canary_verified": true`, `"cleanup_success": true`, `"system_residue_detected": false`}},
+		{"T1560.001", []string{`"tar_canary_verified": true`, `"ustar_checksum": `}},
+		{"T1027.003", []string{`"png_trailing_bytes": 16`, `"canary_roundtrip_verified": true`}},
+		{"T1556.005", []string{`"login_defs_bytes_scanned": `, `"strong_kdf_detected": `}},
+	}
+	for i, c := range checks {
+		req := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"%s","target_host":"127.0.0.1"}}}`, 3600+i, c.techID)
+		respBytes, err := s.HandleMessage(ctx, []byte(req))
+		if err != nil {
+			t.Fatalf("rico_execute_probe(%s) error: %v", c.techID, err)
+		}
+		var resp Response
+		_ = json.Unmarshal(respBytes, &resp)
+		resMap := resp.Result.(map[string]any)
+		text := resMap["content"].([]any)[0].(map[string]any)["text"].(string)
+		for _, tok := range c.expected {
+			if !strings.Contains(text, tok) {
+				t.Errorf("probe %s missing expected empirical telemetry %q in output: %s", c.techID, tok, text)
+			}
+		}
+	}
+
+	if runtime.GOOS == "linux" {
+		winReq := `{"jsonrpc":"2.0","id":3650,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"T1218.007","target_host":"127.0.0.1"}}}`
+		respBytes, err := s.HandleMessage(ctx, []byte(winReq))
+		if err != nil {
+			t.Fatalf("rico_execute_probe(T1218.007) rpc error: %v", err)
+		}
+		var resp Response
+		_ = json.Unmarshal(respBytes, &resp)
+		resMap := resp.Result.(map[string]any)
+		text := resMap["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !strings.Contains(text, "PRECHECK") && !strings.Contains(text, "failed") {
+			t.Errorf("expected Windows-only T1218.007 to fail closed on Linux, got: %s", text)
+		}
 	}
 }
