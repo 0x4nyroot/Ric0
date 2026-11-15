@@ -4,7 +4,7 @@ metadata:
   name: "Event Triggered Execution: Change Default File Association Boundary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing HKCR exefile shell open command registry and Linux /usr/share/applications/mimeinfo.cache against handler hijacking"
+  description: "Empirical probe auditing XDG mimeinfo.cache/mimeapps.list/.desktop directories on Linux and HKCR/UserChoice associations on Windows"
   category: "Persistence"
 
 mitre_attack:

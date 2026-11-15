@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1546.007 - Event Triggered Execution: Netsh Helper DLL and Network Dispatcher Boundary Probe
+ * T1546.007 - Event Triggered Execution: Windows Netsh Helper DLL Boundary Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -14,11 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
@@ -26,7 +21,7 @@
 static int probe_t1546_007_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
-        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s", ctx->def->plugin_id);
+        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s (Windows-only)", ctx->def->plugin_id);
         return RICO_PROBE_ERR_PRECHECK;
     }
     return RICO_PROBE_OK;
@@ -36,55 +31,26 @@ static int probe_t1546_007_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1546.007", RICO_REG_HKLM,
-        "SOFTWARE\\Microsoft\\NetSh",
-        "/etc/NetworkManager/dispatcher.d", "/etc/network/if-up.d");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1546.007", RICO_REG_HKLM,
-            "SOFTWARE\\Microsoft\\NetSh",
-            "/etc/NetworkManager/dispatcher.d", "/etc/network/if-up.d");
-    }
-
-    bool p1_exists = false;
-    bool p1_blocked = true;
-    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/NetworkManager/dispatcher.d", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
-    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/network/if-up.d", &p2_exists, &p2_blocked);
-
-    bool directive_found = false;
-    size_t sampled_bytes = 0;
-    char cfg_buf[2048];
-    if (rico_probe_read_text_bounded("/etc/NetworkManager/dispatcher.d", cfg_buf, sizeof(cfg_buf), &sampled_bytes) == 0 && sampled_bytes > 0) {
-        if (strstr(cfg_buf, "PATH") != NULL) {
-            directive_found = true;
-        }
-    }
-    rico_probe_secure_zero(cfg_buf, sizeof(cfg_buf));
-
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(RICO_REG_HKLM, "SOFTWARE\\Microsoft\\NetSh");
+    char helper_val[256] = {0};
+    (void)rico_probe_read_reg_str(RICO_REG_HKLM, "SOFTWARE\\Microsoft\\NetSh", "ifmon", helper_val, sizeof(helper_val));
+    const char *bins[] = { "netsh.exe" };
+    char found_bin[256] = {0};
+    bool netsh_present = (rico_probe_check_bin_in_path(bins, 1, found_bin, sizeof(found_bin)) == RICO_PROBE_OK);
+    const char *verdict = (reg_st == RICO_PATH_WRITABLE) ? "NETSH_REG_WRITABLE_HIJACK_RISK" : "NETSH_HELPER_BOUNDARY_INTACT";
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1546.007\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"directive_detected\":%s,\"sampled_bytes\":%zu,"
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1546.007\","
+             "\"netsh_present\":%s,\"ifmon_dll\":\"%s\",\"reg_status\":\"%s\","
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             directive_found ? "true" : "false", sampled_bytes,
-             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
-             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
-             verdict);
-
+             netsh_present ? "true" : "false", helper_val,
+             rico_probe_path_status_str(reg_st), verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1546.007 Event Triggered Execution: Netsh Helper DLL and Network Dispatcher Boundary Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1546.007 Windows Netsh Helper DLL audit: %s", verdict);
     return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message), "T1546.007 targets Windows Netsh Helper DLL persistence");
+    return RICO_PROBE_ERR_PRECHECK;
 #endif
 }
 
@@ -107,12 +73,12 @@ static int probe_t1546_007_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1546_007 = {
     .plugin_id           = "plugin-mitre-t1546-007-netsh-helper",
-    .name                = "Event Triggered Execution: Netsh Helper DLL and Network Dispatcher Boundary Probe",
+    .name                = "Event Triggered Execution: Netsh Helper DLL Boundary Probe",
     .technique_id        = "T1546.007",
     .tactic              = "persistence",
-    .description         = "In-memory atomic probe auditing HKLM NetSh helper DLL registrations and Linux /etc/NetworkManager/dispatcher.d network hook directories",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "Windows-specific atomic probe auditing HKLM\\SOFTWARE\\Microsoft\\NetSh helper DLL registration and write ACLs",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_WINDOWS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1546_007_pre_check,
     .execute             = probe_t1546_007_execute,

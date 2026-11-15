@@ -1,10 +1,10 @@
 schema_version: "3.0"
 metadata:
   id: "plugin-mitre-t1546-011-app-shimming"
-  name: "Event Triggered Execution: Application Shimming SDB and Dynamic Loader Audit Probe"
+  name: "Event Triggered Execution: Application Shimming SDB Audit Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing Windows AppCompatFlags SDB shim registries and Linux /etc/ld.so.conf.d + /etc/ld.so.preload boundaries"
+  description: "Windows-specific atomic probe auditing AppCompatFlags\\Custom SDB registry entries and AppPatch\\Custom file DAC boundaries"
   category: "Persistence"
 
 mitre_attack:
@@ -14,7 +14,6 @@ mitre_attack:
 
 requirements:
   target_os:
-    - "linux"
     - "windows"
   architectures:
     - "x86_64"

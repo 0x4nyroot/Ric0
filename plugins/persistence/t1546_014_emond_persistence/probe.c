@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1546.014 - Event Triggered Execution: Emond and Acpid Event Daemon Rule Audit Probe
+ * T1546.014 - Event Triggered Execution: macOS Emond Persistence Rules Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -14,11 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
@@ -26,7 +21,7 @@
 static int probe_t1546_014_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
-        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s", ctx->def->plugin_id);
+        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s (macOS-only)", ctx->def->plugin_id);
         return RICO_PROBE_ERR_PRECHECK;
     }
     return RICO_PROBE_OK;
@@ -35,62 +30,41 @@ static int probe_t1546_014_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1546_014_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-#if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1546.014", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Services\\EventSystem",
-        "/etc/acpi/events", "/etc/emond.d/rules");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1546.014", RICO_REG_HKLM,
-            "SYSTEM\\CurrentControlSet\\Services\\EventSystem",
-            "/etc/acpi/events", "/etc/emond.d/rules");
-    }
+#if defined(__APPLE__)
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/emond.d/rules", &p1_exists, &p1_blocked);
 
-    bool p1_exists = false;
-    bool p1_blocked = true;
-    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/acpi/events", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/private/var/db/emondClients", &p2_exists, &p2_blocked);
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
-    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/emond.d/rules", &p2_exists, &p2_blocked);
+    int rules_files = 0, rules_writable = 0;
+    bool run_command_found = false;
+    (void)rico_probe_scan_dir_directive("/etc/emond.d/rules", "RunCommand", &rules_files, &rules_writable, &run_command_found, NULL, 0);
 
-    bool directive_found = false;
-    size_t sampled_bytes = 0;
-    char cfg_buf[2048];
-    if (rico_probe_read_text_bounded("/etc/acpi/events", cfg_buf, sizeof(cfg_buf), &sampled_bytes) == 0 && sampled_bytes > 0) {
-        if (strstr(cfg_buf, "event=") != NULL) {
-            directive_found = true;
-        }
-    }
-    rico_probe_secure_zero(cfg_buf, sizeof(cfg_buf));
+    const char *verdict = (!p1_blocked || !p2_blocked || rules_writable > 0)
+        ? "EMOND_RULES_WRITABLE_EXPOSURE"
+        : (run_command_found ? "EMOND_RUNCOMMAND_RULE_PRESENT" : "EMOND_PERSISTENCE_BOUNDARIES_INTACT");
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1546.014\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"directive_detected\":%s,\"sampled_bytes\":%zu,"
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "{\"target_os\":\"macos\",\"technique_id\":\"T1546.014\","
+             "\"emond_rule_files\":%d,\"emond_rule_writable\":%d,\"run_command_rule\":%s,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             directive_found ? "true" : "false", sampled_bytes,
-             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
-             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
-             verdict);
-
+             rules_files, rules_writable, run_command_found ? "true" : "false",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2), verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1546.014 Event Triggered Execution: Emond and Acpid Event Daemon Rule Audit Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1546.014 macOS Emond rule audit: %s", verdict);
     return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message), "T1546.014 targets macOS Event Monitor Daemon (emond)");
+    return RICO_PROBE_ERR_PRECHECK;
 #endif
 }
 
 static int probe_t1546_014_gather_evidence(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_add_evidence(ctx, "emond_event_persistence_audit", "t1546-014-emond", ctx->telemetry_json);
+    return rico_probe_add_evidence(ctx, "emond_persistence_audit", "t1546-014-emond-persistence", ctx->telemetry_json);
 }
 
 static int probe_t1546_014_cleanup(rico_probe_ctx_t *ctx) {
@@ -107,12 +81,12 @@ static int probe_t1546_014_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1546_014 = {
     .plugin_id           = "plugin-mitre-t1546-014-emond-persistence",
-    .name                = "Event Triggered Execution: Emond and Acpid Event Daemon Rule Audit Probe",
+    .name                = "Event Triggered Execution: Emond Event Daemon Rule Audit Probe",
     .technique_id        = "T1546.014",
     .tactic              = "persistence",
-    .description         = "In-memory atomic probe auditing Event Monitor Daemon (/etc/emond.d/rules) and /etc/acpi/events rule directories against event-driven persistence",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "macOS-specific atomic probe iterating /etc/emond.d/rules for writable rules or RunCommand persistence actions",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_MACOS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1546_014_pre_check,
     .execute             = probe_t1546_014_execute,

@@ -4,7 +4,7 @@ metadata:
   name: "Event Triggered Execution: Installer Packages Hook Script Boundary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing Windows Installer policy keys and Linux /etc/apt/apt.conf.d + /var/lib/dpkg/info package hook boundaries"
+  description: "Empirical probe scanning /etc/apt/apt.conf.d Pre/Post-Invoke hooks, /var/lib/dpkg/info scripts, and Windows AlwaysInstallElevated registry state"
   category: "Persistence"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

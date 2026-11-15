@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1546.011 - Event Triggered Execution: Application Shimming SDB and Dynamic Loader Audit Probe
+ * T1546.011 - Event Triggered Execution: Windows Application Shimming SDB Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -14,11 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
@@ -26,7 +21,7 @@
 static int probe_t1546_011_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
-        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s", ctx->def->plugin_id);
+        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s (Windows-only)", ctx->def->plugin_id);
         return RICO_PROBE_ERR_PRECHECK;
     }
     return RICO_PROBE_OK;
@@ -36,55 +31,25 @@ static int probe_t1546_011_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1546.011", RICO_REG_HKLM,
-        "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Custom",
-        "/etc/ld.so.conf.d", "/etc/ld.so.preload");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1546.011", RICO_REG_HKLM,
-            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Custom",
-            "/etc/ld.so.conf.d", "/etc/ld.so.preload");
-    }
-
-    bool p1_exists = false;
-    bool p1_blocked = true;
-    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/ld.so.conf.d", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
-    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/ld.so.preload", &p2_exists, &p2_blocked);
-
-    bool directive_found = false;
-    size_t sampled_bytes = 0;
-    char cfg_buf[2048];
-    if (rico_probe_read_text_bounded("/etc/ld.so.conf.d", cfg_buf, sizeof(cfg_buf), &sampled_bytes) == 0 && sampled_bytes > 0) {
-        if (strstr(cfg_buf, "lib") != NULL) {
-            directive_found = true;
-        }
-    }
-    rico_probe_secure_zero(cfg_buf, sizeof(cfg_buf));
-
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Custom");
+    int sdb_files = 0, sdb_writable = 0;
+    (void)rico_probe_scan_dir_directive("C:\\Windows\\AppPatch\\Custom", NULL, &sdb_files, &sdb_writable, NULL, NULL, 0);
+    const char *verdict = (reg_st == RICO_PATH_WRITABLE || sdb_writable > 0)
+        ? "APPCOMPAT_SHIM_WRITABLE_EXPOSURE"
+        : ((sdb_files > 0) ? "CUSTOM_SDB_SHIMS_PRESENT" : "APPLICATION_SHIM_BOUNDARIES_INTACT");
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1546.011\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"directive_detected\":%s,\"sampled_bytes\":%zu,"
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
-             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             directive_found ? "true" : "false", sampled_bytes,
-             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
-             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
-             verdict);
-
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1546.011\","
+             "\"custom_sdb_files\":%d,\"custom_sdb_writable\":%d,"
+             "\"reg_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             sdb_files, sdb_writable, rico_probe_path_status_str(reg_st), verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1546.011 Event Triggered Execution: Application Shimming SDB and Dynamic Loader Audit Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1546.011 Windows Application Shimming audit: %s", verdict);
     return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message), "T1546.011 targets Windows AppCompat SDB shimming");
+    return RICO_PROBE_ERR_PRECHECK;
 #endif
 }
 
@@ -107,12 +72,12 @@ static int probe_t1546_011_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1546_011 = {
     .plugin_id           = "plugin-mitre-t1546-011-app-shimming",
-    .name                = "Event Triggered Execution: Application Shimming SDB and Dynamic Loader Audit Probe",
+    .name                = "Event Triggered Execution: Application Shimming SDB Audit Probe",
     .technique_id        = "T1546.011",
     .tactic              = "persistence",
-    .description         = "In-memory atomic probe auditing Windows AppCompatFlags SDB shim registries and Linux /etc/ld.so.conf.d + /etc/ld.so.preload boundaries",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "Windows-specific atomic probe auditing AppCompatFlags\\Custom SDB registry entries and AppPatch\\Custom file DAC boundaries",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_WINDOWS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1546_011_pre_check,
     .execute             = probe_t1546_011_execute,
