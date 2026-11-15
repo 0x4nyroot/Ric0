@@ -482,6 +482,28 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/credential_access/t1555_005_password_managers_db_audit/probe.c"
 #include "../../plugins/credential_access/t1649_steal_forge_auth_certificates/probe.c"
 
+/* Parti 5 Group 4: Authentication Process Hardening, Cookie Guards, Reflective/Debugger Evasion & C2 Native C Probes (20 Probes) */
+#include "../../plugins/credential_access/t1556_001_dc_authentication_package/probe.c"
+#include "../../plugins/credential_access/t1556_005_reversible_encryption_ad/probe.c"
+#include "../../plugins/credential_access/t1556_006_mfa_bypass_indicator/probe.c"
+#include "../../plugins/credential_access/t1556_007_hybrid_identity_sync_audit/probe.c"
+#include "../../plugins/credential_access/t1556_008_network_device_auth_secrets/probe.c"
+#include "../../plugins/credential_access/t1539_001_httponly_cookie_flag_bypass/probe.c"
+#include "../../plugins/credential_access/t1539_002_samesite_cookie_enforce_audit/probe.c"
+#include "../../plugins/credential_access/t1557_adversary_in_the_middle_canary/probe.c"
+#include "../../plugins/defense_evasion/t1620_reflective_code_loading_indicator/probe.c"
+#include "../../plugins/defense_evasion/t1622_debugger_evasion_isdebuggerpresent/probe.c"
+#include "../../plugins/defense_evasion/t1656_impersonation_canary/probe.c"
+#include "../../plugins/initial_access/t1659_content_injection_canary/probe.c"
+#include "../../plugins/defense_evasion/t1647_plist_file_modification/probe.c"
+#include "../../plugins/c2/t1008_fallback_channels_canary/probe.c"
+#include "../../plugins/c2/t1102_001_dead_drop_resolver_canary/probe.c"
+#include "../../plugins/c2/t1102_002_bidirectional_web_service_c2/probe.c"
+#include "../../plugins/c2/t1102_003_one_way_web_service_c2/probe.c"
+#include "../../plugins/c2/t1568_003_dns_calculation_canary/probe.c"
+#include "../../plugins/c2/t1583_acquire_infrastructure_indicator/probe.c"
+#include "../../plugins/c2/t1584_compromise_infrastructure_indicator/probe.c"
+
 /* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
@@ -832,6 +854,27 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1555_002);
     probe_engine_register(&g_probe_t1555_005);
     probe_engine_register(&g_probe_t1649);
+    /* Parti 5 Group 4 (20 Probes) */
+    probe_engine_register(&g_probe_t1556_001);
+    probe_engine_register(&g_probe_t1556_005);
+    probe_engine_register(&g_probe_t1556_006);
+    probe_engine_register(&g_probe_t1556_007);
+    probe_engine_register(&g_probe_t1556_008);
+    probe_engine_register(&g_probe_t1539_001);
+    probe_engine_register(&g_probe_t1539_002);
+    probe_engine_register(&g_probe_t1557);
+    probe_engine_register(&g_probe_t1620);
+    probe_engine_register(&g_probe_t1622);
+    probe_engine_register(&g_probe_t1656);
+    probe_engine_register(&g_probe_t1659);
+    probe_engine_register(&g_probe_t1647);
+    probe_engine_register(&g_probe_t1008);
+    probe_engine_register(&g_probe_t1102_001);
+    probe_engine_register(&g_probe_t1102_002);
+    probe_engine_register(&g_probe_t1102_003);
+    probe_engine_register(&g_probe_t1568_003);
+    probe_engine_register(&g_probe_t1583);
+    probe_engine_register(&g_probe_t1584);
 
     /* 100 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
