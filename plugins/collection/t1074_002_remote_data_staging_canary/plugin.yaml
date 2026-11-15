@@ -4,7 +4,7 @@ metadata:
   name: "Data Staged: Remote Data Staging Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing NFS/SMB remote share export configuration boundaries (/etc/exports, /etc/samba/smb.conf) against remote data staging"
+  description: "Atomic probe auditing NFS /etc/exports and Samba /etc/samba/smb.conf for insecure guest/no_root_squash shares alongside optional target port reachability"
   category: "Collection"
 
 mitre_attack:
@@ -26,7 +26,7 @@ safety_contract:
   timeout_seconds: 15
   reversibility: "read_only"
   impact_level: "low"
-  requires_network: false
+  requires_network: true
 
 cleanup:
   mandatory: true

@@ -4,7 +4,7 @@ metadata:
   name: "Data from Configuration Repository: Router Configuration Discovery Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing FRR/Quagga routing daemon and SNMP MIB configuration repository ACL boundaries"
+  description: "Atomic probe scanning /etc/snmp/snmpd.conf for default community strings, /etc/frr/frr.conf for cleartext passwords, ACLs, and optional UDP SNMPv2c GetRequest"
   category: "Collection"
 
 mitre_attack:
@@ -26,7 +26,7 @@ safety_contract:
   timeout_seconds: 15
   reversibility: "read_only"
   impact_level: "low"
-  requires_network: false
+  requires_network: true
 
 cleanup:
   mandatory: true

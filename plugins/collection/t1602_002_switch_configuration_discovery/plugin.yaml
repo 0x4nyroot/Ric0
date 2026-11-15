@@ -4,7 +4,7 @@ metadata:
   name: "Data from Configuration Repository: Switch Configuration Discovery Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing OpenvSwitch/bridge database (/etc/openvswitch/conf.db) and L2 switch configuration repository boundaries"
+  description: "Atomic probe auditing OpenvSwitch conf.db, OVS db.sock, /etc/network/interfaces, /etc/netplan YAML ACLs, and Hyper-V switch registry boundaries"
   category: "Collection"
 
 mitre_attack:

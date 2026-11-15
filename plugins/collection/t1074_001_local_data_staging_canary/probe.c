@@ -14,14 +14,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 #include <stdbool.h>
+#if !defined(_WIN32)
+#include <unistd.h>
+#include <sys/stat.h>
+#endif
 
 #include "rico_probe.h"
 
-static void build_canary_stage_path(char *buf, size_t cap) {
+static void t1074_001_build_stage_path(char *buf, size_t cap) {
 #if defined(_WIN32)
-    snprintf(buf, cap, "C:\\Windows\\Temp\\rico_t1074_001_stage.tmp");
+    const char *tmp = getenv("TEMP");
+    snprintf(buf, cap, "%s\\rico_t1074_001_stage.tmp", (tmp && tmp[0]) ? tmp : "C:\\Windows\\Temp");
 #else
     snprintf(buf, cap, "/tmp/.rico_t1074_001_stage_%ld.tmp", (long)getpid());
 #endif
@@ -39,45 +43,59 @@ static int probe_t1074_001_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1074_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1074.001", RICO_REG_HKCU,
-            "Environment",
-            "/tmp", "/var/tmp");
-    }
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/tmp", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/var/tmp", &p2_exists, &p2_blocked);
 
-    char canary_path[192];
-    build_canary_stage_path(canary_path, sizeof(canary_path));
+    bool tmp_sticky_bit = false;
+#if !defined(_WIN32)
+    struct stat st_tmp;
+    if (stat("/tmp", &st_tmp) == 0) {
+        tmp_sticky_bit = ((st_tmp.st_mode & S_ISVTX) != 0);
+    }
+#endif
+
+    char canary_path[256] = {0};
+    t1074_001_build_stage_path(canary_path, sizeof(canary_path));
 
     const char *canary_payload = "RICO_T1074_001_EPHEMERAL_STAGED_CANARY\n";
     bool staged = false;
     (void)rico_probe_stage_canary_file(canary_path, canary_payload, &staged);
 
-    char read_buf[128];
+    char read_buf[128] = {0};
     size_t read_len = 0;
     bool verified_content = false;
     if (staged && rico_probe_read_text_bounded(canary_path, read_buf, sizeof(read_buf), &read_len) == 0) {
         verified_content = (strstr(read_buf, "RICO_T1074_001_EPHEMERAL_STAGED_CANARY") != NULL);
     }
     rico_probe_secure_zero(read_buf, sizeof(read_buf));
-    /* Immediately remove staged file and also re-verify in cleanup/verify_zero_residue */
     rico_probe_remove_canary_file(canary_path);
 
-    const char *verdict = (staged && verified_content)
-        ? "LOCAL_DATA_STAGING_CANARY_VERIFIED_AND_WIPED"
-        : "LOCAL_DATA_STAGING_BLOCKED";
+    const char *verdict;
+#if !defined(_WIN32)
+    if (p1_exists && !tmp_sticky_bit) {
+        verdict = "TMP_MISSING_STICKY_BIT_STAGING_RISK";
+    } else
+#endif
+    if (staged && verified_content) {
+        verdict = "LOCAL_DATA_STAGING_CANARY_VERIFIED_AND_WIPED";
+    } else {
+        verdict = "LOCAL_DATA_STAGING_BLOCKED";
+    }
 
-    char telemetry[1024];
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1074.001\",\"canary_staged\":%s,"
-             "\"canary_verified\":%s,\"bytes_staged\":%zu,"
+             "{\"technique_id\":\"T1074.001\",\"canary_staged\":%s,\"canary_verified\":%s,"
+             "\"bytes_staged\":%zu,\"tmp_sticky_bit\":%s,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"COMPLETED\"}",
-             staged ? "true" : "false",
-             verified_content ? "true" : "false",
-             read_len,
+             staged ? "true" : "false", verified_content ? "true" : "false", read_len,
+             tmp_sticky_bit ? "true" : "false",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
@@ -92,8 +110,8 @@ static int probe_t1074_001_gather_evidence(rico_probe_ctx_t *ctx) {
 
 static int probe_t1074_001_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    char canary_path[192];
-    build_canary_stage_path(canary_path, sizeof(canary_path));
+    char canary_path[256] = {0};
+    t1074_001_build_stage_path(canary_path, sizeof(canary_path));
     rico_probe_remove_canary_file(canary_path);
     ctx->cleanup_success = true;
     return RICO_PROBE_OK;
@@ -101,12 +119,14 @@ static int probe_t1074_001_cleanup(rico_probe_ctx_t *ctx) {
 
 static int probe_t1074_001_verify_zero_residue(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    char canary_path[192];
-    build_canary_stage_path(canary_path, sizeof(canary_path));
+    char canary_path[256] = {0};
+    t1074_001_build_stage_path(canary_path, sizeof(canary_path));
 #if !defined(_WIN32)
     ctx->system_residue_detected = (access(canary_path, F_OK) == 0);
 #else
-    ctx->system_residue_detected = false;
+    FILE *fp = fopen(canary_path, "rb");
+    if (fp) { fclose(fp); ctx->system_residue_detected = true; }
+    else { ctx->system_residue_detected = false; }
 #endif
     return ctx->system_residue_detected ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
@@ -116,7 +136,7 @@ const rico_probe_def_t g_probe_t1074_001 = {
     .name                = "Data Staged: Local Data Staging Canary Probe",
     .technique_id        = "T1074.001",
     .tactic              = "collection",
-    .description         = "Atomic probe staging and deterministically wiping an ephemeral PID-scoped canary artifact in local staging directory (/tmp) with zero residue",
+    .description         = "Atomic probe auditing /tmp sticky bit hardening and staging/verifying/unlinking an ephemeral PID-scoped canary artifact with zero residue",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

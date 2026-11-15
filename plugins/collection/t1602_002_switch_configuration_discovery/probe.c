@@ -29,10 +29,57 @@ static int probe_t1602_002_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1602_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1602.002", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Services\\VMSMP\\Parameters\\SwitchList",
-        "/etc/openvswitch/conf.db", "/etc/network/interfaces");
+
+#if defined(_WIN32)
+    rico_probe_path_status_t st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Services\\VMSMP\\Parameters\\SwitchList");
+    const char *verdict = (st == RICO_PATH_WRITABLE) ? "HYPERV_SWITCH_REGISTRY_WRITABLE" : "WINDOWS_SWITCH_CONFIG_HARDENED";
+    char telemetry[512];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1602.002\",\"switch_reg_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1602.002 Windows switch config audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/openvswitch/conf.db", &p1_exists, &p1_blocked);
+
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/network/interfaces", &p2_exists, &p2_blocked);
+
+    bool ovs_sock_exists = false, ovs_sock_blocked = true;
+    (void)rico_probe_audit_path("/var/run/openvswitch/db.sock", &ovs_sock_exists, &ovs_sock_blocked);
+
+    int netplan_files = 0, netplan_writable = 0;
+    (void)rico_probe_scan_dir_directive("/etc/netplan", NULL, &netplan_files, &netplan_writable, NULL, NULL, 0);
+
+    int sys_ifaces = 0, tmp_w = 0;
+    (void)rico_probe_scan_dir_directive("/sys/class/net", NULL, &sys_ifaces, &tmp_w, NULL, NULL, 0);
+
+    const char *verdict = (!p1_blocked || !p2_blocked || !ovs_sock_blocked || netplan_writable > 0)
+        ? "SWITCH_OR_NETPLAN_CONFIG_WRITABLE_EXPOSURE"
+        : "SWITCH_CONFIG_REPOSITORY_HARDENED";
+
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"T1602.002\",\"ovs_db_sock_exists\":%s,\"ovs_db_sock_writable\":%s,"
+             "\"netplan_files\":%d,\"netplan_writable\":%d,\"sys_net_entries\":%d,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             ovs_sock_exists ? "true" : "false", (ovs_sock_exists && !ovs_sock_blocked) ? "true" : "false",
+             netplan_files, netplan_writable, sys_ifaces,
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1602.002 switch/OVS/netplan repository audit (netplan=%d, net_ifaces=%d): %s",
+             netplan_files, sys_ifaces, verdict);
+    return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1602_002_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -57,7 +104,7 @@ const rico_probe_def_t g_probe_t1602_002 = {
     .name                = "Data from Configuration Repository: Switch Configuration Discovery Probe",
     .technique_id        = "T1602.002",
     .tactic              = "collection",
-    .description         = "In-memory atomic probe auditing OpenvSwitch/bridge database (/etc/openvswitch/conf.db) and L2 switch configuration repository boundaries",
+    .description         = "Atomic probe auditing OpenvSwitch conf.db, OVS db.sock, /etc/network/interfaces, /etc/netplan YAML ACLs, and Hyper-V switch registry boundaries",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

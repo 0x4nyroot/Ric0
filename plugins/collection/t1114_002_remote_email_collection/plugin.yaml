@@ -4,7 +4,7 @@ metadata:
   name: "Email Collection: Remote Email Collection Boundary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing Exchange EWS/Graph and Dovecot/Postfix IMAP remote mailbox access configuration boundaries"
+  description: "Atomic probe auditing Dovecot/Postfix plaintext auth configuration boundaries and optional live EWS/HTTP endpoint auth posture"
   category: "Collection"
 
 mitre_attack:

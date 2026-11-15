@@ -4,7 +4,7 @@ metadata:
   name: "Email Collection: Local Email Collection Spool Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing local mail spool directories (/var/spool/mail, /var/mail) and Outlook PST/OST registry store boundaries"
+  description: "Atomic probe scanning /var/spool/mail and /var/mail mailbox files for user writeability or auditing Windows Outlook PST store policies"
   category: "Collection"
 
 mitre_attack:

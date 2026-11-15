@@ -4,7 +4,7 @@ metadata:
   name: "Archive Collected Data: Archive via Utility TAR Header Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe constructing a POSIX.1-1988 UStar 512-byte TAR header canary with octal checksum verification and auditing archive utility boundaries"
+  description: "Atomic probe detecting archive utilities in PATH, staging/verifying/unlinking an ephemeral UStar TAR canary file with zero residue, and auditing dpkg/rmt ACLs"
   category: "Collection"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"
@@ -23,7 +24,7 @@ requirements:
 
 safety_contract:
   timeout_seconds: 15
-  reversibility: "read_only"
+  reversibility: "full"
   impact_level: "low"
   requires_network: false
 

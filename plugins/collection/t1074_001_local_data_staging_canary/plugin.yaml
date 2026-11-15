@@ -4,7 +4,7 @@ metadata:
   name: "Data Staged: Local Data Staging Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "Atomic probe staging and deterministically wiping an ephemeral PID-scoped canary artifact in local staging directory (/tmp) with zero residue"
+  description: "Atomic probe auditing /tmp sticky bit hardening and staging/verifying/unlinking an ephemeral PID-scoped canary artifact with zero residue"
   category: "Collection"
 
 mitre_attack:
@@ -24,7 +24,7 @@ requirements:
 
 safety_contract:
   timeout_seconds: 15
-  reversibility: "full_rollback"
+  reversibility: "full"
   impact_level: "low"
   requires_network: false
 

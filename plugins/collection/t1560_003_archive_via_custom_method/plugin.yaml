@@ -4,7 +4,7 @@ metadata:
   name: "Archive Collected Data: Archive via Custom RLE-XOR Method Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe executing custom Run-Length Encoding (RLE) + XOR stream framing and roundtrip verification in bounded stack memory"
+  description: "Atomic probe staging, verifying, and unlinking an obfuscated RLE-XOR archive canary file with zero residue while auditing /etc/magic and /etc/mime.types"
   category: "Collection"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"
@@ -23,7 +24,7 @@ requirements:
 
 safety_contract:
   timeout_seconds: 15
-  reversibility: "read_only"
+  reversibility: "full"
   impact_level: "low"
   requires_network: false
 

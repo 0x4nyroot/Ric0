@@ -4,7 +4,7 @@ metadata:
   name: "Email Collection: Email Forwarding Rule Audit Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing MTA alias tables (/etc/aliases) and evaluating Sieve/Inbox auto-forwarding exfiltration rules"
+  description: "Atomic probe scanning /etc/aliases, Postfix always_bcc/sender_bcc_maps, Dovecot Sieve redirect scripts, and user .forward files for mail exfiltration rules"
   category: "Collection"
 
 mitre_attack:

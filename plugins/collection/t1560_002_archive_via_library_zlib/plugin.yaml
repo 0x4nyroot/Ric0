@@ -4,7 +4,7 @@ metadata:
   name: "Archive Collected Data: Archive via Library RFC1950 Zlib Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe validating RFC 1950 zlib CMF/FLG header modulo-31 invariant and Adler-32 rolling checksum over a bounded canary buffer"
+  description: "Atomic probe probing host libz availability, staging/verifying/unlinking a valid RFC 1950 zlib stream canary file with Adler-32 trailer, and auditing ld.so ACLs"
   category: "Collection"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"
@@ -23,7 +24,7 @@ requirements:
 
 safety_contract:
   timeout_seconds: 15
-  reversibility: "read_only"
+  reversibility: "full"
   impact_level: "low"
   requires_network: false
 

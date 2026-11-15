@@ -29,10 +29,62 @@ static int probe_t1114_001_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1114_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1114.001", RICO_REG_HKCU,
-        "SOFTWARE\\Microsoft\\Office\\16.0\\Outlook\\Search",
-        "/var/spool/mail", "/var/mail");
+
+#if defined(_WIN32)
+    char pst_policy[256] = {0};
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKCU, "SOFTWARE\\Microsoft\\Office\\16.0\\Outlook\\Search");
+    (void)rico_probe_read_reg_str(
+        RICO_REG_HKCU, "SOFTWARE\\Policies\\Microsoft\\Office\\16.0\\Outlook\\PST",
+        "PSTDisableGrow", pst_policy, sizeof(pst_policy));
+    const char *verdict = (reg_st == RICO_PATH_WRITABLE && pst_policy[0] == '\0')
+        ? "OUTLOOK_LOCAL_STORE_AUDIT_EXPOSED"
+        : "OUTLOOK_LOCAL_STORE_HARDENED";
+    char telemetry[768];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1114.001\","
+             "\"outlook_reg_status\":\"%s\",\"pst_disable_grow\":\"%s\","
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(reg_st), pst_policy, verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1114.001 Windows local mail store audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/var/spool/mail", &p1_exists, &p1_blocked);
+
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/var/mail", &p2_exists, &p2_blocked);
+
+    int spool_files = 0, spool_writable = 0, mail_files = 0, mail_writable = 0;
+    char first_writable[128] = {0};
+    (void)rico_probe_scan_dir_directive("/var/spool/mail", NULL, &spool_files, &spool_writable, NULL, first_writable, sizeof(first_writable));
+    (void)rico_probe_scan_dir_directive("/var/mail", NULL, &mail_files, &mail_writable, NULL,
+                                        first_writable[0] ? NULL : first_writable, first_writable[0] ? 0 : sizeof(first_writable));
+
+    int total_writable = spool_writable + mail_writable;
+    const char *verdict = (!p1_blocked || !p2_blocked || total_writable > 0)
+        ? "LOCAL_MAIL_SPOOL_WRITABLE_WEAKNESS"
+        : "LOCAL_MAIL_SPOOL_PERMISSIONS_HARDENED";
+
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"T1114.001\",\"spool_mail_entries\":%d,\"spool_mail_writable\":%d,"
+             "\"var_mail_entries\":%d,\"var_mail_writable\":%d,\"first_writable\":\"%s\","
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             spool_files, spool_writable, mail_files, mail_writable, first_writable,
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1114.001 local mail spool audit (entries=%d, writable=%d): %s",
+             spool_files + mail_files, total_writable, verdict);
+    return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1114_001_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -57,7 +109,7 @@ const rico_probe_def_t g_probe_t1114_001 = {
     .name                = "Email Collection: Local Email Collection Spool Probe",
     .technique_id        = "T1114.001",
     .tactic              = "collection",
-    .description         = "In-memory atomic probe auditing local mail spool directories (/var/spool/mail, /var/mail) and Outlook PST/OST registry store boundaries",
+    .description         = "Atomic probe scanning /var/spool/mail and /var/mail mailbox files for user writeability or auditing Windows Outlook PST store policies",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
