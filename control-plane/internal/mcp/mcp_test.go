@@ -1354,7 +1354,7 @@ func TestMCP_Batch4Probes_ExecuteAndCatalog(t *testing.T) {
 	s := newTestServer()
 	ctx := context.Background()
 
-	// 1. Verify rico_plugin_catalog includes Batch4 compiled pure C probes and updated native_c_count >= 365
+	// 1. Verify rico_plugin_catalog includes Batch4 compiled pure C probes and updated native_c_count >= 464
 	catReq := `{"jsonrpc":"2.0","id":2401,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":100}}}`
 	catBytes, err := s.HandleMessage(ctx, []byte(catReq))
 	if err != nil {
@@ -1363,8 +1363,8 @@ func TestMCP_Batch4Probes_ExecuteAndCatalog(t *testing.T) {
 	var catResp Response
 	_ = json.Unmarshal(catBytes, &catResp)
 	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(catText, `"native_c_count": 365`) || !strings.Contains(catText, `"phase": "Batch4"`) {
-		t.Errorf("expected native_c_count: 365 and Batch4 probes in rico_plugin_catalog, got: %s", catText)
+	if !strings.Contains(catText, `"native_c_count": 464`) || !strings.Contains(catText, `"phase": "Batch4"`) {
+		t.Errorf("expected native_c_count: 464 and Batch4 probes in rico_plugin_catalog, got: %s", catText)
 	}
 
 	// 2. Verify rico_plugin_info and live in-situ C execution across Batch 4 groups (4A, 4B, 4C, 4D)
@@ -1407,6 +1407,68 @@ func TestMCP_Batch4Probes_ExecuteAndCatalog(t *testing.T) {
 		execText := execMap["content"].([]any)[0].(map[string]any)["text"].(string)
 		if !strings.Contains(execText, `"status": "SUCCESS"`) || !strings.Contains(execText, `"system_residue_detected": false`) {
 			t.Errorf("expected SUCCESS and zero residue for Batch 4 probe %s, got: %s", techID, execText)
+		}
+	}
+}
+
+func TestMCP_Batch5Probes_ExecuteAndCatalog(t *testing.T) {
+	s := newTestServer()
+	ctx := context.Background()
+
+	// 1. Verify rico_plugin_catalog includes Batch5 compiled pure C probes and updated native_c_count == 464
+	catReq := `{"jsonrpc":"2.0","id":2501,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":100}}}`
+	catBytes, err := s.HandleMessage(ctx, []byte(catReq))
+	if err != nil {
+		t.Fatalf("rico_plugin_catalog failed: %v", err)
+	}
+	var catResp Response
+	_ = json.Unmarshal(catBytes, &catResp)
+	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(catText, `"native_c_count": 464`) || !strings.Contains(catText, `"phase": "Batch5"`) {
+		t.Errorf("expected native_c_count: 464 and Batch5 probes in rico_plugin_catalog, got: %s", catText)
+	}
+
+	// 2. Verify rico_plugin_info and live in-situ C execution across Batch 5 groups (5A..5E)
+	sampleProbes := []string{
+		"T1578.004", // 5A: Revert cloud instance state audit
+		"T1560.001", // 5A: Archive via utility tar canary
+		"T1546.001", // 5A: Change default file association DAC audit
+		"T1574.008", // 5B: Path interception by search order audit
+		"T1027.003", // 5B: Steganography PNG ancillary chunk canary
+		"T1003.006", // 5C: DCSync DSGetNCChanges ACL audit
+		"T1552.005", // 5C: Cloud instance metadata API IMDSv2 token audit
+		"T1556.001", // 5D: Domain Controller authentication PAM stack audit
+		"T1074.001", // 5E: Local data staging canary
+		"T1037.005", // 5E: Startup items systemd generator DAC audit
+	}
+
+	for idx, techID := range sampleProbes {
+		infoReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"%s"}}}`, 2510+idx, techID)
+		infoBytes, err := s.HandleMessage(ctx, []byte(infoReq))
+		if err != nil {
+			t.Fatalf("rico_plugin_info(%s) error: %v", techID, err)
+		}
+		var infoResp Response
+		_ = json.Unmarshal(infoBytes, &infoResp)
+		infoText := infoResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !strings.Contains(infoText, `"phase": "Batch5"`) || !strings.Contains(infoText, `"pure_c_probe": true`) {
+			t.Errorf("expected Batch5 pure_c_probe metadata for %s, got: %s", techID, infoText)
+		}
+
+		execReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"%s","target_host":"127.0.0.1"}}}`, 2550+idx, techID)
+		execBytes, err := s.HandleMessage(ctx, []byte(execReq))
+		if err != nil {
+			t.Fatalf("rico_execute_probe(%s) error: %v", techID, err)
+		}
+		var execResp Response
+		_ = json.Unmarshal(execBytes, &execResp)
+		execMap := execResp.Result.(map[string]any)
+		if isErr, _ := execMap["isError"].(bool); isErr {
+			t.Fatalf("unexpected execution error for Batch 5 probe %s: %v", techID, execMap)
+		}
+		execText := execMap["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !strings.Contains(execText, `"status": "SUCCESS"`) || !strings.Contains(execText, `"system_residue_detected": false`) {
+			t.Errorf("expected SUCCESS and zero residue for Batch 5 probe %s, got: %s", techID, execText)
 		}
 	}
 }
