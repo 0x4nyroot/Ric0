@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1003.007 - OS Credential Dumping: Proc Filesystem Memory Audit Probe
+ * T1003.007 - OS Credential Dumping: /proc Filesystem Memory & Ptrace Scope Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -15,6 +15,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#if !defined(_WIN32)
+#include <unistd.h>
+#include <fcntl.h>
+#endif
 
 #include "rico_probe.h"
 
@@ -29,10 +33,65 @@ static int probe_t1003_007_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1003_007_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1003.007", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Control\\Lsa",
-        "/proc/sys/kernel/yama/ptrace_scope", "/proc/1/mem");
+
+#if defined(_WIN32)
+    snprintf(ctx->message, sizeof(ctx->message), "T1003.007 targets Linux /proc filesystem memory; unsupported on Windows");
+    return RICO_PROBE_ERR_PRECHECK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/proc/sys/kernel/yama/ptrace_scope", &p1_exists, &p1_blocked);
+
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/proc/1/mem", &p2_exists, &p2_blocked);
+
+    int ptrace_scope = -1;
+    (void)rico_probe_read_sysctl_int("/proc/sys/kernel/yama/ptrace_scope", &ptrace_scope);
+
+    bool pid1_mem_readable = false;
+    int mfd = open("/proc/1/mem", O_RDONLY);
+    if (mfd >= 0) {
+        pid1_mem_readable = true;
+        close(mfd);
+    }
+
+    bool pid1_env_readable = false;
+    int efd = open("/proc/1/environ", O_RDONLY);
+    if (efd >= 0) {
+        pid1_env_readable = true;
+        close(efd);
+    }
+
+    const char *verdict;
+    if (pid1_mem_readable || pid1_env_readable) {
+        verdict = "PROC_PID1_MEMORY_READABLE_EXPOSURE";
+    } else if (ptrace_scope == 0) {
+        verdict = "YAMA_PTRACE_UNRESTRICTED_EXPOSURE";
+    } else if (!p1_blocked) {
+        verdict = "PTRACE_SYSCTL_WRITABLE_EXPOSURE";
+    } else {
+        verdict = "PROC_MEMORY_ACCESS_RESTRICTED";
+    }
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"T1003.007\",\"yama_ptrace_scope\":%d,"
+             "\"pid1_mem_readable\":%s,\"pid1_environ_readable\":%s,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             ptrace_scope,
+             pid1_mem_readable ? "true" : "false", pid1_env_readable ? "true" : "false",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1003.007 /proc memory audit (ptrace_scope=%d, pid1_mem=%s): %s",
+             ptrace_scope, pid1_mem_readable ? "readable" : "blocked", verdict);
+    return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1003_007_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -57,9 +116,9 @@ const rico_probe_def_t g_probe_t1003_007 = {
     .name                = "OS Credential Dumping: Proc Filesystem Memory Audit Probe",
     .technique_id        = "T1003.007",
     .tactic              = "credential_access",
-    .description         = "In-memory atomic probe auditing Linux /proc/sys/kernel/yama/ptrace_scope and /proc/[pid]/mem credential scraping protections",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "Empirical Linux probe checking Yama ptrace_scope and testing read access boundaries against /proc/1/mem and /proc/1/environ",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1003_007_pre_check,
     .execute             = probe_t1003_007_execute,

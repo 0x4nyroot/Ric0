@@ -1,10 +1,10 @@
 schema_version: "3.0"
 metadata:
   id: "plugin-mitre-t1552-007-container-api-creds"
-  name: "Unsecured Credentials: Container API Credentials Audit Probe"
+  name: "Unsecured Credentials: Container API"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing Kubernetes serviceaccount bearer token mount and container runtime socket ACL boundaries"
+  description: "In-memory atomic probe auditing Kubernetes serviceaccount bearer token mounts, Docker socket RW access, ~/.kube/config, ~/.docker/config.json, and container cgroup context"
   category: "Credential Access"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

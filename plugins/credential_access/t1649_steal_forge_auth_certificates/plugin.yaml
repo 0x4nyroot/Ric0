@@ -1,10 +1,10 @@
 schema_version: "3.0"
 metadata:
   id: "plugin-mitre-t1649-auth-certificates"
-  name: "Steal or Forge Authentication Certificates Probe"
+  name: "Steal or Forge Authentication Certificates"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing PKI private key store permissions and X.509 ClientAuth/SmartcardLogon EKU OID indicators"
+  description: "In-memory atomic probe auditing /etc/ssl/private, /etc/pki/tls/private, and Windows MY/CertSvc stores for readable PEM private keys or writable ACLs"
   category: "Credential Access"
 
 mitre_attack:

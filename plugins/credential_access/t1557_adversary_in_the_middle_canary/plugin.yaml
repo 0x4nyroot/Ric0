@@ -4,7 +4,7 @@ metadata:
   name: "Adversary-in-the-Middle: ARP/IP Forwarding Boundary Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing IPv4 packet forwarding sysctl boundaries and duplicate MAC ARP spoofing table anomalies"
+  description: "Empirical probe reading IPv4 forwarding/ICMP redirect sysctl values and inspecting /proc/net/arp for duplicate MAC spoofing indicators"
   category: "Credential Access"
 
 mitre_attack:
