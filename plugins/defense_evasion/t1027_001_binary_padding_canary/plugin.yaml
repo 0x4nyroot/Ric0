@@ -4,7 +4,7 @@ metadata:
   name: "Obfuscated Files or Information: Binary Padding Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe evaluating EOF null-byte binary padding hash shift while preserving structural ELF/PE header invariants"
+  description: "Atomic probe inspecting ELF file_size vs section table end offsets and trailing Shannon entropy to detect EOF binary padding or overlay payloads"
   category: "Defense Evasion"
 
 mitre_attack:

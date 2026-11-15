@@ -4,7 +4,7 @@ metadata:
   name: "Obfuscated Files or Information: Software Packing Indicator Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe evaluating UPX section signatures and byte-diversity packing heuristics"
+  description: "Atomic probe inspecting ELF PT_LOAD W^X segments, PT_GNU_STACK NX flags, UPX/MPRESS binary signatures, and trailing byte Shannon entropy"
   category: "Defense Evasion"
 
 mitre_attack:

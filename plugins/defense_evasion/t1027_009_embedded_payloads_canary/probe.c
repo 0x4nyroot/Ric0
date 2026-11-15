@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1027.009 - Obfuscated Files or Information: Embedded Payloads Canary Probe
+ * T1027.009 - Obfuscated Files or Information: Embedded Payloads & Overlay Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -31,58 +31,92 @@ static int probe_t1027_009_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1027_009_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1027.009", RICO_REG_HKLM,
-            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Attachments",
-            "/proc/self/exe", "/etc/mime.types");
-    }
+#if defined(_WIN32)
+    rico_probe_path_status_t st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Attachments");
+    const char *verdict = (st == RICO_PATH_WRITABLE) ? "ATTACHMENTS_POLICY_KEY_WRITABLE" : "WINDOWS_ATTACHMENT_POLICY_HARDENED";
+    char telemetry[512];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1027.009\",\"reg_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1027.009 Windows attachment boundary audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/proc/self/exe", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/mime.types", &p2_exists, &p2_blocked);
 
-    uint8_t container[128];
-    memset(container, 0x41, sizeof(container));
-    /* Primary header at offset 0 */
-    memcpy(container, "\x7f""ELF", 4);
-    /* Embedded secondary ELF payload at overlay offset 64, XOR-masked with 0x5A */
-    const uint8_t embedded_plain[16] = "\x7f""ELF_RICO_STAGE2";
-    for (size_t i = 0; i < 16; i++) {
-        container[64 + i] = (uint8_t)(embedded_plain[i] ^ 0x5AU);
-    }
-
-    /* Scan overlay (offset 16..112) for 1-byte XOR-masked ELF magic (\x7fELF) */
-    int found_offset = -1;
-    uint8_t recovered_key = 0;
-    for (size_t off = 16; off + 4 <= sizeof(container); off++) {
-        uint8_t k = (uint8_t)(container[off] ^ 0x7FU);
-        if ((uint8_t)(container[off + 1] ^ k) == 'E' &&
-            (uint8_t)(container[off + 2] ^ k) == 'L' &&
-            (uint8_t)(container[off + 3] ^ k) == 'F') {
-            found_offset = (int)off;
-            recovered_key = k;
-            break;
+    char target_bin[256] = "/proc/self/exe";
+    (void)rico_probe_param_get_str(ctx->params_json, "binary_path", target_bin, sizeof(target_bin), "/proc/self/exe");
+    if (strcmp(target_bin, "/proc/self/exe") == 0) {
+        char tp[256] = {0};
+        if (rico_probe_param_get_str(ctx->params_json, "target_path", tp, sizeof(tp), "") == 0 && tp[0] != '\0') {
+            snprintf(target_bin, sizeof(target_bin), "%s", tp);
         }
     }
 
-    rico_probe_secure_zero(container, sizeof(container));
-    bool overlay_detected = (found_offset == 64 && recovered_key == 0x5AU);
-    const char *verdict = overlay_detected
-        ? "EMBEDDED_OVERLAY_PAYLOAD_DETECTED"
-        : "EMBEDDED_PAYLOAD_MISSED";
+    rico_probe_elf_info_t elf;
+    memset(&elf, 0, sizeof(elf));
+    (void)rico_probe_inspect_elf_file(target_bin, &elf);
 
-    char telemetry[1024];
+    bool embedded_magic_found = false;
+    uint8_t xor_key_found = 0;
+    if (elf.is_elf && elf.overlay_bytes >= 16U) {
+        FILE *fp = fopen(target_bin, "rb");
+        if (fp) {
+            if (fseek(fp, (long)elf.section_end_offset, SEEK_SET) == 0) {
+                uint8_t ov[4096];
+                size_t nr = fread(ov, 1, sizeof(ov), fp);
+                for (size_t off = 0; off + 4 <= nr; off++) {
+                    uint8_t k = (uint8_t)(ov[off] ^ 0x7FU);
+                    if ((uint8_t)(ov[off + 1] ^ k) == 'E' &&
+                        (uint8_t)(ov[off + 2] ^ k) == 'L' &&
+                        (uint8_t)(ov[off + 3] ^ k) == 'F') {
+                        embedded_magic_found = true;
+                        xor_key_found = k;
+                        break;
+                    }
+                }
+                rico_probe_secure_zero(ov, sizeof(ov));
+            }
+            fclose(fp);
+        }
+    }
+
+    const char *verdict;
+    if (!p2_blocked) {
+        verdict = "MIME_TYPES_WRITABLE";
+    } else if (embedded_magic_found) {
+        verdict = "EMBEDDED_ELF_HEADER_IN_OVERLAY_DETECTED";
+    } else if (elf.is_elf && elf.overlay_bytes > 4096U && elf.trailing_entropy > 6.8) {
+        verdict = "HIGH_ENTROPY_OVERLAY_DETECTED";
+    } else if (elf.is_elf) {
+        verdict = "ELF_OVERLAY_CLEAN_NO_EMBEDDED_HEADER";
+    } else {
+        verdict = "TARGET_NOT_ELF_BINARY_AUDITED";
+    }
+
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1027.009\",\"embedded_header_offset\":%d,"
-             "\"recovered_xor_key\":\"0x%02x\",\"overlay_detected\":%s,"
-             "\"verdict\":\"%s\",\"status\":\"COMPLETED\"}",
-             found_offset, (unsigned int)recovered_key,
-             overlay_detected ? "true" : "false",
+             "{\"technique_id\":\"T1027.009\",\"elf_parsed\":%s,\"overlay_bytes\":%llu,"
+             "\"trailing_entropy\":%.3f,\"embedded_elf_in_overlay\":%s,\"recovered_xor_key\":\"0x%02x\","
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             elf.is_elf ? "true" : "false", (unsigned long long)elf.overlay_bytes,
+             elf.trailing_entropy, embedded_magic_found ? "true" : "false", (unsigned int)xor_key_found,
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
-
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1027.009 Embedded Payloads Canary Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1027.009 Overlay & embedded payload audit (overlay=%llu, entropy=%.2f): %s",
+             (unsigned long long)elf.overlay_bytes, elf.trailing_entropy, verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1027_009_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -107,7 +141,7 @@ const rico_probe_def_t g_probe_t1027_009 = {
     .name                = "Obfuscated Files or Information: Embedded Payloads Canary Probe",
     .technique_id        = "T1027.009",
     .tactic              = "defense_evasion",
-    .description         = "In-memory atomic probe detecting XOR-masked secondary executable headers embedded in carrier overlays",
+    .description         = "Atomic probe scanning trailing post-section ELF overlays for embedded or single-byte XOR-masked secondary headers and high-entropy payloads",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

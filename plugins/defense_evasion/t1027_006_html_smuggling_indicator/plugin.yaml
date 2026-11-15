@@ -4,7 +4,7 @@ metadata:
   name: "Obfuscated Files or Information: HTML Smuggling Indicator Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe detecting HTML5 Blob, Uint8Array, atob, and URL.createObjectURL smuggling chains"
+  description: "Atomic HTTP & MIME boundary probe inspecting live responses for Blob/atob/createObjectURL smuggling chains and nosniff/CSP defenses, or auditing /var/www/html and mailcap ACLs"
   category: "Defense Evasion"
 
 mitre_attack:

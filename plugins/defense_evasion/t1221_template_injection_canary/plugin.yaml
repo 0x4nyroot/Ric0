@@ -4,7 +4,7 @@ metadata:
   name: "Template Injection: OOXML Remote Relationship Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe detecting OOXML attachedTemplate TargetMode=External remote relationship injection markers"
+  description: "Atomic probe auditing Office/LibreOffice template directories and staging/verifying/unlinking an ephemeral OOXML TargetMode=External relationship canary file"
   category: "Defense Evasion"
 
 mitre_attack:
@@ -24,7 +24,7 @@ requirements:
 
 safety_contract:
   timeout_seconds: 15
-  reversibility: "read_only"
+  reversibility: "full"
   impact_level: "low"
   requires_network: false
 

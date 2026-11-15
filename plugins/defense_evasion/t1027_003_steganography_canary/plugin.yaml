@@ -4,7 +4,7 @@ metadata:
   name: "Obfuscated Files or Information: Steganography Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe executing 24-bit RGB Least Significant Bit (LSB) steganography encode/decode roundtrip verification"
+  description: "Atomic probe parsing PNG IHDR/IDAT/IEND chunk boundaries for trailing hidden payloads, auditing /usr/share/pixmaps ACLs, and testing an ephemeral PNG canary roundtrip"
   category: "Defense Evasion"
 
 mitre_attack:
@@ -24,7 +24,7 @@ requirements:
 
 safety_contract:
   timeout_seconds: 15
-  reversibility: "read_only"
+  reversibility: "full"
   impact_level: "low"
   requires_network: false
 

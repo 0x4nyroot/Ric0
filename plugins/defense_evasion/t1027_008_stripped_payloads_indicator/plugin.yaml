@@ -4,7 +4,7 @@ metadata:
   name: "Obfuscated Files or Information: Stripped Payloads Indicator Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe inspecting ELF64 section header metadata and stripped symbol table indicators"
+  description: "Atomic probe parsing ELF section headers (.symtab, .debug_info) and strip utility availability to detect stripped payload indicators"
   category: "Defense Evasion"
 
 mitre_attack:

@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1027.001 - Obfuscated Files or Information: Binary Padding Canary Probe
+ * T1027.001 - Obfuscated Files or Information: Binary Padding Overlay Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -19,15 +19,6 @@
 
 #include "rico_probe.h"
 
-static uint64_t fnv1a64_compute(const uint8_t *buf, size_t len) {
-    uint64_t h = 14695981039346656037ULL;
-    for (size_t i = 0; i < len; i++) {
-        h ^= (uint64_t)buf[i];
-        h *= 1099511628211ULL;
-    }
-    return h;
-}
-
 static int probe_t1027_001_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
@@ -40,57 +31,70 @@ static int probe_t1027_001_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1027_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1027.001", RICO_REG_HKLM,
-            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Attachments",
-            "/proc/self/exe", "/etc/ld.so.preload");
+#if defined(_WIN32)
+    rico_probe_path_status_t st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Attachments");
+    const char *verdict = (st == RICO_PATH_WRITABLE) ? "ATTACHMENTS_POLICY_KEY_WRITABLE" : "WINDOWS_ATTACHMENT_POLICY_HARDENED";
+    char telemetry[512];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1027.001\",\"reg_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1027.001 Windows attachment & overlay boundary audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/proc/self/exe", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/ld.so.preload", &p2_exists, &p2_blocked);
+
+    char target_bin[256] = "/proc/self/exe";
+    (void)rico_probe_param_get_str(ctx->params_json, "binary_path", target_bin, sizeof(target_bin), "/proc/self/exe");
+    if (strcmp(target_bin, "/proc/self/exe") == 0) {
+        char tp[256] = {0};
+        if (rico_probe_param_get_str(ctx->params_json, "target_path", tp, sizeof(tp), "") == 0 && tp[0] != '\0') {
+            snprintf(target_bin, sizeof(target_bin), "%s", tp);
+        }
     }
 
-    uint8_t binary_buf[192];
-    memset(binary_buf, 0, sizeof(binary_buf));
-    /* Synthetic 64-byte ELF64 header +canary code section */
-    binary_buf[0] = 0x7FU;
-    binary_buf[1] = 'E';
-    binary_buf[2] = 'L';
-    binary_buf[3] = 'F';
-    binary_buf[4] = 2U; /* ELFCLASS64 */
-    binary_buf[5] = 1U; /* ELFDATA2LSB */
-    binary_buf[6] = 1U; /* EV_CURRENT */
-    memcpy(binary_buf + 16, "RICO_T1027_001_CANARY_CODE_BLOCK", 32);
+    rico_probe_elf_info_t elf;
+    memset(&elf, 0, sizeof(elf));
+    (void)rico_probe_inspect_elf_file(target_bin, &elf);
 
-    uint64_t base_hash = fnv1a64_compute(binary_buf, 64);
-    /* Append 128 bytes of NOP/null padding at EOF */
-    memset(binary_buf + 64, 0x90, 64);
-    memset(binary_buf + 128, 0x00, 64);
-    uint64_t padded_hash = fnv1a64_compute(binary_buf, 192);
-    uint64_t section_hash = fnv1a64_compute(binary_buf, 64);
+    const char *verdict;
+    if (!p2_blocked) {
+        verdict = "LD_SO_PRELOAD_WRITABLE";
+    } else if (elf.is_elf && elf.overlay_bytes > 4096U) {
+        verdict = "LARGE_ELF_TRAILING_OVERLAY_DETECTED";
+    } else if (elf.is_elf) {
+        verdict = "ELF_OVERLAY_BOUNDS_CLEAN";
+    } else {
+        verdict = "TARGET_NOT_ELF_BINARY_BOUNDARY_AUDITED";
+    }
 
-    bool file_hash_shifted = (base_hash != padded_hash);
-    bool section_hash_invariant = (base_hash == section_hash);
-    rico_probe_secure_zero(binary_buf, sizeof(binary_buf));
-
-    const char *verdict = (file_hash_shifted && section_hash_invariant)
-        ? "SECTION_INVARIANT_PADDING_DETECTED"
-        : "PADDING_CHECK_FAILED";
-
-    char telemetry[1024];
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1027.001\",\"base_size\":64,\"padded_size\":192,"
-             "\"base_fnv1a\":\"%016llx\",\"padded_fnv1a\":\"%016llx\","
-             "\"file_hash_shifted\":%s,\"section_hash_invariant\":%s,"
-             "\"verdict\":\"%s\",\"status\":\"COMPLETED\"}",
-             (unsigned long long)base_hash, (unsigned long long)padded_hash,
-             file_hash_shifted ? "true" : "false",
-             section_hash_invariant ? "true" : "false",
+             "{\"technique_id\":\"T1027.001\",\"elf_parsed\":%s,\"file_size\":%llu,"
+             "\"section_end_offset\":%llu,\"overlay_bytes\":%llu,\"trailing_entropy\":%.3f,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             elf.is_elf ? "true" : "false",
+             (unsigned long long)elf.file_size,
+             (unsigned long long)elf.section_end_offset,
+             (unsigned long long)elf.overlay_bytes,
+             elf.trailing_entropy,
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
-
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1027.001 Binary Padding Canary Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1027.001 ELF overlay inspection (file=%llu, section_end=%llu, overlay=%llu): %s",
+             (unsigned long long)elf.file_size, (unsigned long long)elf.section_end_offset,
+             (unsigned long long)elf.overlay_bytes, verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1027_001_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -115,7 +119,7 @@ const rico_probe_def_t g_probe_t1027_001 = {
     .name                = "Obfuscated Files or Information: Binary Padding Canary Probe",
     .technique_id        = "T1027.001",
     .tactic              = "defense_evasion",
-    .description         = "In-memory atomic probe evaluating EOF null-byte binary padding hash shift while preserving structural ELF/PE header invariants",
+    .description         = "Atomic probe inspecting ELF file_size vs section table end offsets and trailing Shannon entropy to detect EOF binary padding or overlay payloads",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

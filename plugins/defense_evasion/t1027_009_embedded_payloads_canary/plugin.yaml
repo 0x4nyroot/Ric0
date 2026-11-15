@@ -4,7 +4,7 @@ metadata:
   name: "Obfuscated Files or Information: Embedded Payloads Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe detecting XOR-masked secondary executable headers embedded in carrier overlays"
+  description: "Atomic probe scanning trailing post-section ELF overlays for embedded or single-byte XOR-masked secondary headers and high-entropy payloads"
   category: "Defense Evasion"
 
 mitre_attack:

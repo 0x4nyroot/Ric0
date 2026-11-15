@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1027.007 - Obfuscated Files or Information: Dynamic API Resolution Probe
+ * T1027.007 - Obfuscated Files or Information: Dynamic API Resolution Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -19,16 +19,6 @@
 
 #include "rico_probe.h"
 
-static uint32_t ror13_hash_symbol(const char *sym) {
-    uint32_t h = 0;
-    if (!sym) return 0;
-    for (size_t i = 0; sym[i] != '\0'; i++) {
-        h = (h >> 13U) | (h << (32U - 13U));
-        h += (uint32_t)(uint8_t)sym[i];
-    }
-    return h;
-}
-
 static int probe_t1027_007_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
@@ -41,49 +31,78 @@ static int probe_t1027_007_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1027_007_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1027.007", RICO_REG_HKLM,
-            "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\KnownDLLs",
-            "/etc/ld.so.cache", "/etc/ld.so.conf");
-    }
-
-    static const char *const export_table[4] = {
-        "LoadLibraryA",
-        "GetProcAddress",
-        "VirtualAlloc",
-        "NtProtectVirtualMemory"
-    };
-
-    uint32_t target_hash = ror13_hash_symbol("GetProcAddress");
-    int matched_idx = -1;
-    for (int i = 0; i < 4; i++) {
-        if (ror13_hash_symbol(export_table[i]) == target_hash) {
-            matched_idx = i;
-            break;
-        }
-    }
-
-    bool resolution_verified = (matched_idx == 1 && target_hash != 0U);
-    const char *verdict = resolution_verified
-        ? "ROR13_API_HASH_RESOLUTION_DETECTED"
-        : "API_HASH_RESOLUTION_FAILED";
-
-    char telemetry[1024];
+#if defined(_WIN32)
+    uint32_t safe_dll = 1U;
+    rico_probe_path_status_t st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\KnownDLLs");
+    (void)rico_probe_read_reg_dword(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\Session Manager",
+        "SafeDllSearchMode", &safe_dll);
+    const char *verdict = (st == RICO_PATH_WRITABLE)
+        ? "KNOWNDLLS_REGISTRY_WRITABLE"
+        : (safe_dll ? "WINDOWS_KNOWNDLLS_AND_SAFEDLL_HARDENED" : "WINDOWS_SAFEDLL_SEARCH_DISABLED");
+    char telemetry[768];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1027.007\",\"ror13_target_hash\":\"0x%08x\","
-             "\"matched_export_index\":%d,\"resolution_verified\":%s,"
-             "\"verdict\":\"%s\",\"status\":\"COMPLETED\"}",
-             (unsigned int)target_hash, matched_idx,
-             resolution_verified ? "true" : "false",
-             verdict);
-
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1027.007\","
+             "\"knowndlls_reg_status\":\"%s\",\"safe_dll_search_mode\":%u,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st), (unsigned int)safe_dll, verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1027.007 Dynamic API Resolution Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1027.007 Windows KnownDLLs & SafeDll audit: %s", verdict);
     return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/ld.so.cache", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/ld.so.conf", &p2_exists, &p2_blocked);
+
+    bool preload_exists = false, preload_blocked = true;
+    (void)rico_probe_audit_path("/etc/ld.so.preload", &preload_exists, &preload_blocked);
+
+    const char *ld_preload_env = getenv("LD_PRELOAD");
+    const char *ld_path_env = getenv("LD_LIBRARY_PATH");
+    bool env_hook_active = ((ld_preload_env && ld_preload_env[0]) || (ld_path_env && ld_path_env[0]));
+
+    char target_bin[256] = "/proc/self/exe";
+    (void)rico_probe_param_get_str(ctx->params_json, "binary_path", target_bin, sizeof(target_bin), "/proc/self/exe");
+
+    static const char *const k_dyn_apis[] = { "dlsym", "dlopen", "GetProcAddress", "LoadLibraryA" };
+    bool dyn_api_symbols = false;
+    char matched_api[32] = {0};
+    (void)rico_probe_scan_file_tokens(target_bin, k_dyn_apis, 4, &dyn_api_symbols, NULL, matched_api, sizeof(matched_api));
+
+    const char *verdict;
+    if (!p1_blocked || !p2_blocked || !preload_blocked) {
+        verdict = "DYNAMIC_LINKER_CACHE_OR_PRELOAD_WRITABLE";
+    } else if (env_hook_active) {
+        verdict = "LD_PRELOAD_OR_LIBRARY_PATH_SET";
+    } else if (preload_exists) {
+        verdict = "ETC_LD_SO_PRELOAD_FILE_PRESENT";
+    } else {
+        verdict = dyn_api_symbols ? "DYNAMIC_API_RESOLVER_SYMBOLS_OBSERVED" : "DYNAMIC_LINKER_BOUNDARIES_HARDENED";
+    }
+
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"T1027.007\",\"ld_preload_env_set\":%s,\"ld_library_path_set\":%s,"
+             "\"etc_ld_so_preload_exists\":%s,\"dyn_api_symbol_matched\":%s,\"matched_symbol\":\"%s\","
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             (ld_preload_env && ld_preload_env[0]) ? "true" : "false",
+             (ld_path_env && ld_path_env[0]) ? "true" : "false",
+             preload_exists ? "true" : "false",
+             dyn_api_symbols ? "true" : "false", matched_api,
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1027.007 Dynamic API resolution & ld.so boundary audit (dyn_sym=%s): %s",
+             dyn_api_symbols ? matched_api : "none", verdict);
+    return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1027_007_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -108,7 +127,7 @@ const rico_probe_def_t g_probe_t1027_007 = {
     .name                = "Obfuscated Files or Information: Dynamic API Resolution Probe",
     .technique_id        = "T1027.007",
     .tactic              = "defense_evasion",
-    .description         = "In-memory atomic probe evaluating ROR13 export symbol hash resolution against GetProcAddress/dlsym obfuscation",
+    .description         = "Atomic probe auditing ld.so.cache, ld.so.preload, LD_PRELOAD env injection, KnownDLLs/SafeDllSearchMode, and dlopen/dlsym binary symbol indicators",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

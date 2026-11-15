@@ -4,7 +4,7 @@ metadata:
   name: "Obfuscated Files or Information: Command Obfuscation Token Insertion Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe normalizing caret, quote, and backtick token-inserted command strings for EDR command-line inspection"
+  description: "Atomic probe auditing /proc/self/cmdline, auditd execve logging rules, /etc/bash.bashrc and /etc/profile ACLs, and Windows ScriptBlockLogging policies"
   category: "Defense Evasion"
 
 mitre_attack:

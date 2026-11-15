@@ -15,8 +15,6 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
@@ -33,48 +31,73 @@ static int probe_t1027_008_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1027_008_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1027.008", RICO_REG_HKLM,
-            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options",
-            "/proc/self/exe", "/etc/ld.so.cache");
+#if defined(_WIN32)
+    rico_probe_path_status_t st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options");
+    const char *verdict = (st == RICO_PATH_WRITABLE) ? "IFEO_REGISTRY_WRITABLE" : "WINDOWS_IFEO_BOUNDARY_HARDENED";
+    char telemetry[512];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1027.008\",\"ifeo_reg_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1027.008 Windows IFEO boundary audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/proc/self/exe", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/ld.so.cache", &p2_exists, &p2_blocked);
+
+    char target_bin[256] = "/proc/self/exe";
+    (void)rico_probe_param_get_str(ctx->params_json, "binary_path", target_bin, sizeof(target_bin), "/proc/self/exe");
+    if (strcmp(target_bin, "/proc/self/exe") == 0) {
+        char tp[256] = {0};
+        if (rico_probe_param_get_str(ctx->params_json, "target_path", tp, sizeof(tp), "") == 0 && tp[0] != '\0') {
+            snprintf(target_bin, sizeof(target_bin), "%s", tp);
+        }
     }
 
-    uint8_t stripped_elf64[64];
-    memset(stripped_elf64, 0, sizeof(stripped_elf64));
-    stripped_elf64[0] = 0x7FU;
-    stripped_elf64[1] = 'E';
-    stripped_elf64[2] = 'L';
-    stripped_elf64[3] = 'F';
-    stripped_elf64[4] = 2U; /* 64-bit */
-    stripped_elf64[5] = 1U; /* little-endian */
-    /* e_shnum at offset 60..61 = 0, e_shstrndx at offset 62..63 = 0 -> stripped section headers */
-    uint16_t e_shnum = (uint16_t)(stripped_elf64[60] | (stripped_elf64[61] << 8));
-    bool elf_magic_valid = (stripped_elf64[0] == 0x7FU && stripped_elf64[1] == 'E' &&
-                            stripped_elf64[2] == 'L' && stripped_elf64[3] == 'F');
-    bool stripped_detected = (elf_magic_valid && e_shnum == 0U);
-    rico_probe_secure_zero(stripped_elf64, sizeof(stripped_elf64));
+    rico_probe_elf_info_t elf;
+    memset(&elf, 0, sizeof(elf));
+    (void)rico_probe_inspect_elf_file(target_bin, &elf);
 
-    const char *verdict = stripped_detected
-        ? "STRIPPED_BINARY_SECTION_TABLE_DETECTED"
-        : "STRIPPED_CHECK_INCOMPLETE";
+    static const char *const k_strip_tools[] = { "strip", "eu-strip", "llvm-strip" };
+    char strip_path[128] = {0};
+    bool strip_in_path = (rico_probe_check_bin_in_path(k_strip_tools, 3, strip_path, sizeof(strip_path)) == RICO_PROBE_OK);
 
-    char telemetry[1024];
+    bool stripped = (elf.is_elf && (!elf.has_symtab || elf.section_count == 0));
+    const char *verdict;
+    if (!p2_blocked) {
+        verdict = "LD_SO_CACHE_WRITABLE";
+    } else if (elf.is_elf && stripped) {
+        verdict = "STRIPPED_BINARY_SYMTAB_ABSENT";
+    } else if (elf.is_elf) {
+        verdict = "ELF_SYMBOL_TABLE_PRESENT";
+    } else {
+        verdict = "TARGET_NOT_ELF_BINARY_AUDITED";
+    }
+
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1027.008\",\"elf_magic_valid\":%s,"
-             "\"section_header_count\":%u,\"stripped_payload_detected\":%s,"
-             "\"verdict\":\"%s\",\"status\":\"COMPLETED\"}",
-             elf_magic_valid ? "true" : "false",
-             (unsigned int)e_shnum,
-             stripped_detected ? "true" : "false",
+             "{\"technique_id\":\"T1027.008\",\"elf_parsed\":%s,\"section_header_count\":%u,"
+             "\"has_symtab\":%s,\"has_debug_info\":%s,\"stripped_binary_detected\":%s,"
+             "\"strip_tool_in_path\":%s,\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             elf.is_elf ? "true" : "false", (unsigned int)elf.section_count,
+             elf.has_symtab ? "true" : "false", elf.has_debug_info ? "true" : "false",
+             stripped ? "true" : "false", strip_in_path ? "true" : "false",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
-
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1027.008 Stripped Payloads Indicator Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1027.008 ELF stripped payload audit (sections=%u, symtab=%s, debug=%s): %s",
+             (unsigned int)elf.section_count, elf.has_symtab ? "yes" : "no",
+             elf.has_debug_info ? "yes" : "no", verdict);
     return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1027_008_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -99,7 +122,7 @@ const rico_probe_def_t g_probe_t1027_008 = {
     .name                = "Obfuscated Files or Information: Stripped Payloads Indicator Probe",
     .technique_id        = "T1027.008",
     .tactic              = "defense_evasion",
-    .description         = "In-memory atomic probe inspecting ELF64 section header metadata and stripped symbol table indicators",
+    .description         = "Atomic probe parsing ELF section headers (.symtab, .debug_info) and strip utility availability to detect stripped payload indicators",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
