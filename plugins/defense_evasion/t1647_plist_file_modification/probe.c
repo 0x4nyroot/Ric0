@@ -29,10 +29,47 @@ static int probe_t1647_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1647_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1647", RICO_REG_HKLM,
-        "SOFTWARE\\Apple Inc.\\Apple Application Support",
-        "/Library/Preferences", "/etc/xdg/autostart");
+
+#if defined(__APPLE__)
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/Library/Preferences", &p1_exists, &p1_blocked);
+
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/Library/LaunchDaemons", &p2_exists, &p2_blocked);
+
+    int pref_files = 0, pref_writable = 0, daemon_files = 0, daemon_writable = 0;
+    bool run_at_load = false;
+    char first_match[128] = {0};
+    (void)rico_probe_scan_dir_directive("/Library/Preferences", "bplist00", &pref_files, &pref_writable, NULL, NULL, 0);
+    (void)rico_probe_scan_dir_directive("/Library/LaunchDaemons", "RunAtLoad", &daemon_files, &daemon_writable, &run_at_load, first_match, sizeof(first_match));
+
+    const char *verdict = (!p1_blocked || !p2_blocked || pref_writable > 0 || daemon_writable > 0)
+        ? "MACOS_PLIST_DIR_WRITABLE_WEAKNESS"
+        : "MACOS_PLIST_BOUNDARIES_HARDENED";
+
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"macos\",\"technique_id\":\"T1647\","
+             "\"preferences_files\":%d,\"preferences_writable\":%d,"
+             "\"launch_daemons_files\":%d,\"launch_daemons_writable\":%d,"
+             "\"run_at_load_detected\":%s,\"first_match\":\"%s\","
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             pref_files, pref_writable, daemon_files, daemon_writable,
+             run_at_load ? "true" : "false", first_match,
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1647 macOS Plist boundary audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1647 macOS Plist Modification probe requires a macOS host");
+    return RICO_PROBE_ERR_PRECHECK;
+#endif
 }
 
 static int probe_t1647_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -57,9 +94,9 @@ const rico_probe_def_t g_probe_t1647 = {
     .name                = "Plist File Modification Boundary Probe",
     .technique_id        = "T1647",
     .tactic              = "defense_evasion",
-    .description         = "In-memory atomic probe auditing macOS/Linux Property List (bplist00/XML plist) and desktop service configuration write boundaries",
+    .description         = "macOS-only atomic probe auditing /Library/Preferences and /Library/LaunchDaemons .plist write boundaries and RunAtLoad directives",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_MACOS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1647_pre_check,
     .execute             = probe_t1647_execute,

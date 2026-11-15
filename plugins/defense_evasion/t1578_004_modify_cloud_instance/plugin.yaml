@@ -4,7 +4,7 @@ metadata:
   name: "Modify Cloud Compute Infrastructure: Modify Cloud Instance Audit Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing /etc/cloud/cloud.cfg and /var/lib/cloud/instance/user-data.txt DAC boundaries against unauthorized cloud instance reconfiguration"
+  description: "Empirical probe scanning /etc/cloud/cloud.cfg and /var/lib/cloud/instance/user-data.txt for write exposure, weak root/SSH rules, and inline user-data credentials"
   category: "Defense Evasion"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

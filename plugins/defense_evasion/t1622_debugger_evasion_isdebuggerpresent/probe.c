@@ -31,55 +31,79 @@ static int probe_t1622_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1622", RICO_REG_HKLM,
-        "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug",
-        "/proc/self/status", "/proc/sys/kernel/yama/ptrace_scope");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1622", RICO_REG_HKLM,
-            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug",
-            "/proc/self/status", "/proc/sys/kernel/yama/ptrace_scope");
-    }
-
-    bool p1_exists = false;
-    bool p1_blocked = true;
-    rico_probe_path_status_t st1 = rico_probe_audit_path("/proc/self/status", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
-    rico_probe_path_status_t st2 = rico_probe_audit_path("/proc/sys/kernel/yama/ptrace_scope", &p2_exists, &p2_blocked);
-
-    char status_buf[2048];
-    size_t sampled = 0;
-    long tracer_pid = 0;
-    if (rico_probe_read_text_bounded("/proc/self/status", status_buf, sizeof(status_buf), &sampled) == 0 && sampled > 0) {
-        const char *tp = strstr(status_buf, "TracerPid:");
-        if (tp) {
-            tracer_pid = strtol(tp + 10, NULL, 10);
-        }
-    }
-    rico_probe_secure_zero(status_buf, sizeof(status_buf));
-
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
+    BOOL is_dbg = IsDebuggerPresent();
+    BOOL rem_dbg = FALSE;
+    (void)CheckRemoteDebuggerPresent(GetCurrentProcess(), &rem_dbg);
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug");
+    const char *verdict = (is_dbg || rem_dbg)
+        ? "DEBUGGER_ATTACHED_DETECTED"
+        : (reg_st == RICO_PATH_WRITABLE ? "AEDEBUG_REG_WRITABLE" : "NO_DEBUGGER_ATTACHED");
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1622\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"tracer_pid\":%ld,\"debugger_attached\":%s,"
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1622\","
+             "\"is_debugger_present\":%s,\"remote_debugger_present\":%s,"
+             "\"reg_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             is_dbg ? "true" : "false", rem_dbg ? "true" : "false",
+             rico_probe_path_status_str(reg_st), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1622 Windows debugger audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/proc/self/status", &p1_exists, &p1_blocked);
+
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/proc/sys/kernel/yama/ptrace_scope", &p2_exists, &p2_blocked);
+
+    long tracer_pid = 0;
+    size_t sampled = 0;
+    FILE *fp = fopen("/proc/self/status", "r");
+    if (fp) {
+        char line[256];
+        while (fgets(line, sizeof(line), fp) != NULL) {
+            sampled += strlen(line);
+            if (strncmp(line, "TracerPid:", 10) == 0) {
+                tracer_pid = strtol(line + 10, NULL, 10);
+                break;
+            }
+        }
+        fclose(fp);
+        rico_probe_secure_zero(line, sizeof(line));
+    }
+
+    int ptrace_scope = -1;
+    (void)rico_probe_read_sysctl_int("/proc/sys/kernel/yama/ptrace_scope", &ptrace_scope);
+
+    const char *verdict;
+    if (tracer_pid > 0) {
+        verdict = "DEBUGGER_ATTACHED_DETECTED";
+    } else if (ptrace_scope == 0) {
+        verdict = "PTRACE_UNRESTRICTED_DEBUG_SURFACE";
+    } else if (!p2_blocked) {
+        verdict = "YAMA_SYSCTL_WRITABLE_EXPOSURE";
+    } else {
+        verdict = "NO_DEBUGGER_PTRACE_HARDENED";
+    }
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"T1622\",\"tracer_pid\":%ld,\"debugger_attached\":%s,"
+             "\"yama_ptrace_scope\":%d,\"status_bytes_sampled\":%zu,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             tracer_pid, (tracer_pid > 0) ? "true" : "false",
+             ptrace_scope, sampled,
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             tracer_pid, (tracer_pid != 0) ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1622 Debugger Evasion: IsDebuggerPresent / TracerPid Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1622 Debugger evasion audit (TracerPid=%ld, ptrace_scope=%d): %s",
+             tracer_pid, ptrace_scope, verdict);
     return RICO_PROBE_OK;
 #endif
 }
@@ -106,8 +130,8 @@ const rico_probe_def_t g_probe_t1622 = {
     .name                = "Debugger Evasion: IsDebuggerPresent / TracerPid Probe",
     .technique_id        = "T1622",
     .tactic              = "defense_evasion",
-    .description         = "In-memory atomic probe inspecting /proc/self/status TracerPid and PEB BeingDebugged anti-debugging telemetry indicators",
-    .version             = "1.0.0",
+    .description         = "Empirical probe parsing /proc/self/status TracerPid, Yama ptrace_scope sysctl, and Windows IsDebuggerPresent APIs",
+    .version             = "1.1.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1622_pre_check,

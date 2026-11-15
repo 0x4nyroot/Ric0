@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1559.002 - Inter-Process Communication: Dynamic Data Exchange (DDE) Protocol Guard Probe
+ * T1559.002 - Inter-Process Communication: Dynamic Data Exchange (DDE)
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -14,12 +14,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "rico_probe.h"
 
@@ -36,55 +32,65 @@ static int probe_t1559_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1559.002", RICO_REG_HKCU,
-        "Software\\Microsoft\\Office\\16.0\\Excel\\Security",
-        "/etc/mailcap", "/etc/mime.types");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1559.002", RICO_REG_HKCU,
-            "Software\\Microsoft\\Office\\16.0\\Excel\\Security",
-            "/etc/mailcap", "/etc/mime.types");
+    uint32_t word_allow_dde = 99, word_pol_dde = 99;
+    uint32_t excel_dis_launch = 0, excel_pol_launch = 0;
+    uint32_t excel_dis_lookup = 0;
+
+    bool has_word = (rico_probe_read_reg_dword(
+        RICO_REG_HKCU, "Software\\Microsoft\\Office\\16.0\\Word\\Security",
+        "AllowDDE", &word_allow_dde) == 0);
+    bool has_word_pol = (rico_probe_read_reg_dword(
+        RICO_REG_HKCU, "Software\\Policies\\Microsoft\\Office\\16.0\\Word\\Security",
+        "AllowDDE", &word_pol_dde) == 0);
+    bool has_excel_launch = (rico_probe_read_reg_dword(
+        RICO_REG_HKCU, "Software\\Microsoft\\Office\\16.0\\Excel\\Security",
+        "DisableDDEServerLaunch", &excel_dis_launch) == 0);
+    bool has_excel_pol = (rico_probe_read_reg_dword(
+        RICO_REG_HKCU, "Software\\Policies\\Microsoft\\Office\\16.0\\Excel\\Security",
+        "DisableDDEServerLaunch", &excel_pol_launch) == 0);
+    bool has_excel_lookup = (rico_probe_read_reg_dword(
+        RICO_REG_HKCU, "Software\\Microsoft\\Office\\16.0\\Excel\\Security",
+        "DisableDDEServerLookup", &excel_dis_lookup) == 0);
+
+    bool dde_explicitly_permitted =
+        (has_word && word_allow_dde >= 1U) || (has_word_pol && word_pol_dde >= 1U);
+    bool dde_hardened_word =
+        (has_word && word_allow_dde == 0U) || (has_word_pol && word_pol_dde == 0U);
+    bool dde_hardened_excel =
+        (has_excel_launch && excel_dis_launch == 1U) || (has_excel_pol && excel_pol_launch == 1U);
+
+    const char *verdict;
+    if (dde_explicitly_permitted) {
+        verdict = "OFFICE_DDE_EXPLICITLY_PERMITTED";
+    } else if (dde_hardened_word && dde_hardened_excel) {
+        verdict = "OFFICE_DDE_RESTRICTED_BY_POLICY";
+    } else if (dde_hardened_word || dde_hardened_excel || has_excel_lookup) {
+        verdict = "OFFICE_DDE_PARTIALLY_HARDENED";
+    } else {
+        verdict = "OFFICE_DDE_HARDENING_POLICIES_ABSENT";
     }
 
-    bool p1_exists = false;
-    bool p1_blocked = true;
-    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/mailcap", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
-    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/mime.types", &p2_exists, &p2_blocked);
-
-    bool directive_found = false;
-    size_t sampled_bytes = 0;
-    char cfg_buf[2048];
-    if (rico_probe_read_text_bounded("/etc/mailcap", cfg_buf, sizeof(cfg_buf), &sampled_bytes) == 0 && sampled_bytes > 0) {
-        if (strstr(cfg_buf, "application/") != NULL) {
-            directive_found = true;
-        }
-    }
-    rico_probe_secure_zero(cfg_buf, sizeof(cfg_buf));
-
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1559.002\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"directive_detected\":%s,\"sampled_bytes\":%zu,"
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1559.002\","
+             "\"word_allow_dde_set\":%s,\"word_allow_dde\":%u,"
+             "\"word_policy_allow_dde_set\":%s,\"word_policy_allow_dde\":%u,"
+             "\"excel_disable_dde_launch\":%u,\"excel_policy_disable_dde_launch\":%u,"
+             "\"excel_disable_dde_lookup\":%u,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             directive_found ? "true" : "false", sampled_bytes,
-             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
-             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             has_word ? "true" : "false", (unsigned)(has_word ? word_allow_dde : 0U),
+             has_word_pol ? "true" : "false", (unsigned)(has_word_pol ? word_pol_dde : 0U),
+             (unsigned)(has_excel_launch ? excel_dis_launch : 0U),
+             (unsigned)(has_excel_pol ? excel_pol_launch : 0U),
+             (unsigned)(has_excel_lookup ? excel_dis_lookup : 0U),
              verdict);
-
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1559.002 Inter-Process Communication: Dynamic Data Exchange (DDE) Protocol Guard Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1559.002 Windows Office DDE policy audit: %s", verdict);
     return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1559.002 Dynamic Data Exchange (DDE) probe requires a Windows host");
+    return RICO_PROBE_ERR_PRECHECK;
 #endif
 }
 
@@ -107,12 +113,12 @@ static int probe_t1559_002_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1559_002 = {
     .plugin_id           = "plugin-mitre-t1559-002-ipc-dde",
-    .name                = "Inter-Process Communication: Dynamic Data Exchange (DDE) Protocol Guard Probe",
+    .name                = "Inter-Process Communication: Dynamic Data Exchange (DDE)",
     .technique_id        = "T1559.002",
     .tactic              = "execution",
-    .description         = "In-memory atomic probe auditing Office DDE auto-execution registry policies and Linux /etc/mailcap MIME command handler boundaries",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "Windows-only atomic probe auditing Office 16.0 Word/Excel DDE auto-execution and DisableDDEServerLaunch/AllowDDE registry policies",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_WINDOWS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1559_002_pre_check,
     .execute             = probe_t1559_002_execute,

@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1559.001 - Inter-Process Communication: Component Object Model (COM) & D-Bus System Policy Probe
+ * T1559.001 - Inter-Process Communication: Component Object Model (COM)
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -14,12 +14,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "rico_probe.h"
 
@@ -36,55 +32,63 @@ static int probe_t1559_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1559.001", RICO_REG_HKLM,
-        "SOFTWARE\\Microsoft\\Ole",
-        "/etc/dbus-1/system.conf", "/usr/share/dbus-1/system.conf");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1559.001", RICO_REG_HKLM,
-            "SOFTWARE\\Microsoft\\Ole",
-            "/etc/dbus-1/system.conf", "/usr/share/dbus-1/system.conf");
+    char raw_enable_dcom[32] = {0}, raw_remote[32] = {0};
+    (void)rico_probe_read_reg_str(RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Ole",
+                                  "EnableDCOM", raw_enable_dcom, sizeof(raw_enable_dcom));
+    (void)rico_probe_read_reg_str(RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Ole",
+                                  "EnableRemoteConnect", raw_remote, sizeof(raw_remote));
+
+    uint32_t auth_level = 0, imp_level = 0;
+    bool has_auth = (rico_probe_read_reg_dword(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Ole",
+        "LegacyAuthenticationLevel", &auth_level) == 0);
+    bool has_imp = (rico_probe_read_reg_dword(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Ole",
+        "LegacyImpersonationLevel", &imp_level) == 0);
+
+    rico_probe_path_status_t hklm_ole = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Ole");
+    rico_probe_path_status_t hkcu_clsid = rico_probe_audit_reg_write(
+        RICO_REG_HKCU, "Software\\Classes\\CLSID");
+
+    bool dcom_enabled = (raw_enable_dcom[0] == 'Y' || raw_enable_dcom[0] == 'y');
+    const char *verdict;
+    if (hklm_ole == RICO_PATH_WRITABLE) {
+        verdict = "HKLM_OLE_COM_REGISTRY_WRITABLE";
+    } else if (dcom_enabled && has_auth && auth_level < 5U) {
+        verdict = "DCOM_ENABLED_WITH_LOW_AUTH_LEVEL";
+    } else if (!dcom_enabled && raw_enable_dcom[0] != '\0') {
+        verdict = "COM_DCOM_DISABLED_OR_HARDENED";
+    } else if (hkcu_clsid == RICO_PATH_WRITABLE) {
+        verdict = "COM_HKCU_CLSID_TREATAS_SURFACE_OPEN";
+    } else {
+        verdict = "COM_OLE_REGISTRY_HARDENED";
     }
 
-    bool p1_exists = false;
-    bool p1_blocked = true;
-    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/dbus-1/system.conf", &p1_exists, &p1_blocked);
+    char safe_dcom[32], safe_remote[32];
+    rico_probe_sanitize_json_ascii(raw_enable_dcom, safe_dcom, sizeof(safe_dcom));
+    rico_probe_sanitize_json_ascii(raw_remote, safe_remote, sizeof(safe_remote));
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
-    rico_probe_path_status_t st2 = rico_probe_audit_path("/usr/share/dbus-1/system.conf", &p2_exists, &p2_blocked);
-
-    bool directive_found = false;
-    size_t sampled_bytes = 0;
-    char cfg_buf[2048];
-    if (rico_probe_read_text_bounded("/etc/dbus-1/system.conf", cfg_buf, sizeof(cfg_buf), &sampled_bytes) == 0 && sampled_bytes > 0) {
-        if (strstr(cfg_buf, "busconfig") != NULL) {
-            directive_found = true;
-        }
-    }
-    rico_probe_secure_zero(cfg_buf, sizeof(cfg_buf));
-
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1559.001\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"directive_detected\":%s,\"sampled_bytes\":%zu,"
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1559.001\","
+             "\"enable_dcom\":\"%s\",\"enable_remote_connect\":\"%s\","
+             "\"legacy_auth_level\":%u,\"legacy_impersonation_level\":%u,"
+             "\"hklm_ole_reg_status\":\"%s\",\"hkcu_clsid_reg_status\":\"%s\","
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             directive_found ? "true" : "false", sampled_bytes,
-             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
-             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             safe_dcom, safe_remote,
+             (unsigned)(has_auth ? auth_level : 0U),
+             (unsigned)(has_imp ? imp_level : 0U),
+             rico_probe_path_status_str(hklm_ole),
+             rico_probe_path_status_str(hkcu_clsid),
              verdict);
-
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1559.001 Inter-Process Communication: Component Object Model (COM) & D-Bus System Policy Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1559.001 Windows COM/DCOM registry audit: %s", verdict);
     return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1559.001 Component Object Model (COM) probe requires a Windows host");
+    return RICO_PROBE_ERR_PRECHECK;
 #endif
 }
 
@@ -107,12 +111,12 @@ static int probe_t1559_001_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1559_001 = {
     .plugin_id           = "plugin-mitre-t1559-001-ipc-com",
-    .name                = "Inter-Process Communication: Component Object Model (COM) & D-Bus System Policy Probe",
+    .name                = "Inter-Process Communication: Component Object Model",
     .technique_id        = "T1559.001",
     .tactic              = "execution",
-    .description         = "In-memory atomic probe auditing Windows OLE/COM activation permissions and Linux D-Bus system bus configuration boundaries",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "Windows-only atomic probe auditing HKLM\\SOFTWARE\\Microsoft\\Ole DCOM settings, authentication/impersonation levels, and HKCU CLSID activation ACLs",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_WINDOWS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1559_001_pre_check,
     .execute             = probe_t1559_001_execute,

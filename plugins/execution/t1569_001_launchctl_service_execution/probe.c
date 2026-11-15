@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1569.001 - System Services: Launchctl and Systemd Manager Execution Boundary Probe
+ * T1569.001 - System Services: Launchctl
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -14,11 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
@@ -35,56 +30,65 @@ static int probe_t1569_001_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1569_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-#if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1569.001", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Control\\ServiceGroupOrder",
-        "/etc/systemd/system.conf", "/etc/init.d/README");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1569.001", RICO_REG_HKLM,
-            "SYSTEM\\CurrentControlSet\\Control\\ServiceGroupOrder",
-            "/etc/systemd/system.conf", "/etc/init.d/README");
+#if defined(__APPLE__)
+    bool lctl_exists = false, lctl_blocked = true;
+    rico_probe_path_status_t st_lctl = rico_probe_audit_path("/bin/launchctl", &lctl_exists, &lctl_blocked);
+
+    bool sysd_exists = false, sysd_blocked = true;
+    rico_probe_path_status_t st_sysd = rico_probe_audit_path("/Library/LaunchDaemons", &sysd_exists, &sysd_blocked);
+
+    int sys_files = 0, sys_writable = 0;
+    bool run_at_load = false;
+    char first_plist[192] = {0};
+    (void)rico_probe_scan_dir_directive(
+        "/Library/LaunchDaemons", "ProgramArguments",
+        &sys_files, &sys_writable, &run_at_load, first_plist, sizeof(first_plist));
+
+    char user_agents[512] = {0};
+    const char *home = getenv("HOME");
+    bool user_agents_writable = false;
+    int user_files = 0, user_writable = 0;
+    if (home && home[0]) {
+        snprintf(user_agents, sizeof(user_agents), "%.460s/Library/LaunchAgents", home);
+        bool ua_ex = false, ua_blk = true;
+        (void)rico_probe_audit_path(user_agents, &ua_ex, &ua_blk);
+        user_agents_writable = (ua_ex && !ua_blk);
+        bool tmp = false;
+        (void)rico_probe_scan_dir_directive(
+            user_agents, "ProgramArguments",
+            &user_files, &user_writable, &tmp, NULL, 0);
     }
 
-    bool p1_exists = false;
-    bool p1_blocked = true;
-    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/systemd/system.conf", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
-    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/init.d/README", &p2_exists, &p2_blocked);
-
-    bool directive_found = false;
-    size_t sampled_bytes = 0;
-    char cfg_buf[2048];
-    if (rico_probe_read_text_bounded("/etc/systemd/system.conf", cfg_buf, sizeof(cfg_buf), &sampled_bytes) == 0 && sampled_bytes > 0) {
-        if (strstr(cfg_buf, "Manager") != NULL) {
-            directive_found = true;
-        }
+    const char *verdict;
+    if ((lctl_exists && !lctl_blocked) || !sysd_blocked || sys_writable > 0) {
+        verdict = "LAUNCHCTL_OR_SYSTEM_DAEMONS_WRITABLE";
+    } else if (user_agents_writable || user_writable > 0) {
+        verdict = "USER_LAUNCH_AGENTS_WRITABLE_SURFACE";
+    } else {
+        verdict = "LAUNCHCTL_SERVICE_BOUNDARIES_HARDENED";
     }
-    rico_probe_secure_zero(cfg_buf, sizeof(cfg_buf));
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    char safe_match[192];
+    rico_probe_sanitize_json_ascii(first_plist, safe_match, sizeof(safe_match));
+
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1569.001\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"directive_detected\":%s,\"sampled_bytes\":%zu,"
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "{\"target_os\":\"macos\",\"technique_id\":\"T1569.001\","
+             "\"launchctl_status\":\"%s\",\"library_launchdaemons_status\":\"%s\","
+             "\"system_daemons_scanned\":%d,\"system_daemons_writable\":%d,"
+             "\"user_agents_scanned\":%d,\"user_agents_writable\":%d,"
+             "\"program_arguments_present\":%s,\"first_daemon_plist\":\"%s\","
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             directive_found ? "true" : "false", sampled_bytes,
-             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
-             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
-             verdict);
-
+             rico_probe_path_status_str(st_lctl), rico_probe_path_status_str(st_sysd),
+             sys_files, sys_writable, user_files, user_writable,
+             run_at_load ? "true" : "false", safe_match, verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1569.001 System Services: Launchctl and Systemd Manager Execution Boundary Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1569.001 macOS launchctl boundary audit: %s", verdict);
     return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1569.001 macOS launchctl service execution probe requires a macOS host");
+    return RICO_PROBE_ERR_PRECHECK;
 #endif
 }
 
@@ -107,12 +111,12 @@ static int probe_t1569_001_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1569_001 = {
     .plugin_id           = "plugin-mitre-t1569-001-launchctl-execution",
-    .name                = "System Services: Launchctl and Systemd Manager Execution Boundary Probe",
+    .name                = "System Services: Launchctl",
     .technique_id        = "T1569.001",
     .tactic              = "execution",
-    .description         = "In-memory atomic probe auditing launchctl/systemd service manager configuration boundaries against unauthorized service execution",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "macOS-only atomic probe auditing /bin/launchctl and LaunchDaemons/LaunchAgents plist ACL boundaries against unauthorized service execution",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_MACOS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1569_001_pre_check,
     .execute             = probe_t1569_001_execute,

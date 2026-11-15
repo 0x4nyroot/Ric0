@@ -4,7 +4,7 @@ metadata:
   name: "Reflective Code Loading Indicator Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing /proc/self/maps anonymous RWX memory regions and ReflectiveLoader export symbol signatures"
+  description: "Empirical probe scanning full /proc/self/maps for anonymous rwxp or memfd_create mappings, ELF NX/W^X headers, ASLR, and mmap_min_addr"
   category: "Defense Evasion"
 
 mitre_attack:

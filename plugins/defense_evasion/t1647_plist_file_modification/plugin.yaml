@@ -4,7 +4,7 @@ metadata:
   name: "Plist File Modification Boundary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing macOS/Linux Property List (bplist00/XML plist) and desktop service configuration write boundaries"
+  description: "macOS-only atomic probe auditing /Library/Preferences and /Library/LaunchDaemons .plist write boundaries and RunAtLoad directives"
   category: "Defense Evasion"
 
 mitre_attack:
@@ -14,9 +14,7 @@ mitre_attack:
 
 requirements:
   target_os:
-    - "linux"
     - "darwin"
-    - "windows"
   architectures:
     - "x86_64"
     - "aarch64"

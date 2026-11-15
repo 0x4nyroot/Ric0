@@ -4,7 +4,7 @@ metadata:
   name: "Impersonation: Identity & Sender Display Spoofing Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe evaluating RFC 5322 From/Reply-To display-name impersonation mismatch and PAM user-switch audit boundaries"
+  description: "Empirical probe checking PAM su wheel restrictions, SSH PermitUserEnvironment, UID/EUID delegation, and Windows SeImpersonatePrivilege token state"
   category: "Defense Evasion"
 
 mitre_attack:

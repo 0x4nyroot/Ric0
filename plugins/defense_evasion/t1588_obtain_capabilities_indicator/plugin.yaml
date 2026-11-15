@@ -4,11 +4,11 @@ metadata:
   name: "Obtain Capabilities Indicator Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing third-party package repository trust anchors (/etc/apt/trusted.gpg.d, /etc/yum.repos.d) and code-signing boundaries"
-  category: "Defense Evasion"
+  description: "Empirical probe scanning APT GPG keyring/repo directories for writable trust entries or unencrypted http:// repositories and download tool availability"
+  category: "Resource Development"
 
 mitre_attack:
-  tactic: "TA0005 - Defense Evasion"
+  tactic: "TA0042 - Resource Development"
   technique_id: "T1588"
   matrix: "Enterprise"
 

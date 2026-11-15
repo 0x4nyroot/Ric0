@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1559.003 - Inter-Process Communication: XPC and UNIX Socket Service Boundary Probe
+ * T1559.003 - Inter-Process Communication: XPC Services
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -14,11 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
@@ -35,56 +30,62 @@ static int probe_t1559_003_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1559_003_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-#if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1559.003", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Services\\RpcSs",
-        "/etc/rpc", "/run/dbus/system_bus_socket");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1559.003", RICO_REG_HKLM,
-            "SYSTEM\\CurrentControlSet\\Services\\RpcSs",
-            "/etc/rpc", "/run/dbus/system_bus_socket");
+#if defined(__APPLE__)
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st_sys_daemons = rico_probe_audit_path(
+        "/Library/LaunchDaemons", &p1_exists, &p1_blocked);
+
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st_priv_helpers = rico_probe_audit_path(
+        "/Library/PrivilegedHelperTools", &p2_exists, &p2_blocked);
+
+    int daemon_files = 0, daemon_writable = 0;
+    bool mach_services_found = false;
+    char first_mach[192] = {0};
+    (void)rico_probe_scan_dir_directive(
+        "/Library/LaunchDaemons", "MachServices",
+        &daemon_files, &daemon_writable, &mach_services_found,
+        first_mach, sizeof(first_mach));
+
+    int agent_files = 0, agent_writable = 0;
+    bool agent_mach_found = false;
+    (void)rico_probe_scan_dir_directive(
+        "/Library/LaunchAgents", "MachServices",
+        &agent_files, &agent_writable, &agent_mach_found, NULL, 0);
+
+    const char *verdict;
+    if (!p1_blocked || !p2_blocked || daemon_writable > 0 || agent_writable > 0) {
+        verdict = "XPC_DAEMON_OR_HELPER_WRITABLE";
+    } else if (mach_services_found || agent_mach_found) {
+        verdict = "XPC_MACH_SERVICES_PRESENT_ACL_LOCKED";
+    } else {
+        verdict = "XPC_SERVICE_BOUNDARIES_HARDENED";
     }
 
-    bool p1_exists = false;
-    bool p1_blocked = true;
-    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/rpc", &p1_exists, &p1_blocked);
+    char safe_match[192];
+    rico_probe_sanitize_json_ascii(first_mach, safe_match, sizeof(safe_match));
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
-    rico_probe_path_status_t st2 = rico_probe_audit_path("/run/dbus/system_bus_socket", &p2_exists, &p2_blocked);
-
-    bool directive_found = false;
-    size_t sampled_bytes = 0;
-    char cfg_buf[2048];
-    if (rico_probe_read_text_bounded("/etc/rpc", cfg_buf, sizeof(cfg_buf), &sampled_bytes) == 0 && sampled_bytes > 0) {
-        if (strstr(cfg_buf, "portmapper") != NULL) {
-            directive_found = true;
-        }
-    }
-    rico_probe_secure_zero(cfg_buf, sizeof(cfg_buf));
-
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1559.003\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"directive_detected\":%s,\"sampled_bytes\":%zu,"
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "{\"target_os\":\"macos\",\"technique_id\":\"T1559.003\","
+             "\"launch_daemons_status\":\"%s\",\"priv_helpers_status\":\"%s\","
+             "\"daemon_plists_scanned\":%d,\"daemon_plists_writable\":%d,"
+             "\"agent_plists_scanned\":%d,\"agent_plists_writable\":%d,"
+             "\"mach_services_detected\":%s,\"first_mach_service_plist\":\"%s\","
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             directive_found ? "true" : "false", sampled_bytes,
-             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
-             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
-             verdict);
-
+             rico_probe_path_status_str(st_sys_daemons),
+             rico_probe_path_status_str(st_priv_helpers),
+             daemon_files, daemon_writable,
+             agent_files, agent_writable,
+             (mach_services_found || agent_mach_found) ? "true" : "false",
+             safe_match, verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1559.003 Inter-Process Communication: XPC and UNIX Socket Service Boundary Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1559.003 macOS XPC services audit: %s", verdict);
     return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1559.003 macOS XPC services probe requires a macOS host");
+    return RICO_PROBE_ERR_PRECHECK;
 #endif
 }
 
@@ -107,12 +108,12 @@ static int probe_t1559_003_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1559_003 = {
     .plugin_id           = "plugin-mitre-t1559-003-xpc-services",
-    .name                = "Inter-Process Communication: XPC and UNIX Socket Service Boundary Probe",
+    .name                = "Inter-Process Communication: XPC Services",
     .technique_id        = "T1559.003",
     .tactic              = "execution",
-    .description         = "In-memory atomic probe auditing macOS/UNIX IPC service endpoints (/etc/rpc and /run/dbus/system_bus_socket) for unauthorized service hijacking",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "macOS-only atomic probe auditing /Library/LaunchDaemons, /Library/PrivilegedHelperTools, and MachServices XPC daemon plist permissions",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_MACOS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1559_003_pre_check,
     .execute             = probe_t1559_003_execute,

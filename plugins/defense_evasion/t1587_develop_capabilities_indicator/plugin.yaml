@@ -4,11 +4,11 @@ metadata:
   name: "Develop Capabilities Indicator Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing host compiler toolchain and kernel module signing enforcement boundaries"
-  category: "Defense Evasion"
+  description: "Empirical probe checking kernel modules_disabled lock state, compiler/linker availability in PATH, and /etc/fstab noexec policy"
+  category: "Resource Development"
 
 mitre_attack:
-  tactic: "TA0005 - Defense Evasion"
+  tactic: "TA0042 - Resource Development"
   technique_id: "T1587"
   matrix: "Enterprise"
 

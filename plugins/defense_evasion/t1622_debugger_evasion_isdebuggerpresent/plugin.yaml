@@ -4,7 +4,7 @@ metadata:
   name: "Debugger Evasion: IsDebuggerPresent / TracerPid Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe inspecting /proc/self/status TracerPid and PEB BeingDebugged anti-debugging telemetry indicators"
+  description: "Empirical probe parsing /proc/self/status TracerPid, Yama ptrace_scope sysctl, and Windows IsDebuggerPresent APIs"
   category: "Defense Evasion"
 
 mitre_attack:

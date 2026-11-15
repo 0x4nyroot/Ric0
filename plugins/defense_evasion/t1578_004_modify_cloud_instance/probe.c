@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1578.004 - Modify Cloud Compute Infrastructure: Modify Cloud Instance Audit Probe
+ * T1578.004 - Modify Cloud Compute Infrastructure: Modify Cloud Instance & User-Data Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -14,11 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
@@ -38,59 +33,62 @@ static int probe_t1578_004_execute(rico_probe_ctx_t *ctx) {
 #if defined(_WIN32)
     return rico_probe_exec_boundary_audit(
         ctx, "T1578.004", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Services\\WindowsAzureGuestAgent",
+        "SYSTEM\\CurrentControlSet\\Services\\Ec2Config",
         "/etc/cloud/cloud.cfg", "/var/lib/cloud/instance/user-data.txt");
 #else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1578.004", RICO_REG_HKLM,
-            "SYSTEM\\CurrentControlSet\\Services\\WindowsAzureGuestAgent",
-            "/etc/cloud/cloud.cfg", "/var/lib/cloud/instance/user-data.txt");
-    }
-
-    bool p1_exists = false;
-    bool p1_blocked = true;
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/cloud/cloud.cfg", &p1_exists, &p1_blocked);
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/var/lib/cloud/instance/user-data.txt", &p2_exists, &p2_blocked);
 
-    bool directive_found = false;
-    size_t sampled_bytes = 0;
-    char cfg_buf[2048];
-    if (rico_probe_read_text_bounded("/etc/cloud/cloud.cfg", cfg_buf, sizeof(cfg_buf), &sampled_bytes) == 0 && sampled_bytes > 0) {
-        if (strstr(cfg_buf, "preserve_hostname") != NULL) {
-            directive_found = true;
-        }
-    }
-    rico_probe_secure_zero(cfg_buf, sizeof(cfg_buf));
+    const char *cfg_toks[] = { "cloud_init_modules", "ssh_pwauth: true", "disable_root: false" };
+    bool cfg_modules_present = false;
+    bool insecure_ssh_or_root = false;
+    size_t cfg_bytes = 0;
+    (void)rico_probe_scan_file_tokens("/etc/cloud/cloud.cfg", cfg_toks, 1, &cfg_modules_present, &cfg_bytes, NULL, 0);
+    (void)rico_probe_scan_file_tokens("/etc/cloud/cloud.cfg", cfg_toks + 1, 2, &insecure_ssh_or_root, NULL, NULL, 0);
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    const char *ud_toks[] = { "BEGIN ", "AWS_SECRET", "password", "curl " };
+    bool userdata_sensitive = false;
+    size_t userdata_bytes = 0;
+    (void)rico_probe_scan_file_tokens("/var/lib/cloud/instance/user-data.txt", ud_toks, 4, &userdata_sensitive, &userdata_bytes, NULL, 0);
+
+    const char *verdict;
+    if (!p1_blocked || !p2_blocked) {
+        verdict = "CLOUD_INIT_CONFIG_WRITABLE_EXPOSURE";
+    } else if (userdata_sensitive || insecure_ssh_or_root) {
+        verdict = "CLOUD_INSTANCE_CONFIG_WEAKNESS_DETECTED";
+    } else {
+        verdict = "CLOUD_INSTANCE_BOUNDARIES_HARDENED";
+    }
+
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1578.004\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"directive_detected\":%s,\"sampled_bytes\":%zu,"
+             "{\"technique_id\":\"T1578.004\",\"cloud_cfg_modules_present\":%s,\"cloud_cfg_bytes\":%zu,"
+             "\"insecure_ssh_or_root\":%s,\"userdata_sensitive_marker\":%s,\"userdata_bytes\":%zu,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             cfg_modules_present ? "true" : "false", cfg_bytes,
+             insecure_ssh_or_root ? "true" : "false",
+             userdata_sensitive ? "true" : "false", userdata_bytes,
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             directive_found ? "true" : "false", sampled_bytes,
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1578.004 Modify Cloud Compute Infrastructure: Modify Cloud Instance Audit Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1578.004 Cloud instance config audit (cfg_bytes=%zu, userdata_sensitive=%s): %s",
+             cfg_bytes, userdata_sensitive ? "true" : "false", verdict);
     return RICO_PROBE_OK;
 #endif
 }
 
 static int probe_t1578_004_gather_evidence(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_add_evidence(ctx, "modify_cloud_instance_audit", "t1578-004-modify-instance", ctx->telemetry_json);
+    return rico_probe_add_evidence(ctx, "modify_cloud_instance_audit", "t1578-004-modify-cloud-instance", ctx->telemetry_json);
 }
 
 static int probe_t1578_004_cleanup(rico_probe_ctx_t *ctx) {
@@ -110,8 +108,8 @@ const rico_probe_def_t g_probe_t1578_004 = {
     .name                = "Modify Cloud Compute Infrastructure: Modify Cloud Instance Audit Probe",
     .technique_id        = "T1578.004",
     .tactic              = "defense_evasion",
-    .description         = "In-memory atomic probe auditing /etc/cloud/cloud.cfg and /var/lib/cloud/instance/user-data.txt DAC boundaries against unauthorized cloud instance reconfiguration",
-    .version             = "1.0.0",
+    .description         = "Empirical probe scanning /etc/cloud/cloud.cfg and /var/lib/cloud/instance/user-data.txt for write exposure, weak root/SSH rules, and inline user-data credentials",
+    .version             = "1.1.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1578_004_pre_check,

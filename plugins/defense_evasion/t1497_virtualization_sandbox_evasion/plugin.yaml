@@ -4,7 +4,7 @@ metadata:
   name: "Virtualization and Sandbox Evasion DMI and Hypervisor Indicator Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe inspecting /sys/class/dmi/id/product_name and /proc/cpuinfo hypervisor feature flags for sandbox evasion telemetry"
+  description: "Empirical probe scanning /proc/cpuinfo hypervisor flags, DMI product/sys_vendor strings, and container runtime markers"
   category: "Defense Evasion"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"
