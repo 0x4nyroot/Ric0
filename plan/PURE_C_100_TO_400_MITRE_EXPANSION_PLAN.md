@@ -4,8 +4,8 @@
 > **Temel Hedef:** En az 100 barajını aşarak, toplam 375+ adet saf C (C11 / musl-static) MITRE ATT&CK doğrulama probunun kademeli geliştirilmesi.  
 > **MCP Entegrasyonu:** Native Go Model Context Protocol (MCP 2024-11-05 / JSON-RPC 2.0) ile tam uyumluluk (`rico_execute_probe`, `rico_plugin_catalog`, `rico_recommend_probes`, `rico_plugin_info`).  
 > **Bağlayıcı Standart:** [`GEMINI.md`](../GEMINI.md) — Mühendislik Dürüstlüğü, Sıfır Harici Bağımlılık, Sıfır Kalıntı (`explicit_bzero`), Fail-Closed Kapsam Denetimi, PostgreSQL Port `5099`.  
-> **Planlanan Commit Hacmi:** 5 Partide Hedef **408 Atomik Commit** (Parti 1, 2, 3 ve 4 tamamlandı; Parti 5 henüz geliştirilmemiştir).  
-> **Mevcut Doğrulanmış Envanter:** `runner/src/probe_catalog_all.c` ve `probe_catalog_appsec.inc` içinde derlenmiş **275 MITRE + 100 AppSec = 375 saf C probu** (Parti 1, 2, 3 ve 4 tamamlandı; Parti 5 olan 100 MITRE tekniği plan aşamasındadır ve Go tarafındaki birleşik katalogda `pure_c_probe: false` olarak işaretlenir).
+> **Planlanan Commit Hacmi:** 5 Partide Hedef **408 Atomik Commit** (Parti 1, 2, 3, 4 ve 5 tamamlandı ✅).  
+> **Mevcut Doğrulanmış Envanter:** `runner/src/probe_catalog_all.c` ve `probe_catalog_appsec.inc` içinde derlenmiş **375 MITRE + 100 AppSec = 475 saf C probu** (Parti 1..5 kapsamındaki 360 yeni MITRE probu + 15 başlangıç MITRE probu + 100 AppSec probu eksiksiz derlenmiş ve Go birleşik kataloğunda `pure_c_probe: true` olarak doğrulanmıştır).
 
 ---
 
@@ -35,8 +35,8 @@ Native Go MCP Server (`control-plane/internal/mcp/`) ile kurulan sözleşme:
 | **Parti 2 ✅** | Persistence, Lateral Movement, Collection, Initial Access | **+50** | **115** | **58 Commit (Tamamlandı)** | **100+ Saf C Probu Eşiğinin Aşılması** (Milestone) ✅ |
 | **Parti 3 ✅** | Privilege Escalation, Windows DACL/Token, Linux PAM/Caps | **+75** | **190** | **85 Commit (Tamamlandı)** | Derin işletim sistemi yetki ve kimlik denetimleri ✅ |
 | **Parti 4 ✅** | Active Directory, Kerberos, Egress C2, Network Segmentation | **+85** | **275** | **95 Commit (Tamamlandı)** | AD/Kerberos, C2 Egress, Exfiltration, Impact & Container/Cloud denetimleri ✅ |
-| **Parti 5 (Planlanan)** | Impact Canaries, Container/Cloud, Evasion, Full Matrix | **+100** | **375** | **112 Commit (Beklemede)** | Henüz geliştirilmedi (sadece metadata kataloğunda planlandı) |
-| **TOPLAM (Hedef)**| **12 Kurumsal MITRE Taktiği** | **+360** | **375** | **408 Commit (Plan)** | **Mevcut derlenmiş: 275 MITRE + 100 AppSec = 375 Saf C Probu** |
+| **Parti 5 ✅** | Impact Canaries, Container/Cloud, Evasion, Full Matrix | **+100** | **375** | **112 Commit (Tamamlandı)** | Bulut, Arşiv, Obfuscation, Proxy Execution, Kimlik & C2 denetimleri ✅ |
+| **TOPLAM (Tamamlandı)**| **12 Kurumsal MITRE Taktiği** | **+360** | **375** | **408 Commit (Tamamlandı ✅)** | **Mevcut derlenmiş: 375 MITRE + 100 AppSec = 475 Saf C Probu** |
 
 $$\sum \text{Mevcut} (15) + \sum \text{Parti 1-5} (360) = \mathbf{375 \text{ Saf C Probu}} \quad (\mathbf{408 \text{ Atomik Commit}})$$
 
@@ -218,8 +218,8 @@ $$\sum \text{Mevcut} (15) + \sum \text{Parti 1-5} (360) = \mathbf{375 \text{ Saf
 
 ---
 
-### 🟣 PARTİ 5: Impact Canaries, Container/Cloud, Evasion, Full 375 Matrix (100 Prob | 112 Commit)
-*Hedef:* **MITRE ATT&CK Enterprise Matrisinin %100 Kapsanması.** Geriye kalan tüm ileri düzey etki, bulut, donanım, sanallaştırma ve savunma atlama teknikleri eklenerek **375+ saf C probuna** ulaşılır.
+### ✅ PARTİ 5: Impact Canaries, Container/Cloud, Evasion, Full 375 Matrix (100 Prob | 112 Commit) — TAMAMLANDI
+*Hedef:* Geriye kalan ileri düzey etki, bulut, donanım, sanallaştırma, arşivleme, obfuscation, sistem ikilisi vekil yürütme ve kimlik doğrulama teknikleri eklenerek **375 MITRE saf C probuna** (100 AppSec probu ile birlikte toplam **475 saf C probuna**) ulaşılmıştır.
 
 #### A. Kapsanan 100 MITRE Tekniği:
 - **Bulut, Konteyner & Sanallaştırma (35 Prob):** `T1578.004` (Modify Cloud Compute Instance), `T1578.005` (Delete Cloud Instance Guardrail), `T1560.001` (Archive via Utility - tar/zip canary), `T1560.002` (Archive via Library - zlib in-memory), `T1560.003` (Archive via Custom Method), `T1120` (Peripheral Device Discovery), `T1497` (Virtualization/Sandbox Evasion), `T1534` (Internal Spearphishing Canary), `T1559.001` (Inter-Process Communication - COM), `T1559.002` (Dynamic Data Exchange - DDE), `T1559.003` (XPC Services on macOS/UNIX), `T1569.001` (Launchctl Service Execution), `T1548` (Abuse Elevation Control Mechanism), `T1546.001` (File Association Hijacking), `T1546.003` (WMI Event Subscription Canary), `T1546.007` (Netsh Helper DLL), `T1546.011` (Application Shimming Audit), `T1546.014` (Emond Persistence), `T1546.016` (Installer Packages), `T1547.007` (Boot or Logon Initialization Scripts), `T1547.008` (LSASS Driver Injection Audit), `T1547.010` (Port Monitors), `T1547.013` (XDG Autostart Entries), `T1574.005` (Executable Installer File Permissions), `T1574.008` (Path Interception by Search Order), `T1574.009` (Path Interception by Unquoted Path), `T1574.010` (Services File Permissions), `T1574.011` (Services Registry Permissions), `T1574.012` (COR_PROFILER Environment Audit), `T1574.013` (Kernel Callback Table Hijacking), `T1055.005` (Thread Local Storage - TLS Callback), `T1055.015` (ListPlanting Indicator), `T1027.001` (Binary Padding Canary), `T1027.002` (Software Packing Indicator), `T1027.003` (Steganography Canary).
