@@ -504,6 +504,28 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/c2/t1583_acquire_infrastructure_indicator/probe.c"
 #include "../../plugins/c2/t1584_compromise_infrastructure_indicator/probe.c"
 
+/* Parti 5 Group 5: Resource Development, Data Staging, Email/Network Config Collection & Logon/RC Persistence Native C Probes (20 Probes) */
+#include "../../plugins/persistence/t1585_establish_accounts_indicator/probe.c"
+#include "../../plugins/credential_access/t1586_compromise_accounts_indicator/probe.c"
+#include "../../plugins/defense_evasion/t1587_develop_capabilities_indicator/probe.c"
+#include "../../plugins/defense_evasion/t1588_obtain_capabilities_indicator/probe.c"
+#include "../../plugins/collection/t1074_001_local_data_staging_canary/probe.c"
+#include "../../plugins/collection/t1074_002_remote_data_staging_canary/probe.c"
+#include "../../plugins/collection/t1114_001_local_email_collection/probe.c"
+#include "../../plugins/collection/t1114_002_remote_email_collection/probe.c"
+#include "../../plugins/collection/t1114_003_email_forwarding_rule_audit/probe.c"
+#include "../../plugins/discovery/t1124_001_ntp_server_spoofing_indicator/probe.c"
+#include "../../plugins/c2/t1205_001_port_knocking_verification/probe.c"
+#include "../../plugins/c2/t1205_002_socket_filters_bpf_audit/probe.c"
+#include "../../plugins/collection/t1602_001_router_configuration_discovery/probe.c"
+#include "../../plugins/collection/t1602_002_switch_configuration_discovery/probe.c"
+#include "../../plugins/discovery/t1016_001_internet_connection_discovery/probe.c"
+#include "../../plugins/discovery/t1016_002_wifi_discovery/probe.c"
+#include "../../plugins/persistence/t1037_001_logon_script_windows/probe.c"
+#include "../../plugins/persistence/t1037_002_logon_script_mac/probe.c"
+#include "../../plugins/persistence/t1037_004_rc_scripts_linux/probe.c"
+#include "../../plugins/persistence/t1037_005_startup_items_linux/probe.c"
+
 /* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
@@ -875,6 +897,27 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1568_003);
     probe_engine_register(&g_probe_t1583);
     probe_engine_register(&g_probe_t1584);
+    /* Parti 5 Group 5 (20 Probes) */
+    probe_engine_register(&g_probe_t1585);
+    probe_engine_register(&g_probe_t1586);
+    probe_engine_register(&g_probe_t1587);
+    probe_engine_register(&g_probe_t1588);
+    probe_engine_register(&g_probe_t1074_001);
+    probe_engine_register(&g_probe_t1074_002);
+    probe_engine_register(&g_probe_t1114_001);
+    probe_engine_register(&g_probe_t1114_002);
+    probe_engine_register(&g_probe_t1114_003);
+    probe_engine_register(&g_probe_t1124_001);
+    probe_engine_register(&g_probe_t1205_001);
+    probe_engine_register(&g_probe_t1205_002);
+    probe_engine_register(&g_probe_t1602_001);
+    probe_engine_register(&g_probe_t1602_002);
+    probe_engine_register(&g_probe_t1016_001);
+    probe_engine_register(&g_probe_t1016_002);
+    probe_engine_register(&g_probe_t1037_001);
+    probe_engine_register(&g_probe_t1037_002);
+    probe_engine_register(&g_probe_t1037_004);
+    probe_engine_register(&g_probe_t1037_005);
 
     /* 100 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
