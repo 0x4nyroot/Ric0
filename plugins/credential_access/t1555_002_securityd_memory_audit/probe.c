@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1555.002 - Credentials from Password Stores: Securityd Memory Audit Probe
+ * T1555.002 - Credentials from Password Stores: Securityd Memory
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -16,6 +16,10 @@
 #include <string.h>
 #include <stdbool.h>
 
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+
 #include "rico_probe.h"
 
 static int probe_t1555_002_pre_check(rico_probe_ctx_t *ctx) {
@@ -29,10 +33,41 @@ static int probe_t1555_002_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1555_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1555.002", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Control\\Lsa",
-        "/proc/sys/kernel/yama/ptrace_scope", "/var/db/auth.db");
+
+#if defined(__APPLE__)
+    bool sd_ex = false, sd_blk = true;
+    rico_probe_path_status_t st_sd = rico_probe_audit_path("/usr/libexec/securityd", &sd_ex, &sd_blk);
+
+    bool auth_ex = false, auth_blk = true;
+    rico_probe_path_status_t st_auth = rico_probe_audit_path("/var/db/auth.db", &auth_ex, &auth_blk);
+    bool auth_rw = (access("/var/db/auth.db", W_OK) == 0);
+
+    bool plist_ex = false, plist_blk = true;
+    rico_probe_path_status_t st_plist = rico_probe_audit_path(
+        "/System/Library/LaunchDaemons/com.apple.securityd.plist", &plist_ex, &plist_blk);
+
+    const char *verdict;
+    if ((sd_ex && !sd_blk) || (auth_ex && auth_rw && geteuid() != 0) || (plist_ex && !plist_blk)) {
+        verdict = "SECURITYD_OR_AUTH_DB_WRITABLE";
+    } else {
+        verdict = "SECURITYD_SIP_AND_AUTH_DB_HARDENED";
+    }
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"macos\",\"technique_id\":\"T1555.002\","
+             "\"securityd_status\":\"%s\",\"auth_db_status\":\"%s\","
+             "\"securityd_plist_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st_sd), rico_probe_path_status_str(st_auth),
+             rico_probe_path_status_str(st_plist), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1555.002 macOS securityd protection audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1555.002 macOS Securityd Memory probe requires a macOS host");
+    return RICO_PROBE_ERR_PRECHECK;
+#endif
 }
 
 static int probe_t1555_002_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -54,12 +89,12 @@ static int probe_t1555_002_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1555_002 = {
     .plugin_id           = "plugin-mitre-t1555-002-securityd-memory",
-    .name                = "Credentials from Password Stores: Securityd Memory Audit Probe",
+    .name                = "Credentials from Password Stores: Securityd Memory",
     .technique_id        = "T1555.002",
     .tactic              = "credential_access",
-    .description         = "In-memory atomic probe auditing securityd/polkit authentication daemon memory inspection and ptrace boundaries",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "macOS-only atomic probe auditing /usr/libexec/securityd, /var/db/auth.db, and System LaunchDaemon protections against unauthorized securityd tampering",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_MACOS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1555_002_pre_check,
     .execute             = probe_t1555_002_execute,

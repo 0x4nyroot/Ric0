@@ -1,10 +1,10 @@
 schema_version: "3.0"
 metadata:
   id: "plugin-mitre-t1556-001-dc-auth-package"
-  name: "Modify Authentication Process: Domain Controller Authentication Package Probe"
+  name: "Modify Authentication Process: Domain Controller Authentication"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing LSA Authentication Packages / Notification Packages registry keys and PAM authentication module directories"
+  description: "In-memory atomic probe auditing Windows LSA Authentication/Notification Packages registry keys and POSIX PAM authentication configs/modules"
   category: "Credential Access"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

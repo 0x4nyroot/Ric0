@@ -1,10 +1,10 @@
 schema_version: "3.0"
 metadata:
   id: "plugin-mitre-t1556-006-mfa-bypass"
-  name: "Modify Authentication Process: Multi-Factor Authentication Bypass Indicator Probe"
+  name: "Modify Authentication Process: Multi-Factor Authentication"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing PAM MFA configuration boundaries (/etc/pam.d/sshd, /etc/pam.d/common-auth) against pam_permit downgrade"
+  description: "In-memory atomic probe auditing /etc/pam.d/sshd, /etc/ssh/sshd_config AuthenticationMethods, and Windows Credential Provider ACLs for MFA enforcement vs pam_permit"
   category: "Credential Access"
 
 mitre_attack:

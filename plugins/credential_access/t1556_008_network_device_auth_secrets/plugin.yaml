@@ -1,10 +1,10 @@
 schema_version: "3.0"
 metadata:
   id: "plugin-mitre-t1556-008-network-device-auth"
-  name: "Modify Authentication Process: Network Device Authentication Secrets Probe"
+  name: "Modify Authentication Process: Network Provider / Device Auth Secrets"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing RADIUS/TACACS+ daemon configuration files and detecting weak Type-7 network authentication secrets"
+  description: "In-memory atomic probe auditing Windows NetworkProvider\\Order / IAS registry ACLs and POSIX FreeRADIUS/TACACS+ client secret permissions"
   category: "Credential Access"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

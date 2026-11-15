@@ -1,10 +1,10 @@
 schema_version: "3.0"
 metadata:
   id: "plugin-mitre-t1555-005-password-managers"
-  name: "Credentials from Password Stores: Password Managers Database Audit Probe"
+  name: "Credentials from Password Stores: Password Managers"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe validating KeePass KDBX 2.x/4.x magic header signature detection and password vault access boundaries"
+  description: "In-memory atomic probe auditing user/system password manager directories, CLI tooling, and KDBX magic header exposure without hardcoding sample headers"
   category: "Credential Access"
 
 mitre_attack:

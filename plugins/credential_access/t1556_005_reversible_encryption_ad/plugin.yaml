@@ -1,10 +1,10 @@
 schema_version: "3.0"
 metadata:
   id: "plugin-mitre-t1556-005-reversible-encryption"
-  name: "Modify Authentication Process: Reversible Encryption in AD Audit Probe"
+  name: "Modify Authentication Process: Reversible Encryption"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe evaluating AD UF_ENCRYPTED_TEXT_PASSWORD_ALLOWED bitmask and /etc/login.defs hashing algorithm enforcement"
+  description: "In-memory atomic probe parsing /etc/login.defs ENCRYPT_METHOD (YESCRYPT/SHA512 vs DES/MD5) and Windows LSA ClearTextPassword/NoLMHash policies"
   category: "Credential Access"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"
