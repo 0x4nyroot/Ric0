@@ -438,6 +438,28 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/persistence/t1546_016_installer_packages/probe.c"
 #include "../../plugins/persistence/t1547_007_boot_logon_init_scripts/probe.c"
 
+/* Parti 5 Group 2: Boot/Logon Autostart, Execution Flow Hijacking, Injection & Deobfuscation Native C Probes (20 Probes) */
+#include "../../plugins/persistence/t1547_008_lsass_driver_injection_audit/probe.c"
+#include "../../plugins/persistence/t1547_010_port_monitors/probe.c"
+#include "../../plugins/persistence/t1547_013_xdg_autostart_entries/probe.c"
+#include "../../plugins/privilege_escalation/t1574_005_executable_installer_permissions/probe.c"
+#include "../../plugins/privilege_escalation/t1574_008_path_interception_search_order/probe.c"
+#include "../../plugins/privilege_escalation/t1574_009_path_interception_unquoted/probe.c"
+#include "../../plugins/privilege_escalation/t1574_010_services_file_permissions/probe.c"
+#include "../../plugins/privilege_escalation/t1574_011_services_registry_permissions/probe.c"
+#include "../../plugins/privilege_escalation/t1574_012_cor_profiler_env_audit/probe.c"
+#include "../../plugins/privilege_escalation/t1574_013_kernel_callback_table_hijack/probe.c"
+#include "../../plugins/defense_evasion/t1055_005_thread_local_storage_tls/probe.c"
+#include "../../plugins/defense_evasion/t1055_015_listplanting_indicator/probe.c"
+#include "../../plugins/defense_evasion/t1027_001_binary_padding_canary/probe.c"
+#include "../../plugins/defense_evasion/t1027_002_software_packing_indicator/probe.c"
+#include "../../plugins/defense_evasion/t1027_003_steganography_canary/probe.c"
+#include "../../plugins/defense_evasion/t1027_006_html_smuggling_indicator/probe.c"
+#include "../../plugins/defense_evasion/t1027_007_dynamic_api_resolution/probe.c"
+#include "../../plugins/defense_evasion/t1027_008_stripped_payloads_indicator/probe.c"
+#include "../../plugins/defense_evasion/t1027_009_embedded_payloads_canary/probe.c"
+#include "../../plugins/defense_evasion/t1027_010_command_obfuscation_token/probe.c"
+
 /* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
@@ -746,6 +768,27 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1546_014);
     probe_engine_register(&g_probe_t1546_016);
     probe_engine_register(&g_probe_t1547_007);
+    /* Parti 5 Group 2 (20 Probes) */
+    probe_engine_register(&g_probe_t1547_008);
+    probe_engine_register(&g_probe_t1547_010);
+    probe_engine_register(&g_probe_t1547_013);
+    probe_engine_register(&g_probe_t1574_005);
+    probe_engine_register(&g_probe_t1574_008);
+    probe_engine_register(&g_probe_t1574_009);
+    probe_engine_register(&g_probe_t1574_010);
+    probe_engine_register(&g_probe_t1574_011);
+    probe_engine_register(&g_probe_t1574_012);
+    probe_engine_register(&g_probe_t1574_013);
+    probe_engine_register(&g_probe_t1055_005);
+    probe_engine_register(&g_probe_t1055_015);
+    probe_engine_register(&g_probe_t1027_001);
+    probe_engine_register(&g_probe_t1027_002);
+    probe_engine_register(&g_probe_t1027_003);
+    probe_engine_register(&g_probe_t1027_006);
+    probe_engine_register(&g_probe_t1027_007);
+    probe_engine_register(&g_probe_t1027_008);
+    probe_engine_register(&g_probe_t1027_009);
+    probe_engine_register(&g_probe_t1027_010);
 
     /* 100 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
