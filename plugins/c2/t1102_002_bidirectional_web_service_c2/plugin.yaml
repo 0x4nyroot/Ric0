@@ -4,7 +4,7 @@ metadata:
   name: "Web Service: Bidirectional Communication C2 Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe evaluating REST/GraphQL bidirectional web service C2 tasking/response envelope patterns and proxy boundaries"
+  description: "Atomic HTTP probe testing bidirectional GET/POST web channel exchange against target endpoints or auditing local TLS/CA/resolver egress posture"
   category: "Command and Control"
 
 mitre_attack:

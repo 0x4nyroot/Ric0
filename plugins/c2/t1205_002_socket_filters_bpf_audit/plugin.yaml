@@ -4,7 +4,7 @@ metadata:
   name: "Traffic Signaling: Socket Filters / BPF Filter Audit Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing /proc/sys/kernel/unprivileged_bpf_disabled and /proc/sys/net/core/bpf_jit_enable against SO_ATTACH_FILTER socket magic triggers"
+  description: "Empirical probe reading kernel unprivileged_bpf_disabled/bpf_jit sysctl values and testing raw AF_PACKET socket filter capability"
   category: "Command and Control"
 
 mitre_attack:

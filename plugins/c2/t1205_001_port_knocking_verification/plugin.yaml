@@ -4,7 +4,7 @@ metadata:
   name: "Traffic Signaling: Port Knocking Verification Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing knockd/nftables configuration boundaries and evaluating deterministic multi-port knock sequence state machines"
+  description: "Atomic probe auditing /etc/knockd.conf, /etc/nftables.conf, firewall signaling binaries in PATH, and optional live TCP port signaling reachability"
   category: "Command and Control"
 
 mitre_attack:
@@ -26,7 +26,7 @@ safety_contract:
   timeout_seconds: 15
   reversibility: "read_only"
   impact_level: "low"
-  requires_network: false
+  requires_network: true
 
 cleanup:
   mandatory: true

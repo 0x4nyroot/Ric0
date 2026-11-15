@@ -4,7 +4,7 @@ metadata:
   name: "Web Service: One-Way Communication C2 Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe evaluating one-way webhook/feed C2 trigger channels and outbound egress policy boundaries"
+  description: "Atomic HTTP probe testing one-way webhook/feed POST channel reachability or auditing local resolver/nsswitch egress posture"
   category: "Command and Control"
 
 mitre_attack:

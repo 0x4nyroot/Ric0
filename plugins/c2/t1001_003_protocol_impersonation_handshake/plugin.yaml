@@ -4,7 +4,7 @@ metadata:
   name: "Protocol Impersonation TLS/HTTP Framing Audit Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe synthesizing TLS 1.2 record-layer impersonation frames and auditing /etc/services + /etc/protocols DAC boundaries"
+  description: "Atomic probe auditing /etc/ssl/openssl.cnf MinProtocol policy, /etc/services and /etc/protocols DAC boundaries, and live RFC 5246 TLS 1.2 ClientHello wire negotiation"
   category: "Command and Control"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"
@@ -25,7 +26,7 @@ safety_contract:
   timeout_seconds: 15
   reversibility: "read_only"
   impact_level: "low"
-  requires_network: false
+  requires_network: true
 
 cleanup:
   mandatory: true

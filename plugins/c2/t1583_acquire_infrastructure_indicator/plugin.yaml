@@ -4,11 +4,11 @@ metadata:
   name: "Acquire Infrastructure Indicator Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing DNS resolver /etc/resolv.conf and hosts table boundaries for newly registered domain (NRD) C2 infrastructure indicators"
-  category: "Command and Control"
+  description: "Atomic probe auditing local DNS resolver and /etc/hosts override entries alongside optional target infrastructure HTTP reachability"
+  category: "Resource Development"
 
 mitre_attack:
-  tactic: "TA0011 - Command and Control"
+  tactic: "TA0042 - Resource Development"
   technique_id: "T1583"
   matrix: "Enterprise"
 

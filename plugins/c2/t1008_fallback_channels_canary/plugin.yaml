@@ -4,7 +4,7 @@ metadata:
   name: "Fallback Channels: Multi-Tier C2 Failover Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe evaluating deterministic C2 transport fallback state transitions (HTTPS -> DoH -> WebSocket) and resolver boundaries"
+  description: "Atomic egress failover probe empirically testing primary and secondary fallback TCP/HTTP channels or auditing local DNS/proxy egress posture"
   category: "Command and Control"
 
 mitre_attack:

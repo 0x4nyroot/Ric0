@@ -4,11 +4,11 @@ metadata:
   name: "Compromise Infrastructure Indicator Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing reverse proxy / DNS forwarder configuration boundaries against compromised relay infrastructure"
-  category: "Command and Control"
+  description: "Atomic probe auditing nginx/haproxy proxy configurations, webroot writeability, and optional HTTP relay headers against compromised infrastructure indicators"
+  category: "Resource Development"
 
 mitre_attack:
-  tactic: "TA0011 - Command and Control"
+  tactic: "TA0042 - Resource Development"
   technique_id: "T1584"
   matrix: "Enterprise"
 

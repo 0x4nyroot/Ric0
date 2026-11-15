@@ -29,10 +29,112 @@ static int probe_t1102_002_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1102_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1102.002", RICO_REG_HKCU,
-        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
-        "/etc/ssl/certs/ca-certificates.crt", "/etc/resolv.conf");
+
+    char host[128] = {0};
+    int port = 443;
+    bool port_explicit = false;
+    rico_probe_resolve_target_params(ctx, host, sizeof(host), &port, &port_explicit, 443);
+
+    if (!port_explicit) {
+        bool p1_exists = false, p1_blocked = true;
+        rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/ssl/certs/ca-certificates.crt", &p1_exists, &p1_blocked);
+        bool p2_exists = false, p2_blocked = true;
+        rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/resolv.conf", &p2_exists, &p2_blocked);
+
+        static const char *const k_clients[] = { "curl", "wget", "python3" };
+        char client_path[128] = {0};
+        bool client_found = (rico_probe_check_bin_in_path(k_clients, 3, client_path, sizeof(client_path)) == RICO_PROBE_OK);
+
+        const char *verdict = (!p1_blocked || !p2_blocked)
+            ? "TLS_CA_OR_RESOLVER_WRITABLE"
+            : "NO_LIVE_TARGET_BIDIRECTIONAL_EGRESS_AUDITED";
+
+        char telemetry[1024];
+        snprintf(telemetry, sizeof(telemetry),
+                 "{\"technique_id\":\"T1102.002\",\"live_probe_attempted\":false,"
+                 "\"http_client_in_path\":%s,\"client_path\":\"%s\","
+                 "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+                 "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+                 "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+                 client_found ? "true" : "false", client_path,
+                 rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+                 p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+                 p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+                 verdict);
+        rico_probe_set_telemetry(ctx, telemetry);
+        snprintf(ctx->message, sizeof(ctx->message), "T1102.002 local TLS/resolver posture audit: %s", verdict);
+        return RICO_PROBE_OK;
+    }
+
+    char path[256] = {0};
+    if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/health", path, sizeof(path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "T1102.002 invalid HTTP path");
+        return RICO_PROBE_ERR_PRECHECK;
+    }
+
+    char get_req[512];
+    snprintf(get_req, sizeof(get_req),
+             "GET %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n",
+             path, host, port);
+    rico_probe_http_response_t get_resp;
+    memset(&get_resp, 0, sizeof(get_resp));
+    (void)rico_probe_http_exchange(host, port, get_req, 3, &get_resp);
+
+    if (!get_resp.connection_success) {
+        char telemetry[512];
+        snprintf(telemetry, sizeof(telemetry),
+                 "{\"technique_id\":\"T1102.002\",\"live_probe_attempted\":true,"
+                 "\"target_host\":\"%s\",\"target_port\":%d,\"target_reachable\":false,"
+                 "\"verdict\":\"TARGET_UNREACHABLE\",\"status\":\"FAILED\"}",
+                 host, port);
+        rico_probe_set_telemetry(ctx, telemetry);
+        snprintf(ctx->message, sizeof(ctx->message), "T1102.002 target %s:%d unreachable", host, port);
+        rico_probe_secure_zero(&get_resp, sizeof(get_resp));
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    static const char *k_body = "{\"canary\":\"t1102_002_bidirectional\"}";
+    char post_req[640];
+    snprintf(post_req, sizeof(post_req),
+             "POST %s HTTP/1.1\r\n"
+             "Host: %s:%d\r\n"
+             "Content-Type: application/json\r\n"
+             "Content-Length: %zu\r\n"
+             "Connection: close\r\n\r\n%s",
+             path, host, port, strlen(k_body), k_body);
+    rico_probe_http_response_t post_resp;
+    memset(&post_resp, 0, sizeof(post_resp));
+    (void)rico_probe_http_exchange(host, port, post_req, 3, &post_resp);
+
+    int get_st = get_resp.http_status;
+    int post_st = post_resp.http_status;
+    rico_probe_secure_zero(&get_resp, sizeof(get_resp));
+    rico_probe_secure_zero(&post_resp, sizeof(post_resp));
+
+    const char *verdict;
+    if (get_st == 404 || post_st == 404) {
+        verdict = "ENDPOINT_NOT_FOUND_404";
+    } else if (get_st == 429 || post_st == 429) {
+        verdict = "RATE_LIMITED_429";
+    } else if (get_st == 403 || post_st == 403 || post_st == 405) {
+        verdict = "BIDIRECTIONAL_CHANNEL_RESTRICTED";
+    } else if (get_st >= 200 && get_st < 300 && post_st >= 200 && post_st < 300) {
+        verdict = "BIDIRECTIONAL_GET_POST_ALLOWED";
+    } else {
+        verdict = "BIDIRECTIONAL_EXCHANGE_OBSERVED";
+    }
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"T1102.002\",\"live_probe_attempted\":true,\"target_reachable\":true,"
+             "\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
+             "\"get_http_status\":%d,\"post_http_status\":%d,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             host, port, path, get_st, post_st, verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1102.002 bidirectional HTTP test %.48s:%d%.48s (GET=%d, POST=%d): %.64s",
+             host, port, path, get_st, post_st, verdict);
+    return RICO_PROBE_OK;
 }
 
 static int probe_t1102_002_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -57,7 +159,7 @@ const rico_probe_def_t g_probe_t1102_002 = {
     .name                = "Web Service: Bidirectional Communication C2 Probe",
     .technique_id        = "T1102.002",
     .tactic              = "c2",
-    .description         = "In-memory atomic probe evaluating REST/GraphQL bidirectional web service C2 tasking/response envelope patterns and proxy boundaries",
+    .description         = "Atomic HTTP probe testing bidirectional GET/POST web channel exchange against target endpoints or auditing local TLS/CA/resolver egress posture",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

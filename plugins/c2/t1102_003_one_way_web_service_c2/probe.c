@@ -29,10 +29,103 @@ static int probe_t1102_003_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1102_003_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1102.003", RICO_REG_HKLM,
-        "SOFTWARE\\Policies\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
-        "/etc/resolv.conf", "/etc/nsswitch.conf");
+
+    char host[128] = {0};
+    int port = 443;
+    bool port_explicit = false;
+    rico_probe_resolve_target_params(ctx, host, sizeof(host), &port, &port_explicit, 443);
+
+    if (!port_explicit) {
+        bool p1_exists = false, p1_blocked = true;
+        rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/resolv.conf", &p1_exists, &p1_blocked);
+        bool p2_exists = false, p2_blocked = true;
+        rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/nsswitch.conf", &p2_exists, &p2_blocked);
+
+        static const char *const k_nss[] = { "dns", "mdns" };
+        bool dns_nss = false;
+        (void)rico_probe_scan_file_tokens("/etc/nsswitch.conf", k_nss, 2, &dns_nss, NULL, NULL, 0);
+
+        const char *verdict = (!p1_blocked || !p2_blocked)
+            ? "RESOLVER_OR_NSSWITCH_WRITABLE"
+            : "NO_LIVE_TARGET_ONE_WAY_EGRESS_AUDITED";
+
+        char telemetry[1024];
+        snprintf(telemetry, sizeof(telemetry),
+                 "{\"technique_id\":\"T1102.003\",\"live_probe_attempted\":false,"
+                 "\"nsswitch_dns_enabled\":%s,\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+                 "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+                 "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+                 dns_nss ? "true" : "false",
+                 rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+                 p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+                 p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+                 verdict);
+        rico_probe_set_telemetry(ctx, telemetry);
+        snprintf(ctx->message, sizeof(ctx->message), "T1102.003 local one-way web feed posture audit: %s", verdict);
+        return RICO_PROBE_OK;
+    }
+
+    char path[256] = {0};
+    if (rico_probe_resolve_http_path(ctx->params_json, "/", path, sizeof(path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "T1102.003 invalid HTTP path");
+        return RICO_PROBE_ERR_PRECHECK;
+    }
+
+    static const char *k_body = "{\"event\":\"t1102_003_webhook_probe\"}";
+    char post_req[640];
+    snprintf(post_req, sizeof(post_req),
+             "POST %s HTTP/1.1\r\n"
+             "Host: %s:%d\r\n"
+             "Content-Type: application/json\r\n"
+             "Content-Length: %zu\r\n"
+             "Connection: close\r\n\r\n%s",
+             path, host, port, strlen(k_body), k_body);
+
+    rico_probe_http_response_t resp;
+    memset(&resp, 0, sizeof(resp));
+    (void)rico_probe_http_exchange(host, port, post_req, 3, &resp);
+
+    if (!resp.connection_success) {
+        char telemetry[512];
+        snprintf(telemetry, sizeof(telemetry),
+                 "{\"technique_id\":\"T1102.003\",\"live_probe_attempted\":true,"
+                 "\"target_host\":\"%s\",\"target_port\":%d,\"target_reachable\":false,"
+                 "\"verdict\":\"TARGET_UNREACHABLE\",\"status\":\"FAILED\"}",
+                 host, port);
+        rico_probe_set_telemetry(ctx, telemetry);
+        snprintf(ctx->message, sizeof(ctx->message), "T1102.003 target %s:%d unreachable", host, port);
+        rico_probe_secure_zero(&resp, sizeof(resp));
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    int status = resp.http_status;
+    size_t resp_len = resp.resp_len;
+    rico_probe_secure_zero(&resp, sizeof(resp));
+
+    const char *verdict;
+    if (status == 404) {
+        verdict = "ENDPOINT_NOT_FOUND_404";
+    } else if (status == 429) {
+        verdict = "RATE_LIMITED_429";
+    } else if (status == 403 || status == 405) {
+        verdict = "ONE_WAY_WEBHOOK_BLOCKED";
+    } else if (status >= 200 && status < 300) {
+        verdict = "ONE_WAY_WEBHOOK_CHANNEL_OPEN";
+    } else {
+        verdict = "ONE_WAY_WEBHOOK_RESPONSE_OBSERVED";
+    }
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"T1102.003\",\"live_probe_attempted\":true,\"target_reachable\":true,"
+             "\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,"
+             "\"response_bytes\":%zu,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             host, port, path, status, resp_len, verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1102.003 one-way web feed probe %.48s:%d%.48s (status=%d): %.64s",
+             host, port, path, status, verdict);
+    return RICO_PROBE_OK;
 }
 
 static int probe_t1102_003_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -57,7 +150,7 @@ const rico_probe_def_t g_probe_t1102_003 = {
     .name                = "Web Service: One-Way Communication C2 Probe",
     .technique_id        = "T1102.003",
     .tactic              = "c2",
-    .description         = "In-memory atomic probe evaluating one-way webhook/feed C2 trigger channels and outbound egress policy boundaries",
+    .description         = "Atomic HTTP probe testing one-way webhook/feed POST channel reachability or auditing local resolver/nsswitch egress posture",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

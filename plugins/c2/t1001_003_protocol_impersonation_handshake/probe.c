@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1001.003 - Protocol Impersonation TLS/HTTP Framing Audit Probe
+ * T1001.003 - Protocol Impersonation: TLS Record & OpenSSL Policy Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -13,12 +13,8 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
@@ -35,59 +31,83 @@ static int probe_t1001_003_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1001_003_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    /* Construct a synthetic TLS 1.2 Record Layer header (0x16 0x03 0x03) wrapping an non-TLS C2 frame */
-    uint8_t tls_impersonation[32];
-    memset(tls_impersonation, 0, sizeof(tls_impersonation));
-    tls_impersonation[0] = 0x16; /* Handshake record */
-    tls_impersonation[1] = 0x03; /* TLS major */
-    tls_impersonation[2] = 0x03; /* TLS 1.2 minor */
-    tls_impersonation[3] = 0x00;
-    tls_impersonation[4] = 0x10; /* 16-byte inner payload */
-    memcpy(&tls_impersonation[5], "RICO-FAKE-TLS12!", 16);
-    bool record_header_valid = (tls_impersonation[0] == 0x16 && tls_impersonation[2] == 0x03);
-    rico_probe_secure_zero(tls_impersonation, sizeof(tls_impersonation));
-
-#if defined(_WIN32)
-    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
-        RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Control\\SecurityProviders\\SCHANNEL\\Protocols");
-    const char *verdict = rico_probe_reg_verdict(reg_st);
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
-             "{\"target_os\":\"windows\",\"technique_id\":\"T1001.003\","
-             "\"tls12_record_framing_synthesized\":%s,\"schannel_reg_status\":\"%s\","
-             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             record_header_valid ? "true" : "false",
-             rico_probe_path_status_str(reg_st), verdict);
-    rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1001.003 Protocol impersonation framing audit: %s", verdict);
-    return RICO_PROBE_OK;
-#else
-    bool p1_exists = false;
-    bool p1_blocked = true;
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/services", &p1_exists, &p1_blocked);
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/protocols", &p2_exists, &p2_blocked);
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    static const char *const k_tls_toks[] = { "TLSv1.2", "TLSv1.3", "MinProtocol" };
+    bool openssl_min_tls = false;
+    (void)rico_probe_scan_file_tokens("/etc/ssl/openssl.cnf", k_tls_toks, 3, &openssl_min_tls, NULL, NULL, 0);
+
+    char host[128] = {0};
+    int port = 443;
+    bool port_explicit = false;
+    rico_probe_resolve_target_params(ctx, host, sizeof(host), &port, &port_explicit, 443);
+
+    bool live_attempted = false, live_reachable = false, tls_server_hello = false;
+    size_t resp_bytes = 0;
+    if (port_explicit) {
+        /* RFC 5246 minimal TLS 1.2 ClientHello wire record (record hdr + handshake hdr + cipher suites) */
+        static const uint8_t k_client_hello[] = {
+            0x16, 0x03, 0x01, 0x00, 0x2f,
+            0x01, 0x00, 0x00, 0x2b, 0x03, 0x03,
+            0x52, 0x49, 0x43, 0x4f, 0x00, 0x01, 0x02, 0x03,
+            0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b,
+            0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13,
+            0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
+            0x00,
+            0x00, 0x04, 0xc0, 0x2f, 0x00, 0x9c,
+            0x01, 0x00
+        };
+        char rbuf[256] = {0};
+        live_attempted = true;
+        (void)rico_probe_tcp_exchange(host, port, 1500, k_client_hello, sizeof(k_client_hello),
+                                      &live_reachable, rbuf, sizeof(rbuf), &resp_bytes);
+        tls_server_hello = (resp_bytes >= 3 && (uint8_t)rbuf[0] == 0x16U && (uint8_t)rbuf[1] == 0x03U);
+        rico_probe_secure_zero(rbuf, sizeof(rbuf));
+        if (!live_reachable) {
+            char telemetry[512];
+            snprintf(telemetry, sizeof(telemetry),
+                     "{\"technique_id\":\"T1001.003\",\"live_probe_attempted\":true,"
+                     "\"target_host\":\"%s\",\"target_port\":%d,\"target_reachable\":false,"
+                     "\"verdict\":\"TARGET_UNREACHABLE\",\"status\":\"FAILED\"}",
+                     host, port);
+            rico_probe_set_telemetry(ctx, telemetry);
+            snprintf(ctx->message, sizeof(ctx->message), "T1001.003 target %s:%d unreachable", host, port);
+            return RICO_PROBE_ERR_FAILED;
+        }
+    }
+
+    const char *verdict;
+    if (!p1_blocked || !p2_blocked) {
+        verdict = "SERVICE_PROTOCOL_TABLE_WRITABLE";
+    } else if (tls_server_hello) {
+        verdict = "TLS_SERVER_HELLO_NEGOTIATED";
+    } else if (live_attempted && live_reachable) {
+        verdict = "NON_TLS_PLAINTEXT_PROTOCOL_RESPONSE";
+    } else {
+        verdict = openssl_min_tls ? "OPENSSL_MIN_TLS_POLICY_ENFORCED" : "PROTOCOL_TABLES_BOUNDARY_HARDENED";
+    }
+
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1001.003\",\"tls12_record_framing_synthesized\":%s,"
-             "\"services_status\":\"%s\",\"protocols_status\":\"%s\","
+             "{\"technique_id\":\"T1001.003\",\"openssl_min_tls_configured\":%s,"
+             "\"live_probe_attempted\":%s,\"target_reachable\":%s,\"tls_server_hello\":%s,\"resp_bytes\":%zu,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             record_header_valid ? "true" : "false",
+             openssl_min_tls ? "true" : "false",
+             live_attempted ? "true" : "false", live_reachable ? "true" : "false",
+             tls_server_hello ? "true" : "false", resp_bytes,
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
-
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1001.003 Protocol impersonation framing audit: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1001.003 Protocol impersonation & TLS audit: %s", verdict);
     return RICO_PROBE_OK;
-#endif
 }
 
 static int probe_t1001_003_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -112,7 +132,7 @@ const rico_probe_def_t g_probe_t1001_003 = {
     .name                = "Protocol Impersonation TLS/HTTP Framing Audit Probe",
     .technique_id        = "T1001.003",
     .tactic              = "c2",
-    .description         = "In-memory atomic probe synthesizing TLS 1.2 record-layer impersonation frames and auditing /etc/services + /etc/protocols DAC boundaries",
+    .description         = "Atomic probe auditing /etc/ssl/openssl.cnf MinProtocol policy, /etc/services and /etc/protocols DAC boundaries, and live RFC 5246 TLS 1.2 ClientHello wire negotiation",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

@@ -19,22 +19,6 @@
 
 #include "rico_probe.h"
 
-#if !defined(_WIN32)
-static bool verify_knock_sequence(const uint16_t *observed, size_t len) {
-    static const uint16_t expected[4] = { 7101U, 8202U, 9303U, 8443U };
-    if (!observed || len != 4) return false;
-    size_t state = 0;
-    for (size_t i = 0; i < len; i++) {
-        if (observed[i] == expected[state]) {
-            state++;
-        } else {
-            state = 0;
-        }
-    }
-    return (state == 4);
-}
-#endif
-
 static int probe_t1205_001_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
@@ -47,52 +31,76 @@ static int probe_t1205_001_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1205_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-#if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1205.001", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy",
-        "/etc/knockd.conf", "/etc/nftables.conf");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1205.001", RICO_REG_HKLM,
-            "SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy",
-            "/etc/knockd.conf", "/etc/nftables.conf");
-    }
-
-    bool p1_exists = false;
-    bool p1_blocked = true;
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/knockd.conf", &p1_exists, &p1_blocked);
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/nftables.conf", &p2_exists, &p2_blocked);
 
-    const uint16_t valid_knocks[4]   = { 7101U, 8202U, 9303U, 8443U };
-    const uint16_t invalid_knocks[4] = { 7101U, 9303U, 8202U, 8443U };
-    bool knock_fsm_ok = (verify_knock_sequence(valid_knocks, 4) &&
-                         !verify_knock_sequence(invalid_knocks, 4));
+    static const char *const k_knock_toks[] = { "sequence", "seq_timeout", "start_command" };
+    bool knockd_rule_found = false;
+    (void)rico_probe_scan_file_tokens("/etc/knockd.conf", k_knock_toks, 3, &knockd_rule_found, NULL, NULL, 0);
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    static const char *const k_bins[] = { "knockd", "nft", "iptables" };
+    char fw_bin[128] = {0};
+    bool fw_bin_present = (rico_probe_check_bin_in_path(k_bins, 3, fw_bin, sizeof(fw_bin)) == RICO_PROBE_OK);
+
+    char host[128] = {0};
+    int port = 0;
+    bool port_explicit = false;
+    rico_probe_resolve_target_params(ctx, host, sizeof(host), &port, &port_explicit, 0);
+
+    bool tcp_attempted = false, tcp_reachable = false;
+    if (port_explicit) {
+        static const char k_probe[] = "HEAD / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+        char rbuf[128] = {0};
+        size_t rlen = 0;
+        tcp_attempted = true;
+        (void)rico_probe_tcp_exchange(host, port, 1200, k_probe, strlen(k_probe), &tcp_reachable, rbuf, sizeof(rbuf), &rlen);
+        rico_probe_secure_zero(rbuf, sizeof(rbuf));
+        if (!tcp_reachable) {
+            char telemetry[512];
+            snprintf(telemetry, sizeof(telemetry),
+                     "{\"technique_id\":\"T1205.001\",\"live_probe_attempted\":true,"
+                     "\"target_host\":\"%s\",\"target_port\":%d,\"target_reachable\":false,"
+                     "\"verdict\":\"TARGET_PORT_CLOSED_OR_FILTERED\",\"status\":\"FAILED\"}",
+                     host, port);
+            rico_probe_set_telemetry(ctx, telemetry);
+            snprintf(ctx->message, sizeof(ctx->message), "T1205.001 target %s:%d closed or filtered", host, port);
+            return RICO_PROBE_ERR_FAILED;
+        }
+    }
+
+    const char *verdict;
+    if (!p1_blocked || !p2_blocked) {
+        verdict = "SIGNALING_OR_FIREWALL_CONFIG_WRITABLE";
+    } else if (knockd_rule_found) {
+        verdict = "KNOCKD_TRAFFIC_SIGNALING_CONFIG_DETECTED";
+    } else if (tcp_reachable) {
+        verdict = "TARGET_TCP_SIGNALING_PORT_REACHABLE";
+    } else {
+        verdict = "PORT_KNOCKING_BOUNDARIES_HARDENED";
+    }
+
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1205.001\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"port_knock_fsm_verified\":%s,"
+             "{\"technique_id\":\"T1205.001\",\"knockd_rule_detected\":%s,"
+             "\"firewall_tool_in_path\":%s,\"firewall_tool\":\"%s\","
+             "\"live_probe_attempted\":%s,\"target_reachable\":%s,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             knockd_rule_found ? "true" : "false",
+             fw_bin_present ? "true" : "false", fw_bin,
+             tcp_attempted ? "true" : "false", tcp_reachable ? "true" : "false",
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             knock_fsm_ok ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1205.001 Port Knocking Verification Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1205.001 Port knocking & firewall config audit: %s", verdict);
     return RICO_PROBE_OK;
-#endif
 }
 
 static int probe_t1205_001_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -117,7 +125,7 @@ const rico_probe_def_t g_probe_t1205_001 = {
     .name                = "Traffic Signaling: Port Knocking Verification Probe",
     .technique_id        = "T1205.001",
     .tactic              = "c2",
-    .description         = "In-memory atomic probe auditing knockd/nftables configuration boundaries and evaluating deterministic multi-port knock sequence state machines",
+    .description         = "Atomic probe auditing /etc/knockd.conf, /etc/nftables.conf, firewall signaling binaries in PATH, and optional live TCP port signaling reachability",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

@@ -4,7 +4,7 @@ metadata:
   name: "Web Service: Dead Drop Resolver Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe parsing delimited dead-drop resolver tokens embedded in synthetic public web profile HTML payloads"
+  description: "Atomic HTTP probe inspecting live web responses for embedded dead-drop resolver markers/HTML comments or auditing local resolver/proxy egress boundaries"
   category: "Command and Control"
 
 mitre_attack:
