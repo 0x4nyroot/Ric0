@@ -4,7 +4,7 @@ metadata:
   name: "Process Injection: ListPlanting Indicator Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe evaluating SysListView32 LVM_SORTITEMS callback pointer validation and ptrace scope boundaries"
+  description: "Windows-only atomic probe auditing Win32 UAC/UIPI SysListView32 boundary posture and HKLM Windows hive ACLs against LVM_SORTITEMS ListPlanting"
   category: "Defense Evasion"
 
 mitre_attack:
@@ -14,7 +14,6 @@ mitre_attack:
 
 requirements:
   target_os:
-    - "linux"
     - "windows"
   architectures:
     - "x86_64"

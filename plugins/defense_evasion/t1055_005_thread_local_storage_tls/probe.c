@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1055.005 - Process Injection: Thread Local Storage TLS Callback Probe
+ * T1055.005 - Process Injection: Thread Local Storage TLS Segment & Boundary Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -15,23 +15,9 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
-
-typedef struct {
-    uint64_t start_address_of_raw_data;
-    uint64_t end_address_of_raw_data;
-    uint64_t address_of_index;
-    uint64_t address_of_callbacks;
-    uint32_t size_of_zero_fill;
-    uint32_t characteristics;
-} synthetic_tls_dir64_t;
 
 static int probe_t1055_005_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -46,59 +32,61 @@ static int probe_t1055_005_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1055.005", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Kernel",
-        "/proc/sys/kernel/yama/ptrace_scope", "/proc/self/maps");
+    rico_probe_path_status_t st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Kernel");
+    const char *verdict = (st == RICO_PATH_WRITABLE) ? "KERNEL_SESSION_REG_WRITABLE" : "WINDOWS_KERNEL_SESSION_HARDENED";
+    char telemetry[512];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1055.005\",\"reg_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(st), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1055.005 Windows TLS/Kernel session audit: %s", verdict);
+    return RICO_PROBE_OK;
 #else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1055.005", RICO_REG_HKLM,
-            "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Kernel",
-            "/proc/sys/kernel/yama/ptrace_scope", "/proc/self/maps");
-    }
-
-    bool p1_exists = false;
-    bool p1_blocked = true;
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/proc/sys/kernel/yama/ptrace_scope", &p1_exists, &p1_blocked);
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/proc/self/maps", &p2_exists, &p2_blocked);
 
-    uint64_t callbacks[2] = { 0x0000000140001000ULL, 0ULL };
-    synthetic_tls_dir64_t tls_dir;
-    memset(&tls_dir, 0, sizeof(tls_dir));
-    tls_dir.start_address_of_raw_data = 0x0000000140004000ULL;
-    tls_dir.end_address_of_raw_data   = 0x0000000140004100ULL;
-    tls_dir.address_of_callbacks      = (uint64_t)(uintptr_t)callbacks;
+    int ptrace_scope = -1;
+    (void)rico_probe_read_sysctl_int("/proc/sys/kernel/yama/ptrace_scope", &ptrace_scope);
 
-    size_t callback_count = 0;
-    const uint64_t *cb_ptr = (const uint64_t *)(uintptr_t)tls_dir.address_of_callbacks;
-    while (cb_ptr && cb_ptr[callback_count] != 0ULL && callback_count < 4) {
-        callback_count++;
+    char bin_path[256] = "/proc/self/exe";
+    (void)rico_probe_param_get_str(ctx->params_json, "binary_path", bin_path, sizeof(bin_path), "/proc/self/exe");
+
+    rico_probe_elf_info_t elf;
+    memset(&elf, 0, sizeof(elf));
+    (void)rico_probe_inspect_elf_file(bin_path, &elf);
+
+    const char *verdict;
+    if (elf.is_elf && elf.has_wx_segment) {
+        verdict = "ELF_WRITABLE_EXECUTABLE_SEGMENT_EXPOSURE";
+    } else if (ptrace_scope == 0) {
+        verdict = "YAMA_PTRACE_SCOPE_ZERO_UNRESTRICTED";
+    } else if (elf.is_elf) {
+        verdict = elf.has_pt_tls ? "ELF_PT_TLS_PRESENT_WX_HARDENED" : "ELF_NO_PT_TLS_HARDENED";
+    } else {
+        verdict = rico_probe_boundary_verdict(st1, st2);
     }
-    rico_probe_secure_zero(&tls_dir, sizeof(tls_dir));
-    rico_probe_secure_zero(callbacks, sizeof(callbacks));
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1055.005\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"tls_callbacks_detected\":%zu,"
+             "{\"technique_id\":\"T1055.005\",\"elf_parsed\":%s,\"has_pt_tls\":%s,\"has_wx_segment\":%s,"
+             "\"is_pie\":%s,\"ptrace_scope\":%d,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             elf.is_elf ? "true" : "false", elf.has_pt_tls ? "true" : "false",
+             elf.has_wx_segment ? "true" : "false", elf.is_pie ? "true" : "false", ptrace_scope,
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             callback_count,
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
-
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1055.005 Process Injection: Thread Local Storage TLS Callback Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1055.005 ELF PT_TLS & Yama ptrace_scope audit (pt_tls=%s, ptrace_scope=%d): %s",
+             elf.has_pt_tls ? "yes" : "no", ptrace_scope, verdict);
     return RICO_PROBE_OK;
 #endif
 }
@@ -125,7 +113,7 @@ const rico_probe_def_t g_probe_t1055_005 = {
     .name                = "Process Injection: Thread Local Storage TLS Callback Probe",
     .technique_id        = "T1055.005",
     .tactic              = "defense_evasion",
-    .description         = "In-memory atomic probe validating PE IMAGE_TLS_DIRECTORY64 callback table inspection and Linux ptrace/maps boundary controls",
+    .description         = "Atomic probe parsing /proc/self/exe ELF PT_TLS headers, Yama ptrace_scope, and Windows kernel session registry boundaries",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

@@ -4,7 +4,7 @@ metadata:
   name: "Process Injection: Thread Local Storage TLS Callback Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe validating PE IMAGE_TLS_DIRECTORY64 callback table inspection and Linux ptrace/maps boundary controls"
+  description: "Atomic probe parsing /proc/self/exe ELF PT_TLS headers, Yama ptrace_scope, and Windows kernel session registry boundaries"
   category: "Defense Evasion"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

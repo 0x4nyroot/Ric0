@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "rico_probe.h"
 
@@ -29,10 +30,65 @@ static int probe_t1218_012_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1218_012_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1218.012", RICO_REG_HKLM,
-        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved",
-        "/etc/xdg/autostart", "/usr/share/dbus-1/services");
+
+#if defined(_WIN32)
+    const char *sysroot = getenv("SystemRoot");
+    if (!sysroot || !sysroot[0]) sysroot = "C:\\Windows";
+
+    char verclsid[512];
+    snprintf(verclsid, sizeof(verclsid), "%.460s\\System32\\verclsid.exe", sysroot);
+
+    bool bin_exists = false, bin_blocked = true;
+    rico_probe_path_status_t bin_st = rico_probe_audit_path(verclsid, &bin_exists, &bin_blocked);
+
+    rico_probe_path_status_t hkcu_clsid = rico_probe_audit_reg_write(
+        RICO_REG_HKCU, "Software\\Classes\\CLSID");
+    rico_probe_path_status_t hklm_shellext = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Approved");
+
+    uint32_t enforce_ext = 0, applocker_exe = 0;
+    bool has_enforce_ext = (rico_probe_read_reg_dword(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer",
+        "EnforceShellExtensionSecurity", &enforce_ext) == 0);
+    bool has_applocker = (rico_probe_read_reg_dword(
+        RICO_REG_HKLM, "SOFTWARE\\Policies\\Microsoft\\Windows\\SrpV2\\Exe",
+        "EnforcementMode", &applocker_exe) == 0);
+
+    const char *verdict;
+    if (bin_exists && !bin_blocked) {
+        verdict = "VERCLSID_BINARY_WRITABLE";
+    } else if (hklm_shellext == RICO_PATH_WRITABLE) {
+        verdict = "SHELL_EXTENSIONS_APPROVED_WRITABLE";
+    } else if (has_applocker && applocker_exe == 1) {
+        verdict = "VERCLSID_APPLOCKER_ENFORCED";
+    } else if (hkcu_clsid == RICO_PATH_WRITABLE) {
+        verdict = "HKCU_CLSID_PROXY_SURFACE_OPEN";
+    } else {
+        verdict = "VERCLSID_BOUNDARIES_HARDENED";
+    }
+
+    char safe_path[512];
+    rico_probe_sanitize_json_ascii(verclsid, safe_path, sizeof(safe_path));
+
+    char telemetry[1408];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1218.012\","
+             "\"verclsid_path\":\"%s\",\"verclsid_status\":\"%s\",\"verclsid_exists\":%s,"
+             "\"hkcu_clsid_reg_status\":\"%s\",\"hklm_shell_ext_reg_status\":\"%s\","
+             "\"enforce_shell_ext_security\":%u,\"applocker_exe_enforcement\":%u,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             safe_path, rico_probe_path_status_str(bin_st), bin_exists ? "true" : "false",
+             rico_probe_path_status_str(hkcu_clsid), rico_probe_path_status_str(hklm_shellext),
+             (unsigned)(has_enforce_ext ? enforce_ext : 0U),
+             (unsigned)(has_applocker ? applocker_exe : 0U), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1218.012 verclsid proxy audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1218.012 verclsid COM proxy probe requires a Windows host");
+    return RICO_PROBE_ERR_PRECHECK;
+#endif
 }
 
 static int probe_t1218_012_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -57,9 +113,9 @@ const rico_probe_def_t g_probe_t1218_012 = {
     .name                = "System Binary Proxy Execution: Verclsid Proxy Execution Probe",
     .technique_id        = "T1218.012",
     .tactic              = "defense_evasion",
-    .description         = "In-memory atomic probe auditing Shell extension CLSID verification boundaries and verclsid.exe COM instantiation controls",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "Windows-only atomic probe auditing verclsid.exe binary permissions, HKCU CLSID/Shell Extension registry ACLs, and AppLocker controls",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_WINDOWS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1218_012_pre_check,
     .execute             = probe_t1218_012_execute,

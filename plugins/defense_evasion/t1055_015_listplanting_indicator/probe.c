@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1055.015 - Process Injection: ListPlanting Indicator Probe
+ * T1055.015 - Process Injection: ListPlanting Indicator Probe (Windows-Only)
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -15,11 +15,6 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
@@ -37,49 +32,28 @@ static int probe_t1055_015_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1055.015", RICO_REG_HKLM,
-        "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows",
-        "/proc/sys/kernel/yama/ptrace_scope", "/proc/self/mem");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1055.015", RICO_REG_HKLM,
-            "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows",
-            "/proc/sys/kernel/yama/ptrace_scope", "/proc/self/mem");
-    }
+    uint32_t enable_uipi = 0;
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows");
+    (void)rico_probe_read_reg_dword(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+        "EnableLUA", &enable_uipi);
 
-    bool p1_exists = false;
-    bool p1_blocked = true;
-    rico_probe_path_status_t st1 = rico_probe_audit_path("/proc/sys/kernel/yama/ptrace_scope", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
-    rico_probe_path_status_t st2 = rico_probe_audit_path("/proc/self/mem", &p2_exists, &p2_blocked);
-
-    const uint32_t lvm_first = 0x1000U;
-    const uint32_t lvm_sortitems = lvm_first + 48U;
-    bool lvm_msg_flagged = (lvm_sortitems == 0x1030U);
-
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    const char *verdict = (reg_st == RICO_PATH_WRITABLE)
+        ? "WIN32_UIPI_WINDOWS_KEY_WRITABLE"
+        : (enable_uipi ? "WINDOWS_UIPI_AND_REGISTRY_HARDENED" : "WINDOWS_UAC_UIPI_DISABLED");
+    char telemetry[768];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1055.015\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"lvm_sortitems_msg\":%u,\"lvm_callback_guard_verified\":%s,"
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
-             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             lvm_sortitems, lvm_msg_flagged ? "true" : "false",
-             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
-             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
-             verdict);
-
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1055.015\","
+             "\"windows_reg_status\":\"%s\",\"uac_uipi_enabled\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(reg_st), enable_uipi ? "true" : "false", verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1055.015 Process Injection: ListPlanting Indicator Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1055.015 Windows ListPlanting/UIPI audit: %s", verdict);
     return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1055.015 Win32 SysListView32 ListPlanting probe requires a Windows host");
+    return RICO_PROBE_ERR_PRECHECK;
 #endif
 }
 
@@ -105,9 +79,9 @@ const rico_probe_def_t g_probe_t1055_015 = {
     .name                = "Process Injection: ListPlanting Indicator Probe",
     .technique_id        = "T1055.015",
     .tactic              = "defense_evasion",
-    .description         = "In-memory atomic probe evaluating SysListView32 LVM_SORTITEMS callback pointer validation and ptrace scope boundaries",
+    .description         = "Windows-only atomic probe auditing Win32 UAC/UIPI SysListView32 boundary posture and HKLM Windows hive ACLs against LVM_SORTITEMS ListPlanting",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_WINDOWS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1055_015_pre_check,
     .execute             = probe_t1055_015_execute,

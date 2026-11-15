@@ -4,7 +4,7 @@ metadata:
   name: "System Binary Proxy Execution: MMC Console Proxy Execution Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing Microsoft Management Console (MMC) snap-in restriction policies and console file execution boundaries"
+  description: "Windows-only atomic probe auditing mmc.exe permissions, RestrictToPermittedSnapins/RestrictAuthorMode GPO policies, and .msc handler ACLs"
   category: "Defense Evasion"
 
 mitre_attack:
@@ -14,7 +14,6 @@ mitre_attack:
 
 requirements:
   target_os:
-    - "linux"
     - "windows"
   architectures:
     - "x86_64"
