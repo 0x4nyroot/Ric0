@@ -22,111 +22,111 @@
 ## 2. Parti 5 (Batch 5) 100 Pure C Probe Breakdown
 
 ### Group 5A: Cloud Compute, Archive Staging, Hardware/VM Discovery & Event Execution (20 Probes)
-- `T1578.004` (`plugins/defense_evasion/t1578_004_modify_cloud_instance`) — Cloud instance metadata & revert guardrail audit
-- `T1578.005` (`plugins/defense_evasion/t1578_005_delete_cloud_instance_guardrail`) — Cloud compute termination protection audit
-- `T1560.001` (`plugins/collection/t1560_001_archive_via_utility_canary`) — Archive via utility (`ustar` header) ephemeral canary + `explicit_bzero` wipe
-- `T1560.002` (`plugins/collection/t1560_002_archive_via_library_zlib`) — Archive via library (`zlib` header + Adler-32) canary + wipe
-- `T1560.003` (`plugins/collection/t1560_003_archive_via_custom_method`) — Custom XOR-framed archive canary + wipe
-- `T1120` (`plugins/discovery/t1120_peripheral_device_discovery`) — USB/PCI/block peripheral sysfs boundary audit
-- `T1497` (`plugins/defense_evasion/t1497_virtualization_sandbox_evasion`) — Composite DMI/hypervisor virtualization indicator audit
-- `T1534` (`plugins/lateral_movement/t1534_internal_spearphishing_canary`) — RFC 5322 internal spearphishing header & mail spool DAC audit
-- `T1559.001` (`plugins/execution/t1559_001_ipc_com_object_audit`) — COM / D-Bus system socket IPC boundary audit
-- `T1559.002` (`plugins/execution/t1559_002_dynamic_data_exchange_dde`) — Dynamic Data Exchange (DDE) formula & shared memory IPC audit
-- `T1559.003` (`plugins/execution/t1559_003_xpc_services_audit`) — XPC / Unix domain socket RPC DAC audit
-- `T1569.001` (`plugins/execution/t1569_001_launchctl_service_execution`) — Launchctl / systemd service definition DAC audit
-- `T1548` (`plugins/privilege_escalation/t1548_abuse_elevation_control_mechanism`) — SUID/SGID, sudoers & Polkit elevation control boundary audit
-- `T1546.001` (`plugins/persistence/t1546_001_file_association_hijacking`) — MIME handler & file association DAC audit
-- `T1546.003` (`plugins/persistence/t1546_003_wmi_event_subscription_canary`) — WMI `__EventFilter`/`CommandLineEventConsumer` & udev rule DAC audit
-- `T1546.007` (`plugins/persistence/t1546_007_netsh_helper_dll`) — Netsh helper DLL & NetworkManager dispatcher DAC audit
-- `T1546.011` (`plugins/persistence/t1546_011_application_shimming_audit`) — SDB application shim & `binfmt_misc` interpreter DAC audit
-- `T1546.014` (`plugins/persistence/t1546_014_emond_persistence`) — macOS `emond` & ACPI event rule DAC audit
-- `T1546.016` (`plugins/persistence/t1546_016_installer_packages`) — dpkg/rpm installer hook script directory DAC audit
-- `T1547.007` (`plugins/persistence/t1547_007_boot_logon_init_scripts`) — Boot/logon initialization script DAC audit
+- `T1578.004` (`plugins/defense_evasion/t1578_004_modify_cloud_instance`) — Cloud CLI/init config, DMI/hypervisor hints & live IMDSv2/Azure/GCP metadata probe
+- `T1578.005` (`plugins/defense_evasion/t1578_005_delete_cloud_instance_guardrail`) — Cloud instance CLI/init termination guardrail & IMDS metadata policy audit
+- `T1560.001` (`plugins/collection/t1560_001_archive_via_utility_canary`) — Ephemeral UStar `.tar` archive staging canary + archiver binary audit (`full` cleanup)
+- `T1560.002` (`plugins/collection/t1560_002_archive_via_library_zlib`) — Ephemeral RFC 1950 zlib stream disk canary + `libz` availability audit (`full` cleanup)
+- `T1560.003` (`plugins/collection/t1560_003_archive_via_custom_method`) — Ephemeral RLE+XOR custom archive disk canary roundtrip + unlink (`full` cleanup)
+- `T1120` (`plugins/discovery/t1120_peripheral_device_discovery`) — Live `/sys/bus/usb/devices`, `/sys/class/block` & `/dev/bus/usb` permission/device audit
+- `T1497` (`plugins/defense_evasion/t1497_virtualization_sandbox_evasion`) — `/sys/class/dmi/id` + `/proc/cpuinfo` hypervisor & MAC OUI sandbox detection audit
+- `T1534` (`plugins/lateral_movement/t1534_internal_spearphishing_canary`) — Postfix/sendmail/aliases relay ACL audit + optional live SMTP port 25 banner/VRFY probe
+- `T1559.001` (`plugins/execution/t1559_001_ipc_com_object_audit`) — Windows-only (`RICO_PLATFORM_WINDOWS`) OLE/DCOM registry (`EnableDCOM`, AuthLevel) & CLSID ACL audit
+- `T1559.002` (`plugins/execution/t1559_002_dynamic_data_exchange_dde`) — Windows-only (`RICO_PLATFORM_WINDOWS`) Office 16.0 Word/Excel `AllowDDE` & `DisableDDEServerLaunch` policy audit
+- `T1559.003` (`plugins/execution/t1559_003_xpc_services_audit`) — macOS-only (`darwin`) `/Library/LaunchDaemons`, `/Library/PrivilegedHelperTools` & `MachServices` XPC plist audit
+- `T1569.001` (`plugins/execution/t1569_001_launchctl_service_execution`) — macOS-only (`darwin`) `/bin/launchctl`, `LaunchDaemons` & user `LaunchAgents` plist ACL audit
+- `T1548` (`plugins/privilege_escalation/t1548_abuse_elevation_control_mechanism`) — `/etc/sudoers.d` `NOPASSWD` token scanner, `prctl(PR_GET_NO_NEW_PRIVS)` & Polkit rule audit
+- `T1546.001` (`plugins/persistence/t1546_001_file_association_hijacking`) — `/usr/share/applications` / `~/.local/share/applications` `.desktop` handler & Windows `HKCU\Classes` ACL audit
+- `T1546.003` (`plugins/persistence/t1546_003_wmi_event_subscription_canary`) — Windows-only (`RICO_PLATFORM_WINDOWS`) WMI `WBEM\Repository` & Service ACL audit
+- `T1546.007` (`plugins/persistence/t1546_007_netsh_helper_dll`) — Windows-only (`RICO_PLATFORM_WINDOWS`) `HKLM\SOFTWARE\Microsoft\NetSh` helper DLL & ACL audit
+- `T1546.011` (`plugins/persistence/t1546_011_application_shimming_audit`) — Windows-only (`RICO_PLATFORM_WINDOWS`) `AppCompatFlags\Custom` & `InstalledSDB` ACL audit
+- `T1546.014` (`plugins/persistence/t1546_014_emond_persistence`) — macOS-only (`darwin`) `/etc/emond.d/rules` & `/private/var/db/emondClients` audit
+- `T1546.016` (`plugins/persistence/t1546_016_installer_packages`) — `/etc/apt/apt.conf.d`, `/etc/dpkg/dpkg.cfg.d`, RPM macro & macOS `/Library/InstallerSandboxes` ACL audit
+- `T1547.007` (`plugins/persistence/t1547_007_boot_logon_init_scripts`) — macOS-only (`darwin`) `com.apple.loginwindow` plist & saved application state audit
 
 ### Group 5B: Boot/Logon Autostart, Execution Flow Hijacking, Process Injection & Obfuscation (20 Probes)
-- `T1547.008` (`plugins/persistence/t1547_008_lsass_driver_injection_audit`) — LSA security package & PAM/NSS module directory DAC audit
-- `T1547.010` (`plugins/persistence/t1547_010_port_monitors`) — Print spooler port monitor & CUPS backend DAC audit
-- `T1547.013` (`plugins/persistence/t1547_013_xdg_autostart_entries`) — `/etc/xdg/autostart` desktop entry DAC audit
-- `T1574.005` (`plugins/privilege_escalation/t1574_005_executable_installer_permissions`) — Installer cache directory DAC audit
-- `T1574.008` (`plugins/privilege_escalation/t1574_008_path_interception_search_order`) — `PATH` search order writable directory audit
-- `T1574.009` (`plugins/privilege_escalation/t1574_009_path_interception_unquoted`) — Unquoted service binary path & whitespace interception audit
-- `T1574.010` (`plugins/privilege_escalation/t1574_010_services_file_permissions`) — Systemd/init service unit file DAC audit
-- `T1574.011` (`plugins/privilege_escalation/t1574_011_services_registry_permissions`) — Service registry / drop-in configuration DAC audit
-- `T1574.012` (`plugins/privilege_escalation/t1574_012_cor_profiler_env_audit`) — `.NET` `COR_PROFILER` / `CORECLR_PROFILER` environment hijack audit
-- `T1574.013` (`plugins/privilege_escalation/t1574_013_kernel_callback_table_hijack`) — `KernelCallbackTable` / `vDSO` dispatch table protection audit
-- `T1055.005` (`plugins/defense_evasion/t1055_005_thread_local_storage_tls`) — PE TLS callback & ELF `.init_array` pointer integrity audit
-- `T1055.015` (`plugins/defense_evasion/t1055_015_listplanting_indicator`) — `LVM_SORTITEMS` ListPlanting & SysV IPC queue boundary audit
-- `T1027.001` (`plugins/defense_evasion/t1027_001_binary_padding_canary`) — Null-byte binary padding canary + secure wipe
-- `T1027.002` (`plugins/defense_evasion/t1027_002_software_packing_indicator`) — `UPX!` packed section header & entropy audit
-- `T1027.003` (`plugins/defense_evasion/t1027_003_steganography_canary`) — PNG ancillary `tEXt` chunk steganography canary + wipe
-- `T1027.006` (`plugins/defense_evasion/t1027_006_html_smuggling_indicator`) — HTML5 `Blob` + `msSaveOrOpenBlob` smuggling canary + wipe
-- `T1027.007` (`plugins/defense_evasion/t1027_007_dynamic_api_resolution`) — ROR13 API export hash & dynamic loader boundary audit
-- `T1027.008` (`plugins/defense_evasion/t1027_008_stripped_payloads_indicator`) — Stripped ELF `.symtab`/`.strtab` header audit
-- `T1027.009` (`plugins/defense_evasion/t1027_009_embedded_payloads_canary`) — EOF overlay embedded payload canary + wipe
-- `T1027.010` (`plugins/defense_evasion/t1027_010_command_obfuscation_token`) — Caret/tick/IFS command token obfuscation normalization audit
+- `T1547.008` (`plugins/persistence/t1547_008_lsass_driver_injection_audit`) — Windows-only (`RICO_PLATFORM_WINDOWS`) LSA `Security Packages` / `Notification Packages` & `RunAsPPL` audit
+- `T1547.010` (`plugins/persistence/t1547_010_port_monitors`) — Windows-only (`RICO_PLATFORM_WINDOWS`) `Control\Print\Monitors` & `Providers` registry ACL audit
+- `T1547.013` (`plugins/persistence/t1547_013_xdg_autostart_entries`) — Linux-only `/etc/xdg/autostart` & `~/.config/autostart` `Exec=` directive scanner & DAC audit
+- `T1574.005` (`plugins/privilege_escalation/t1574_005_executable_installer_permissions`) — `/var/cache/apt`, installer cache dirs & `%SystemRoot%\Installer` ACL audit
+- `T1574.008` (`plugins/privilege_escalation/t1574_008_path_interception_search_order`) — Real `$PATH` directory walk flagging `.`/relative/writable entries
+- `T1574.009` (`plugins/privilege_escalation/t1574_009_path_interception_unquoted`) — Systemd `ExecStart=` space-in-unquoted-path scanner & Windows ImagePath unquoted audit
+- `T1574.010` (`plugins/privilege_escalation/t1574_010_services_file_permissions`) — Systemd unit directory writer scan (`/etc/systemd/system`) & Windows Service binary DACL audit
+- `T1574.011` (`plugins/privilege_escalation/t1574_011_services_registry_permissions`) — Windows-only (`RICO_PLATFORM_WINDOWS`) `CurrentControlSet\Services` subkey write & Win32 service ACL audit
+- `T1574.012` (`plugins/privilege_escalation/t1574_012_cor_profiler_env_audit`) — Live `CORECLR_ENABLE_PROFILING`/`COR_PROFILER` environment, `/etc/environment` & Win32 CLSID registry audit
+- `T1574.013` (`plugins/privilege_escalation/t1574_013_kernel_callback_table_hijack`) — `/proc/sys/kernel/yama/ptrace_scope` + `modules_disabled` & Windows KernelCallback/VBS protections
+- `T1055.005` (`plugins/defense_evasion/t1055_005_thread_local_storage_tls`) — Real ELF `PT_TLS` / W^X segment inspector (`rico_probe_inspect_elf_file`) & `yama/ptrace_scope` audit
+- `T1055.015` (`plugins/defense_evasion/t1055_015_listplanting_indicator`) — Windows-only (`RICO_PLATFORM_WINDOWS`) UAC `EnableLUA`/`ConsentPromptBehaviorAdmin` & Explorer UIPI audit
+- `T1027.001` (`plugins/defense_evasion/t1027_001_binary_padding_canary`) — Real ELF EOF overlay size & Shannon trailing entropy inspector (`rico_probe_inspect_elf_file`)
+- `T1027.002` (`plugins/defense_evasion/t1027_002_software_packing_indicator`) — Real ELF W^X segment, `UPX!`/`MPRESS` packer signature & trailing entropy audit + `upx` PATH check
+- `T1027.003` (`plugins/defense_evasion/t1027_003_steganography_canary`) — Real PNG `IHDR`/`IEND` boundary parser + ephemeral PNG stego canary roundtrip (`full` cleanup)
+- `T1027.006` (`plugins/defense_evasion/t1027_006_html_smuggling_indicator`) — Live HTTP response parser inspecting `Blob`/`atob`/`createObjectURL`, `Content-Security-Policy` & `X-Content-Type-Options`
+- `T1027.007` (`plugins/defense_evasion/t1027_007_dynamic_api_resolution`) — `/etc/ld.so.preload`, `LD_PRELOAD` & ELF `dlopen`/`dlsym` scan; Windows `KnownDLLs` & `SafeDllSearchMode` audit
+- `T1027.008` (`plugins/defense_evasion/t1027_008_stripped_payloads_indicator`) — Real ELF section header (`section_count`), `.symtab` & `.debug_*` parser (`rico_probe_inspect_elf_file`) + `strip` PATH audit
+- `T1027.009` (`plugins/defense_evasion/t1027_009_embedded_payloads_canary`) — Real ELF overlay scanner detecting trailing cleartext or XOR-masked embedded `\x7fELF` images
+- `T1027.010` (`plugins/defense_evasion/t1027_010_command_obfuscation_token`) — `/proc/self/cmdline` + `/etc/audit/rules.d` `execve` rule audit; Windows PowerShell `ScriptBlockLogging` registry audit
 
 ### Group 5C: System Binary Proxy Execution & Credential Access Deep Sub-Techniques (20 Probes)
-- `T1218.007` (`plugins/defense_evasion/t1218_007_msiexec_proxy_execution`) — `msiexec /q /i` remote URL proxy execution policy audit
-- `T1218.008` (`plugins/defense_evasion/t1218_008_odbcconf_proxy_execution`) — `odbcconf /a {REGSVR}` & `/etc/odbcinst.ini` DAC audit
-- `T1218.009` (`plugins/defense_evasion/t1218_009_regsvcs_regasm_proxy`) — `.NET` `regsvcs`/`regasm` `/codebase` COM registration audit
-- `T1218.012` (`plugins/defense_evasion/t1218_012_verclsid_proxy_execution`) — `verclsid.exe /S /C` COM CLSID instantiation audit
-- `T1218.013` (`plugins/defense_evasion/t1218_013_mavinject_proxy_execution`) — `mavinject /INJECTRUNNING` & `yama/ptrace_scope` audit
-- `T1218.014` (`plugins/defense_evasion/t1218_014_mmc_console_proxy_execution`) — MMC `.msc` `ActiveXControl` snap-in & Polkit DAC audit
-- `T1221` (`plugins/defense_evasion/t1221_template_injection_canary`) — OOXML `TargetMode="External"` remote template canary + wipe
-- `T1003.003` (`plugins/credential_access/t1003_003_ntds_dit_access_audit`) — Active Directory `ntds.dit` & Samba LDB store DAC audit
-- `T1003.004` (`plugins/credential_access/t1003_004_lsa_secrets_audit`) — `SECURITY\Policy\Secrets` & `/etc/krb5.keytab` DAC audit
-- `T1003.005` (`plugins/credential_access/t1003_005_cached_domain_credentials`) — `DCC2/MSCacheV2` & SSSD credential cache DAC audit
-- `T1003.006` (`plugins/credential_access/t1003_006_dcsync_dsgetncchanges`) — `IDL_DRSGetNCChanges` extended right GUID & replication ACL audit
-- `T1003.007` (`plugins/credential_access/t1003_007_proc_filesystem_memory_audit`) — `/proc/<pid>/maps` & `/proc/<pid>/mem` read boundary audit
-- `T1552.002` (`plugins/credential_access/t1552_002_credentials_in_registry`) — Registry `Winlogon\DefaultPassword` & config store DAC audit
-- `T1552.005` (`plugins/credential_access/t1552_005_cloud_instance_metadata_token`) — Cloud IMDSv2 `X-aws-ec2-metadata-token` enforcement audit
-- `T1552.006` (`plugins/credential_access/t1552_006_gpp_cpassword_audit`) — SYSVOL Group Policy Preferences `cpassword` AES-256 audit
-- `T1552.007` (`plugins/credential_access/t1552_007_container_api_credentials`) — Kubernetes serviceaccount token & `/etc/kubernetes` DAC audit
-- `T1555.001` (`plugins/credential_access/t1555_001_keychain_credential_audit`) — Keychain `.keychain-db` & GNOME keyring DAC audit
-- `T1555.002` (`plugins/credential_access/t1555_002_securityd_memory_audit`) — `securityd` / `gnome-keyring` `fs.suid_dumpable` protection audit
-- `T1555.005` (`plugins/credential_access/t1555_005_password_managers_db_audit`) — KeePass `.kdbx` (`0x9AA2D903`) vault file DAC audit
-- `T1649` (`plugins/credential_access/t1649_steal_forge_auth_certificates`) — AD CS `ESC1` `CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT` & PKI private key DAC audit
+- `T1218.007` (`plugins/defense_evasion/t1218_007_msiexec_proxy_execution`) — Windows-only (`RICO_PLATFORM_WINDOWS`) `msiexec.exe` ACL, `DisableMSI`, `AlwaysInstallElevated` & AppLocker policy audit
+- `T1218.008` (`plugins/defense_evasion/t1218_008_odbcconf_proxy_execution`) — Windows-only (`RICO_PLATFORM_WINDOWS`) `odbcconf.exe` ACL, `ODBCINST.INI` registry write ACL & AppLocker policy audit
+- `T1218.009` (`plugins/defense_evasion/t1218_009_regsvcs_regasm_proxy`) — Windows-only (`RICO_PLATFORM_WINDOWS`) .NET v4 `RegSvcs.exe`/`RegAsm.exe`, `AllowStrongNameBypass` & AppLocker audit
+- `T1218.012` (`plugins/defense_evasion/t1218_012_verclsid_proxy_execution`) — Windows-only (`RICO_PLATFORM_WINDOWS`) `verclsid.exe`, `HKCU\Classes\CLSID` & `Shell Extensions\Approved` ACL audit
+- `T1218.013` (`plugins/defense_evasion/t1218_013_mavinject_proxy_execution`) — Windows-only (`RICO_PLATFORM_WINDOWS`) `mavinject.exe` System32/SysWOW64, App-V Client & AppLocker control audit
+- `T1218.014` (`plugins/defense_evasion/t1218_014_mmc_console_proxy_execution`) — Windows-only (`RICO_PLATFORM_WINDOWS`) `mmc.exe`, `RestrictToPermittedSnapins`/`RestrictAuthorMode` GPO & `.msc` ACL audit
+- `T1221` (`plugins/defense_evasion/t1221_template_injection_canary`) — Ephemeral OOXML `.rels` (`TargetMode="External"`) disk canary roundtrip + LibreOffice/Office risk audit (`full` cleanup)
+- `T1003.003` (`plugins/credential_access/t1003_003_ntds_dit_access_audit`) — Windows NTDS `ntds.dit` path/ACL & POSIX Samba AD `sam.ldb`/`secrets.tdb` read/write protection audit
+- `T1003.004` (`plugins/credential_access/t1003_004_lsa_secrets_audit`) — Windows-only (`RICO_PLATFORM_WINDOWS`) `SECURITY\Policy\Secrets`, `RunAsPPL`, `WDigest` & `RegBack` exposure audit
+- `T1003.005` (`plugins/credential_access/t1003_005_cached_domain_credentials`) — Windows-only (`RICO_PLATFORM_WINDOWS`) `CachedLogonsCount`, `LmCompatibilityLevel` & `SECURITY\Cache` ACL audit
+- `T1003.006` (`plugins/credential_access/t1003_006_dcsync_dsgetncchanges`) — Samba AD `sam.ldb`/`smb.conf` & NTDS `Strict Replication Consistency` audit + optional LDAP RootDSE probe
+- `T1003.007` (`plugins/credential_access/t1003_007_proc_filesystem_memory_audit`) — Linux-only `/proc/sys/kernel/yama/ptrace_scope` & PID 1 `/proc/1/mem`/`environ` readability boundary audit
+- `T1552.002` (`plugins/credential_access/t1552_002_credentials_in_registry`) — Windows-only (`RICO_PLATFORM_WINDOWS`) `AutoAdminLogon`/`DefaultPassword` (bool-only), SNMP & PuTTY key presence audit
+- `T1552.005` (`plugins/credential_access/t1552_005_cloud_instance_metadata_token`) — Real IMDSv2 HTTP PUT token + GET metadata probe (`169.254.169.254` or mocked/custom target) evaluating v1/v2 enforcement
+- `T1552.006` (`plugins/credential_access/t1552_006_gpp_cpassword_audit`) — Real directory scanner hunting Samba SYSVOL & Windows Group Policy cache for legacy `cpassword` XML attributes
+- `T1552.007` (`plugins/credential_access/t1552_007_container_api_credentials`) — Kubernetes serviceaccount token mount, `/var/run/docker.sock` RW, `~/.kube/config` & `/proc/1/cgroup` exposure audit
+- `T1555.001` (`plugins/credential_access/t1555_001_keychain_credential_audit`) — macOS-only (`darwin`) `/Library/Keychains/System.keychain`, `/var/db/SystemKey` & `login.keychain-db` ACL audit
+- `T1555.002` (`plugins/credential_access/t1555_002_securityd_memory_audit`) — macOS-only (`darwin`) `/usr/libexec/securityd`, `/var/db/auth.db` & LaunchDaemon SIP protection audit
+- `T1555.005` (`plugins/credential_access/t1555_005_password_managers_db_audit`) — User password-manager store dirs (`keepassxc`, `1Password`, `Bitwarden`) + live KDBX magic byte reader
+- `T1649` (`plugins/credential_access/t1649_steal_forge_auth_certificates`) — `/etc/ssl/private`, `/etc/pki/tls/private` & ADCS `CertSvc`/MY cert store readable PEM private key / ACL audit
 
 ### Group 5D: Authentication Modification, Cookie Hardening, Reflective Loading & C2 (20 Probes)
-- `T1556.001` (`plugins/credential_access/t1556_001_dc_authentication_package`) — LSA `Authentication Packages` & `/etc/pam.d` DAC audit
-- `T1556.005` (`plugins/credential_access/t1556_005_reversible_encryption_ad`) — AD `UF_ENCRYPTED_TEXT_PASSWORD_ALLOWED` & `/etc/login.defs` SHA-512/yescrypt audit
-- `T1556.006` (`plugins/credential_access/t1556_006_mfa_bypass_indicator`) — PAM MFA (`pam_u2f`/`pam_google_authenticator`) fail-closed enforcement audit
-- `T1556.007` (`plugins/credential_access/t1556_007_hybrid_identity_sync_audit`) — Azure AD Connect `MSOL_` sync account & SSSD DAC audit
-- `T1556.008` (`plugins/credential_access/t1556_008_network_device_auth_secrets`) — TACACS+/RADIUS shared secret & Cisco Type-7 weak hash audit
-- `T1539.001` (`plugins/credential_access/t1539_001_httponly_cookie_flag_bypass`) — `Set-Cookie` `HttpOnly` attribute enforcement audit
-- `T1539.002` (`plugins/credential_access/t1539_002_samesite_cookie_enforce_audit`) — `Set-Cookie` `SameSite=Strict/Lax` + `Secure` attribute audit
-- `T1557` (`plugins/credential_access/t1557_adversary_in_the_middle_canary`) — IPv4 `ip_forward` sysctl & `/proc/net/arp` duplicate MAC audit
-- `T1620` (`plugins/defense_evasion/t1620_reflective_code_loading_indicator`) — Reflective ELF/PE loader header & `memfd_create` policy audit
-- `T1622` (`plugins/defense_evasion/t1622_debugger_evasion_isdebuggerpresent`) — `/proc/self/status` `TracerPid` & `IsDebuggerPresent` audit
-- `T1656` (`plugins/defense_evasion/t1656_impersonation_canary`) — Effective vs real UID/GID & `CapEff` impersonation boundary audit
-- `T1659` (`plugins/initial_access/t1659_content_injection_canary`) — Subresource Integrity (`integrity="sha384-..."`) & `Content-Security-Policy` audit
-- `T1647` (`plugins/defense_evasion/t1647_plist_file_modification`) — Apple XML `.plist` `ProgramArguments` canary + wipe
-- `T1008` (`plugins/c2/t1008_fallback_channels_canary`) — Multi-transport C2 fallback channel failover state machine audit
-- `T1102.001` (`plugins/c2/t1102_001_dead_drop_resolver_canary`) — Dead drop resolver token marker extraction & `/etc/hosts` DAC audit
-- `T1102.002` (`plugins/c2/t1102_002_bidirectional_web_service_c2`) — Bidirectional REST API C2 JSON envelope inspection audit
-- `T1102.003` (`plugins/c2/t1102_003_one_way_web_service_c2`) — One-way webhook fire-and-forget egress inspection audit
-- `T1568.003` (`plugins/c2/t1568_003_dns_calculation_canary`) — RFC 1035 DNS A-record IP arithmetic C2 calculation audit
-- `T1583` (`plugins/c2/t1583_acquire_infrastructure_indicator`) — Newly Registered Domain (NRD) & Let's Encrypt staging issuer indicator audit
-- `T1584` (`plugins/c2/t1584_compromise_infrastructure_indicator`) — Compromised infrastructure `Via`/`X-Forwarded-For` header anomaly audit
+- `T1556.001` (`plugins/credential_access/t1556_001_dc_authentication_package`) — Windows LSA `Authentication`/`Notification Packages` & POSIX `/etc/pam.d/common-auth` (`pam_permit`/`pam_exec`) audit
+- `T1556.005` (`plugins/credential_access/t1556_005_reversible_encryption_ad`) — `/etc/login.defs` `ENCRYPT_METHOD` (`YESCRYPT`/`SHA512` vs `DES`/`MD5`) & Win32 LSA `ClearTextPassword`/`NoLMHash` audit
+- `T1556.006` (`plugins/credential_access/t1556_006_mfa_bypass_indicator`) — `/etc/pam.d/sshd` + `sshd_config` `AuthenticationMethods` MFA check & Win32 Credential Providers ACL audit
+- `T1556.007` (`plugins/credential_access/t1556_007_hybrid_identity_sync_audit`) — Azure AD Connect `ADSync` registry & POSIX `/etc/sssd/sssd.conf` + `/etc/krb5.conf` hybrid identity ACL audit
+- `T1556.008` (`plugins/credential_access/t1556_008_network_device_auth_secrets`) — Windows `NetworkProvider\Order`/IAS & FreeRADIUS `clients.conf` (`testing123`) / TACACS+ secret exposure audit
+- `T1539.001` (`plugins/credential_access/t1539_001_httponly_cookie_flag_bypass`) — Live HTTP `Set-Cookie` `HttpOnly` header audit + nginx/apache `proxy_cookie_flags` fallback config scan
+- `T1539.002` (`plugins/credential_access/t1539_002_samesite_cookie_enforce_audit`) — Live HTTP `Set-Cookie` `SameSite=Strict/Lax` + `Secure` audit + nginx/PHP `session.cookie_samesite` fallback scan
+- `T1557` (`plugins/credential_access/t1557_adversary_in_the_middle_canary`) — Live `/proc/net/arp` duplicate-MAC spoofing detector, `/proc/sys/net/ipv4/ip_forward` & `rp_filter` sysctl audit
+- `T1620` (`plugins/defense_evasion/t1620_reflective_code_loading_indicator`) — Live `elf_info` W^X/interpreter audit (`rico_probe_inspect_elf_file`), `/dev/shm` `noexec` & `memfd_noexec` sysctl check
+- `T1622` (`plugins/defense_evasion/t1622_debugger_evasion_isdebuggerpresent`) — `/proc/self/status` `TracerPid`, `yama/ptrace_scope` sysctl & Win32 `IsDebuggerPresent()` live detection audit
+- `T1656` (`plugins/defense_evasion/t1656_impersonation_canary`) — Live UID vs EUID, `/proc/self/status` `CapEff`/`NoNewPrivs` & `/etc/sudoers` impersonation surface audit
+- `T1659` (`plugins/initial_access/t1659_content_injection_canary`) — Live HTTP response parser checking external `<script>` Subresource Integrity (`integrity=`) & CSP enforcement
+- `T1647` (`plugins/defense_evasion/t1647_plist_file_modification`) — macOS-only (`darwin`) `LaunchAgents`/`LaunchDaemons` `.plist` directory & file writability audit
+- `T1008` (`plugins/c2/t1008_fallback_channels_canary`) — Multi-egress resolver (`/etc/resolv.conf`), proxy env (`HTTP_PROXY`/`HTTPS_PROXY`) & firewall tool discovery audit
+- `T1102.001` (`plugins/c2/t1102_001_dead_drop_resolver_canary`) — `/etc/hosts` hijack token audit, `/etc/resolv.conf` & optional live HTTP endpoint dead-drop reachability test
+- `T1102.002` (`plugins/c2/t1102_002_bidirectional_web_service_c2`) — Proxy/egress ACL & optional live HTTP C2 beacon/response envelope audit when HTTP target supplied
+- `T1102.003` (`plugins/c2/t1102_003_one_way_web_service_c2`) — Egress proxy/TLS CA trust store & optional live HTTP POST webhook reachability audit
+- `T1568.003` (`plugins/c2/t1568_003_dns_calculation_canary`) — `/etc/resolv.conf` + `systemd-resolved` config audit & optional live UDP RFC 1035 DNS A-query wire probe (`dns_port`)
+- `T1583` (`plugins/c2/t1583_acquire_infrastructure_indicator`) — `TA0042 - Resource Development` outbound registrar/DNS `/etc/hosts` & CA trust certificate anomaly audit
+- `T1584` (`plugins/c2/t1584_compromise_infrastructure_indicator`) — `TA0042 - Resource Development` reverse proxy `Forwarded`/`Via` config audit (`/etc/nginx`, `/etc/haproxy`, `/etc/apache2`)
 
 ### Group 5E: Resource Development, Data Staging, Email/Network Collection & Boot Persistence (20 Probes)
-- `T1585` (`plugins/persistence/t1585_establish_accounts_indicator`) — `/etc/passwd` & `/etc/subuid` account creation boundary audit
-- `T1586` (`plugins/credential_access/t1586_compromise_accounts_indicator`) — Credential stuffing velocity & `/etc/security/faillock.conf` lockout audit
-- `T1587` (`plugins/defense_evasion/t1587_develop_capabilities_indicator`) — Self-signed code signing certificate & `/etc/ld.so.preload` DAC audit
-- `T1588` (`plugins/defense_evasion/t1588_obtain_capabilities_indicator`) — Dual-use offensive capability indicator & `/dev/shm` execution boundary audit
-- `T1074.001` (`plugins/collection/t1074_001_local_data_staging_canary`) — Local data staging canary file creation, verification & wipe
-- `T1074.002` (`plugins/collection/t1074_002_remote_data_staging_canary`) — Remote SMB/NFS share export staging DAC audit
-- `T1114.001` (`plugins/collection/t1114_001_local_email_collection`) — `/var/mail` & `/var/spool/mail` mbox/Maildir DAC audit
-- `T1114.002` (`plugins/collection/t1114_002_remote_email_collection`) — IMAP/EWS OAuth2 bearer vs cleartext `LOGIN` command audit
-- `T1114.003` (`plugins/collection/t1114_003_email_forwarding_rule_audit`) — `/etc/aliases` & Sieve `redirect :copy` auto-forwarding rule audit
-- `T1124.001` (`plugins/discovery/t1124_001_ntp_server_spoofing_indicator`) — RFC 5905 NTPv4 Stratum-0 `KISS` KoD spoofing & `chrony.conf` DAC audit
-- `T1205.001` (`plugins/c2/t1205_001_port_knocking_verification`) — TCP SYN port-knocking sequence state machine & `nftables.conf` DAC audit
-- `T1205.002` (`plugins/c2/t1205_002_socket_filters_bpf_audit`) — `SO_ATTACH_FILTER` classic BPF magic packet & `unprivileged_bpf_disabled` sysctl audit
-- `T1602.001` (`plugins/collection/t1602_001_router_configuration_discovery`) — SNMPv2c default `"public"`/`"private"` community vs SNMPv3 `usmUserTable` audit
-- `T1602.002` (`plugins/collection/t1602_002_switch_configuration_discovery`) — TFTP RRQ (`opcode 0x0001`) switch config fetch & `/srv/tftp` DAC audit
-- `T1016.001` (`plugins/discovery/t1016_001_internet_connection_discovery`) — `/proc/net/route` default gateway (`00000000`) & captive portal probe audit
-- `T1016.002` (`plugins/discovery/t1016_002_wifi_discovery`) — `/proc/net/wireless` & `/etc/NetworkManager/system-connections` 802.11 SSID DAC audit
-- `T1037.001` (`plugins/persistence/t1037_001_logon_script_windows`) — Windows `UserInitMprLogonScript` & `/etc/profile.d` logon script DAC audit
-- `T1037.002` (`plugins/persistence/t1037_002_logon_script_mac`) — macOS `LoginHook` & `/etc/gdm3/PostLogin` script DAC audit
-- `T1037.004` (`plugins/persistence/t1037_004_rc_scripts_linux`) — `/etc/rc.local` & `/etc/init.d` RC script DAC audit
-- `T1037.005` (`plugins/persistence/t1037_005_startup_items_linux`) — `/Library/StartupItems` & `/etc/systemd/system-generators` DAC audit
+- `T1585` (`plugins/persistence/t1585_establish_accounts_indicator`) — `TA0042 - Resource Development` `/etc/passwd` UID-0 count, empty `/etc/shadow` & `/etc/subuid` account surface audit
+- `T1586` (`plugins/credential_access/t1586_compromise_accounts_indicator`) — `TA0042 - Resource Development` `/etc/security/faillock.conf`, `pam_faillock` & `MaxAuthTries` brute-force lockout audit
+- `T1587` (`plugins/defense_evasion/t1587_develop_capabilities_indicator`) — `TA0042 - Resource Development` local compiler (`gcc`/`clang`/`rustc`/`go`) & custom loader (`/etc/ld.so.preload`) audit
+- `T1588` (`plugins/defense_evasion/t1588_obtain_capabilities_indicator`) — `TA0042 - Resource Development` `/etc/apt/trusted.gpg.d`, `AllowUnauthenticated` & `/proc/mounts` `noexec` `/tmp`/`/dev/shm` audit
+- `T1074.001` (`plugins/collection/t1074_001_local_data_staging_canary`) — `/tmp` sticky-bit (`S_ISVTX`) audit + ephemeral PID-scoped staging canary roundtrip & unlink (`full` cleanup)
+- `T1074.002` (`plugins/collection/t1074_002_remote_data_staging_canary`) — `/etc/exports` (`no_root_squash`/`insecure`) + `/etc/samba/smb.conf` guest share audit & optional SMB/NFS port TCP probe
+- `T1114.001` (`plugins/collection/t1114_001_local_email_collection`) — `/var/mail`, `/var/spool/mail` & `$HOME/Maildir` real mbox/Maildir readability & world/group permission audit
+- `T1114.002` (`plugins/collection/t1114_002_remote_email_collection`) — `/etc/dovecot/conf.d` SSL/auth plaintext check & optional live IMAP/POP3 `CAPABILITY`/`AUTH=PLAIN` banner probe
+- `T1114.003` (`plugins/collection/t1114_003_email_forwarding_rule_audit`) — `/etc/aliases` pipe (`|`) command execution scanner & `/etc/postfix/main.cf` / `$HOME/.forward` audit
+- `T1124.001` (`plugins/discovery/t1124_001_ntp_server_spoofing_indicator`) — `/etc/chrony/chrony.conf` + `/etc/ntp.conf` NTS/auth audit & optional live UDP NTPv4 port 123 request/stratum probe
+- `T1205.001` (`plugins/c2/t1205_001_port_knocking_verification`) — `/etc/knockd.conf` & `/etc/nftables.conf` knock sequence scanner + live TCP multi-port sequence probe
+- `T1205.002` (`plugins/c2/t1205_002_socket_filters_bpf_audit`) — Real `net.core.bpf_jit_harden` & `kernel.unprivileged_bpf_disabled` sysctl + `/sys/kernel/btf/vmlinux` / `CAP_BPF` audit
+- `T1602.001` (`plugins/collection/t1602_001_router_configuration_discovery`) — `/etc/snmp/snmpd.conf` (`rocommunity public`/`rwcommunity`) & FRR/Quagga config audit + optional UDP SNMPv2c port 161 probe
+- `T1602.002` (`plugins/collection/t1602_002_switch_configuration_discovery`) — `/etc/tftpd-hpa` + `/srv/tftp` unauthenticated provisioning dir audit + optional UDP TFTP read probe
+- `T1016.001` (`plugins/discovery/t1016_001_internet_connection_discovery`) — Live `/proc/net/route` default gateway (`00000000`) interface/metric parser + optional TCP egress check
+- `T1016.002` (`plugins/discovery/t1016_002_wifi_discovery`) — Live `/proc/net/wireless` interface/link parser + `/etc/NetworkManager/system-connections` file ACL audit
+- `T1037.001` (`plugins/persistence/t1037_001_logon_script_windows`) — Windows-only (`RICO_PLATFORM_WINDOWS`) `UserInitMprLogonScript`, Winlogon `Userinit` & GroupPolicy `Logon` ACL audit
+- `T1037.002` (`plugins/persistence/t1037_002_logon_script_mac`) — macOS-only (`darwin`) `/Library/Preferences/com.apple.loginwindow` `LoginHook`/`LogoutHook` & `/etc/profile` audit
+- `T1037.004` (`plugins/persistence/t1037_004_rc_scripts_linux`) — Linux-only `/etc/rc.local` executable/writable audit & `/etc/init.d` script permission scanner
+- `T1037.005` (`plugins/persistence/t1037_005_startup_items_linux`) — Linux/macOS (`linux|darwin`) `/etc/systemd/system-generators` & `/Library/StartupItems` writability audit

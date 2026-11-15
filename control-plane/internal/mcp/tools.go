@@ -1280,10 +1280,21 @@ func locateRunnerBinary(projectRoot string) (string, error) {
 		filepath.Join(projectRoot, "bin", "rico-runner"),
 		filepath.Join(projectRoot, "runner", "bin", "rico-runner"),
 	}
+	var bestPath string
+	var bestModTime int64 = -1
 	for _, p := range candidates {
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			return p, nil
+		info, err := os.Stat(p)
+		if err != nil || info.IsDir() {
+			continue
 		}
+		mt := info.ModTime().UnixNano()
+		if bestPath == "" || mt > bestModTime {
+			bestPath = p
+			bestModTime = mt
+		}
+	}
+	if bestPath != "" {
+		return bestPath, nil
 	}
 	return "", errors.New("Ephemeral C runner binary not found. Build with 'make -C runner all'")
 }
@@ -2392,10 +2403,10 @@ func handleEvidenceList(ctx context.Context, s *Server, args map[string]any) (*C
 	entries := make([]map[string]any, 0)
 	for rows.Next() {
 		var (
-			seqID                                                  uint64
-			rowRunID                                               *string
-			eventType, prevHash, curHash, artSHA, pubKey, sigHex   string
-			ts                                                     time.Time
+			seqID                                                uint64
+			rowRunID                                             *string
+			eventType, prevHash, curHash, artSHA, pubKey, sigHex string
+			ts                                                   time.Time
 		)
 		if err := rows.Scan(&seqID, &rowRunID, &eventType, &prevHash, &curHash, &artSHA, &pubKey, &sigHex, &ts); err != nil {
 			return errorResult(fmt.Sprintf("evidence_list: row scan failed: %v", err)), nil
