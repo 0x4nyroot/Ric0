@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1547.008 - Boot or Logon Autostart Execution: LSASS Driver and PAM Module Protection Audit Probe
+ * T1547.008 - Boot or Logon Autostart Execution: Windows LSASS Driver SSP/LSA Package Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -14,11 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
@@ -26,7 +21,7 @@
 static int probe_t1547_008_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
-        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s", ctx->def->plugin_id);
+        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s (Windows-only)", ctx->def->plugin_id);
         return RICO_PROBE_ERR_PRECHECK;
     }
     return RICO_PROBE_OK;
@@ -36,61 +31,40 @@ static int probe_t1547_008_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1547.008", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Control\\Lsa",
-        "/etc/pam.d/common-auth", "/etc/pam.conf");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1547.008", RICO_REG_HKLM,
-            "SYSTEM\\CurrentControlSet\\Control\\Lsa",
-            "/etc/pam.d/common-auth", "/etc/pam.conf");
-    }
-
-    bool p1_exists = false;
-    bool p1_blocked = true;
-    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/pam.d/common-auth", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
-    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/pam.conf", &p2_exists, &p2_blocked);
-
-    bool directive_found = false;
-    size_t sampled_bytes = 0;
-    char cfg_buf[2048];
-    if (rico_probe_read_text_bounded("/etc/pam.d/common-auth", cfg_buf, sizeof(cfg_buf), &sampled_bytes) == 0 && sampled_bytes > 0) {
-        if (strstr(cfg_buf, "pam_unix.so") != NULL) {
-            directive_found = true;
-        }
-    }
-    rico_probe_secure_zero(cfg_buf, sizeof(cfg_buf));
-
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
+    uint32_t run_as_ppl = 0;
+    bool ppl_ok = (rico_probe_read_reg_dword(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\Lsa",
+        "RunAsPPL", &run_as_ppl) == RICO_PROBE_OK);
+    char sec_pkgs[256] = {0};
+    (void)rico_probe_read_reg_str(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\Lsa",
+        "Security Packages", sec_pkgs, sizeof(sec_pkgs));
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\Lsa");
+    const char *verdict = (reg_st == RICO_PATH_WRITABLE)
+        ? "LSA_REG_KEY_WRITABLE_INJECTION_RISK"
+        : ((!ppl_ok || run_as_ppl == 0) ? "LSA_PPL_NOT_ENFORCED" : "LSASS_SSP_PROTECTION_HARDENED");
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1547.008\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"directive_detected\":%s,\"sampled_bytes\":%zu,"
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1547.008\","
+             "\"run_as_ppl_configured\":%s,\"run_as_ppl\":%u,"
+             "\"security_packages\":\"%s\",\"reg_status\":\"%s\","
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             directive_found ? "true" : "false", sampled_bytes,
-             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
-             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
-             verdict);
-
+             ppl_ok ? "true" : "false", (unsigned int)run_as_ppl,
+             sec_pkgs, rico_probe_path_status_str(reg_st), verdict);
+    rico_probe_secure_zero(sec_pkgs, sizeof(sec_pkgs));
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1547.008 Boot or Logon Autostart Execution: LSASS Driver and PAM Module Protection Audit Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1547.008 Windows LSASS/RunAsPPL audit: %s", verdict);
     return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message), "T1547.008 targets Windows LSASS Security Support Providers");
+    return RICO_PROBE_ERR_PRECHECK;
 #endif
 }
 
 static int probe_t1547_008_gather_evidence(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_add_evidence(ctx, "lsass_driver_protection_audit", "t1547-008-lsass-driver", ctx->telemetry_json);
+    return rico_probe_add_evidence(ctx, "lsass_driver_injection_audit", "t1547-008-lsass-driver", ctx->telemetry_json);
 }
 
 static int probe_t1547_008_cleanup(rico_probe_ctx_t *ctx) {
@@ -107,12 +81,12 @@ static int probe_t1547_008_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1547_008 = {
     .plugin_id           = "plugin-mitre-t1547-008-lsass-driver",
-    .name                = "Boot or Logon Autostart Execution: LSASS Driver and PAM Module Protection Audit Probe",
+    .name                = "Boot or Logon Autostart Execution: LSASS Driver Audit Probe",
     .technique_id        = "T1547.008",
     .tactic              = "persistence",
-    .description         = "In-memory atomic probe auditing Windows LSA RunAsPPL/driver boundaries and Linux /etc/pam.d/common-auth + /etc/pam.conf DAC protections",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "Windows-specific atomic probe auditing HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa RunAsPPL, Security Packages, and registry DAC ACLs",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_WINDOWS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1547_008_pre_check,
     .execute             = probe_t1547_008_execute,

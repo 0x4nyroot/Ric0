@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1547.013 - Boot or Logon Autostart Execution: XDG Autostart Entries Desktop Boundary Probe
+ * T1547.013 - Boot or Logon Autostart Execution: XDG Autostart Entries Directory Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -14,11 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
@@ -26,7 +21,7 @@
 static int probe_t1547_013_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
-        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s", ctx->def->plugin_id);
+        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s (Linux-only)", ctx->def->plugin_id);
         return RICO_PROBE_ERR_PRECHECK;
     }
     return RICO_PROBE_OK;
@@ -35,56 +30,59 @@ static int probe_t1547_013_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1547_013_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-#if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1547.013", RICO_REG_HKLM,
-        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run",
-        "/etc/xdg/autostart", "/usr/share/gnome/autostart");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1547.013", RICO_REG_HKLM,
-            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run",
-            "/etc/xdg/autostart", "/usr/share/gnome/autostart");
-    }
-
-    bool p1_exists = false;
-    bool p1_blocked = true;
+#if defined(__linux__)
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/xdg/autostart", &p1_exists, &p1_blocked);
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/usr/share/gnome/autostart", &p2_exists, &p2_blocked);
 
-    bool directive_found = false;
-    size_t sampled_bytes = 0;
-    char cfg_buf[2048];
-    if (rico_probe_read_text_bounded("/etc/xdg/autostart", cfg_buf, sizeof(cfg_buf), &sampled_bytes) == 0 && sampled_bytes > 0) {
-        if (strstr(cfg_buf, "Desktop Entry") != NULL) {
-            directive_found = true;
+    int xdg_files = 0, xdg_writable = 0;
+    bool exec_directive_found = false;
+    char matched_entry[128] = {0};
+    (void)rico_probe_scan_dir_directive("/etc/xdg/autostart", "Exec=", &xdg_files, &xdg_writable, &exec_directive_found, matched_entry, sizeof(matched_entry));
+
+    int user_files = 0, user_writable = 0;
+    const char *home = getenv("HOME");
+    if (home && home[0] == '/') {
+        char user_xdg[512];
+        if (snprintf(user_xdg, sizeof(user_xdg), "%s/.config/autostart", home) < (int)sizeof(user_xdg)) {
+            (void)rico_probe_scan_dir_directive(user_xdg, "Exec=", &user_files, &user_writable, NULL, NULL, 0);
         }
     }
-    rico_probe_secure_zero(cfg_buf, sizeof(cfg_buf));
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    const char *verdict;
+    if (!p1_blocked || !p2_blocked || xdg_writable > 0) {
+        verdict = "SYSTEM_XDG_AUTOSTART_WRITABLE_EXPOSURE";
+    } else if (user_writable > 0) {
+        verdict = "USER_XDG_AUTOSTART_WRITABLE_PRESENT";
+    } else {
+        verdict = "XDG_AUTOSTART_BOUNDARIES_INTACT";
+    }
+
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1547.013\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"directive_detected\":%s,\"sampled_bytes\":%zu,"
+             "{\"technique_id\":\"T1547.013\",\"system_xdg_files\":%d,\"system_xdg_writable\":%d,"
+             "\"exec_directive_found\":%s,\"first_matched_entry\":\"%s\","
+             "\"user_xdg_files\":%d,\"user_xdg_writable\":%d,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             xdg_files, xdg_writable, exec_directive_found ? "true" : "false", matched_entry,
+             user_files, user_writable,
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             directive_found ? "true" : "false", sampled_bytes,
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1547.013 Boot or Logon Autostart Execution: XDG Autostart Entries Desktop Boundary Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1547.013 XDG autostart audit (sys_files=%d, writable=%d, user_files=%d): %s",
+             xdg_files, xdg_writable, user_files, verdict);
     return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message), "T1547.013 targets Linux XDG desktop autostart");
+    return RICO_PROBE_ERR_PRECHECK;
 #endif
 }
 
@@ -110,9 +108,9 @@ const rico_probe_def_t g_probe_t1547_013 = {
     .name                = "Boot or Logon Autostart Execution: XDG Autostart Entries Desktop Boundary Probe",
     .technique_id        = "T1547.013",
     .tactic              = "persistence",
-    .description         = "In-memory atomic probe auditing /etc/xdg/autostart and /usr/share/gnome/autostart desktop entry directories against unauthorized autostart injection",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "Linux-specific atomic probe iterating /etc/xdg/autostart and ~/.config/autostart desktop files for Exec= triggers and writable entries",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_LINUX,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1547_013_pre_check,
     .execute             = probe_t1547_013_execute,

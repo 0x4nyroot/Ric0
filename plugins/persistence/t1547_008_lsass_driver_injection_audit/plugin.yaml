@@ -1,10 +1,10 @@
 schema_version: "3.0"
 metadata:
   id: "plugin-mitre-t1547-008-lsass-driver"
-  name: "Boot or Logon Autostart Execution: LSASS Driver and PAM Module Protection Audit Probe"
+  name: "Boot or Logon Autostart Execution: LSASS Driver Audit Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing Windows LSA RunAsPPL/driver boundaries and Linux /etc/pam.d/common-auth + /etc/pam.conf DAC protections"
+  description: "Windows-specific atomic probe auditing HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa RunAsPPL, Security Packages, and registry DAC ACLs"
   category: "Persistence"
 
 mitre_attack:
@@ -14,7 +14,6 @@ mitre_attack:
 
 requirements:
   target_os:
-    - "linux"
     - "windows"
   architectures:
     - "x86_64"

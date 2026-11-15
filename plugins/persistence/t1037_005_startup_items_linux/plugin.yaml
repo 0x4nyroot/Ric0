@@ -4,7 +4,7 @@ metadata:
   name: "Boot or Logon Initialization Scripts: Startup Items Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing /etc/init.d and /Library/StartupItems directory write permissions against startup item persistence"
+  description: "POSIX atomic probe auditing /etc/init.d and /Library/StartupItems directory and entry write permissions against startup item persistence"
   category: "Persistence"
 
 mitre_attack:
@@ -16,7 +16,6 @@ requirements:
   target_os:
     - "linux"
     - "darwin"
-    - "windows"
   architectures:
     - "x86_64"
     - "aarch64"

@@ -4,7 +4,7 @@ metadata:
   name: "Boot or Logon Autostart Execution: XDG Autostart Entries Desktop Boundary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing /etc/xdg/autostart and /usr/share/gnome/autostart desktop entry directories against unauthorized autostart injection"
+  description: "Linux-specific atomic probe iterating /etc/xdg/autostart and ~/.config/autostart desktop files for Exec= triggers and writable entries"
   category: "Persistence"
 
 mitre_attack:
@@ -15,7 +15,6 @@ mitre_attack:
 requirements:
   target_os:
     - "linux"
-    - "windows"
   architectures:
     - "x86_64"
     - "aarch64"
