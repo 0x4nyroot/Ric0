@@ -717,7 +717,11 @@ static void test_batch3_wire_v3_multi_probe_e2e(void) {
         "T1558.001",
         "T1001.002",
         "T1486",
-        "T1613"
+        "T1613",
+        "T1578.004",
+        "T1560.001",
+        "T1003.006",
+        "T1037.005"
     };
 
     uint32_t seq = 2;
@@ -847,14 +851,14 @@ static void test_batch3_wire_v3_multi_probe_e2e(void) {
     assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     runner_socket_close(server_fd);
     runner_socket_close(listen_fd);
-    printf("    ✓ Verified 8 Batch 3 & Batch 4 probes sequentially over live encrypted Wire v3 session with zero residue.\n");
+    printf("    ✓ Verified 12 Batch 3, Batch 4 & Batch 5 probes sequentially over live encrypted Wire v3 session with zero residue.\n");
 }
 
 static void test_batch3_campaign_e2e_validation(void) {
     printf("  [E2E] Full Native Catalog Sweep across all registered C Probes...\n");
     assert(probe_engine_init() == 0);
     size_t total = probe_engine_count();
-    assert(total >= 375);
+    assert(total >= 475);
 
     test_http_mock_t http_mock;
     assert(test_http_mock_start(&http_mock) == 0);
