@@ -4,7 +4,7 @@ metadata:
   name: "Automated Collection Script Indicator Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe simulating rapid file enumeration telemetry for behavioral collection detection"
+  description: "In-memory atomic probe measuring directory traversal permissions, entry/regular-file counts, and collection latency across target_path"
   category: "Collection"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

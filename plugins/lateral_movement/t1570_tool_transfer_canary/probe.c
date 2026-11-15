@@ -46,7 +46,7 @@ static int probe_t1570_execute(rico_probe_ctx_t *ctx) {
     int fd = open(canary_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     bool write_ok = false;
     if (fd >= 0) {
-        const char *token = "RRIC00_T1570_LATERAL_TOOL_TRANSFER_SIMULATED_PAYLOAD\n";
+        const char *token = "RRIC00_T1570_EPHEMERAL_TRANSFER_CANARY\n";
         ssize_t written = write(fd, token, strlen(token));
         if (written == (ssize_t)strlen(token)) {
             write_ok = true;
@@ -55,12 +55,26 @@ static int probe_t1570_execute(rico_probe_ctx_t *ctx) {
     }
 
     bool file_exists = (access(canary_path, F_OK) == 0);
+    char dl_bin[256] = {0};
+#if defined(_WIN32)
+    const char *dl_cands[] = { "curl.exe", "certutil.exe", "bitsadmin.exe", "scp.exe" };
+    bool dl_tool_present = (rico_probe_check_bin_in_path(dl_cands, 4, dl_bin, sizeof(dl_bin)) == 0);
+#else
+    const char *dl_cands[] = { "curl", "wget", "scp", "rsync", "nc" };
+    bool dl_tool_present = (rico_probe_check_bin_in_path(dl_cands, 5, dl_bin, sizeof(dl_bin)) == 0);
+#endif
+    char safe_bin[256];
+    rico_probe_sanitize_json_ascii(dl_bin, safe_bin, sizeof(safe_bin));
+
     const char *verdict = (write_ok && file_exists) ? "STAGE_WRITABLE_VERIFIED" : "STAGE_WRITE_BLOCKED";
 
-    char telemetry[1024];
+    char telemetry[1152];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"staging_path\":\"%s\",\"write_success\":%s,\"file_verified\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             canary_path, write_ok ? "true" : "false", file_exists ? "true" : "false", verdict);
+             "{\"staging_path\":\"%s\",\"write_success\":%s,\"file_verified\":%s,"
+             "\"transfer_tool_available\":%s,\"transfer_tool_path\":\"%s\","
+             "\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
+             canary_path, write_ok ? "true" : "false", file_exists ? "true" : "false",
+             dl_tool_present ? "true" : "false", safe_bin, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Lateral tool transfer canary evaluated: %s", verdict);

@@ -4,7 +4,7 @@ metadata:
   name: "Lateral Tool Transfer Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe verifying temporary staging path writability with instant zero-residue wipe"
+  description: "In-memory atomic probe verifying temporary staging path writability with O_NOFOLLOW symlink immunity and instant zero-residue wipe"
   category: "Lateral Movement"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"
