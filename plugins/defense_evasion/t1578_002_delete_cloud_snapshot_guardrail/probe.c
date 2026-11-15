@@ -49,13 +49,24 @@ static int probe_t1578_002_execute(rico_probe_ctx_t *ctx) {
     bool p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/root/.aws/config", &p2_exists, &p2_blocked);
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    const char *home = getenv("HOME");
+    bool user_aws_creds_readable = false;
+    if (home && home[0]) {
+        char aws_cred[512];
+        snprintf(aws_cred, sizeof(aws_cred), "%.460s/.aws/credentials", home);
+        user_aws_creds_readable = (access(aws_cred, R_OK) == 0);
+    }
+
+    const char *verdict = user_aws_creds_readable ? "USER_AWS_CREDENTIALS_READABLE_LOCAL"
+                        : rico_probe_boundary_verdict(st1, st2);
+    char telemetry[1152];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1578.002\",\"boto_cfg_status\":\"%s\",\"root_aws_cfg_status\":\"%s\","
+             "\"user_aws_credentials_readable\":%s,"
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             user_aws_creds_readable ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);

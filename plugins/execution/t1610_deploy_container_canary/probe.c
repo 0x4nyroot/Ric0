@@ -49,13 +49,24 @@ static int probe_t1610_execute(rico_probe_ctx_t *ctx) {
     bool p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/run/containerd/containerd.sock", &p2_exists, &p2_blocked);
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    bool docker_rw = (p1_exists && access("/var/run/docker.sock", R_OK | W_OK) == 0);
+    bool containerd_rw = (p2_exists && access("/run/containerd/containerd.sock", R_OK | W_OK) == 0);
+    char runtime_bin[256] = {0};
+    const char *rt_cands[] = { "docker", "podman", "ctr", "nerdctl" };
+    bool rt_cli = (rico_probe_check_bin_in_path(rt_cands, 4, runtime_bin, sizeof(runtime_bin)) == 0);
+
+    const char *verdict = (docker_rw || containerd_rw)
+        ? "CONTAINER_DAEMON_SOCKET_ACCESSIBLE"
+        : rico_probe_boundary_verdict(st1, st2);
+    char telemetry[1152];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1610\",\"docker_sock_status\":\"%s\",\"containerd_sock_status\":\"%s\","
+             "\"docker_sock_rw\":%s,\"containerd_sock_rw\":%s,\"container_cli_present\":%s,"
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             docker_rw ? "true" : "false", containerd_rw ? "true" : "false",
+             rt_cli ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);

@@ -49,13 +49,27 @@ static int probe_t1612_execute(rico_probe_ctx_t *ctx) {
     bool p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/docker/daemon.json", &p2_exists, &p2_blocked);
 
+    const char *pol_tok[] = { "insecureAcceptAnything", "reject", "signedBy" };
+    const char *dock_tok[] = { "userns-remap", "no-new-privileges" };
+    bool policy_parsed = false, daemon_hardened = false;
+    size_t pb = 0, db = 0;
+    (void)rico_probe_scan_file_tokens("/etc/containers/policy.json", pol_tok, 3, &policy_parsed, &pb, NULL, 0);
+    (void)rico_probe_scan_file_tokens("/etc/docker/daemon.json", dock_tok, 2, &daemon_hardened, &db, NULL, 0);
+
+    char builder_bin[256] = {0};
+    const char *b_cands[] = { "docker", "podman", "buildah" };
+    bool builder_present = (rico_probe_check_bin_in_path(b_cands, 3, builder_bin, sizeof(builder_bin)) == 0);
+
     const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    char telemetry[1152];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1612\",\"containers_policy_status\":\"%s\",\"docker_daemon_cfg_status\":\"%s\","
+             "\"image_trust_policy_present\":%s,\"docker_daemon_hardening_present\":%s,\"builder_cli_present\":%s,"
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             policy_parsed ? "true" : "false", daemon_hardened ? "true" : "false",
+             builder_present ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);

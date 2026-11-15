@@ -53,18 +53,31 @@ static int probe_t1070_002_execute(rico_probe_ctx_t *ctx) {
     bool p3_blocked = true;
     rico_probe_path_status_t st3 = rico_probe_audit_path("/var/log/messages", &p3_exists, &p3_blocked);
 
+    bool jrn_exists = false, jrn_blocked = true;
+    rico_probe_path_status_t st_jrn = rico_probe_audit_path("/var/log/journal", &jrn_exists, &jrn_blocked);
+    bool aud_exists = false, aud_blocked = true;
+    rico_probe_path_status_t st_aud = rico_probe_audit_path("/var/log/audit/audit.log", &aud_exists, &aud_blocked);
+
+    const char *jrn_tok[] = { "Storage=persistent", "ForwardToSyslog=yes" };
+    bool jrn_cfg_ok = false;
+    size_t jrn_bytes = 0;
+    (void)rico_probe_scan_file_tokens("/etc/systemd/journald.conf", jrn_tok, 2, &jrn_cfg_ok, &jrn_bytes, NULL, 0);
+
     const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    if (st3 == RICO_PATH_WRITABLE) {
+    if (st3 == RICO_PATH_WRITABLE || st_jrn == RICO_PATH_WRITABLE || st_aud == RICO_PATH_WRITABLE) {
         verdict = "SYSTEM_BOUNDARY_WRITABLE";
     }
 
-    char telemetry[1024];
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1070.002\",\"syslog_status\":\"%s\",\"authlog_status\":\"%s\","
-             "\"messages_status\":\"%s\",\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"messages_status\":\"%s\",\"journal_dir_status\":\"%s\",\"audit_log_status\":\"%s\","
+             "\"journald_persistent_or_fwd\":%s,\"path1_exists\":%s,\"path1_write_blocked\":%s,"
              "\"path2_exists\":%s,\"path2_write_blocked\":%s,\"messages_exists\":%s,"
              "\"messages_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2), rico_probe_path_status_str(st3),
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             rico_probe_path_status_str(st3), rico_probe_path_status_str(st_jrn),
+             rico_probe_path_status_str(st_aud), jrn_cfg_ok ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              p3_exists ? "true" : "false", p3_blocked ? "true" : "false",

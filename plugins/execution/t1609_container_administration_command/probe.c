@@ -49,13 +49,24 @@ static int probe_t1609_execute(rico_probe_ctx_t *ctx) {
     bool p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/kubernetes/kubelet.conf", &p2_exists, &p2_blocked);
 
+    const char *klet_tok[] = { "anonymous", "authorization", "readOnlyPort" };
+    bool klet_cfg_parsed = false;
+    size_t klet_bytes = 0;
+    (void)rico_probe_scan_file_tokens("/var/lib/kubelet/config.yaml", klet_tok, 3, &klet_cfg_parsed, &klet_bytes, NULL, 0);
+
+    char k8s_bin[256] = {0};
+    const char *k8s_cands[] = { "kubectl", "crictl", "kubelet" };
+    bool k8s_cli = (rico_probe_check_bin_in_path(k8s_cands, 3, k8s_bin, sizeof(k8s_bin)) == 0);
+
     const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    char telemetry[1152];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1609\",\"kubelet_config_status\":\"%s\",\"kubelet_conf_status\":\"%s\","
+             "\"kubelet_policy_tokens_parsed\":%s,\"k8s_admin_cli_present\":%s,"
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             klet_cfg_parsed ? "true" : "false", k8s_cli ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);

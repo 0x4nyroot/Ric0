@@ -49,13 +49,24 @@ static int probe_t1578_001_execute(rico_probe_ctx_t *ctx) {
     bool p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/var/lib/cloud/instance", &p2_exists, &p2_blocked);
 
+    const char *cld_tok[] = { "datasource_list", "cloud_init_modules" };
+    bool cloud_init_parsed = false;
+    size_t cld_bytes = 0;
+    (void)rico_probe_scan_file_tokens("/etc/cloud/cloud.cfg", cld_tok, 2, &cloud_init_parsed, &cld_bytes, NULL, 0);
+
+    char cloud_bin[256] = {0};
+    const char *c_cands[] = { "aws", "gcloud", "az" };
+    bool cloud_cli = (rico_probe_check_bin_in_path(c_cands, 3, cloud_bin, sizeof(cloud_bin)) == 0);
+
     const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    char telemetry[1152];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1578.001\",\"cloud_cfg_status\":\"%s\",\"cloud_instance_status\":\"%s\","
+             "\"cloud_init_config_parsed\":%s,\"cloud_cli_present\":%s,"
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             cloud_init_parsed ? "true" : "false", cloud_cli ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);

@@ -57,21 +57,29 @@ static int probe_t1562_003_execute(rico_probe_ctx_t *ctx) {
     bool p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/bash.bashrc", &p2_exists, &p2_blocked);
 
+    const char *hist_tok[] = { "HISTCONTROL", "HISTTIMEFORMAT", "readonly HISTFILE", "HISTSIZE" };
+    bool profile_hist_policy = false, bashrc_hist_policy = false;
+    size_t prof_bytes = 0, bash_bytes = 0;
+    (void)rico_probe_scan_file_tokens("/etc/profile", hist_tok, 4, &profile_hist_policy, &prof_bytes, NULL, 0);
+    (void)rico_probe_scan_file_tokens("/etc/bash.bashrc", hist_tok, 4, &bashrc_hist_policy, &bash_bytes, NULL, 0);
+
     const char *verdict = history_impaired
                               ? "HISTORY_LOGGING_IMPAIRED_BY_ENV"
                               : rico_probe_boundary_verdict(st1, st2);
 
-    char telemetry[1024];
+    char telemetry[1152];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1562.003\",\"histcontrol_present\":%s,\"histfile_devnull\":%s,"
              "\"histsize_zero\":%s,\"history_env_impaired\":%s,\"profile_status\":\"%s\","
-             "\"bashrc_status\":\"%s\",\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"bashrc_status\":\"%s\",\"profile_hist_policy\":%s,\"bashrc_hist_policy\":%s,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
              "\"path2_exists\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              histctrl_present ? "true" : "false",
              histfile_null ? "true" : "false",
              histsize_zero ? "true" : "false",
              history_impaired ? "true" : "false",
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             profile_hist_policy ? "true" : "false", bashrc_hist_policy ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);

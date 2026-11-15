@@ -49,13 +49,20 @@ static int probe_t1578_003_execute(rico_probe_ctx_t *ctx) {
     bool p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/machine-id", &p2_exists, &p2_blocked);
 
+    char mid_buf[64] = {0};
+    size_t mid_bytes = 0;
+    bool machine_id_readable = (rico_probe_read_text_bounded("/etc/machine-id", mid_buf, sizeof(mid_buf), &mid_bytes) == 0 && mid_bytes >= 32U);
+    rico_probe_secure_zero(mid_buf, sizeof(mid_buf));
+
     const char *verdict = rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1578.003\",\"cloud_instance_id_status\":\"%s\",\"machine_id_status\":\"%s\","
+             "\"machine_id_valid_length\":%s,\"machine_id_bytes\":%zu,"
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             machine_id_readable ? "true" : "false", mid_bytes,
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
