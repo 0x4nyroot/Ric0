@@ -41,6 +41,8 @@ static void ensure_winsock_initialized(void) {
 #include <netdb.h>
 #include <errno.h>
 #include <dlfcn.h>
+#include <dirent.h>
+#include <poll.h>
 #define ensure_winsock_initialized() ((void)0)
 #endif
 
@@ -1719,5 +1721,716 @@ int rico_probe_set_nonblock(int sock) {
         return RICO_PROBE_ERR_FAILED;
     }
     return RICO_PROBE_OK;
+#endif
+}
+
+static double rico_internal_log2_approx(double x) {
+    if (x <= 0.0) return 0.0;
+    /* Normalize x into [1.0, 2.0) and use IEEE/binary scaling + Taylor atanh series */
+    int exp2_val = 0;
+    while (x >= 2.0) {
+        x *= 0.5;
+        exp2_val++;
+    }
+    while (x < 1.0) {
+        x *= 2.0;
+        exp2_val--;
+    }
+    double y = (x - 1.0) / (x + 1.0);
+    double y2 = y * y;
+    double term = y;
+    double ln_x = 0.0;
+    for (int k = 1; k <= 13; k += 2) {
+        ln_x += term / (double)k;
+        term *= y2;
+    }
+    ln_x *= 2.0;
+    return (double)exp2_val + (ln_x / 0.6931471805599453);
+}
+
+static double rico_internal_shannon_entropy(const uint8_t *buf, size_t len) {
+    if (!buf || len == 0) return 0.0;
+    size_t counts[256];
+    memset(counts, 0, sizeof(counts));
+    for (size_t i = 0; i < len; i++) {
+        counts[buf[i]]++;
+    }
+    double entropy = 0.0;
+    double flen = (double)len;
+    for (size_t i = 0; i < 256; i++) {
+        if (counts[i] == 0) continue;
+        double p = (double)counts[i] / flen;
+        entropy -= p * rico_internal_log2_approx(p);
+    }
+    return entropy;
+}
+
+static uint16_t rico_rd_u16_le(const uint8_t *p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t rico_rd_u32_le(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint64_t rico_rd_u64_le(const uint8_t *p) {
+    return (uint64_t)rico_rd_u32_le(p) | ((uint64_t)rico_rd_u32_le(p + 4) << 32);
+}
+
+void rico_probe_resolve_target_params(
+    const rico_probe_ctx_t *ctx,
+    char *host_out,
+    size_t host_cap,
+    int *port_out,
+    bool *port_explicit_out,
+    int default_port)
+{
+    if (host_out && host_cap > 0) {
+        snprintf(host_out, host_cap, "127.0.0.1");
+        if (ctx && ctx->params_json) {
+            char tmp[256] = {0};
+            if (rico_probe_param_get_str(ctx->params_json, "target_host", tmp, sizeof(tmp), "127.0.0.1") == RICO_PROBE_OK &&
+                tmp[0] != '\0') {
+                snprintf(host_out, host_cap, "%s", tmp);
+            }
+        }
+    }
+
+    int port = default_port;
+    bool is_explicit = false;
+    if (ctx && ctx->params_json && strstr(ctx->params_json, "\"target_port\"") != NULL) {
+        int64_t parsed = rico_probe_param_get_int(ctx->params_json, "target_port", -1);
+        if (parsed > 0 && parsed <= 65535) {
+            port = (int)parsed;
+            is_explicit = true;
+        }
+    }
+
+    if (port_out) *port_out = port;
+    if (port_explicit_out) *port_explicit_out = is_explicit;
+}
+
+int rico_probe_read_sysctl_int(const char *path, int *out_val) {
+    if (!path || !out_val) return RICO_PROBE_ERR_INVALID;
+    *out_val = 0;
+#if defined(_WIN32)
+    (void)path;
+    return RICO_PROBE_ERR_FAILED;
+#else
+    char buf[64];
+    size_t n = 0;
+    if (rico_probe_read_text_bounded(path, buf, sizeof(buf), &n) != RICO_PROBE_OK || n == 0) {
+        rico_probe_secure_zero(buf, sizeof(buf));
+        return RICO_PROBE_ERR_FAILED;
+    }
+    char *endp = NULL;
+    errno = 0;
+    long val = strtol(buf, &endp, 10);
+    bool valid = (errno == 0 && endp != buf);
+    while (valid && *endp != '\0') {
+        if (*endp != '\n' && *endp != '\r' && *endp != ' ' && *endp != '\t') {
+            valid = false;
+            break;
+        }
+        endp++;
+    }
+    rico_probe_secure_zero(buf, sizeof(buf));
+    if (!valid || val < -2147483647L || val > 2147483647L) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    *out_val = (int)val;
+    return RICO_PROBE_OK;
+#endif
+}
+
+int rico_probe_scan_file_tokens(
+    const char *path,
+    const char *const *tokens,
+    size_t token_count,
+    bool *matched_out,
+    size_t *bytes_read_out,
+    char *matched_token_out,
+    size_t matched_tok_cap)
+{
+    if (matched_out) *matched_out = false;
+    if (bytes_read_out) *bytes_read_out = 0;
+    if (matched_token_out && matched_tok_cap > 0) matched_token_out[0] = '\0';
+    if (!path || path[0] == '\0') return RICO_PROBE_ERR_INVALID;
+
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return RICO_PROBE_ERR_FAILED;
+
+    enum { OVERLAP_SZ = 256, READ_SZ = 4096, MAX_SCAN_BYTES = 524288 };
+    char buf[OVERLAP_SZ + READ_SZ + 1];
+    memset(buf, 0, sizeof(buf));
+
+    size_t carry = 0;
+    size_t total_read = 0;
+    bool matched = false;
+
+    while (total_read < MAX_SCAN_BYTES) {
+        size_t chunk = fread(buf + carry, 1, READ_SZ, fp);
+        if (chunk == 0) break;
+        total_read += chunk;
+        size_t avail = carry + chunk;
+        /* Scrub embedded NULs so strstr searches the full scanned byte block */
+        for (size_t i = carry; i < avail; i++) {
+            if (buf[i] == '\0') buf[i] = ' ';
+        }
+        buf[avail] = '\0';
+
+        if (tokens && token_count > 0 && !matched) {
+            for (size_t t = 0; t < token_count; t++) {
+                if (!tokens[t] || tokens[t][0] == '\0') continue;
+                if (strstr(buf, tokens[t]) != NULL) {
+                    matched = true;
+                    if (matched_token_out && matched_tok_cap > 0) {
+                        snprintf(matched_token_out, matched_tok_cap, "%s", tokens[t]);
+                    }
+                    break;
+                }
+            }
+        }
+
+        if (matched && bytes_read_out == NULL) break;
+
+        if (avail > OVERLAP_SZ) {
+            memmove(buf, buf + (avail - OVERLAP_SZ), OVERLAP_SZ);
+            carry = OVERLAP_SZ;
+        } else {
+            carry = avail;
+        }
+    }
+
+    fclose(fp);
+    rico_probe_secure_zero(buf, sizeof(buf));
+
+    if (matched_out) *matched_out = matched;
+    if (bytes_read_out) *bytes_read_out = total_read;
+    return RICO_PROBE_OK;
+}
+
+int rico_probe_scan_dir_directive(
+    const char *dir_path,
+    const char *needle,
+    int *files_scanned_out,
+    int *writable_count_out,
+    bool *directive_found_out,
+    char *first_match_out,
+    size_t first_match_cap)
+{
+    if (files_scanned_out) *files_scanned_out = 0;
+    if (writable_count_out) *writable_count_out = 0;
+    if (directive_found_out) *directive_found_out = false;
+    if (first_match_out && first_match_cap > 0) first_match_out[0] = '\0';
+    if (!dir_path || dir_path[0] == '\0') return RICO_PROBE_ERR_INVALID;
+
+    int scanned = 0;
+    int writable = 0;
+    bool found = false;
+
+#if defined(_WIN32)
+    char pattern[512];
+    int pn = snprintf(pattern, sizeof(pattern), "%s\\*", dir_path);
+    if (pn < 0 || (size_t)pn >= sizeof(pattern)) return RICO_PROBE_ERR_INVALID;
+    WIN32_FIND_DATAA ffd;
+    HANDLE hFind = FindFirstFileA(pattern, &ffd);
+    if (hFind == INVALID_HANDLE_VALUE) return RICO_PROBE_ERR_FAILED;
+    do {
+        if (strcmp(ffd.cFileName, ".") == 0 || strcmp(ffd.cFileName, "..") == 0) continue;
+        if (ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        char full[512];
+        if (snprintf(full, sizeof(full), "%s\\%s", dir_path, ffd.cFileName) >= (int)sizeof(full)) continue;
+        scanned++;
+        if (_access(full, 2) == 0 && writable < 1000) writable++;
+        if (needle && needle[0] != '\0') {
+            bool m = false;
+            const char *toks[1] = { needle };
+            if (rico_probe_scan_file_tokens(full, toks, 1, &m, NULL, NULL, 0) == RICO_PROBE_OK && m) {
+                found = true;
+                if (first_match_out && first_match_cap > 0 && first_match_out[0] == '\0') {
+                    snprintf(first_match_out, first_match_cap, "%s", ffd.cFileName);
+                }
+            }
+        }
+        if (scanned >= 256) break;
+    } while (FindNextFileA(hFind, &ffd) != 0);
+    FindClose(hFind);
+#else
+    DIR *dp = opendir(dir_path);
+    if (!dp) return RICO_PROBE_ERR_FAILED;
+
+    const struct dirent *de;
+    while ((de = readdir(dp)) != NULL) {
+        if (de->d_name[0] == '.' &&
+            (de->d_name[1] == '\0' || (de->d_name[1] == '.' && de->d_name[2] == '\0'))) {
+            continue;
+        }
+        char full[512];
+        int n = snprintf(full, sizeof(full), "%s/%s", dir_path, de->d_name);
+        if (n < 0 || (size_t)n >= sizeof(full)) continue;
+
+        struct stat st;
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+
+        scanned++;
+        if (access(full, W_OK) == 0 || (st.st_mode & S_IWOTH) != 0) {
+            writable++;
+            if (first_match_out && first_match_cap > 0 && first_match_out[0] == '\0' && (!needle || !needle[0])) {
+                snprintf(first_match_out, first_match_cap, "%s", de->d_name);
+            }
+        }
+        if (needle && needle[0] != '\0') {
+            bool m = false;
+            const char *toks[1] = { needle };
+            if (rico_probe_scan_file_tokens(full, toks, 1, &m, NULL, NULL, 0) == RICO_PROBE_OK && m) {
+                found = true;
+                if (first_match_out && first_match_cap > 0 && first_match_out[0] == '\0') {
+                    snprintf(first_match_out, first_match_cap, "%s", de->d_name);
+                }
+            }
+        }
+        if (scanned >= 256) break;
+    }
+    closedir(dp);
+#endif
+
+    if (files_scanned_out) *files_scanned_out = scanned;
+    if (writable_count_out) *writable_count_out = writable;
+    if (directive_found_out) *directive_found_out = found;
+    return RICO_PROBE_OK;
+}
+
+int rico_probe_check_bin_in_path(
+    const char *const *candidates,
+    size_t count,
+    char *found_path_out,
+    size_t found_cap)
+{
+    if (found_path_out && found_cap > 0) found_path_out[0] = '\0';
+    if (!candidates || count == 0) return RICO_PROBE_ERR_INVALID;
+
+#if defined(_WIN32)
+    for (size_t i = 0; i < count; i++) {
+        const char *cand = candidates[i];
+        if (!cand || !cand[0]) continue;
+        char resolved[512];
+        DWORD len = SearchPathA(NULL, cand, NULL, (DWORD)sizeof(resolved), resolved, NULL);
+        if (len > 0 && len < sizeof(resolved)) {
+            if (found_path_out && found_cap > 0) snprintf(found_path_out, found_cap, "%s", resolved);
+            return RICO_PROBE_OK;
+        }
+    }
+    return RICO_PROBE_ERR_FAILED;
+#else
+    const char *path_env = getenv("PATH");
+    for (size_t i = 0; i < count; i++) {
+        const char *cand = candidates[i];
+        if (!cand || !cand[0]) continue;
+        if (cand[0] == '/') {
+            if (access(cand, X_OK) == 0) {
+                if (found_path_out && found_cap > 0) snprintf(found_path_out, found_cap, "%s", cand);
+                return RICO_PROBE_OK;
+            }
+            continue;
+        }
+        if (!path_env) continue;
+        const char *p = path_env;
+        while (*p != '\0') {
+            const char *sep = strchr(p, ':');
+            size_t dir_len = sep ? (size_t)(sep - p) : strlen(p);
+            if (dir_len > 0 && dir_len < 384) {
+                char probe_p[512];
+                int n = snprintf(probe_p, sizeof(probe_p), "%.*s/%s", (int)dir_len, p, cand);
+                if (n > 0 && (size_t)n < sizeof(probe_p) && access(probe_p, X_OK) == 0) {
+                    if (found_path_out && found_cap > 0) snprintf(found_path_out, found_cap, "%s", probe_p);
+                    return RICO_PROBE_OK;
+                }
+            }
+            if (!sep) break;
+            p = sep + 1;
+        }
+    }
+    return RICO_PROBE_ERR_FAILED;
+#endif
+}
+
+int rico_probe_tcp_exchange(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    const void *send_buf,
+    size_t send_len,
+    bool *reachable_out,
+    char *recv_buf,
+    size_t recv_cap,
+    size_t *recv_len_out)
+{
+    if (reachable_out) *reachable_out = false;
+    if (recv_len_out) *recv_len_out = 0;
+    if (recv_buf && recv_cap > 0) recv_buf[0] = '\0';
+    if (!host || !host[0] || port <= 0 || port > 65535) return RICO_PROBE_ERR_INVALID;
+
+    ensure_winsock_initialized();
+    if (timeout_ms == 0) timeout_ms = 1000U;
+
+    char port_str[16];
+    snprintf(port_str, sizeof(port_str), "%d", port);
+
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(host, port_str, &hints, &res) != 0 || !res) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    int sock = -1;
+    bool connected = false;
+    for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
+#if defined(_WIN32)
+        SOCKET ws = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (ws == INVALID_SOCKET) continue;
+        sock = (int)ws;
+#else
+        sock = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (sock < 0) continue;
+#endif
+        (void)rico_probe_set_nonblock(sock);
+        int crc = connect(sock, ai->ai_addr, (int)ai->ai_addrlen);
+        if (crc == 0) {
+            connected = true;
+            break;
+        }
+#if defined(_WIN32)
+        int werr = errno;
+        if (werr == WSAEWOULDBLOCK || werr == WSAEINPROGRESS) {
+            fd_set wfds, efds;
+            FD_ZERO(&wfds);
+            FD_ZERO(&efds);
+            FD_SET((SOCKET)sock, &wfds);
+            FD_SET((SOCKET)sock, &efds);
+            struct timeval tv;
+            tv.tv_sec = (long)(timeout_ms / 1000U);
+            tv.tv_usec = (long)((timeout_ms % 1000U) * 1000U);
+            if (select(0, NULL, &wfds, &efds, &tv) > 0 && FD_ISSET((SOCKET)sock, &wfds)) {
+                int so_err = 0;
+                int slen = (int)sizeof(so_err);
+                if (getsockopt((SOCKET)sock, SOL_SOCKET, SO_ERROR, (char *)&so_err, &slen) == 0 && so_err == 0) {
+                    connected = true;
+                    break;
+                }
+            }
+        }
+#else
+        if (errno == EINPROGRESS) {
+            struct pollfd pfd;
+            pfd.fd = sock;
+            pfd.events = POLLOUT;
+            pfd.revents = 0;
+            if (poll(&pfd, 1, (int)timeout_ms) > 0 && (pfd.revents & POLLOUT)) {
+                int so_err = 0;
+                socklen_t slen = sizeof(so_err);
+                if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &so_err, &slen) == 0 && so_err == 0) {
+                    connected = true;
+                    break;
+                }
+            }
+        }
+#endif
+        close(sock);
+        sock = -1;
+    }
+    freeaddrinfo(res);
+
+    if (!connected || sock < 0) {
+        if (sock >= 0) close(sock);
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    if (reachable_out) *reachable_out = true;
+
+    if (send_buf && send_len > 0) {
+        size_t sent = 0;
+        const char *sp = (const char *)send_buf;
+        while (sent < send_len) {
+            ssize_t w = send(sock, sp + sent, (int)(send_len - sent), 0);
+            if (w > 0) {
+                sent += (size_t)w;
+                continue;
+            }
+#if defined(_WIN32)
+            if (WSAGetLastError() == WSAEWOULDBLOCK) {
+#else
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+#endif
+#if defined(_WIN32)
+                fd_set wfds;
+                FD_ZERO(&wfds);
+                FD_SET((SOCKET)sock, &wfds);
+                struct timeval tv = { (long)(timeout_ms / 1000U), (long)((timeout_ms % 1000U) * 1000U) };
+                if (select(0, NULL, &wfds, NULL, &tv) <= 0) break;
+#else
+                struct pollfd pfd = { sock, POLLOUT, 0 };
+                if (poll(&pfd, 1, (int)timeout_ms) <= 0) break;
+#endif
+                continue;
+            }
+            break;
+        }
+    }
+
+    if (recv_buf && recv_cap > 1) {
+        uint32_t wait_ms = (send_len > 0) ? timeout_ms : ((timeout_ms < 250U) ? timeout_ms : 250U);
+#if defined(_WIN32)
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET((SOCKET)sock, &rfds);
+        struct timeval tv = { (long)(wait_ms / 1000U), (long)((wait_ms % 1000U) * 1000U) };
+        if (select(0, &rfds, NULL, NULL, &tv) > 0) {
+            ssize_t r = recv(sock, recv_buf, (int)(recv_cap - 1), 0);
+            if (r > 0) {
+                recv_buf[(size_t)r] = '\0';
+                if (recv_len_out) *recv_len_out = (size_t)r;
+            }
+        }
+#else
+        struct pollfd pfd = { sock, POLLIN, 0 };
+        if (poll(&pfd, 1, (int)wait_ms) > 0 && (pfd.revents & POLLIN)) {
+            ssize_t r = recv(sock, recv_buf, recv_cap - 1, 0);
+            if (r > 0) {
+                recv_buf[(size_t)r] = '\0';
+                if (recv_len_out) *recv_len_out = (size_t)r;
+            }
+        }
+#endif
+    }
+
+    close(sock);
+    return RICO_PROBE_OK;
+}
+
+int rico_probe_udp_exchange(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    const void *send_buf,
+    size_t send_len,
+    bool *replied_out,
+    uint8_t *recv_buf,
+    size_t recv_cap,
+    size_t *recv_len_out)
+{
+    if (replied_out) *replied_out = false;
+    if (recv_len_out) *recv_len_out = 0;
+    if (!host || !host[0] || port <= 0 || port > 65535 || !send_buf || send_len == 0) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+
+    ensure_winsock_initialized();
+    if (timeout_ms == 0) timeout_ms = 600U;
+
+    char port_str[16];
+    snprintf(port_str, sizeof(port_str), "%d", port);
+
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_DGRAM;
+
+    struct addrinfo *res = NULL;
+    if (getaddrinfo(host, port_str, &hints, &res) != 0 || !res) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    bool replied = false;
+    for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
+#if defined(_WIN32)
+        SOCKET ws = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (ws == INVALID_SOCKET) continue;
+        int sock = (int)ws;
+#else
+        int sock = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+        if (sock < 0) continue;
+#endif
+        (void)rico_probe_set_nonblock(sock);
+        ssize_t w = sendto(sock, (const char *)send_buf, (int)send_len, 0, ai->ai_addr, (int)ai->ai_addrlen);
+        if (w == (ssize_t)send_len && recv_buf && recv_cap > 0) {
+#if defined(_WIN32)
+            fd_set rfds;
+            FD_ZERO(&rfds);
+            FD_SET((SOCKET)sock, &rfds);
+            struct timeval tv = { (long)(timeout_ms / 1000U), (long)((timeout_ms % 1000U) * 1000U) };
+            if (select(0, &rfds, NULL, NULL, &tv) > 0) {
+                ssize_t r = recvfrom(sock, (char *)recv_buf, (int)recv_cap, 0, NULL, NULL);
+                if (r > 0) {
+                    if (recv_len_out) *recv_len_out = (size_t)r;
+                    replied = true;
+                }
+            }
+#else
+            struct pollfd pfd = { sock, POLLIN, 0 };
+            if (poll(&pfd, 1, (int)timeout_ms) > 0 && (pfd.revents & POLLIN)) {
+                ssize_t r = recvfrom(sock, recv_buf, recv_cap, 0, NULL, NULL);
+                if (r > 0) {
+                    if (recv_len_out) *recv_len_out = (size_t)r;
+                    replied = true;
+                }
+            }
+#endif
+        }
+        close(sock);
+        if (replied) break;
+    }
+    freeaddrinfo(res);
+
+    if (replied_out) *replied_out = replied;
+    return replied ? RICO_PROBE_OK : RICO_PROBE_ERR_FAILED;
+}
+
+int rico_probe_inspect_elf_file(const char *path, rico_probe_elf_info_t *info_out) {
+    if (!path || !info_out) return RICO_PROBE_ERR_INVALID;
+    memset(info_out, 0, sizeof(*info_out));
+
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return RICO_PROBE_ERR_FAILED;
+
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        return RICO_PROBE_ERR_FAILED;
+    }
+    long fsz_l = ftell(fp);
+    if (fsz_l < 64) {
+        if (fsz_l > 0) info_out->file_size = (uint64_t)fsz_l;
+        fclose(fp);
+        return RICO_PROBE_OK;
+    }
+    uint64_t fsize = (uint64_t)fsz_l;
+    info_out->file_size = fsize;
+    rewind(fp);
+
+    uint8_t ehdr[64];
+    if (fread(ehdr, 1, sizeof(ehdr), fp) != sizeof(ehdr)) {
+        fclose(fp);
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    if (ehdr[0] != 0x7fU || ehdr[1] != 'E' || ehdr[2] != 'L' || ehdr[3] != 'F' || ehdr[5] != 1U) {
+        fclose(fp);
+        return RICO_PROBE_OK; /* Not a little-endian ELF */
+    }
+    info_out->is_elf = true;
+    info_out->is_64bit = (ehdr[4] == 2U);
+    info_out->e_type = rico_rd_u16_le(ehdr + 16);
+    info_out->is_pie = (info_out->e_type == 3U);
+
+    uint64_t phoff = 0, shoff = 0, max_end = 0;
+    uint16_t phentsize = 0, phnum = 0, shentsize = 0, shnum = 0;
+
+    if (info_out->is_64bit) {
+        phoff     = rico_rd_u64_le(ehdr + 32);
+        shoff     = rico_rd_u64_le(ehdr + 40);
+        phentsize = rico_rd_u16_le(ehdr + 54);
+        phnum     = rico_rd_u16_le(ehdr + 56);
+        shentsize = rico_rd_u16_le(ehdr + 58);
+        shnum     = rico_rd_u16_le(ehdr + 60);
+    } else {
+        phoff     = rico_rd_u32_le(ehdr + 28);
+        shoff     = rico_rd_u32_le(ehdr + 32);
+        phentsize = rico_rd_u16_le(ehdr + 42);
+        phnum     = rico_rd_u16_le(ehdr + 44);
+        shentsize = rico_rd_u16_le(ehdr + 46);
+        shnum     = rico_rd_u16_le(ehdr + 48);
+    }
+
+    info_out->section_count = shnum;
+    if (shoff > 0 && shentsize >= 40U && shnum <= 2048U) {
+        uint64_t sh_table_end = shoff + (uint64_t)shentsize * (uint64_t)shnum;
+        if (sh_table_end <= fsize && sh_table_end > max_end) max_end = sh_table_end;
+    }
+
+    if (phoff > 0 && phentsize >= (info_out->is_64bit ? 56U : 32U) && phnum <= 256U) {
+        uint8_t ph[64];
+        for (uint16_t i = 0; i < phnum; i++) {
+            uint64_t off = phoff + (uint64_t)i * (uint64_t)phentsize;
+            if (off + phentsize > fsize || phentsize > sizeof(ph)) break;
+            if (fseek(fp, (long)off, SEEK_SET) != 0 || fread(ph, 1, phentsize, fp) != phentsize) break;
+            uint32_t p_type = rico_rd_u32_le(ph);
+            uint32_t p_flags = info_out->is_64bit ? rico_rd_u32_le(ph + 4) : rico_rd_u32_le(ph + 24);
+            uint64_t p_offset = info_out->is_64bit ? rico_rd_u64_le(ph + 8) : rico_rd_u32_le(ph + 4);
+            uint64_t p_filesz = info_out->is_64bit ? rico_rd_u64_le(ph + 32) : rico_rd_u32_le(ph + 16);
+            if (p_type == 7U) info_out->has_pt_tls = true; /* PT_TLS */
+            if (p_type == 0x6474e551U && (p_flags & 1U) == 0U) info_out->has_nx_stack = true; /* PT_GNU_STACK without PF_X */
+            if (p_type == 1U && (p_flags & 3U) == 3U) info_out->has_wx_segment = true; /* PF_W|PF_X on PT_LOAD */
+            if (p_type == 1U && p_offset + p_filesz <= fsize && p_offset + p_filesz > max_end) {
+                max_end = p_offset + p_filesz;
+            }
+        }
+    }
+
+    if (shoff > 0 && shentsize >= (info_out->is_64bit ? 64U : 40U) && shnum <= 2048U) {
+        uint8_t sh[64];
+        for (uint16_t i = 0; i < shnum; i++) {
+            uint64_t off = shoff + (uint64_t)i * (uint64_t)shentsize;
+            if (off + shentsize > fsize || shentsize > sizeof(sh)) break;
+            if (fseek(fp, (long)off, SEEK_SET) != 0 || fread(sh, 1, shentsize, fp) != shentsize) break;
+            uint32_t sh_type = rico_rd_u32_le(sh + 4);
+            uint64_t sh_offset = info_out->is_64bit ? rico_rd_u64_le(sh + 24) : rico_rd_u32_le(sh + 16);
+            uint64_t sh_size = info_out->is_64bit ? rico_rd_u64_le(sh + 32) : rico_rd_u32_le(sh + 20);
+            if (sh_type == 2U) info_out->has_symtab = true; /* SHT_SYMTAB */
+            if (sh_type != 8U && sh_offset + sh_size <= fsize && sh_offset + sh_size > max_end) { /* non-NOBITS */
+                max_end = sh_offset + sh_size;
+            }
+        }
+    }
+
+    info_out->section_end_offset = max_end;
+    info_out->overlay_bytes = (fsize > max_end && max_end > 0) ? (fsize - max_end) : 0;
+
+    uint8_t tail_buf[4096];
+    uint64_t tail_off = (fsize > sizeof(tail_buf)) ? (fsize - sizeof(tail_buf)) : 0;
+    size_t tail_len = (size_t)(fsize - tail_off);
+    if (tail_len > 0 && fseek(fp, (long)tail_off, SEEK_SET) == 0) {
+        size_t r = fread(tail_buf, 1, tail_len, fp);
+        info_out->trailing_entropy = rico_internal_shannon_entropy(tail_buf, r);
+    }
+    rico_probe_secure_zero(tail_buf, sizeof(tail_buf));
+    fclose(fp);
+    return RICO_PROBE_OK;
+}
+
+int rico_probe_read_reg_str(
+    rico_reg_root_t root,
+    const char *subkey,
+    const char *value_name,
+    char *out_buf,
+    size_t out_cap)
+{
+    if (out_buf && out_cap > 0) out_buf[0] = '\0';
+    if (!subkey || !value_name || !out_buf || out_cap == 0) return RICO_PROBE_ERR_INVALID;
+#if defined(_WIN32)
+    HKEY hroot = (root == RICO_REG_HKCU) ? HKEY_CURRENT_USER :
+                 (root == RICO_REG_HKCR) ? HKEY_CLASSES_ROOT : HKEY_LOCAL_MACHINE;
+    HKEY hkey = NULL;
+    if (RegOpenKeyExA(hroot, subkey, 0, KEY_QUERY_VALUE, &hkey) != ERROR_SUCCESS) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    DWORD dtype = 0;
+    DWORD cb = (DWORD)(out_cap - 1);
+    LONG rc = RegQueryValueExA(hkey, value_name, NULL, &dtype, (LPBYTE)out_buf, &cb);
+    RegCloseKey(hkey);
+    if (rc != ERROR_SUCCESS || (dtype != REG_SZ && dtype != REG_EXPAND_SZ && dtype != REG_MULTI_SZ)) {
+        out_buf[0] = '\0';
+        return RICO_PROBE_ERR_FAILED;
+    }
+    out_buf[out_cap - 1] = '\0';
+    return RICO_PROBE_OK;
+#else
+    (void)root;
+    (void)subkey;
+    (void)value_name;
+    return RICO_PROBE_ERR_FAILED;
 #endif
 }

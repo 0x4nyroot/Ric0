@@ -347,6 +347,134 @@ bool rico_probe_extract_kv_token(
     char *out_buf,
     size_t out_cap
 );
+
+/* ============================================================================
+ * EMPIRICAL OS, CONFIG, NETWORK & BINARY AUDIT HELPERS (Batch 5+ SDK)
+ * ============================================================================ */
+
+/**
+ * Resolves standard target connection parameters (`target_host`, `target_port`)
+ * from `ctx->params_json` and indicates whether the caller explicitly supplied
+ * a valid non-zero port.
+ */
+void rico_probe_resolve_target_params(
+    const rico_probe_ctx_t *ctx,
+    char *host_out,
+    size_t host_cap,
+    int *port_out,
+    bool *port_explicit_out,
+    int default_port
+);
+
+/**
+ * Reads an integer sysctl or procfs numeric file (e.g. /proc/sys/net/ipv4/ip_forward).
+ * Returns RICO_PROBE_OK on success or RICO_PROBE_ERR_FAILED if missing/unparseable.
+ */
+int rico_probe_read_sysctl_int(const char *path, int *out_val);
+
+/**
+ * Streams a file (up to 512KB) in bounded chunks with boundary overlap and checks
+ * whether any token in `tokens` appears verbatim. Securely wipes scratch buffers.
+ */
+int rico_probe_scan_file_tokens(
+    const char *path,
+    const char *const *tokens,
+    size_t token_count,
+    bool *matched_out,
+    size_t *bytes_read_out,
+    char *matched_token_out,
+    size_t matched_tok_cap
+);
+
+/**
+ * Audits all regular files directly inside a directory (`.d`, systemd units,
+ * autostart, etc.) for writeability and optional directive substring match.
+ */
+int rico_probe_scan_dir_directive(
+    const char *dir_path,
+    const char *needle,
+    int *files_scanned_out,
+    int *writable_count_out,
+    bool *directive_found_out,
+    char *first_match_out,
+    size_t first_match_cap
+);
+
+/**
+ * Checks whether any binary candidate exists as an executable either by absolute
+ * path or by resolving against PATH.
+ */
+int rico_probe_check_bin_in_path(
+    const char *const *candidates,
+    size_t count,
+    char *found_path_out,
+    size_t found_cap
+);
+
+/**
+ * Performs a bounded non-blocking TCP connect + optional send + receive banner/reply.
+ * Safe against silent servers (`send_len == 0` uses a short banner poll window).
+ */
+int rico_probe_tcp_exchange(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    const void *send_buf,
+    size_t send_len,
+    bool *reachable_out,
+    char *recv_buf,
+    size_t recv_cap,
+    size_t *recv_len_out
+);
+
+/**
+ * Performs a bounded UDP request/response exchange.
+ */
+int rico_probe_udp_exchange(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    const void *send_buf,
+    size_t send_len,
+    bool *replied_out,
+    uint8_t *recv_buf,
+    size_t recv_cap,
+    size_t *recv_len_out
+);
+
+typedef struct {
+    bool is_elf;
+    bool is_64bit;
+    bool is_pie;
+    bool has_symtab;
+    bool has_debug_info;
+    bool has_pt_tls;
+    bool has_wx_segment;
+    bool has_nx_stack;
+    uint16_t e_type;
+    uint16_t section_count;
+    uint64_t file_size;
+    uint64_t section_end_offset;
+    uint64_t overlay_bytes;
+    double trailing_entropy;
+} rico_probe_elf_info_t;
+
+/**
+ * Safely parses ELF32/ELF64 headers, program headers, and section headers without
+ * relying on OS-specific `<elf.h>` so Windows/Linux/macOS cross-builds stay clean.
+ */
+int rico_probe_inspect_elf_file(const char *path, rico_probe_elf_info_t *info_out);
+
+/**
+ * Reads a Windows registry REG_SZ/REG_EXPAND_SZ/REG_MULTI_SZ value (bounded, no-op on POSIX).
+ */
+int rico_probe_read_reg_str(
+    rico_reg_root_t root,
+    const char *subkey,
+    const char *value_name,
+    char *out_buf,
+    size_t out_cap
+);
 void rico_probe_sanitize_json_ascii(
     const char *src,
     char *dst,
