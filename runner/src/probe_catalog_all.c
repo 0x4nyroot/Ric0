@@ -460,6 +460,28 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/defense_evasion/t1027_009_embedded_payloads_canary/probe.c"
 #include "../../plugins/defense_evasion/t1027_010_command_obfuscation_token/probe.c"
 
+/* Parti 5 Group 3: System Binary Proxy Execution, Template Injection & Credential Stores Native C Probes (20 Probes) */
+#include "../../plugins/defense_evasion/t1218_007_msiexec_proxy_execution/probe.c"
+#include "../../plugins/defense_evasion/t1218_008_odbcconf_proxy_execution/probe.c"
+#include "../../plugins/defense_evasion/t1218_009_regsvcs_regasm_proxy/probe.c"
+#include "../../plugins/defense_evasion/t1218_012_verclsid_proxy_execution/probe.c"
+#include "../../plugins/defense_evasion/t1218_013_mavinject_proxy_execution/probe.c"
+#include "../../plugins/defense_evasion/t1218_014_mmc_console_proxy_execution/probe.c"
+#include "../../plugins/defense_evasion/t1221_template_injection_canary/probe.c"
+#include "../../plugins/credential_access/t1003_003_ntds_dit_access_audit/probe.c"
+#include "../../plugins/credential_access/t1003_004_lsa_secrets_audit/probe.c"
+#include "../../plugins/credential_access/t1003_005_cached_domain_credentials/probe.c"
+#include "../../plugins/credential_access/t1003_006_dcsync_dsgetncchanges/probe.c"
+#include "../../plugins/credential_access/t1003_007_proc_filesystem_memory_audit/probe.c"
+#include "../../plugins/credential_access/t1552_002_credentials_in_registry/probe.c"
+#include "../../plugins/credential_access/t1552_005_cloud_instance_metadata_token/probe.c"
+#include "../../plugins/credential_access/t1552_006_gpp_cpassword_audit/probe.c"
+#include "../../plugins/credential_access/t1552_007_container_api_credentials/probe.c"
+#include "../../plugins/credential_access/t1555_001_keychain_credential_audit/probe.c"
+#include "../../plugins/credential_access/t1555_002_securityd_memory_audit/probe.c"
+#include "../../plugins/credential_access/t1555_005_password_managers_db_audit/probe.c"
+#include "../../plugins/credential_access/t1649_steal_forge_auth_certificates/probe.c"
+
 /* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
@@ -789,6 +811,27 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1027_008);
     probe_engine_register(&g_probe_t1027_009);
     probe_engine_register(&g_probe_t1027_010);
+    /* Parti 5 Group 3 (20 Probes) */
+    probe_engine_register(&g_probe_t1218_007);
+    probe_engine_register(&g_probe_t1218_008);
+    probe_engine_register(&g_probe_t1218_009);
+    probe_engine_register(&g_probe_t1218_012);
+    probe_engine_register(&g_probe_t1218_013);
+    probe_engine_register(&g_probe_t1218_014);
+    probe_engine_register(&g_probe_t1221);
+    probe_engine_register(&g_probe_t1003_003);
+    probe_engine_register(&g_probe_t1003_004);
+    probe_engine_register(&g_probe_t1003_005);
+    probe_engine_register(&g_probe_t1003_006);
+    probe_engine_register(&g_probe_t1003_007);
+    probe_engine_register(&g_probe_t1552_002);
+    probe_engine_register(&g_probe_t1552_005);
+    probe_engine_register(&g_probe_t1552_006);
+    probe_engine_register(&g_probe_t1552_007);
+    probe_engine_register(&g_probe_t1555_001);
+    probe_engine_register(&g_probe_t1555_002);
+    probe_engine_register(&g_probe_t1555_005);
+    probe_engine_register(&g_probe_t1649);
 
     /* 100 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
