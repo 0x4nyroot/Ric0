@@ -1417,7 +1417,7 @@ var (
 // IsNativeCProbe returns true only when id corresponds to a technique or AppSec
 // plugin actually compiled into runner/src/probe_catalog_all.c.
 func IsNativeCProbe(id string) bool {
-	if IsBatch1Technique(id) || IsBatch2Technique(id) || IsBatch3Technique(id) || IsBatch4Technique(id) {
+	if IsBatch1Technique(id) || IsBatch2Technique(id) || IsBatch3Technique(id) || IsBatch4Technique(id) || IsBatch5Technique(id) {
 		return true
 	}
 	if _, ok := AppSecCatalog[id]; ok {
@@ -1427,15 +1427,20 @@ func IsNativeCProbe(id string) bool {
 }
 
 // GetUnifiedCatalog returns the merged enterprise catalog spanning compiled
-// Batch 1-4, AppSec100, and Phase 14A/14B/16/17 metadata. Compiled batches take
+// Batch 1-5, AppSec100, and Phase 14A/14B/16/17 metadata. Compiled batches take
 // precedence over earlier phase stubs when technique IDs overlap.
 func GetUnifiedCatalog() map[string]MitreTechniqueCatalogEntry {
 	unifiedCatalogOnce.Do(func() {
-		unifiedCatalog = make(map[string]MitreTechniqueCatalogEntry, 540)
+		unifiedCatalog = make(map[string]MitreTechniqueCatalogEntry, 640)
 		// Insert verified compiled native C catalogs first so later phase stubs
 		// do not shadow Batch metadata or misattribute Phase names.
-		for k, v := range Batch4Catalog {
+		for k, v := range Batch5Catalog {
 			unifiedCatalog[k] = v
+		}
+		for k, v := range Batch4Catalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
 		}
 		for k, v := range Batch3Catalog {
 			if _, exists := unifiedCatalog[k]; !exists {
