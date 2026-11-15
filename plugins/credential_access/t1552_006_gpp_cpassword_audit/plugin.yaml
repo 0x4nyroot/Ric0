@@ -1,10 +1,10 @@
 schema_version: "3.0"
 metadata:
   id: "plugin-mitre-t1552-006-gpp-cpassword"
-  name: "Unsecured Credentials: Group Policy Preferences Password Audit Probe"
+  name: "Unsecured Credentials: Group Policy Preferences"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe detecting MS14-025 SYSVOL Group Policy Preferences XML cpassword attribute exposure"
+  description: "In-memory atomic probe scanning Samba SYSVOL / Windows Group Policy cache directories (or target_path) for legacy MS14-025 cpassword attributes"
   category: "Credential Access"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

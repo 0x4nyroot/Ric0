@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1552.002 - Unsecured Credentials: Credentials in Registry Audit Probe
+ * T1552.002 - Unsecured Credentials: Credentials in Registry
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "rico_probe.h"
 
@@ -29,10 +30,64 @@ static int probe_t1552_002_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1552_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1552.002", RICO_REG_HKLM,
-        "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
-        "/etc/gdm3/custom.conf", "/etc/lightdm/lightdm.conf");
+
+#if defined(_WIN32)
+    char auto_logon[32] = {0}, default_pwd[128] = {0}, snmp_comm[128] = {0};
+    (void)rico_probe_read_reg_str(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
+        "AutoAdminLogon", auto_logon, sizeof(auto_logon));
+    bool has_default_pwd = (rico_probe_read_reg_str(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
+        "DefaultPassword", default_pwd, sizeof(default_pwd)) == 0 && default_pwd[0] != '\0');
+    bool has_snmp_comm = (rico_probe_read_reg_str(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Services\\SNMP\\Parameters\\ValidCommunities",
+        "public", snmp_comm, sizeof(snmp_comm)) == 0);
+    /* Zero plaintext secrets immediately; record presence boolean only */
+    rico_probe_secure_zero(default_pwd, sizeof(default_pwd));
+    rico_probe_secure_zero(snmp_comm, sizeof(snmp_comm));
+
+    uint32_t hklm_elevated = 0, hkcu_elevated = 0;
+    bool has_hklm_el = (rico_probe_read_reg_dword(
+        RICO_REG_HKLM, "SOFTWARE\\Policies\\Microsoft\\Windows\\Installer",
+        "AlwaysInstallElevated", &hklm_elevated) == 0);
+    bool has_hkcu_el = (rico_probe_read_reg_dword(
+        RICO_REG_HKCU, "SOFTWARE\\Policies\\Microsoft\\Windows\\Installer",
+        "AlwaysInstallElevated", &hkcu_elevated) == 0);
+
+    bool putty_sessions = (rico_probe_audit_reg_write(
+        RICO_REG_HKCU, "Software\\SimonTatham\\PuTTY\\Sessions") != RICO_PATH_MISSING);
+
+    const char *verdict;
+    if (has_default_pwd || (auto_logon[0] == '1')) {
+        verdict = "WINLOGON_AUTOLOGON_PASSWORD_IN_REGISTRY";
+    } else if (has_snmp_comm) {
+        verdict = "SNMP_PUBLIC_COMMUNITY_IN_REGISTRY";
+    } else if ((has_hklm_el && hklm_elevated == 1U) || (has_hkcu_el && hkcu_elevated == 1U)) {
+        verdict = "ALWAYS_INSTALL_ELEVATED_POLICY_SET";
+    } else {
+        verdict = "NO_PLAINTEXT_CREDENTIALS_IN_AUDITED_REG_KEYS";
+    }
+
+    char safe_auto[32];
+    rico_probe_sanitize_json_ascii(auto_logon, safe_auto, sizeof(safe_auto));
+
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1552.002\","
+             "\"auto_admin_logon\":\"%s\",\"default_password_present\":%s,"
+             "\"snmp_public_community_present\":%s,\"putty_sessions_key_present\":%s,"
+             "\"always_install_elevated\":%u,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             safe_auto, has_default_pwd ? "true" : "false",
+             has_snmp_comm ? "true" : "false", putty_sessions ? "true" : "false",
+             (unsigned)((hklm_elevated == 1U || hkcu_elevated == 1U) ? 1U : 0U), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1552.002 Registry credentials audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1552.002 Credentials in Windows Registry probe requires a Windows host");
+    return RICO_PROBE_ERR_PRECHECK;
+#endif
 }
 
 static int probe_t1552_002_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -54,12 +109,12 @@ static int probe_t1552_002_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1552_002 = {
     .plugin_id           = "plugin-mitre-t1552-002-credentials-in-registry",
-    .name                = "Unsecured Credentials: Credentials in Registry Audit Probe",
+    .name                = "Unsecured Credentials: Credentials in Registry",
     .technique_id        = "T1552.002",
     .tactic              = "credential_access",
-    .description         = "In-memory atomic probe auditing Winlogon AutoAdminLogon/DefaultPassword registry keys and Linux PAM/display manager autologin files",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "Windows-only atomic probe auditing Winlogon AutoAdminLogon/DefaultPassword, SNMP communities, PuTTY sessions, and Installer registry keys without logging secret values",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_WINDOWS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1552_002_pre_check,
     .execute             = probe_t1552_002_execute,

@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1552.006 - Unsecured Credentials: Group Policy Preferences Password Audit Probe
+ * T1552.006 - Unsecured Credentials: Group Policy Preferences
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -31,52 +31,100 @@ static int probe_t1552_006_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1552.006", RICO_REG_HKLM,
-        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Group Policy\\History",
-        "/var/lib/samba/sysvol", "/etc/samba/smb.conf");
+    char custom_path[256] = {0};
+    (void)rico_probe_param_get_str(ctx->params_json, "target_path", custom_path, sizeof(custom_path), "");
+
+    const char *progdata = getenv("ProgramData");
+    if (!progdata || !progdata[0]) progdata = "C:\\ProgramData";
+    char gp_cache[512];
+    snprintf(gp_cache, sizeof(gp_cache), "%.440s\\Microsoft\\Group Policy", progdata);
+
+    const char *scan_dir = (custom_path[0] != '\0') ? custom_path : gp_cache;
+    int files_scanned = 0, writable = 0;
+    bool cpassword_found = false;
+    char match_file[192] = {0};
+    (void)rico_probe_scan_dir_directive(scan_dir, "cpassword",
+                                        &files_scanned, &writable, &cpassword_found,
+                                        match_file, sizeof(match_file));
+
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Group Policy\\History");
+
+    const char *verdict = cpassword_found ? "GPP_CPASSWORD_FOUND_IN_POLICY_CACHE"
+                        : (writable > 0 || reg_st == RICO_PATH_WRITABLE) ? "GROUP_POLICY_CACHE_WRITABLE"
+                        : "NO_GPP_CPASSWORD_IN_LOCAL_POLICY_CACHE";
+
+    char safe_dir[256], safe_match[192];
+    rico_probe_sanitize_json_ascii(scan_dir, safe_dir, sizeof(safe_dir));
+    rico_probe_sanitize_json_ascii(match_file, safe_match, sizeof(safe_match));
+
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1552.006\","
+             "\"scan_dir\":\"%s\",\"files_scanned\":%d,\"writable_files\":%d,"
+             "\"cpassword_found\":%s,\"matched_file\":\"%s\","
+             "\"gp_history_reg_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             safe_dir, files_scanned, writable,
+             cpassword_found ? "true" : "false", safe_match,
+             rico_probe_path_status_str(reg_st), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1552.006 GPP cpassword audit: %s", verdict);
+    return RICO_PROBE_OK;
 #else
     if (ctx->params_json &&
         (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
+         strstr(ctx->params_json, "\"target_file_2\"") != NULL)) {
         return rico_probe_exec_boundary_audit(
             ctx, "T1552.006", RICO_REG_HKLM,
             "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Group Policy\\History",
             "/var/lib/samba/sysvol", "/etc/samba/smb.conf");
     }
 
-    bool p1_exists = false;
-    bool p1_blocked = true;
-    rico_probe_path_status_t st1 = rico_probe_audit_path("/var/lib/samba/sysvol", &p1_exists, &p1_blocked);
+    char custom_path[256] = {0};
+    (void)rico_probe_param_get_str(ctx->params_json, "target_path", custom_path, sizeof(custom_path), "");
+    const char *sysvol_dir = (custom_path[0] != '\0') ? custom_path : "/var/lib/samba/sysvol";
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path(sysvol_dir, &p1_exists, &p1_blocked);
+
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/samba/smb.conf", &p2_exists, &p2_blocked);
 
-    char gpp_xml[256];
-    snprintf(gpp_xml, sizeof(gpp_xml),
-             "<Groups><User name=\"Administrator\"><Properties action=\"U\" "
-             "cpassword=\"edBSHOwhZLTjt/QS9FeIcJ83mjWA98gw9guKOhJOdcqh\" /></User></Groups>");
-    bool cpassword_detected = (strstr(gpp_xml, "cpassword=\"") != NULL &&
-                               strstr(gpp_xml, "cpassword=\"\"") == NULL);
-    rico_probe_secure_zero(gpp_xml, sizeof(gpp_xml));
+    int files_scanned = 0, writable = 0;
+    bool cpassword_found = false;
+    char match_file[192] = {0};
+    (void)rico_probe_scan_dir_directive(sysvol_dir, "cpassword",
+                                        &files_scanned, &writable, &cpassword_found,
+                                        match_file, sizeof(match_file));
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    const char *verdict;
+    if (cpassword_found) {
+        verdict = "GPP_CPASSWORD_FOUND_IN_SYSVOL";
+    } else if (!p1_blocked || !p2_blocked || writable > 0) {
+        verdict = "SYSVOL_OR_SAMBA_CONFIG_WRITABLE";
+    } else if (p1_exists) {
+        verdict = "SYSVOL_CLEAN_OR_ACCESS_RESTRICTED";
+    } else {
+        verdict = "SAMBA_SYSVOL_NOT_PRESENT";
+    }
+
+    char safe_dir[256], safe_match[192];
+    rico_probe_sanitize_json_ascii(sysvol_dir, safe_dir, sizeof(safe_dir));
+    rico_probe_sanitize_json_ascii(match_file, safe_match, sizeof(safe_match));
+
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1552.006\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"gpp_cpassword_scanner_verified\":%s,"
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "{\"technique_id\":\"T1552.006\",\"sysvol_dir\":\"%s\","
+             "\"sysvol_status\":\"%s\",\"smb_conf_status\":\"%s\","
+             "\"files_scanned\":%d,\"writable_files\":%d,"
+             "\"cpassword_found\":%s,\"matched_file\":\"%s\","
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             cpassword_detected ? "true" : "false",
-             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
-             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
-             verdict);
+             safe_dir, rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             files_scanned, writable,
+             cpassword_found ? "true" : "false", safe_match, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1552.006 Group Policy Preferences Password Audit Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1552.006 GPP SYSVOL cpassword audit: %s", verdict);
     return RICO_PROBE_OK;
 #endif
 }
@@ -100,11 +148,11 @@ static int probe_t1552_006_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1552_006 = {
     .plugin_id           = "plugin-mitre-t1552-006-gpp-cpassword",
-    .name                = "Unsecured Credentials: Group Policy Preferences Password Audit Probe",
+    .name                = "Unsecured Credentials: Group Policy Preferences",
     .technique_id        = "T1552.006",
     .tactic              = "credential_access",
-    .description         = "In-memory atomic probe detecting MS14-025 SYSVOL Group Policy Preferences XML cpassword attribute exposure",
-    .version             = "1.0.0",
+    .description         = "In-memory atomic probe scanning Samba SYSVOL / Windows Group Policy cache directories (or target_path) for legacy MS14-025 cpassword attributes",
+    .version             = "1.1.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1552_006_pre_check,

@@ -1,10 +1,10 @@
 schema_version: "3.0"
 metadata:
   id: "plugin-mitre-t1003-006-dcsync"
-  name: "OS Credential Dumping: DCSync DSGetNCChanges Probe"
+  name: "OS Credential Dumping: DCSync"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe validating MS-DRSR IDL_DRSGetNCChanges extended right GUID detection and domain controller replication ACL boundaries"
+  description: "In-memory atomic probe auditing Samba AD DC / Windows NTDS replication ACLs, smb.conf/krb5.conf integrity, and optional LDAP RootDSE service presence"
   category: "Credential Access"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"
@@ -25,7 +26,7 @@ safety_contract:
   timeout_seconds: 15
   reversibility: "read_only"
   impact_level: "low"
-  requires_network: false
+  requires_network: true
 
 cleanup:
   mandatory: true

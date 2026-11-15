@@ -1,10 +1,10 @@
 schema_version: "3.0"
 metadata:
   id: "plugin-mitre-t1003-003-ntds-dit-access"
-  name: "OS Credential Dumping: NTDS.dit Access Audit Probe"
+  name: "OS Credential Dumping: NTDS"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing Active Directory NTDS.dit database path and Samba/LDAP directory store ACL boundaries"
+  description: "In-memory atomic probe auditing Windows NTDS.dit DSA database path/ACL and POSIX Samba AD sam.ldb/secrets.tdb read/write protections"
   category: "Credential Access"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

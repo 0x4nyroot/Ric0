@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1003.005 - OS Credential Dumping: Cached Domain Credentials Audit Probe
+ * T1003.005 - OS Credential Dumping: Cached Domain Credentials
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "rico_probe.h"
 
@@ -29,10 +30,56 @@ static int probe_t1003_005_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1003_005_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1003.005", RICO_REG_HKLM,
-        "SECURITY\\Cache",
-        "/var/lib/sss/db", "/etc/sssd/sssd.conf");
+
+#if defined(_WIN32)
+    char raw_cached[32] = {0};
+    bool has_cached = (rico_probe_read_reg_str(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
+        "CachedLogonsCount", raw_cached, sizeof(raw_cached)) == 0);
+    int cached_count = has_cached ? atoi(raw_cached) : -1;
+
+    uint32_t lm_compat = 0;
+    bool has_lm = (rico_probe_read_reg_dword(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\Lsa",
+        "LmCompatibilityLevel", &lm_compat) == 0);
+
+    rico_probe_path_status_t sec_cache = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SECURITY\\Cache");
+    rico_probe_path_status_t winlogon_reg = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon");
+
+    const char *verdict;
+    if (sec_cache == RICO_PATH_WRITABLE || winlogon_reg == RICO_PATH_WRITABLE) {
+        verdict = "SECURITY_CACHE_OR_WINLOGON_WRITABLE";
+    } else if (has_cached && cached_count == 0) {
+        verdict = "CACHED_DOMAIN_LOGONS_DISABLED_HARDENED";
+    } else if (has_cached && cached_count >= 4) {
+        verdict = "MSCACHEV2_HIGH_CACHE_EXPOSURE";
+    } else {
+        verdict = "CACHED_DOMAIN_LOGONS_RESTRICTED";
+    }
+
+    char safe_cached[32];
+    rico_probe_sanitize_json_ascii(raw_cached, safe_cached, sizeof(safe_cached));
+
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1003.005\","
+             "\"cached_logons_count_raw\":\"%s\",\"cached_logons_count\":%d,"
+             "\"lm_compatibility_level\":%u,\"security_cache_reg_status\":\"%s\","
+             "\"winlogon_reg_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             safe_cached, cached_count,
+             (unsigned)(has_lm ? lm_compat : 0U),
+             rico_probe_path_status_str(sec_cache),
+             rico_probe_path_status_str(winlogon_reg), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1003.005 Cached Domain Credentials audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1003.005 Cached Domain Credentials (MSCacheV2) probe requires a Windows host");
+    return RICO_PROBE_ERR_PRECHECK;
+#endif
 }
 
 static int probe_t1003_005_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -54,12 +101,12 @@ static int probe_t1003_005_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1003_005 = {
     .plugin_id           = "plugin-mitre-t1003-005-cached-domain-creds",
-    .name                = "OS Credential Dumping: Cached Domain Credentials Audit Probe",
+    .name                = "OS Credential Dumping: Cached Domain Credentials",
     .technique_id        = "T1003.005",
     .tactic              = "credential_access",
-    .description         = "In-memory atomic probe auditing Windows MSCacheV2 SECURITY Cache hive and Linux SSSD/Winbind credential cache boundaries",
-    .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .description         = "Windows-only atomic probe auditing Winlogon CachedLogonsCount policy, LmCompatibilityLevel, and SECURITY\\Cache hive permissions",
+    .version             = "1.1.0",
+    .supported_platforms = RICO_PLATFORM_WINDOWS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1003_005_pre_check,
     .execute             = probe_t1003_005_execute,
