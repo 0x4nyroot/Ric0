@@ -1,0 +1,44 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1556-007-hybrid-identity-sync"
+  name: "Modify Authentication Process: Hybrid Identity Password Synchronization Audit Probe"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "In-memory atomic probe auditing Azure AD Connect ADSync registry keys and Linux SSSD/PAM hybrid identity federation boundaries"
+  category: "Credential Access"
+
+mitre_attack:
+  tactic: "TA0006 - Credential Access"
+  technique_id: "T1556.007"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "In-situ LIFO cleanup and bounded arena memory wipe."
+
+evidence_contract:
+  expected_keys:
+    - "verdict"
+    - "status"
+  sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1556_007"
+  source: "probe.c"
