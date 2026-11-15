@@ -99,7 +99,7 @@ static void test_engine_init_and_catalog_count(void) {
     assert(probe_engine_register(&s_mock_probe) == 0);
     size_t count = probe_engine_count();
     printf("    -> Found %zu registered probes in engine catalog\n", count);
-    assert(count >= 375);
+    assert(count >= 475);
     printf("    ✓ Engine loaded successfully.\n");
 }
 
@@ -152,6 +152,20 @@ static void test_probe_lookup(void) {
     assert(p_t1486 != NULL);
     assert(strcmp(p_t1486->plugin_id, "plugin-mitre-t1486-ransomware-file-canary") == 0);
 
+    /* Batch 5 canonical lookup & T1552.005 collision avoidance */
+    const rico_probe_def_t *p_t1552_005 = probe_engine_find("T1552.005");
+    assert(p_t1552_005 != NULL);
+    assert(strcmp(p_t1552_005->plugin_id, "plugin-mitre-t1552-005-cloud-imds-token") == 0);
+
+    const rico_probe_def_t *p_t1557 = probe_engine_find("T1557");
+    assert(p_t1557 != NULL);
+    assert(strcmp(p_t1557->plugin_id, "plugin-mitre-t1557-aitm-canary") == 0);
+
+    const rico_probe_def_t *p_t1003_006 = probe_engine_find("T1003.006");
+    assert(p_t1003_006 != NULL);
+    assert(strcmp(p_t1003_006->plugin_id, "plugin-mitre-t1003-006-dcsync") == 0);
+
+    assert(probe_engine_find("plugin-mitre-t1552-imds-ssrf") != NULL);
     assert(probe_engine_find("plugin-mitre-t1557-hsts-audit") != NULL);
     assert(probe_engine_find("plugin-mitre-t1562-waf-desync") != NULL);
     assert(probe_engine_find("plugin-mitre-t1110-rate-limit") != NULL);
@@ -301,7 +315,7 @@ static void test_probe_engine_filtering(void) {
 static void test_probe_engine_catalog_export(void) {
     printf("  [TEST] Dynamic C Probe Catalog JSON Export...\n");
     memory_arena_t arena;
-    assert(arena_init_dynamic(&arena, 512 * 1024));
+    assert(arena_init_dynamic(&arena, 1024 * 1024));
 
     char *json_out = NULL;
     size_t json_len = 0;
