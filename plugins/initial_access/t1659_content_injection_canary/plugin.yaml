@@ -4,7 +4,7 @@ metadata:
   name: "Content Injection: Subresource Integrity & Transit Script Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe detecting unauthenticated HTTP transit script injection lacking Subresource Integrity (SRI) attributes"
+  description: "Atomic HTTP probe inspecting live responses for Content-Security-Policy and <script> Subresource Integrity (SRI) attributes or auditing local reverse-proxy posture"
   category: "Initial Access"
 
 mitre_attack:

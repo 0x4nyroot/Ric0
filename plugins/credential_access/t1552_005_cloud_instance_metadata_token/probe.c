@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1552.005 - Unsecured Credentials: Cloud Instance Metadata API SSRF Token Probe
+ * T1552.005 - Unsecured Credentials: Cloud Instance Metadata API Token Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -18,14 +18,14 @@
 
 #include "rico_probe.h"
 
-#if !defined(_WIN32)
-static bool imdsv2_token_enforced(const char *http_req) {
-    if (!http_req) return false;
-    return (strstr(http_req, "X-aws-ec2-metadata-token:") != NULL ||
-            strstr(http_req, "Metadata-Flavor: Google") != NULL ||
-            strstr(http_req, "Metadata: true") != NULL);
+static bool t1552_005_has_cloud_env(void) {
+    return (getenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI") != NULL ||
+            getenv("AWS_WEB_IDENTITY_TOKEN_FILE") != NULL ||
+            getenv("ECS_CONTAINER_METADATA_URI_V4") != NULL ||
+            getenv("AZURE_CLIENT_ID") != NULL ||
+            getenv("IDENTITY_ENDPOINT") != NULL ||
+            getenv("GCE_METADATA_HOST") != NULL);
 }
-#endif
 
 static int probe_t1552_005_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -39,52 +39,121 @@ static int probe_t1552_005_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1552_005_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-#if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1552.005", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Services\\Ec2Config",
-        "/etc/cloud/cloud.cfg", "/run/cloud-init");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1552.005", RICO_REG_HKLM,
-            "SYSTEM\\CurrentControlSet\\Services\\Ec2Config",
-            "/etc/cloud/cloud.cfg", "/run/cloud-init");
+    char host[128] = {0};
+    int port = 80;
+    bool port_explicit = false;
+    rico_probe_resolve_target_params(ctx, host, sizeof(host), &port, &port_explicit, 80);
+
+    bool imds_live = rico_probe_param_get_bool(ctx->params_json, "imds_live", false);
+    if (!port_explicit && !imds_live) {
+        bool p1_exists = false, p1_blocked = true;
+        rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/cloud/cloud.cfg", &p1_exists, &p1_blocked);
+
+        bool p2_exists = false, p2_blocked = true;
+        rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/hosts", &p2_exists, &p2_blocked);
+
+        bool env_tokens = t1552_005_has_cloud_env();
+        static const char *const k_cloud_vendors[] = {
+            "Amazon", "EC2", "Google", "Microsoft Corporation", "DigitalOcean", "Oracle"
+        };
+        bool cloud_dmi = false;
+        char vendor[64] = {0};
+        (void)rico_probe_scan_file_tokens("/sys/class/dmi/id/sys_vendor", k_cloud_vendors, 6, &cloud_dmi, NULL, vendor, sizeof(vendor));
+
+        const char *verdict = env_tokens
+            ? "CLOUD_IDENTITY_ENV_VARS_PRESENT"
+            : ((!p1_blocked || !p2_blocked) ? "LOCAL_CLOUD_CONFIG_WRITABLE" : "NO_LIVE_TARGET_LOCAL_POSTURE_AUDITED");
+
+        char telemetry[1280];
+        snprintf(telemetry, sizeof(telemetry),
+                 "{\"technique_id\":\"T1552.005\",\"live_probe_attempted\":false,"
+                 "\"cloud_identity_env_present\":%s,\"cloud_dmi_detected\":%s,\"dmi_vendor\":\"%s\","
+                 "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+                 "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+                 "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+                 env_tokens ? "true" : "false", cloud_dmi ? "true" : "false", vendor,
+                 rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+                 p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+                 p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+                 verdict);
+        rico_probe_set_telemetry(ctx, telemetry);
+        snprintf(ctx->message, sizeof(ctx->message), "T1552.005 IMDS local posture audit: %s", verdict);
+        return RICO_PROBE_OK;
     }
 
-    bool p1_exists = false;
-    bool p1_blocked = true;
-    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/cloud/cloud.cfg", &p1_exists, &p1_blocked);
+    char get_path[256] = {0};
+    if (rico_probe_resolve_http_path(ctx->params_json, "/latest/meta-data/", get_path, sizeof(get_path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "T1552.005 invalid HTTP target path");
+        return RICO_PROBE_ERR_PRECHECK;
+    }
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
-    rico_probe_path_status_t st2 = rico_probe_audit_path("/run/cloud-init", &p2_exists, &p2_blocked);
+    char put_req[512];
+    snprintf(put_req, sizeof(put_req),
+             "PUT /latest/api/token HTTP/1.1\r\n"
+             "Host: %s:%d\r\n"
+             "X-aws-ec2-metadata-token-ttl-seconds: 60\r\n"
+             "Content-Length: 0\r\n"
+             "Connection: close\r\n\r\n",
+             host, port);
 
-    const char *imdsv1_ssrf = "GET /latest/meta-data/iam/security-credentials/ HTTP/1.1\r\nHost: 169.254.169.254\r\n\r\n";
-    const char *imdsv2_req  = "GET /latest/meta-data/iam/security-credentials/ HTTP/1.1\r\nHost: 169.254.169.254\r\nX-aws-ec2-metadata-token: AQAA_CANARY\r\n\r\n";
-    bool v1_rejected = !imdsv2_token_enforced(imdsv1_ssrf);
-    bool v2_accepted = imdsv2_token_enforced(imdsv2_req);
+    rico_probe_http_response_t put_resp;
+    memset(&put_resp, 0, sizeof(put_resp));
+    (void)rico_probe_http_exchange(host, port, put_req, 3, &put_resp);
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
+    if (!put_resp.connection_success) {
+        char telemetry[512];
+        snprintf(telemetry, sizeof(telemetry),
+                 "{\"technique_id\":\"T1552.005\",\"live_probe_attempted\":true,"
+                 "\"target_host\":\"%s\",\"target_port\":%d,\"target_reachable\":false,"
+                 "\"verdict\":\"TARGET_UNREACHABLE\",\"status\":\"FAILED\"}",
+                 host, port);
+        rico_probe_set_telemetry(ctx, telemetry);
+        snprintf(ctx->message, sizeof(ctx->message), "T1552.005 target %s:%d unreachable", host, port);
+        rico_probe_secure_zero(&put_resp, sizeof(put_resp));
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    char get_req[512];
+    snprintf(get_req, sizeof(get_req),
+             "GET %s HTTP/1.1\r\n"
+             "Host: %s:%d\r\n"
+             "User-Agent: Rric00-IMDS-Audit/3.0\r\n"
+             "Connection: close\r\n\r\n",
+             get_path, host, port);
+
+    rico_probe_http_response_t get_resp;
+    memset(&get_resp, 0, sizeof(get_resp));
+    (void)rico_probe_http_exchange(host, port, get_req, 3, &get_resp);
+
+    const char *verdict;
+    if (get_resp.http_status == 404) {
+        verdict = "ENDPOINT_NOT_FOUND_404";
+    } else if (get_resp.http_status == 429 || put_resp.http_status == 429) {
+        verdict = "RATE_LIMITED_429";
+    } else if (get_resp.http_status == 401 && put_resp.http_status == 200) {
+        verdict = "IMDSV2_TOKEN_REQUIRED_HARDENED";
+    } else if (get_resp.http_status == 200) {
+        verdict = "IMDSV1_UNAUTH_FALLBACK_ALLOWED";
+    } else {
+        verdict = "IMDS_ENDPOINT_POLICY_OBSERVED";
+    }
+
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1552.005\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"imdsv1_ssrf_rejected\":%s,\"imdsv2_token_verified\":%s,"
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
-             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             v1_rejected ? "true" : "false", v2_accepted ? "true" : "false",
-             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
-             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
-             verdict);
+             "{\"technique_id\":\"T1552.005\",\"live_probe_attempted\":true,\"target_reachable\":true,"
+             "\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
+             "\"imdsv2_put_status\":%d,\"imdsv1_unauth_get_status\":%d,"
+             "\"token_issued\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             host, port, get_path, put_resp.http_status, get_resp.http_status,
+             (put_resp.http_status == 200) ? "true" : "false", verdict);
 
+    rico_probe_secure_zero(&put_resp, sizeof(put_resp));
+    rico_probe_secure_zero(&get_resp, sizeof(get_resp));
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1552.005 Cloud Instance Metadata API SSRF Token Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1552.005 IMDS probe on %s:%d (PUT=%d, unauth GET=%d): %s",
+             host, port, put_resp.http_status, get_resp.http_status, verdict);
     return RICO_PROBE_OK;
-#endif
 }
 
 static int probe_t1552_005_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -106,10 +175,10 @@ static int probe_t1552_005_verify_zero_residue(rico_probe_ctx_t *ctx) {
 
 const rico_probe_def_t g_probe_t1552_005 = {
     .plugin_id           = "plugin-mitre-t1552-005-cloud-imds-token",
-    .name                = "Unsecured Credentials: Cloud Instance Metadata API SSRF Token Probe",
+    .name                = "Cloud Instance Metadata API Token Probe",
     .technique_id        = "T1552.005",
     .tactic              = "credential_access",
-    .description         = "In-memory atomic probe validating IMDSv2 session token header enforcement against unauthenticated IMDSv1 SSRF credential theft",
+    .description         = "Atomic HTTP probe testing IMDSv2 PUT token issuance and unauthenticated IMDSv1 GET fallback enforcement against target metadata endpoints or local cloud posture",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

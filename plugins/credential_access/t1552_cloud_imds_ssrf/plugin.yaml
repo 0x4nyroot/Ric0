@@ -4,7 +4,7 @@ metadata:
   name: "Cloud IMDSv1 vs IMDSv2 SSRF Vulnerability Defense Audit"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "Audits Cloud Instance Metadata Service (IMDS) endpoints to verify whether IMDSv2 session token enforcement blocks SSRF credential exfiltration."
+  description: "In-memory atomic probe verifying IMDSv2 token enforcement vs unauthenticated IMDSv1 SSRF credential access against live endpoints or local cloud posture"
   category: "Credential Access"
 
 mitre_attack:
@@ -17,6 +17,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "arm64"
@@ -26,7 +27,7 @@ safety_contract:
   timeout_seconds: 15
   reversibility: "read_only"
   impact_level: "low"
-  requires_network: true
+  requires_network: false
 
 parameters:
   imds_ip:

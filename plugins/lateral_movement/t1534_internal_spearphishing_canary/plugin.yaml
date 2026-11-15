@@ -4,7 +4,7 @@ metadata:
   name: "Internal Spearphishing Local Mail Relay and Alias Boundary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing /etc/aliases and /etc/mailname internal mail relay boundaries against lateral spearphishing spoofing"
+  description: "Atomic probe auditing /etc/aliases, Postfix relay mynetworks policy, and optional SMTP TCP EHLO relay banner reachability"
   category: "Lateral Movement"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"
@@ -25,7 +26,7 @@ safety_contract:
   timeout_seconds: 15
   reversibility: "read_only"
   impact_level: "low"
-  requires_network: false
+  requires_network: true
 
 cleanup:
   mandatory: true

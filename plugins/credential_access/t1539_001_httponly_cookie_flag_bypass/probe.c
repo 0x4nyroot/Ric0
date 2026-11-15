@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1539.001 - Steal Web Session Cookie: HttpOnly Cookie Flag Bypass Indicator Probe
+ * T1539.001 - Steal Web Session Cookie: HttpOnly Cookie Flag Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -14,15 +14,52 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
 
-static bool cookie_has_httponly(const char *set_cookie_hdr) {
-    if (!set_cookie_hdr) return false;
-    return (strstr(set_cookie_hdr, "; HttpOnly") != NULL ||
-            strstr(set_cookie_hdr, ";HttpOnly") != NULL ||
-            strstr(set_cookie_hdr, "; httponly") != NULL);
+static const char *t1539_001_stristr(const char *hay, const char *needle) {
+    if (!hay || !needle || !needle[0]) return NULL;
+    size_t nlen = strlen(needle);
+    for (const char *p = hay; *p != '\0'; p++) {
+        size_t i = 0;
+        while (i < nlen && p[i] != '\0' &&
+               tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) {
+            i++;
+        }
+        if (i == nlen) return p;
+    }
+    return NULL;
+}
+
+static void t1539_001_inspect_cookies(const char *resp, int *total_out, int *httponly_out, int *missing_out) {
+    *total_out = 0;
+    *httponly_out = 0;
+    *missing_out = 0;
+    if (!resp) return;
+
+    const char *hdr_end = strstr(resp, "\r\n\r\n");
+    const char *cur = resp;
+    while (cur && (!hdr_end || cur < hdr_end)) {
+        const char *sc = t1539_001_stristr(cur, "set-cookie:");
+        if (!sc || (hdr_end && sc >= hdr_end)) break;
+        const char *eol = strstr(sc, "\r\n");
+        size_t line_len = eol ? (size_t)(eol - sc) : strlen(sc);
+        if (line_len > 511) line_len = 511;
+        char line[512];
+        memcpy(line, sc, line_len);
+        line[line_len] = '\0';
+
+        (*total_out)++;
+        if (t1539_001_stristr(line, "httponly") != NULL) {
+            (*httponly_out)++;
+        } else {
+            (*missing_out)++;
+        }
+        rico_probe_secure_zero(line, sizeof(line));
+        cur = eol ? (eol + 2) : NULL;
+    }
 }
 
 static int probe_t1539_001_pre_check(rico_probe_ctx_t *ctx) {
@@ -37,38 +74,104 @@ static int probe_t1539_001_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1539_001_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1539.001", RICO_REG_HKCU,
-            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
-            "/etc/nginx/nginx.conf", "/etc/apache2/conf-enabled/security.conf");
+    char host[128] = {0};
+    int port = 80;
+    bool port_explicit = false;
+    rico_probe_resolve_target_params(ctx, host, sizeof(host), &port, &port_explicit, 80);
+
+    if (!port_explicit) {
+        bool p1_exists = false, p1_blocked = true;
+        rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/nginx/nginx.conf", &p1_exists, &p1_blocked);
+        bool p2_exists = false, p2_blocked = true;
+        rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/apache2/conf-enabled/security.conf", &p2_exists, &p2_blocked);
+
+        static const char *const k_toks[] = { "HttpOnly", "proxy_cookie_flags", "HttpOnlyCookies" };
+        bool ngx_flag = false, apa_flag = false;
+        (void)rico_probe_scan_file_tokens("/etc/nginx/nginx.conf", k_toks, 3, &ngx_flag, NULL, NULL, 0);
+        (void)rico_probe_scan_file_tokens("/etc/apache2/conf-enabled/security.conf", k_toks, 3, &apa_flag, NULL, NULL, 0);
+
+        const char *verdict = (!p1_blocked || !p2_blocked)
+            ? "WEB_CONFIG_BOUNDARY_WRITABLE"
+            : ((ngx_flag || apa_flag) ? "LOCAL_WEB_HTTPONLY_POLICY_PRESENT" : "NO_LIVE_TARGET_LOCAL_WEB_CONFIG_AUDITED");
+
+        char telemetry[1024];
+        snprintf(telemetry, sizeof(telemetry),
+                 "{\"technique_id\":\"T1539.001\",\"live_probe_attempted\":false,"
+                 "\"nginx_httponly_policy\":%s,\"apache_httponly_policy\":%s,"
+                 "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+                 "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+                 "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+                 ngx_flag ? "true" : "false", apa_flag ? "true" : "false",
+                 rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+                 p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+                 p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+                 verdict);
+        rico_probe_set_telemetry(ctx, telemetry);
+        snprintf(ctx->message, sizeof(ctx->message), "T1539.001 local web HttpOnly config audit: %s", verdict);
+        return RICO_PROBE_OK;
     }
 
-    const char *vuln_cookie = "Set-Cookie: session_id=rico_canary_01; Path=/; Secure; SameSite=Lax";
-    const char *safe_cookie = "Set-Cookie: session_id=rico_canary_02; Path=/; Secure; HttpOnly; SameSite=Strict";
+    char path[256] = {0};
+    if (rico_probe_resolve_http_path(ctx->params_json, "/", path, sizeof(path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "T1539.001 invalid HTTP target path");
+        return RICO_PROBE_ERR_PRECHECK;
+    }
 
-    bool vuln_flagged = !cookie_has_httponly(vuln_cookie);
-    bool safe_verified = cookie_has_httponly(safe_cookie);
-    bool detector_ok = (vuln_flagged && safe_verified);
+    char req[512];
+    snprintf(req, sizeof(req),
+             "GET %s HTTP/1.1\r\n"
+             "Host: %s:%d\r\n"
+             "User-Agent: Rric00-Cookie-Audit/3.0\r\n"
+             "Connection: close\r\n\r\n",
+             path, host, port);
 
-    const char *verdict = detector_ok
-        ? "HTTPONLY_COOKIE_FLAG_AUDIT_VERIFIED"
-        : "HTTPONLY_CHECK_FAILED";
+    rico_probe_http_response_t resp;
+    memset(&resp, 0, sizeof(resp));
+    (void)rico_probe_http_exchange(host, port, req, 3, &resp);
+
+    if (!resp.connection_success) {
+        char telemetry[512];
+        snprintf(telemetry, sizeof(telemetry),
+                 "{\"technique_id\":\"T1539.001\",\"live_probe_attempted\":true,"
+                 "\"target_host\":\"%s\",\"target_port\":%d,\"target_reachable\":false,"
+                 "\"verdict\":\"TARGET_UNREACHABLE\",\"status\":\"FAILED\"}",
+                 host, port);
+        rico_probe_set_telemetry(ctx, telemetry);
+        snprintf(ctx->message, sizeof(ctx->message), "T1539.001 target %s:%d unreachable", host, port);
+        rico_probe_secure_zero(&resp, sizeof(resp));
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    int total_cookies = 0, httponly_cnt = 0, missing_cnt = 0;
+    t1539_001_inspect_cookies(resp.resp_buf, &total_cookies, &httponly_cnt, &missing_cnt);
+    int status = resp.http_status;
+    rico_probe_secure_zero(&resp, sizeof(resp));
+
+    const char *verdict;
+    if (status == 404) {
+        verdict = "ENDPOINT_NOT_FOUND_404";
+    } else if (status == 429) {
+        verdict = "RATE_LIMITED_429";
+    } else if (total_cookies == 0) {
+        verdict = "NO_SET_COOKIE_IN_RESPONSE";
+    } else if (missing_cnt > 0) {
+        verdict = "COOKIE_MISSING_HTTPONLY_EXPOSURE";
+    } else {
+        verdict = "HTTPONLY_COOKIE_FLAG_ENFORCED";
+    }
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1539.001\",\"missing_httponly_flagged\":%s,"
-             "\"enforced_httponly_verified\":%s,"
-             "\"verdict\":\"%s\",\"status\":\"COMPLETED\"}",
-             vuln_flagged ? "true" : "false",
-             safe_verified ? "true" : "false",
-             verdict);
+             "{\"technique_id\":\"T1539.001\",\"live_probe_attempted\":true,\"target_reachable\":true,"
+             "\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,"
+             "\"set_cookie_count\":%d,\"httponly_present_count\":%d,\"missing_httponly_count\":%d,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             host, port, path, status, total_cookies, httponly_cnt, missing_cnt, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1539.001 HttpOnly Cookie Flag Bypass Indicator Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1539.001 live HttpOnly audit %.48s:%d%.48s (status=%d, cookies=%d, missing=%d): %.48s",
+             host, port, path, status, total_cookies, missing_cnt, verdict);
     return RICO_PROBE_OK;
 }
 
@@ -94,7 +197,7 @@ const rico_probe_def_t g_probe_t1539_001 = {
     .name                = "Steal Web Session Cookie: HttpOnly Cookie Flag Bypass Indicator Probe",
     .technique_id        = "T1539.001",
     .tactic              = "credential_access",
-    .description         = "In-memory atomic probe evaluating Set-Cookie HTTP headers for missing HttpOnly attributes susceptible to DOM session theft",
+    .description         = "Atomic HTTP header probe inspecting live Set-Cookie responses for missing HttpOnly attributes or auditing local nginx/apache cookie directives",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

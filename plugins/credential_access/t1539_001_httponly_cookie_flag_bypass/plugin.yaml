@@ -4,7 +4,7 @@ metadata:
   name: "Steal Web Session Cookie: HttpOnly Cookie Flag Bypass Indicator Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe evaluating Set-Cookie HTTP headers for missing HttpOnly attributes susceptible to DOM session theft"
+  description: "Atomic HTTP header probe inspecting live Set-Cookie responses for missing HttpOnly attributes or auditing local nginx/apache cookie directives"
   category: "Credential Access"
 
 mitre_attack:

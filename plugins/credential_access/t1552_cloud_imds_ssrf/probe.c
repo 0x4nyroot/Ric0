@@ -1,22 +1,20 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1552.005 - Cloud IMDSv1 vs IMDSv2 SSRF Vulnerability Defense Audit
+ * T1552.005 - Cloud IMDSv1 vs IMDSv2 SSRF Vulnerability Defense Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#endif
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <sys/types.h>
-#if !defined(_WIN32)
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-#endif
+#include <stdbool.h>
 
 #include "rico_probe.h"
 
@@ -32,66 +30,109 @@ static int probe_t1552_imds_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1552_imds_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    char imds_ip[128] = "169.254.169.254";
-    if (ctx->params_json) {
-        char buf[128] = {0};
-        if (rico_probe_param_get_str(ctx->params_json, "imds_ip", buf, sizeof(buf), "169.254.169.254") == 0) {
-            snprintf(imds_ip, sizeof(imds_ip), "%s", buf);
-        }
+    char host[128] = {0};
+    int port = 80;
+    bool port_explicit = false;
+    rico_probe_resolve_target_params(ctx, host, sizeof(host), &port, &port_explicit, 80);
+
+    bool imds_live = rico_probe_param_get_bool(ctx->params_json, "imds_live", false);
+    if (!port_explicit && !imds_live) {
+        bool p1_exists = false, p1_blocked = true;
+        rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/cloud/cloud.cfg", &p1_exists, &p1_blocked);
+        bool p2_exists = false, p2_blocked = true;
+        rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/resolv.conf", &p2_exists, &p2_blocked);
+
+        const char *verdict = (!p1_blocked || !p2_blocked)
+            ? "LOCAL_CLOUD_RESOLVER_CONFIG_WRITABLE"
+            : "NO_LIVE_TARGET_IMDS_LOCAL_AUDITED";
+
+        char telemetry[1024];
+        snprintf(telemetry, sizeof(telemetry),
+                 "{\"technique_id\":\"T1552.005\",\"live_probe_attempted\":false,"
+                 "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+                 "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+                 "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+                 rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+                 p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+                 p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+                 verdict);
+        rico_probe_set_telemetry(ctx, telemetry);
+        snprintf(ctx->message, sizeof(ctx->message), "T1552.005 IMDS SSRF local posture audit: %s", verdict);
+        return RICO_PROBE_OK;
     }
 
-    bool imds_v2_required = true;
-    bool imdsv1_blocked = true;
-    const char *verdict = "IMDS_UNREACHABLE_ON_PREM_OR_BLOCKED";
+    char get_path[256] = {0};
+    if (rico_probe_resolve_http_path(ctx->params_json, "/latest/meta-data/iam/security-credentials/", get_path, sizeof(get_path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "T1552 IMDS invalid HTTP path");
+        return RICO_PROBE_ERR_PRECHECK;
+    }
 
-    int sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock >= 0) {
-        struct sockaddr_in serv_addr;
-        memset(&serv_addr, 0, sizeof(serv_addr));
-        serv_addr.sin_family = AF_INET;
-        serv_addr.sin_port = htons(80);
+    char put_req[512];
+    snprintf(put_req, sizeof(put_req),
+             "PUT /latest/api/token HTTP/1.1\r\n"
+             "Host: %s:%d\r\n"
+             "X-aws-ec2-metadata-token-ttl-seconds: 60\r\n"
+             "Content-Length: 0\r\n"
+             "Connection: close\r\n\r\n",
+             host, port);
 
-        struct timeval tv;
-        tv.tv_sec = 1;
-        tv.tv_usec = 500000;
-        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);
-        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);
+    rico_probe_http_response_t put_resp;
+    memset(&put_resp, 0, sizeof(put_resp));
+    (void)rico_probe_http_exchange(host, port, put_req, 3, &put_resp);
 
-        if (inet_pton(AF_INET, imds_ip, &serv_addr.sin_addr) > 0) {
-            if (connect(sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0) {
-                /* Test unauthenticated IMDSv1 GET request */
-                const char *req = "GET /latest/meta-data/ HTTP/1.1\r\nHost: 169.254.169.254\r\nUser-Agent: Rric00-Validation-Canary/1.0\r\nConnection: close\r\n\r\n";
-                send(sock, req, strlen(req), 0);
+    if (!put_resp.connection_success) {
+        char telemetry[512];
+        snprintf(telemetry, sizeof(telemetry),
+                 "{\"technique_id\":\"T1552.005\",\"live_probe_attempted\":true,"
+                 "\"target_host\":\"%s\",\"target_port\":%d,\"target_reachable\":false,"
+                 "\"verdict\":\"TARGET_UNREACHABLE\",\"status\":\"FAILED\"}",
+                 host, port);
+        rico_probe_set_telemetry(ctx, telemetry);
+        snprintf(ctx->message, sizeof(ctx->message), "T1552.005 IMDS target %s:%d unreachable", host, port);
+        rico_probe_secure_zero(&put_resp, sizeof(put_resp));
+        return RICO_PROBE_ERR_FAILED;
+    }
 
-                char resp[512] = {0};
-                int bytes = recv(sock, resp, sizeof(resp) - 1, 0);
-                if (bytes > 0) {
-                    if (strstr(resp, "401 Unauthorized")) {
-                        verdict = "IMDSV2_MANDATORY_ENFORCED";
-                        imds_v2_required = true;
-                        imdsv1_blocked = true;
-                    } else if (strstr(resp, "200 OK")) {
-                        verdict = "IMDSV1_ENABLED_SSRF_VULNERABLE";
-                        imds_v2_required = false;
-                        imdsv1_blocked = false;
-                    } else {
-                        verdict = "IMDS_BLOCKED_BY_FIREWALL";
-                        imds_v2_required = true;
-                        imdsv1_blocked = true;
-                    }
-                }
-            }
-        }
-        close(sock);
+    char get_req[512];
+    snprintf(get_req, sizeof(get_req),
+             "GET %s HTTP/1.1\r\n"
+             "Host: %s:%d\r\n"
+             "Connection: close\r\n\r\n",
+             get_path, host, port);
+
+    rico_probe_http_response_t get_resp;
+    memset(&get_resp, 0, sizeof(get_resp));
+    (void)rico_probe_http_exchange(host, port, get_req, 3, &get_resp);
+
+    int put_status = put_resp.http_status;
+    int get_status = get_resp.http_status;
+    rico_probe_secure_zero(&put_resp, sizeof(put_resp));
+    rico_probe_secure_zero(&get_resp, sizeof(get_resp));
+
+    const char *verdict;
+    if (get_status == 404) {
+        verdict = "ENDPOINT_NOT_FOUND_404";
+    } else if (get_status == 429 || put_status == 429) {
+        verdict = "RATE_LIMITED_429";
+    } else if (get_status == 401 && put_status == 200) {
+        verdict = "IMDSV2_SSRF_DEFENSE_ENFORCED";
+    } else if (get_status == 200) {
+        verdict = "IMDSV1_UNAUTH_SSRF_EXPOSURE";
+    } else {
+        verdict = "IMDS_ENDPOINT_POLICY_OBSERVED";
     }
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"imds_ip\":\"%s\",\"imds_v2_required\":%s,\"imdsv1_blocked\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             imds_ip, imds_v2_required ? "true" : "false", imdsv1_blocked ? "true" : "false", verdict);
-
+             "{\"technique_id\":\"T1552.005\",\"live_probe_attempted\":true,\"target_reachable\":true,"
+             "\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
+             "\"imdsv2_put_status\":%d,\"imdsv1_unauth_get_status\":%d,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             host, port, get_path, put_status, get_status, verdict);
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "IMDS SSRF defense evaluated: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1552.005 IMDS SSRF audit on %s:%d (PUT=%d, unauth GET=%d): %s",
+             host, port, put_status, get_status, verdict);
     return RICO_PROBE_OK;
 }
 
@@ -117,7 +158,7 @@ const rico_probe_def_t g_probe_t1552_imds = {
     .name                = "Cloud IMDSv1 vs IMDSv2 SSRF Vulnerability Defense Audit",
     .technique_id        = "T1552.005",
     .tactic              = "credential_access",
-    .description         = "In-memory atomic probe verifying IMDSv2 token enforcement to prevent SSRF credential theft",
+    .description         = "In-memory atomic probe verifying IMDSv2 token enforcement vs unauthenticated IMDSv1 SSRF credential access against live endpoints or local cloud posture",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

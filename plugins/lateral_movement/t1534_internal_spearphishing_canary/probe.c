@@ -14,11 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
@@ -35,57 +30,77 @@ static int probe_t1534_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1534_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-#if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1534", RICO_REG_HKCU,
-        "Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Security",
-        "/etc/aliases", "/etc/mailname");
-#else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1534", RICO_REG_HKCU,
-            "Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Security",
-            "/etc/aliases", "/etc/mailname");
-    }
-
-    bool p1_exists = false;
-    bool p1_blocked = true;
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/aliases", &p1_exists, &p1_blocked);
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/mailname", &p2_exists, &p2_blocked);
 
-    bool directive_found = false;
-    size_t sampled_bytes = 0;
-    char cfg_buf[2048];
-    if (rico_probe_read_text_bounded("/etc/aliases", cfg_buf, sizeof(cfg_buf), &sampled_bytes) == 0 && sampled_bytes > 0) {
-        if (strstr(cfg_buf, "postmaster") != NULL) {
-            directive_found = true;
+    static const char *const k_alias_toks[] = { "postmaster", "root:" };
+    bool alias_present = false;
+    size_t alias_bytes = 0;
+    (void)rico_probe_scan_file_tokens("/etc/aliases", k_alias_toks, 2, &alias_present, &alias_bytes, NULL, 0);
+
+    static const char *const k_open_relay[] = { "0.0.0.0/0", "permit_mynetworks", "smtpd_relay_restrictions" };
+    bool postfix_open_net = false;
+    (void)rico_probe_scan_file_tokens("/etc/postfix/main.cf", k_open_relay, 1, &postfix_open_net, NULL, NULL, 0);
+
+    char host[128] = {0};
+    int port = 25;
+    bool port_explicit = false;
+    rico_probe_resolve_target_params(ctx, host, sizeof(host), &port, &port_explicit, 25);
+
+    bool smtp_attempted = false, smtp_reachable = false, smtp_banner_220 = false;
+    if (port_explicit) {
+        static const char k_ehlo[] = "EHLO rric00.audit.local\r\nQUIT\r\n";
+        char rbuf[512] = {0};
+        size_t rlen = 0;
+        smtp_attempted = true;
+        (void)rico_probe_tcp_exchange(host, port, 1500, k_ehlo, strlen(k_ehlo), &smtp_reachable, rbuf, sizeof(rbuf), &rlen);
+        smtp_banner_220 = (strncmp(rbuf, "220", 3) == 0 || strstr(rbuf, "ESMTP") != NULL);
+        rico_probe_secure_zero(rbuf, sizeof(rbuf));
+        if (!smtp_reachable) {
+            char telemetry[512];
+            snprintf(telemetry, sizeof(telemetry),
+                     "{\"technique_id\":\"T1534\",\"live_probe_attempted\":true,"
+                     "\"target_host\":\"%s\",\"target_port\":%d,\"target_reachable\":false,"
+                     "\"verdict\":\"SMTP_TARGET_UNREACHABLE\",\"status\":\"FAILED\"}",
+                     host, port);
+            rico_probe_set_telemetry(ctx, telemetry);
+            snprintf(ctx->message, sizeof(ctx->message), "T1534 SMTP target %s:%d unreachable", host, port);
+            return RICO_PROBE_ERR_FAILED;
         }
     }
-    rico_probe_secure_zero(cfg_buf, sizeof(cfg_buf));
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    const char *verdict;
+    if (!p1_blocked || !p2_blocked) {
+        verdict = "MAIL_ALIAS_CONFIG_WRITABLE_WEAKNESS";
+    } else if (postfix_open_net) {
+        verdict = "POSTFIX_OPEN_MYNETWORKS_EXPOSURE";
+    } else if (smtp_banner_220) {
+        verdict = "SMTP_RELAY_BANNER_REACHABLE";
+    } else {
+        verdict = "MAIL_RELAY_BOUNDARIES_HARDENED";
+    }
+
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1534\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"directive_detected\":%s,\"sampled_bytes\":%zu,"
+             "{\"technique_id\":\"T1534\",\"aliases_present\":%s,\"aliases_bytes\":%zu,"
+             "\"postfix_open_mynetworks\":%s,\"smtp_attempted\":%s,\"smtp_reachable\":%s,\"smtp_banner_detected\":%s,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             alias_present ? "true" : "false", alias_bytes,
+             postfix_open_net ? "true" : "false",
+             smtp_attempted ? "true" : "false", smtp_reachable ? "true" : "false", smtp_banner_220 ? "true" : "false",
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             directive_found ? "true" : "false", sampled_bytes,
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1534 Internal Spearphishing Local Mail Relay and Alias Boundary Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "T1534 Internal Spearphishing & Mail Relay Audit: %s", verdict);
     return RICO_PROBE_OK;
-#endif
 }
 
 static int probe_t1534_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -110,7 +125,7 @@ const rico_probe_def_t g_probe_t1534 = {
     .name                = "Internal Spearphishing Local Mail Relay and Alias Boundary Probe",
     .technique_id        = "T1534",
     .tactic              = "lateral_movement",
-    .description         = "In-memory atomic probe auditing /etc/aliases and /etc/mailname internal mail relay boundaries against lateral spearphishing spoofing",
+    .description         = "Atomic probe auditing /etc/aliases, Postfix relay mynetworks policy, and optional SMTP TCP EHLO relay banner reachability",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,

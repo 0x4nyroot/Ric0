@@ -1,10 +1,10 @@
 schema_version: "3.0"
 metadata:
   id: "plugin-mitre-t1552-005-cloud-imds-token"
-  name: "Unsecured Credentials: Cloud Instance Metadata API SSRF Token Probe"
+  name: "Cloud Instance Metadata API Token Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe validating IMDSv2 session token header enforcement against unauthenticated IMDSv1 SSRF credential theft"
+  description: "Atomic HTTP probe testing IMDSv2 PUT token issuance and unauthenticated IMDSv1 GET fallback enforcement against target metadata endpoints or local cloud posture"
   category: "Credential Access"
 
 mitre_attack:
