@@ -4,7 +4,7 @@ metadata:
   name: "Hijack Execution Flow: Path Interception by Search Order Boundary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing /etc/environment and /etc/login.defs ENV_SUPATH search order definitions against directory hijacking"
+  description: "Empirical probe verifying /etc/login.defs ENV_SUPATH/ENV_PATH, scanning live $PATH entries for relative/writable directories, and Windows SafeDllSearchMode"
   category: "Privilege Escalation"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

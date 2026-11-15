@@ -1,6 +1,6 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1574.005 - Hijack Execution Flow: Executable Installer File Permissions Boundary Probe
+ * T1574.005 - Hijack Execution Flow: Executable Installer Binary & Permission Audit Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
@@ -14,12 +14,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 
 #include "rico_probe.h"
 
@@ -38,59 +36,70 @@ static int probe_t1574_005_execute(rico_probe_ctx_t *ctx) {
 #if defined(_WIN32)
     return rico_probe_exec_boundary_audit(
         ctx, "T1574.005", RICO_REG_HKLM,
-        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Installer",
+        "SOFTWARE\\Policies\\Microsoft\\Windows\\Installer",
         "/usr/bin/dpkg", "/usr/bin/apt-get");
 #else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1574.005", RICO_REG_HKLM,
-            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Installer",
-            "/usr/bin/dpkg", "/usr/bin/apt-get");
+    const char *pkg_bins[] = { "/usr/bin/dpkg", "/usr/bin/rpm", "/usr/bin/pacman", "/proc/self/exe" };
+    char bin_target[256] = {0};
+    if (rico_probe_check_bin_in_path(pkg_bins, 4, bin_target, sizeof(bin_target)) != RICO_PROBE_OK) {
+        snprintf(bin_target, sizeof(bin_target), "/proc/self/exe");
     }
 
-    bool p1_exists = false;
-    bool p1_blocked = true;
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/usr/bin/dpkg", &p1_exists, &p1_blocked);
 
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/usr/bin/apt-get", &p2_exists, &p2_blocked);
 
-    bool directive_found = false;
-    size_t sampled_bytes = 0;
-    char cfg_buf[2048];
-    if (rico_probe_read_text_bounded("/usr/bin/dpkg", cfg_buf, sizeof(cfg_buf), &sampled_bytes) == 0 && sampled_bytes > 0) {
-        if (strstr(cfg_buf, "ELF") != NULL) {
-            directive_found = true;
-        }
-    }
-    rico_probe_secure_zero(cfg_buf, sizeof(cfg_buf));
+    rico_probe_elf_info_t elf_info;
+    bool elf_parsed = (rico_probe_inspect_elf_file(bin_target, &elf_info) == RICO_PROBE_OK && elf_info.is_elf);
 
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1024];
+    struct stat st_bin;
+    bool suid_bit = false, world_writable = false;
+    if (stat(bin_target, &st_bin) == 0) {
+        suid_bit = ((st_bin.st_mode & S_ISUID) != 0);
+        world_writable = ((st_bin.st_mode & S_IWOTH) != 0);
+    }
+
+    const char *verdict;
+    if (!p1_blocked || !p2_blocked || world_writable) {
+        verdict = "INSTALLER_BINARY_WRITABLE_HIJACK_RISK";
+    } else if (elf_parsed && elf_info.has_wx_segment) {
+        verdict = "INSTALLER_BINARY_WX_SEGMENT_WEAKNESS";
+    } else if (elf_parsed && elf_info.is_pie) {
+        verdict = "INSTALLER_BINARY_PIE_AND_DAC_HARDENED";
+    } else {
+        verdict = "INSTALLER_PERMISSIONS_BOUNDARY_INTACT";
+    }
+
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1574.005\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
-             "\"directive_detected\":%s,\"sampled_bytes\":%zu,"
+             "{\"technique_id\":\"T1574.005\",\"audited_binary\":\"%s\","
+             "\"is_elf\":%s,\"is_pie\":%s,\"elf_nx_stack\":%s,\"file_size\":%llu,"
+             "\"suid_bit\":%s,\"world_writable\":%s,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             bin_target, elf_parsed ? "true" : "false", elf_info.is_pie ? "true" : "false",
+             elf_info.has_nx_stack ? "true" : "false", (unsigned long long)elf_info.file_size,
+             suid_bit ? "true" : "false", world_writable ? "true" : "false",
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             directive_found ? "true" : "false", sampled_bytes,
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1574.005 Hijack Execution Flow: Executable Installer File Permissions Boundary Probe: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1574.005 Installer binary audit (%.48s, pie=%s, size=%llu): %.64s",
+             bin_target, elf_info.is_pie ? "true" : "false",
+             (unsigned long long)elf_info.file_size, verdict);
     return RICO_PROBE_OK;
 #endif
 }
 
 static int probe_t1574_005_gather_evidence(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_add_evidence(ctx, "executable_installer_permissions_audit", "t1574-005-installer-perms", ctx->telemetry_json);
+    return rico_probe_add_evidence(ctx, "installer_permissions_audit", "t1574-005-installer-permissions", ctx->telemetry_json);
 }
 
 static int probe_t1574_005_cleanup(rico_probe_ctx_t *ctx) {
@@ -110,8 +119,8 @@ const rico_probe_def_t g_probe_t1574_005 = {
     .name                = "Hijack Execution Flow: Executable Installer File Permissions Boundary Probe",
     .technique_id        = "T1574.005",
     .tactic              = "privilege_escalation",
-    .description         = "In-memory atomic probe auditing /usr/bin/dpkg and /usr/bin/apt-get installer binary DAC write protections against installer hijacking",
-    .version             = "1.0.0",
+    .description         = "Empirical probe parsing package installer ELF headers (PIE/NX/W^X) and auditing SUID, world-writable, and write access boundaries",
+    .version             = "1.1.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1574_005_pre_check,

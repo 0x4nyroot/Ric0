@@ -4,7 +4,7 @@ metadata:
   name: "Abuse Elevation Control Mechanism PAM Wheel and Polkit Boundary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing /etc/pam.d/su (pam_wheel enforcement) and /etc/sudo.conf DAC boundaries against elevation control bypass"
+  description: "Empirical probe checking PAM pam_wheel enforcement, /etc/sudoers.d NOPASSWD rules, NoNewPrivs flag, pkexec SUID bit, and Windows UAC policy"
   category: "Privilege Escalation"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

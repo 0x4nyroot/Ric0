@@ -4,7 +4,7 @@ metadata:
   name: "Hijack Execution Flow: Services Registry Permissions Weakness Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing Windows Services registry key ACLs and Linux systemd drop-in configuration boundaries"
+  description: "Windows-only atomic probe auditing HKLM\\SYSTEM\\CurrentControlSet\\Services registry key write ACLs for service ImagePath/FailureCommand hijacking exposure"
   category: "Privilege Escalation"
 
 mitre_attack:
@@ -14,7 +14,6 @@ mitre_attack:
 
 requirements:
   target_os:
-    - "linux"
     - "windows"
   architectures:
     - "x86_64"

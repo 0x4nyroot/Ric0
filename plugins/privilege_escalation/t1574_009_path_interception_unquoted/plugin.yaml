@@ -4,7 +4,7 @@ metadata:
   name: "Hijack Execution Flow: Path Interception by Unquoted Path Boundary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing systemd service directories and evaluating deterministic unquoted service path split candidates"
+  description: "Empirical probe scanning systemd unit ExecStart definitions on Linux and enumerating Windows Services ImagePath quoting via Win32 Registry"
   category: "Privilege Escalation"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

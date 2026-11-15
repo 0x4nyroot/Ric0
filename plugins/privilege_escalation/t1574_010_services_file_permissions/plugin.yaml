@@ -4,7 +4,7 @@ metadata:
   name: "Hijack Execution Flow: Services File Permissions Weakness Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing systemd unit directories and /etc/init.d write permissions against service binary replacement"
+  description: "Empirical probe scanning every service unit/script inside /etc/systemd/system, /lib/systemd/system, and /etc/init.d for writeability"
   category: "Privilege Escalation"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"

@@ -14,11 +14,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <errno.h>
 #include <stdbool.h>
 
 #include "rico_probe.h"
@@ -34,10 +29,65 @@ static int probe_t1574_011_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1574_011_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1574.011", RICO_REG_HKLM,
+
+#if defined(_WIN32)
+    static const char *const k_service_keys[] = {
         "SYSTEM\\CurrentControlSet\\Services\\EventLog",
-        "/etc/systemd/system.conf", "/etc/dbus-1/system.conf");
+        "SYSTEM\\CurrentControlSet\\Services\\Schedule",
+        "SYSTEM\\CurrentControlSet\\Services\\Spooler",
+        "SYSTEM\\CurrentControlSet\\Services\\Dhcp",
+        "SYSTEM\\CurrentControlSet\\Services\\Dnscache",
+        "SYSTEM\\CurrentControlSet\\Services\\LanmanServer",
+        "SYSTEM\\CurrentControlSet\\Services\\BFE",
+        "SYSTEM\\CurrentControlSet\\Services\\WinRM"
+    };
+
+    int checked = 0;
+    int writable = 0;
+    char first_writable[128] = {0};
+    char sample_image_path[256] = {0};
+
+    for (size_t i = 0; i < sizeof(k_service_keys) / sizeof(k_service_keys[0]); i++) {
+        rico_probe_path_status_t st = rico_probe_audit_reg_write(RICO_REG_HKLM, k_service_keys[i]);
+        if (st != RICO_PATH_MISSING && st != RICO_PATH_AUDIT_ERROR) {
+            checked++;
+            if (st == RICO_PATH_WRITABLE) {
+                writable++;
+                if (first_writable[0] == '\0') {
+                    rico_probe_sanitize_json_ascii(k_service_keys[i], first_writable, sizeof(first_writable));
+                }
+            }
+            if (sample_image_path[0] == '\0') {
+                char raw_img[256] = {0};
+                if (rico_probe_read_reg_str(RICO_REG_HKLM, k_service_keys[i], "ImagePath",
+                                            raw_img, sizeof(raw_img)) == 0) {
+                    rico_probe_sanitize_json_ascii(raw_img, sample_image_path, sizeof(sample_image_path));
+                }
+            }
+        }
+    }
+
+    const char *verdict = (writable > 0)
+        ? "SERVICE_REGISTRY_KEY_WRITABLE"
+        : "SERVICE_REGISTRY_PERMISSIONS_HARDENED";
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1574.011\","
+             "\"service_keys_checked\":%d,\"service_keys_writable\":%d,"
+             "\"first_writable_key\":\"%s\",\"sample_image_path\":\"%s\","
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             checked, writable, first_writable, sample_image_path, verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1574.011 Windows Services registry ACL audit (checked=%d, writable=%d): %s",
+             checked, writable, verdict);
+    return RICO_PROBE_OK;
+#else
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1574.011 Windows Services registry permissions probe requires a Windows host");
+    return RICO_PROBE_ERR_PRECHECK;
+#endif
 }
 
 static int probe_t1574_011_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -62,9 +112,9 @@ const rico_probe_def_t g_probe_t1574_011 = {
     .name                = "Hijack Execution Flow: Services Registry Permissions Weakness Probe",
     .technique_id        = "T1574.011",
     .tactic              = "privilege_escalation",
-    .description         = "In-memory atomic probe auditing Windows Services registry key ACLs and Linux systemd drop-in configuration boundaries",
+    .description         = "Windows-only atomic probe auditing HKLM\\SYSTEM\\CurrentControlSet\\Services registry key write ACLs for service ImagePath/FailureCommand hijacking exposure",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_ANY,
+    .supported_platforms = RICO_PLATFORM_WINDOWS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1574_011_pre_check,
     .execute             = probe_t1574_011_execute,

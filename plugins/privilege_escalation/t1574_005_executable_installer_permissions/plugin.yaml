@@ -4,7 +4,7 @@ metadata:
   name: "Hijack Execution Flow: Executable Installer File Permissions Boundary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-memory atomic probe auditing /usr/bin/dpkg and /usr/bin/apt-get installer binary DAC write protections against installer hijacking"
+  description: "Empirical probe parsing package installer ELF headers (PIE/NX/W^X) and auditing SUID, world-writable, and write access boundaries"
   category: "Privilege Escalation"
 
 mitre_attack:
@@ -16,6 +16,7 @@ requirements:
   target_os:
     - "linux"
     - "windows"
+    - "darwin"
   architectures:
     - "x86_64"
     - "aarch64"
