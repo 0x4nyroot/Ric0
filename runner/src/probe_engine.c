@@ -269,7 +269,8 @@ int probe_engine_export_catalog_json(const probe_engine_filter_t *filter,
     if (!buf) return -2;
 
     uint32_t current_plat = rico_probe_get_current_platform();
-    const char *plat_str = (current_plat == RICO_PLATFORM_WINDOWS) ? "windows" : "linux";
+    const char *plat_str = (current_plat == RICO_PLATFORM_WINDOWS) ? "windows" :
+                           (current_plat == RICO_PLATFORM_MACOS)   ? "macos"   : "linux";
     bool is_elevated = rico_probe_is_current_user_elevated();
 
     size_t off = 0;

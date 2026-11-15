@@ -222,11 +222,15 @@ static void test_hal_monotonic_and_memory_zero_leak(void) {
 
 
 static void test_batch3_catalog_probes_zero_leak(void) {
-    printf("[VALGRIND] Subsystem 6: Batch 5 (375 MITRE + 100 AppSec = 475 Native C Probes) Full Catalog Zero-Leak Audit...\n");
+    const char *under_vg = getenv("RICO_UNDER_VALGRIND");
+    bool is_vg = (under_vg != NULL && strcmp(under_vg, "1") == 0);
+    printf("[LIFECYCLE] Subsystem 6: Catalog (375 MITRE + 100 AppSec = 475 Native C Probes) %s Audit...\n",
+           is_vg ? "Valgrind Leak" : "Arena/Zero-Residue");
 
     probe_engine_init();
     size_t total = probe_engine_count();
-    printf("  -> Auditing %zu registered native C probes under Valgrind...\n", total);
+    printf("  -> Auditing %zu registered native C probes (%s)...\n",
+           total, is_vg ? "under Valgrind" : "standalone/ASan build; run 'make valgrind' under Valgrind");
     assert(total >= 475);
 
     test_http_mock_t http_mock;
@@ -283,7 +287,8 @@ static void test_batch3_catalog_probes_zero_leak(void) {
     arena_destroy_and_wipe(&arena);
     runner_register_arena(NULL);
     test_http_mock_stop(&http_mock);
-    printf("  ✓ All %zu native C probes executed with 0 bytes leaked and 0 residue.\n", total);
+    printf("  ✓ All %zu native C probes executed with %s and 0 residue.\n",
+           total, is_vg ? "0 bytes leaked (Valgrind)" : "0 arena leaks (lifecycle)");
 }
 
 int main(void) {
