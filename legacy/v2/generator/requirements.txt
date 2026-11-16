@@ -1,5 +1,0 @@
-# Rric00 Payload Generator Bağımlılıkları
-# Python 3.8+ gereklidir.
-
-rich>=13.0.0        # Renkli terminal çıktıları, tablolar ve ilerleme çubuğu (progress bar)
-colorama>=0.4.6     # Windows ve cross-platform ANSI renk desteği
