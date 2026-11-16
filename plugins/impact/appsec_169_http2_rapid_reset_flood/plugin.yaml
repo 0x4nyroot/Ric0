@@ -1,0 +1,63 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-appsec-169-http2_rapid_reset_flood"
+  name: "HTTP/2 Rapid Reset (RST_STREAM) Multiplex DoS Canary"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Validates web servers and reverse proxies enforce HTTP/2 stream concurrency limits and mitigate Rapid Reset (CVE-2023-44487) bursts"
+  category: "HTTP/2 & Request Routing"
+
+mitre_attack:
+  tactic: "TA0040 - Impact"
+  technique_id: "T1499"
+  matrix: "enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+
+parameters:
+  target_host:
+    type: "string"
+    default: "127.0.0.1"
+    description: "Target web server or API host"
+  target_port:
+    type: "integer"
+    default: 80
+    description: "Target HTTP/API service port"
+  target_path:
+    type: "string"
+    default: "/api/v1/health"
+    description: "Optional HTTP request path override (overrides api_prefix and default route)"
+  api_prefix:
+    type: "string"
+    default: ""
+    description: "Optional API prefix rewrite (e.g. /api or /v2 to rewrite /api/v1 or /api routes)"
+
+cleanup:
+  mandatory: true
+  action_type: "command"
+  description: "Read-only socket probe. Clears in-memory buffers."
+
+evidence_contract:
+  expected_keys:
+    - "target_path"
+    - "http_status"
+    - "verdict"
+    - "probe_id"
+  sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_appsec_169_http2_rapid_reset_flood"
+  source: "probe.c"
