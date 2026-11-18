@@ -7,9 +7,9 @@ BUILD_DATE ?= $(shell date -u +%Y-%m-%d 2>/dev/null || echo unknown)
 GO_LDFLAGS := -s -w
 RICO_LDFLAGS := $(GO_LDFLAGS) -X main.Version=$(RICO_VERSION) -X main.GitCommit=$(GIT_COMMIT) -X main.BuildDate=$(BUILD_DATE)
 
-.PHONY: all clean test test_control_plane test_runner test_runner_asan test_plugins test_all db_up db_down db_migrate db_status proto legacy_all bin/rico-server bin/rico-runner bin/rico bin/rico-mcp
+.PHONY: all clean test test_control_plane test_runner test_runner_asan test_plugins test_all load_benchmark db_up db_down db_migrate db_status proto legacy_all bin/rico-server bin/rico-runner bin/rico bin/rico-mcp bin/rico-loadbench
 
-all: bin/rico-server bin/rico-runner bin/rico bin/rico-mcp
+all: bin/rico-server bin/rico-runner bin/rico bin/rico-mcp bin/rico-loadbench
 
 bin:
 	mkdir -p bin
@@ -30,6 +30,12 @@ bin/rico: | bin
 
 bin/rico-mcp: | bin
 	cd control-plane && go build -ldflags "$(GO_LDFLAGS)" -o ../bin/rico-mcp ./cmd/rico-mcp
+
+bin/rico-loadbench: | bin
+	cd control-plane && go build -ldflags "$(GO_LDFLAGS)" -o ../bin/rico-loadbench ./cmd/rico-loadbench
+
+load_benchmark: bin/rico-loadbench
+	./bin/rico-loadbench --mode wire-memory --agents 300 --workers 64 --chunks 2 --chunk-bytes 4096 --telemetry 3
 
 # Unified Test Suites
 test: test_control_plane test_runner test_plugins
