@@ -92,15 +92,32 @@ type WireSession struct {
 	replayWindow *protocol.ReplayWindow
 	writeMu      sync.Mutex
 	readMu       sync.Mutex
+	ipMu         sync.RWMutex
 	busy         atomic.Bool
+	remoteIPStr  string
+	parsedRemote net.IP
 	localIPs     []string
+	parsedLocals []net.IP
 
 	closeOnce sync.Once
 	closed    atomic.Bool
 	closeChan chan struct{}
 }
 
+func extractRemoteIP(conn net.Conn) string {
+	if conn == nil || conn.RemoteAddr() == nil {
+		return ""
+	}
+	raw := conn.RemoteAddr().String()
+	host, _, err := net.SplitHostPort(raw)
+	if err == nil {
+		return host
+	}
+	return raw
+}
+
 func newWireSession(id string, conn net.Conn, codec *protocol.StreamCodec, sessionKey []byte, streamID uint16, readTimeout, writeTimeout time.Duration) *WireSession {
+	remoteIP := extractRemoteIP(conn)
 	s := &WireSession{
 		id:           id,
 		conn:         conn,
@@ -110,6 +127,8 @@ func newWireSession(id string, conn net.Conn, codec *protocol.StreamCodec, sessi
 		readTimeout:  readTimeout,
 		writeTimeout: writeTimeout,
 		replayWindow: protocol.NewReplayWindow(),
+		remoteIPStr:  remoteIP,
+		parsedRemote: net.ParseIP(strings.TrimSpace(remoteIP)),
 		closeChan:    make(chan struct{}),
 	}
 	s.lastHeartbeatAt.Store(time.Now().UnixMicro())
@@ -135,6 +154,7 @@ func (s *WireSession) RemoteAddr() net.Addr {
 func (s *WireSession) SetLocalIPs(ips []string) {
 	seen := make(map[string]struct{}, len(ips))
 	clean := make([]string, 0, len(ips))
+	parsedList := make([]net.IP, 0, len(ips))
 	for _, raw := range ips {
 		parsed := net.ParseIP(strings.TrimSpace(raw))
 		if parsed == nil {
@@ -146,16 +166,18 @@ func (s *WireSession) SetLocalIPs(ips []string) {
 		}
 		seen[c] = struct{}{}
 		clean = append(clean, c)
+		parsedList = append(parsedList, parsed)
 	}
-	s.writeMu.Lock()
+	s.ipMu.Lock()
 	s.localIPs = clean
-	s.writeMu.Unlock()
+	s.parsedLocals = parsedList
+	s.ipMu.Unlock()
 }
 
 // LocalIPs returns a copy of the local interface IPs reported by this Runner session.
 func (s *WireSession) LocalIPs() []string {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	s.ipMu.RLock()
+	defer s.ipMu.RUnlock()
 	if len(s.localIPs) == 0 {
 		return nil
 	}
@@ -170,23 +192,24 @@ func (s *WireSession) HasIP(targetIP string) bool {
 	if target == "" {
 		return false
 	}
-	if s.RemoteIP() == target {
+	return s.hasParsedIP(target, net.ParseIP(target))
+}
+
+func (s *WireSession) hasParsedIP(target string, parsedTarget net.IP) bool {
+	if s.remoteIPStr == target {
 		return true
 	}
-	parsedTarget := net.ParseIP(target)
-	if parsedTarget != nil {
-		if parsedPeer := net.ParseIP(s.RemoteIP()); parsedPeer != nil && parsedPeer.Equal(parsedTarget) {
-			return true
-		}
+	if parsedTarget != nil && s.parsedRemote != nil && s.parsedRemote.Equal(parsedTarget) {
+		return true
 	}
-	for _, lip := range s.LocalIPs() {
+	s.ipMu.RLock()
+	defer s.ipMu.RUnlock()
+	for i, lip := range s.localIPs {
 		if lip == target {
 			return true
 		}
-		if parsedTarget != nil {
-			if p := net.ParseIP(lip); p != nil && p.Equal(parsedTarget) {
-				return true
-			}
+		if parsedTarget != nil && i < len(s.parsedLocals) && s.parsedLocals[i] != nil && s.parsedLocals[i].Equal(parsedTarget) {
+			return true
 		}
 	}
 	return false
@@ -194,13 +217,13 @@ func (s *WireSession) HasIP(targetIP string) bool {
 
 // NATDetected reports true when the Runner reported local NIC IPs that do not include the observed TCP peer IP.
 func (s *WireSession) NATDetected() bool {
-	locs := s.LocalIPs()
-	peer := net.ParseIP(s.RemoteIP())
-	if len(locs) == 0 || peer == nil {
+	s.ipMu.RLock()
+	defer s.ipMu.RUnlock()
+	if len(s.parsedLocals) == 0 || s.parsedRemote == nil {
 		return false
 	}
-	for _, lip := range locs {
-		if p := net.ParseIP(lip); p != nil && p.Equal(peer) {
+	for _, p := range s.parsedLocals {
+		if p != nil && p.Equal(s.parsedRemote) {
 			return false
 		}
 	}
@@ -629,15 +652,10 @@ func (d *WireDispatcher) GetSession(id string) (*WireSession, bool) {
 
 // RemoteIP extracts the IP/host component from the runner's remote address.
 func (s *WireSession) RemoteIP() string {
-	if s.conn == nil || s.conn.RemoteAddr() == nil {
-		return ""
+	if s.remoteIPStr != "" {
+		return s.remoteIPStr
 	}
-	raw := s.conn.RemoteAddr().String()
-	host, _, err := net.SplitHostPort(raw)
-	if err == nil {
-		return host
-	}
-	return raw
+	return extractRemoteIP(s.conn)
 }
 
 // ListSessions returns a snapshot of all currently active WireSessions.
@@ -676,11 +694,17 @@ func (d *WireDispatcher) MasterPubKey() []byte {
 
 // FindSessionByIP searches for an active WireSession whose remote address or reported local NIC matches targetIP.
 func (d *WireDispatcher) FindSessionByIP(targetIP string) (*WireSession, bool) {
+	trimmed := strings.TrimSpace(targetIP)
+	if trimmed == "" {
+		return nil, false
+	}
+	parsed := net.ParseIP(trimmed)
+
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
 	for _, s := range d.sessions {
-		if !s.IsClosed() && s.HasIP(targetIP) {
+		if !s.IsClosed() && s.hasParsedIP(trimmed, parsed) {
 			return s, true
 		}
 	}
@@ -690,23 +714,26 @@ func (d *WireDispatcher) FindSessionByIP(targetIP string) (*WireSession, bool) {
 // FindIdleSessionByIP searches for an active, idle WireSession matching targetIP (remote peer or reported local NIC, or any idle session if targetIP is empty)
 // and atomically reserves it with TryAcquire(). Caller MUST call Release() when done.
 func (d *WireDispatcher) FindIdleSessionByIP(targetIP string) (*WireSession, bool) {
+	trimmed := strings.TrimSpace(targetIP)
+	var parsed net.IP
+	if trimmed != "" {
+		parsed = net.ParseIP(trimmed)
+	}
+
 	d.mu.RLock()
-	candidates := make([]*WireSession, 0, len(d.sessions))
 	for _, s := range d.sessions {
 		if s.IsClosed() {
 			continue
 		}
-		if targetIP == "" || s.HasIP(targetIP) {
-			candidates = append(candidates, s)
+		if trimmed == "" || s.hasParsedIP(trimmed, parsed) {
+			if s.TryAcquire() {
+				d.mu.RUnlock()
+				return s, true
+			}
 		}
 	}
 	d.mu.RUnlock()
 
-	for _, s := range candidates {
-		if s.TryAcquire() {
-			return s, true
-		}
-	}
 	return nil, false
 }
 

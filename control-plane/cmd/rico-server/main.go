@@ -70,13 +70,17 @@ func RunStartupSelfTest(ctx context.Context, pool *pgxpool.Pool, migrationsPath 
 
 func main() {
 	var (
-		dbHost         = flag.String("db-host", "127.0.0.1", "PostgreSQL host")
-		dbPort         = flag.Int("db-port", 5099, "PostgreSQL port (Policy: Strictly 5099)")
-		dbName         = flag.String("db-name", "rric00_evidence_db", "Database name")
-		dbUser         = flag.String("db-user", "rric00_admin", "Database user")
-		dbPass         = flag.String("db-pass", "rric00_secure_pass", "Database password")
-		sslMode        = flag.String("db-sslmode", "", "PostgreSQL SSL mode (default: smart fallback based on host)")
-		migrationsPath = flag.String("migrations-path", "deployments/migrations", "Path to SQL migration files")
+		dbHost          = flag.String("db-host", "127.0.0.1", "PostgreSQL host")
+		dbPort          = flag.Int("db-port", 5099, "PostgreSQL port (Policy: Strictly 5099)")
+		dbName          = flag.String("db-name", "rric00_evidence_db", "Database name")
+		dbUser          = flag.String("db-user", "rric00_admin", "Database user")
+		dbPass          = flag.String("db-pass", "rric00_secure_pass", "Database password")
+		sslMode         = flag.String("db-sslmode", "", "PostgreSQL SSL mode (default: smart fallback based on host)")
+		dbPoolMaxConns  = flag.Int("db-pool-max-conns", 0, "PostgreSQL max pool connections (0 = env/default 25)")
+		dbPoolMinConns  = flag.Int("db-pool-min-conns", 0, "PostgreSQL min idle pool connections")
+		workerPoolSize  = flag.Int("worker-pool-size", 16, "Bounded worker pool concurrency")
+		jobQueueCap     = flag.Int("job-queue-capacity", 1000, "PriorityJobQueue bounded capacity")
+		migrationsPath  = flag.String("migrations-path", "deployments/migrations", "Path to SQL migration files")
 		runMigrations  = flag.Bool("migrate", true, "Execute database migrations on startup")
 		httpAddr       = flag.String("http-addr", ":8080", "HTTP server address for healthcheck and REST API")
 		pluginsPath    = flag.String("plugins-path", "plugins", "Path to plugin catalog directory")
@@ -207,6 +211,10 @@ func main() {
 				cfg.Password = *dbPass
 			case "db-sslmode":
 				cfg.SSLMode = *sslMode
+			case "db-pool-max-conns":
+				cfg.PoolMaxConns = int32(*dbPoolMaxConns)
+			case "db-pool-min-conns":
+				cfg.PoolMinConns = int32(*dbPoolMinConns)
 			}
 		})
 
@@ -276,7 +284,7 @@ func main() {
 		}
 	}
 
-	jobQueue := jobqueue.NewPriorityJobQueue(1000)
+	jobQueue := jobqueue.NewPriorityJobQueue(*jobQueueCap)
 
 	pubKey, privKey, err := protocol.GenerateEd25519KeyPair()
 	if err != nil {
@@ -347,7 +355,7 @@ func main() {
 	// 8. Initialize Bounded WorkerPool with Subnet Rate Limiting (Connecting Queue to Orchestrator)
 	rateLimiter := jobqueue.NewTargetLimiter(50.0, 10.0) // 50 burst capacity, 10 tokens/sec refill
 	workerPool, err := jobqueue.NewWorkerPool(jobqueue.WorkerPoolConfig{
-		NumWorkers: 16,
+		NumWorkers: *workerPoolSize,
 		Queue:      jobQueue,
 		Limiter:    rateLimiter,
 		Handler:    orch,
@@ -357,7 +365,7 @@ func main() {
 		log.Fatalf("[FATAL] Failed to initialize worker pool: %v", err)
 	}
 	workerPool.Start()
-	log.Println("[INFO] Worker pool initialized and started (16 concurrency workers)")
+	log.Printf("[INFO] Worker pool initialized and started (%d concurrency workers, queue_cap=%d)\n", *workerPoolSize, *jobQueueCap)
 
 	// 9. Discover and catalog plugins
 	pluginReg := pluginengine.NewPluginRegistry()

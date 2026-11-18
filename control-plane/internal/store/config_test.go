@@ -225,3 +225,30 @@ func TestValidateWORMConfig_Errors(t *testing.T) {
 		t.Error("expected error on invalid RICO_S3_RETENTION_DAYS, got nil")
 	}
 }
+
+func TestLoadConfigFromEnv_PoolTuning(t *testing.T) {
+	t.Setenv("RICO_DB_POOL_MAX_CONNS", "64")
+	t.Setenv("RICO_DB_POOL_MIN_CONNS", "8")
+
+	cfg, err := LoadConfigFromEnv()
+	if err != nil {
+		t.Fatalf("expected pool tuning env load to succeed, got: %v", err)
+	}
+	if cfg.PoolMaxConns != 64 || cfg.PoolMinConns != 8 {
+		t.Fatalf("unexpected pool tuning values: max=%d min=%d", cfg.PoolMaxConns, cfg.PoolMinConns)
+	}
+
+	// Reject min > max
+	t.Setenv("RICO_DB_POOL_MAX_CONNS", "10")
+	t.Setenv("RICO_DB_POOL_MIN_CONNS", "20")
+	if _, err := LoadConfigFromEnv(); err == nil {
+		t.Fatalf("expected validation error when min conns > max conns")
+	}
+
+	// Reject non-positive max conns
+	t.Setenv("RICO_DB_POOL_MAX_CONNS", "0")
+	t.Setenv("RICO_DB_POOL_MIN_CONNS", "0")
+	if _, err := LoadConfigFromEnv(); err == nil {
+		t.Fatalf("expected error for RICO_DB_POOL_MAX_CONNS=0")
+	}
+}
