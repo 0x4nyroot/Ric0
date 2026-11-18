@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -60,7 +61,22 @@ type ValidationJob struct {
 	CreatedAt        time.Time
 
 	// index maintains position in the internal priority heap
-	index int
+	index      int
+	enqueuedAt time.Time
+}
+
+// QueueMetrics provides an instantaneous, lock-free observability snapshot of PriorityJobQueue
+// throughput, backpressure rejections, and internal queue wait latency.
+type QueueMetrics struct {
+	Depth             int
+	Capacity          int
+	Enqueued          int64
+	Dequeued          int64
+	Removed           int64
+	RejectedFull      int64
+	RejectedDuplicate int64
+	AvgQueueWait      time.Duration
+	MaxQueueWait      time.Duration
 }
 
 // priorityHeap implements container/heap.Interface for *ValidationJob min-heap.
@@ -111,6 +127,14 @@ type PriorityJobQueue struct {
 	capacity   int
 	notifyChan chan struct{}
 	closed     bool
+
+	enqueuedCount    atomic.Int64
+	dequeuedCount    atomic.Int64
+	removedCount     atomic.Int64
+	rejectedFull     atomic.Int64
+	rejectedDup      atomic.Int64
+	totalQueueWaitNs atomic.Int64
+	maxQueueWaitNs   atomic.Int64
 }
 
 // NewPriorityJobQueue constructs a new PriorityJobQueue with bounded capacity.
@@ -146,19 +170,24 @@ func (q *PriorityJobQueue) Push(job *ValidationJob) error {
 	}
 
 	if _, exists := q.jobMap[job.RunID]; exists {
+		q.rejectedDup.Add(1)
 		return ErrDuplicateJob
 	}
 
 	if len(q.pq) >= q.capacity {
+		q.rejectedFull.Add(1)
 		return ErrQueueFull
 	}
 
+	now := time.Now()
 	if job.CreatedAt.IsZero() {
-		job.CreatedAt = time.Now()
+		job.CreatedAt = now
 	}
+	job.enqueuedAt = now
 
 	q.jobMap[job.RunID] = job
 	heap.Push(&q.pq, job)
+	q.enqueuedCount.Add(1)
 
 	// Non-blocking notification to unblock waiting Pop callers
 	select {
@@ -167,6 +196,24 @@ func (q *PriorityJobQueue) Push(job *ValidationJob) error {
 	}
 
 	return nil
+}
+
+func (q *PriorityJobQueue) recordDequeueLatency(job *ValidationJob) {
+	q.dequeuedCount.Add(1)
+	if job == nil || job.enqueuedAt.IsZero() {
+		return
+	}
+	waitNs := time.Since(job.enqueuedAt).Nanoseconds()
+	if waitNs < 0 {
+		waitNs = 0
+	}
+	q.totalQueueWaitNs.Add(waitNs)
+	for {
+		prev := q.maxQueueWaitNs.Load()
+		if waitNs <= prev || q.maxQueueWaitNs.CompareAndSwap(prev, waitNs) {
+			break
+		}
+	}
 }
 
 // Pop extracts the highest-priority (lowest priority enum value) job from the queue.
@@ -188,7 +235,16 @@ func (q *PriorityJobQueue) Pop(ctx context.Context) (*ValidationJob, error) {
 				continue
 			}
 			delete(q.jobMap, job.RunID)
+			hasMore := len(q.pq) > 0
 			q.mu.Unlock()
+			q.recordDequeueLatency(job)
+			// Relay wakeup so multiple waiting consumers drain buffered bursts without stalling
+			if hasMore {
+				select {
+				case q.notifyChan <- struct{}{}:
+				default:
+				}
+			}
 			return job, nil
 		}
 		q.mu.Unlock()
@@ -209,22 +265,25 @@ func (q *PriorityJobQueue) Pop(ctx context.Context) (*ValidationJob, error) {
 // Returns nil, nil if the queue is currently empty.
 func (q *PriorityJobQueue) TryPop() (*ValidationJob, error) {
 	q.mu.Lock()
-	defer q.mu.Unlock()
-
 	if q.closed && len(q.pq) == 0 {
+		q.mu.Unlock()
 		return nil, ErrQueueClosed
 	}
 
 	if len(q.pq) == 0 {
+		q.mu.Unlock()
 		return nil, nil
 	}
 
 	raw := heap.Pop(&q.pq)
 	job, ok := raw.(*ValidationJob)
 	if !ok {
+		q.mu.Unlock()
 		return nil, nil
 	}
 	delete(q.jobMap, job.RunID)
+	q.mu.Unlock()
+	q.recordDequeueLatency(job)
 	return job, nil
 }
 
@@ -248,7 +307,29 @@ func (q *PriorityJobQueue) Remove(runID string) (*ValidationJob, error) {
 	if !ok {
 		return nil, ErrJobNotFound
 	}
+	q.removedCount.Add(1)
 	return removed, nil
+}
+
+// Metrics returns an observability snapshot including internal queue wait latency and rejections.
+func (q *PriorityJobQueue) Metrics() QueueMetrics {
+	deq := q.dequeuedCount.Load()
+	totalWait := q.totalQueueWaitNs.Load()
+	var avgWait time.Duration
+	if deq > 0 {
+		avgWait = time.Duration(totalWait / deq)
+	}
+	return QueueMetrics{
+		Depth:             q.Len(),
+		Capacity:          q.capacity,
+		Enqueued:          q.enqueuedCount.Load(),
+		Dequeued:          deq,
+		Removed:           q.removedCount.Load(),
+		RejectedFull:      q.rejectedFull.Load(),
+		RejectedDuplicate: q.rejectedDup.Load(),
+		AvgQueueWait:      avgWait,
+		MaxQueueWait:      time.Duration(q.maxQueueWaitNs.Load()),
+	}
 }
 
 // Get returns the job with the specified RunID in O(1) time without removing it.
