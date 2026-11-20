@@ -1364,7 +1364,7 @@ func TestMCP_Batch4Probes_ExecuteAndCatalog(t *testing.T) {
 	var catResp Response
 	_ = json.Unmarshal(catBytes, &catResp)
 	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(catText, `"native_c_count": 720`) || !strings.Contains(catText, `"phase": "Batch4"`) {
+	if !strings.Contains(catText, `"native_c_count": 725`) || !strings.Contains(catText, `"phase": "Batch4"`) {
 		t.Errorf("expected native_c_count: 720 and Batch4 probes in rico_plugin_catalog, got: %s", catText)
 	}
 
@@ -1425,7 +1425,7 @@ func TestMCP_Batch5Probes_ExecuteAndCatalog(t *testing.T) {
 	var catResp Response
 	_ = json.Unmarshal(catBytes, &catResp)
 	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(catText, `"native_c_count": 720`) || !strings.Contains(catText, `"phase": "Batch5"`) {
+	if !strings.Contains(catText, `"native_c_count": 725`) || !strings.Contains(catText, `"phase": "Batch5"`) {
 		t.Errorf("expected native_c_count: 720 and Batch5 probes in rico_plugin_catalog, got: %s", catText)
 	}
 
@@ -1821,7 +1821,7 @@ func TestMCP_AppSec201To350_CatalogAndInfo(t *testing.T) {
 	for _, needle := range []string{
 		"plugin-appsec-201-http10_downgrade_hostless_smuggle",
 		`"phase": "AppSec350"`,
-		`"native_c_count": 720`,
+		`"native_c_count": 725`,
 		`"pure_c_probe": true`,
 	} {
 		if !strings.Contains(catText, needle) {
@@ -1835,6 +1835,11 @@ func TestMCP_AppSec201To350_CatalogAndInfo(t *testing.T) {
 		"plugin-appsec-276-ssti_thymeleaf_spring_view_expr",
 		"plugin-appsec-320-tar_gzip_content_length_mismatch",
 		"plugin-appsec-350-api_deprecated_v0_shadow_route",
+		"plugin-appsec-351-redis_resp_unauth_audit",
+		"plugin-appsec-352-redis_config_command_exposure",
+		"plugin-appsec-353-caddy_admin_api_exposure",
+		"plugin-appsec-354-worker_health_queue_exposure",
+		"plugin-appsec-355-api_mass_assignment_nested_owner",
 	} {
 		infoReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"%s"}}}`, 3810+idx, pid)
 		infoBytes, err := s.HandleMessage(ctx, []byte(infoReq))

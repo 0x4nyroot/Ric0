@@ -1279,6 +1279,100 @@ static void test_multiuser_authenticated_bola_flow(void) {
     printf("    ✓ Verified multi-user User A vs User B differential BOLA (403 blocked, 200 leak, 409 idempotency, real auth override, CRLF fail-closed).\n");
 }
 
+static void test_redis_resp_and_caddy_admin_probes(void) {
+    printf("  [TEST] Redis RESP (351/352) & Caddy Admin API (353) Native Protocol Probes...\n");
+
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.sin_family = AF_INET;
+    srv.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    srv.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&srv, sizeof(srv)) == 0);
+    assert(listen(listen_sock, 16) == 0);
+
+    socklen_t slen = sizeof(srv);
+    assert(getsockname(listen_sock, (struct sockaddr *)&srv, &slen) == 0);
+    int test_port = ntohs(srv.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+
+    if (pid == 0) {
+        /* Req 0: appsec_351 unauth -> -NOAUTH */
+        /* Req 1: appsec_351 auth -> +OK +PONG */
+        /* Req 2: appsec_351 unauth open -> +PONG redis_version:7.2.0 */
+        /* Req 3: appsec_352 CONFIG/ACL -> -NOAUTH */
+        /* Req 4: appsec_353 Caddy Admin Origin check -> 403 */
+        /* Req 5: appsec_353 Caddy Admin exposed -> 200 {"apps":{"http":{}}} */
+        for (int i = 0; i < 6; i++) {
+            int client = accept(listen_sock, NULL, NULL);
+            if (client < 0) continue;
+            char buf[2048] = {0};
+            (void)recv(client, buf, sizeof(buf) - 1, 0);
+            const char *resp = "-ERR unknown\r\n";
+            if (i == 0) {
+                resp = "-NOAUTH Authentication required.\r\n";
+            } else if (i == 1) {
+                resp = (strstr(buf, "pass123") != NULL) ? "+OK\r\n+PONG\r\n" : "-WRONGPASS\r\n";
+            } else if (i == 2) {
+                resp = "+PONG\r\n$25\r\n# Server\r\nredis_version:7.2\r\n";
+            } else if (i == 3) {
+                resp = "-NOAUTH Authentication required.\r\n";
+            } else if (i == 4) {
+                resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            } else if (i == 5) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 20\r\nConnection: close\r\n\r\n{\"apps\":{\"http\":{}}}";
+            }
+            send(client, resp, strlen(resp), 0);
+            close(client);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+    char params[512];
+    char *out_json = NULL;
+    size_t out_len = 0;
+
+    /* 1. Redis 351 NOAUTH + valid auth_token */
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"auth_token\":\"pass123\"}", test_port);
+    assert(probe_engine_execute("plugin-appsec-351-redis_resp_unauth_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"REDIS_AUTH_REQUIRED_AND_VERIFIED\"") != NULL);
+
+    /* 2. Redis 351 open unauth */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", test_port);
+    assert(probe_engine_execute("plugin-appsec-351-redis_resp_unauth_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"REDIS_UNAUTH_ACCESS_CRITICAL\"") != NULL);
+
+    /* 3. Redis 352 CONFIG/ACL protected */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-appsec-352-redis_config_command_exposure", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"REDIS_AUTH_REQUIRED_SAFE\"") != NULL);
+
+    /* 4. Caddy 353 Origin protected 403 */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-appsec-353-caddy_admin_api_exposure", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CADDY_ADMIN_ORIGIN_OR_HOST_PROTECTED\"") != NULL);
+
+    /* 5. Caddy 353 exposed 200 */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-appsec-353-caddy_admin_api_exposure", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CADDY_ADMIN_UNAUTH_CONFIG_EXPOSED\"") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified Redis RESP (351/352) and Caddy Admin API (353) probes.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -1291,6 +1385,7 @@ int main(void) {
     test_batch5_and_hardened_probes_telemetry();
     test_appsec_binary_payload_and_empty_response();
     test_multiuser_authenticated_bola_flow();
+    test_redis_resp_and_caddy_admin_probes();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();

@@ -75,11 +75,11 @@ func TestPluginCommand_UnifiedCatalogStats(t *testing.T) {
 		t.Fatalf("failed getting unified catalog stats: %v", err)
 	}
 
-	if stats.Total < 725 {
-		t.Errorf("expected at least 725 plugins in catalog, got %d", stats.Total)
+	if stats.Total < 730 {
+		t.Errorf("expected at least 730 plugins in catalog, got %d", stats.Total)
 	}
-	if stats.AppSec != 350 {
-		t.Errorf("expected 350 AppSec plugins in catalog, got %d", stats.AppSec)
+	if stats.AppSec != 355 {
+		t.Errorf("expected 355 AppSec plugins in catalog, got %d", stats.AppSec)
 	}
 }
 

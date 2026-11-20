@@ -158,7 +158,7 @@ def _run_mcp_session(requests: List[Dict[str, Any]], timeout_sec: int = 120) -> 
 def test_appsec_201_to_350_inventory_count():
     assert len(NEW_PLUGINS) == 150
     all_manifests = glob.glob(os.path.join(WORKSPACE_ROOT, "plugins", "*", "appsec_*", "plugin.yaml"))
-    assert len(all_manifests) == 350
+    assert len(all_manifests) == 355
 
 
 @pytest.mark.parametrize("plugin", NEW_PLUGINS, ids=[p["id"] for p in NEW_PLUGINS])
@@ -265,7 +265,7 @@ def test_appsec_201_to_350_mcp_catalog_info_execute_and_campaign():
 
     cat_text = by_id[2]["result"]["content"][0]["text"]
     cat_json = json.loads(cat_text)
-    assert cat_json["native_c_count"] == 720
+    assert cat_json["native_c_count"] == 725
     assert any(p.get("phase") == "AppSec350" for p in cat_json.get("plugins", []))
 
     rec_res = by_id[3]["result"]

@@ -9,8 +9,8 @@ import (
 
 func TestAppSecCatalog_CountAndIntegrity(t *testing.T) {
 	catalog := GetAppSecCatalog()
-	if len(catalog) != 350 {
-		t.Fatalf("expected exactly 350 AppSec probes, got %d", len(catalog))
+	if len(catalog) != 355 {
+		t.Fatalf("expected exactly 355 AppSec probes, got %d", len(catalog))
 	}
 
 	for id, entry := range catalog {
@@ -51,8 +51,8 @@ func TestAppSecCatalog_ManifestSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed globbing AppSec manifests: %v", err)
 	}
-	if len(matches) != 350 {
-		t.Fatalf("expected 350 AppSec plugin.yaml manifests on disk, got %d", len(matches))
+	if len(matches) != 355 {
+		t.Fatalf("expected 355 AppSec plugin.yaml manifests on disk, got %d", len(matches))
 	}
 
 	catalog := GetAppSecCatalog()
