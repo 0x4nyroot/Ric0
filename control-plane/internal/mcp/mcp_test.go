@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -120,8 +121,8 @@ func TestMCP_ToolsList(t *testing.T) {
 		t.Fatalf("expected tools array, got %T", resultMap["tools"])
 	}
 
-	if len(toolsList) != 20 {
-		t.Errorf("expected exactly 20 tools, got %d", len(toolsList))
+	if len(toolsList) != 21 {
+		t.Errorf("expected exactly 21 tools, got %d", len(toolsList))
 	}
 
 	// Verify key tools exist
@@ -138,6 +139,7 @@ func TestMCP_ToolsList(t *testing.T) {
 		"rico_execute_probe":        false,
 		"rico_campaign_create":      false,
 		"rico_campaign_run":         false,
+		"rico_workflow_run":         false,
 		"rico_evidence_list":        false,
 		"rico_evidence_verify":      false,
 		"rico_detection_correlate":  false,
@@ -1364,7 +1366,7 @@ func TestMCP_Batch4Probes_ExecuteAndCatalog(t *testing.T) {
 	var catResp Response
 	_ = json.Unmarshal(catBytes, &catResp)
 	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(catText, `"native_c_count": 725`) || !strings.Contains(catText, `"phase": "Batch4"`) {
+	if !strings.Contains(catText, `"native_c_count": 730`) || !strings.Contains(catText, `"phase": "Batch4"`) {
 		t.Errorf("expected native_c_count: 720 and Batch4 probes in rico_plugin_catalog, got: %s", catText)
 	}
 
@@ -1425,7 +1427,7 @@ func TestMCP_Batch5Probes_ExecuteAndCatalog(t *testing.T) {
 	var catResp Response
 	_ = json.Unmarshal(catBytes, &catResp)
 	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(catText, `"native_c_count": 725`) || !strings.Contains(catText, `"phase": "Batch5"`) {
+	if !strings.Contains(catText, `"native_c_count": 730`) || !strings.Contains(catText, `"phase": "Batch5"`) {
 		t.Errorf("expected native_c_count: 720 and Batch5 probes in rico_plugin_catalog, got: %s", catText)
 	}
 
@@ -1821,7 +1823,7 @@ func TestMCP_AppSec201To350_CatalogAndInfo(t *testing.T) {
 	for _, needle := range []string{
 		"plugin-appsec-201-http10_downgrade_hostless_smuggle",
 		`"phase": "AppSec350"`,
-		`"native_c_count": 725`,
+		`"native_c_count": 730`,
 		`"pure_c_probe": true`,
 	} {
 		if !strings.Contains(catText, needle) {
@@ -1840,6 +1842,11 @@ func TestMCP_AppSec201To350_CatalogAndInfo(t *testing.T) {
 		"plugin-appsec-353-caddy_admin_api_exposure",
 		"plugin-appsec-354-worker_health_queue_exposure",
 		"plugin-appsec-355-api_mass_assignment_nested_owner",
+		"plugin-appsec-356-concurrent_idempotency_race",
+		"plugin-appsec-357-blind_ssrf_callback_time_audit",
+		"plugin-appsec-358-blind_sqli_statistical_time",
+		"plugin-appsec-359-websocket_cswsh_frame_audit",
+		"plugin-appsec-360-http2_grpc_alpn_frame_audit",
 	} {
 		infoReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"%s"}}}`, 3810+idx, pid)
 		infoBytes, err := s.HandleMessage(ctx, []byte(infoReq))
@@ -2143,5 +2150,163 @@ func TestMCP_MultiUser_BOLA_DifferentialFlow(t *testing.T) {
 	badMap := badResp.Result.(map[string]any)
 	if isErr, _ := badMap["isError"].(bool); !isErr {
 		t.Errorf("expected fail-closed CRLF rejection on auth_token_b, got: %v", badMap)
+	}
+}
+
+func TestMCP_WorkflowRun_And_OpenAPIFieldBinding(t *testing.T) {
+	s := newTestServer()
+	ctx := context.Background()
+
+	var capturedReportEmail bool
+	var capturedSearchQuery bool
+	var redeemCount int32
+	var mu sync.Mutex
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/openapi.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"openapi":"3.0.1",
+			"components":{
+				"schemas":{
+					"CreateReport":{"type":"object","properties":{"email":{"type":"string"}}}
+				}
+			},
+			"paths":{
+				"/api/reports/search":{
+					"get":{"parameters":[{"name":"search","in":"query"}]}
+				},
+				"/api/reports/create":{
+					"post":{"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreateReport"}}}}}
+				}
+			}
+		}`))
+	})
+	mux.HandleFunc("/api/reports/search", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("search") != "" {
+			mu.Lock()
+			capturedSearchQuery = true
+			mu.Unlock()
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	mux.HandleFunc("/api/reports/create", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.Method == http.MethodPost && strings.Contains(string(body), `"email":`) {
+			mu.Lock()
+			capturedReportEmail = true
+			mu.Unlock()
+		}
+		_, _ = w.Write([]byte(`{"id":"rep-9001","status":"created"}`))
+	})
+	mux.HandleFunc("/api/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "sid", Value: "sess-xyz"})
+		w.Header().Set("X-CSRF-Token", "csrf-777")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"accessToken":"wf-jwt-999"}}`))
+	})
+	mux.HandleFunc("/api/reports/rep-9001/redeem", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer wf-jwt-999" || r.Header.Get("X-CSRF") != "csrf-777" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		mu.Lock()
+		redeemCount++
+		n := redeemCount
+		mu.Unlock()
+		if n == 1 {
+			_, _ = w.Write([]byte(`{"redeemed":true}`))
+			return
+		}
+		http.Error(w, "already redeemed", http.StatusConflict)
+	})
+
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	parsed, _ := url.Parse(ts.URL)
+	port, _ := strconv.Atoi(parsed.Port())
+
+	// 1. OpenAPI schema discovery extracts query_params + body_fields
+	discReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":4401,"method":"tools/call","params":{"name":"rico_discover_endpoints","arguments":{"target_host":"127.0.0.1","target_port":%d}}}`, port)
+	discBytes, err := s.HandleMessage(ctx, []byte(discReq))
+	if err != nil {
+		t.Fatalf("rico_discover_endpoints failed: %v", err)
+	}
+	var discResp Response
+	_ = json.Unmarshal(discBytes, &discResp)
+	discText := discResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	for _, want := range []string{`"query_params"`, `"search"`, `"body_fields"`, `"email"`, `"preferred_method": "POST"`} {
+		if !strings.Contains(discText, want) {
+			t.Errorf("expected OpenAPI schema field %s in discovery output, got: %s", want, discText)
+		}
+	}
+
+	// 2. auto_discover campaign automatically binds discovered query/body fields into C injection probe
+	campReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":4402,"method":"tools/call","params":{"name":"rico_campaign_run","arguments":{"campaign_id":"openapi-field-bind","target_host":"127.0.0.1","target_port":%d,"auto_discover":true,"limit":12}}}`, port)
+	campBytes, err := s.HandleMessage(ctx, []byte(campReq))
+	if err != nil {
+		t.Fatalf("rico_campaign_run failed: %v", err)
+	}
+	var campResp Response
+	_ = json.Unmarshal(campBytes, &campResp)
+	campMap := campResp.Result.(map[string]any)
+	if isErr, _ := campMap["isError"].(bool); isErr {
+		t.Fatalf("unexpected auto_discover campaign error: %v", campMap)
+	}
+	mu.Lock()
+	gotSearch := capturedSearchQuery
+	mu.Unlock()
+	if !gotSearch {
+		t.Errorf("expected auto_discover campaign to bind param_name=search to /api/reports/search")
+	}
+
+	// Explicit json_field binding via rico_execute_probe
+	execReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":4403,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"plugin-appsec-263-sqli_postgres_dollar_quote_bypass","target_host":"127.0.0.1","target_port":%d,"target_path":"/api/reports/create","http_method":"POST","json_field":"email"}}}`, port)
+	execBytes, err := s.HandleMessage(ctx, []byte(execReq))
+	if err != nil {
+		t.Fatalf("rico_execute_probe json_field failed: %v", err)
+	}
+	var execResp Response
+	_ = json.Unmarshal(execBytes, &execResp)
+	if isErr, _ := execResp.Result.(map[string]any)["isError"].(bool); isErr {
+		t.Fatalf("unexpected json_field execution error: %v", execResp.Result)
+	}
+	mu.Lock()
+	gotEmail := capturedReportEmail
+	mu.Unlock()
+	if !gotEmail {
+		t.Errorf("expected POST JSON body {\"email\":...} binding to reach /api/reports/create")
+	}
+
+	// 3. Stateful multi-step workflow + synchronized concurrency barrier
+	wfReq := fmt.Sprintf(`{
+		"jsonrpc":"2.0","id":4404,"method":"tools/call","params":{
+			"name":"rico_workflow_run",
+			"arguments":{
+				"target_host":"127.0.0.1",
+				"target_port":%d,
+				"steps":[
+					{"name":"login","method":"POST","path":"/api/auth/login","body":"{\"u\":\"a\"}","extract_json":{"tok":"data.accessToken"},"extract_header":{"csrf":"X-CSRF-Token"},"extract_cookie":{"sid":"sid"},"assert_status":[200]},
+					{"name":"create_rep","method":"POST","path":"/api/reports/create","headers":{"Authorization":"Bearer {{tok}}"},"body":"{\"email\":\"a@b.c\"}","extract_json":{"rid":"id"},"assert_status":[200]},
+					{"name":"race_redeem","method":"POST","path":"/api/reports/{{rid}}/redeem","headers":{"Authorization":"Bearer {{tok}}","X-CSRF":"{{csrf}}","Cookie":"sid={{sid}}"},"body":"{}","concurrency":5}
+				]
+			}
+		}
+	}`, port)
+	wfBytes, err := s.HandleMessage(ctx, []byte(wfReq))
+	if err != nil {
+		t.Fatalf("rico_workflow_run failed: %v", err)
+	}
+	var wfResp Response
+	_ = json.Unmarshal(wfBytes, &wfResp)
+	wfMap := wfResp.Result.(map[string]any)
+	if isErr, _ := wfMap["isError"].(bool); isErr {
+		t.Fatalf("rico_workflow_run returned error: %v", wfMap)
+	}
+	wfText := wfMap["content"].([]any)[0].(map[string]any)["text"].(string)
+	for _, needle := range []string{`"verdict": "WORKFLOW_VALIDATION_PASSED"`, `"race_detected": false`, `"count_2xx": 1`, `"count_409_429": 4`, `"tok": "***REDACTED***"`} {
+		if !strings.Contains(wfText, needle) {
+			t.Errorf("expected %s in rico_workflow_run output, got: %s", needle, wfText)
+		}
 	}
 }

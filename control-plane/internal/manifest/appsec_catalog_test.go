@@ -9,8 +9,8 @@ import (
 
 func TestAppSecCatalog_CountAndIntegrity(t *testing.T) {
 	catalog := GetAppSecCatalog()
-	if len(catalog) != 355 {
-		t.Fatalf("expected exactly 355 AppSec probes, got %d", len(catalog))
+	if len(catalog) != 360 {
+		t.Fatalf("expected exactly 360 AppSec probes, got %d", len(catalog))
 	}
 
 	for id, entry := range catalog {
@@ -32,8 +32,8 @@ func TestAppSecCatalog_CountAndIntegrity(t *testing.T) {
 		if entry.Category == "" {
 			t.Errorf("probe %s missing category", id)
 		}
-		if entry.Phase != "AppSec100" && entry.Phase != "AppSec200" && entry.Phase != "AppSec350" {
-			t.Errorf("probe %s expected phase AppSec100, AppSec200, or AppSec350, got %s", id, entry.Phase)
+		if entry.Phase != "AppSec100" && entry.Phase != "AppSec200" && entry.Phase != "AppSec350" && entry.Phase != "AppSec360" {
+			t.Errorf("probe %s expected phase AppSec100, AppSec200, AppSec350, or AppSec360, got %s", id, entry.Phase)
 		}
 		if entry.DefaultReversibility != "read_only" {
 			t.Errorf("probe %s expected reversibility read_only, got %s", id, entry.DefaultReversibility)
@@ -51,8 +51,8 @@ func TestAppSecCatalog_ManifestSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed globbing AppSec manifests: %v", err)
 	}
-	if len(matches) != 355 {
-		t.Fatalf("expected 355 AppSec plugin.yaml manifests on disk, got %d", len(matches))
+	if len(matches) != 360 {
+		t.Fatalf("expected 360 AppSec plugin.yaml manifests on disk, got %d", len(matches))
 	}
 
 	catalog := GetAppSecCatalog()

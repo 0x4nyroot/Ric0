@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <assert.h>
 #include <unistd.h>
 #include <sys/socket.h>
@@ -1373,6 +1374,239 @@ static void test_redis_resp_and_caddy_admin_probes(void) {
     printf("    ✓ Verified Redis RESP (351/352) and Caddy Admin API (353) probes.\n");
 }
 
+static void c_mock_send_h2_server_reply(int fd, int http_status_ok) {
+    /* Caller loop already read client HTTP/2 preface + SETTINGS + HEADERS/DATA; send SETTINGS + ACK + HEADERS */
+    uint8_t s_hdr[18] = {
+        0, 0, 0, 4, 0, 0, 0, 0, 0,
+        0, 0, 0, 4, 1, 0, 0, 0, 0
+    };
+    (void)send(fd, s_hdr, sizeof(s_hdr), 0);
+
+    /* Server HEADERS (stream 1, END_HEADERS=0x4, END_STREAM=0x1): :status 200 (0x88) + literal grpc-status: 0 */
+    uint8_t hpack_resp[32];
+    size_t hl = 0;
+    hpack_resp[hl++] = http_status_ok ? 0x88U : 0x8dU;
+    static const char k_gs[] = "grpc-status";
+    hpack_resp[hl++] = 0x00U;
+    hpack_resp[hl++] = (uint8_t)(sizeof(k_gs) - 1);
+    memcpy(hpack_resp + hl, k_gs, sizeof(k_gs) - 1);
+    hl += sizeof(k_gs) - 1;
+    hpack_resp[hl++] = 0x01U;
+    hpack_resp[hl++] = '0';
+
+    uint8_t hdr_frame[9];
+    hdr_frame[0] = (uint8_t)((hl >> 16) & 0xffU);
+    hdr_frame[1] = (uint8_t)((hl >> 8) & 0xffU);
+    hdr_frame[2] = (uint8_t)(hl & 0xffU);
+    hdr_frame[3] = 0x01U;
+    hdr_frame[4] = 0x05U; /* END_HEADERS | END_STREAM */
+    hdr_frame[5] = 0; hdr_frame[6] = 0; hdr_frame[7] = 0; hdr_frame[8] = 1;
+    (void)send(fd, hdr_frame, sizeof(hdr_frame), 0);
+    (void)send(fd, hpack_resp, hl, 0);
+}
+
+static void test_dast_binding_race_blind_ws_h2(void) {
+    printf("  [TEST] Dynamic Binding, Concurrent Race (356), Local OAST (357), Blind SQLi Time (358), WS (359), HTTP/2+gRPC (360)...\n");
+
+    /* 1. Direct C SDK dynamic HTTP binding unit checks */
+    const char *orig_req = "GET /api/v1/items?q=1%27%20OR%201%3D1 HTTP/1.1\r\nHost: 127.0.0.1:8081\r\nConnection: close\r\n\r\n";
+    char bound[4096];
+    size_t blen = 0;
+    assert(rico_probe_bind_http_request("{\"param_name\":\"search\"}", orig_req, strlen(orig_req), bound, sizeof(bound), &blen) == RICO_PROBE_OK);
+    assert(strstr(bound, "GET /api/v1/items?search=1%27%20OR%201%3D1 HTTP/1.1") != NULL);
+
+    assert(rico_probe_bind_http_request("{\"http_method\":\"POST\",\"json_field\":\"email\"}", orig_req, strlen(orig_req), bound, sizeof(bound), &blen) == RICO_PROBE_OK);
+    assert(strstr(bound, "POST /api/v1/items HTTP/1.1") != NULL);
+    assert(strstr(bound, "Content-Type: application/json") != NULL);
+    assert(strstr(bound, "{\"email\":\"1' OR 1=1\"}") != NULL);
+
+    /* Fail-closed CR/LF rejection */
+    assert(rico_probe_bind_http_request("{\"param_name\":\"bad\\r\\nX-Evil:1\"}", orig_req, strlen(orig_req), bound, sizeof(bound), &blen) == RICO_PROBE_ERR_INVALID);
+    assert(rico_probe_bind_http_request("{\"http_method\":\"TRACE\"}", orig_req, strlen(orig_req), bound, sizeof(bound), &blen) == RICO_PROBE_ERR_INVALID);
+
+    /* 2. Fork loopback multi-protocol mock HTTP/OAST/Time/WS/H2 server */
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    saddr.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    assert(listen(listen_sock, 64) == 0);
+    socklen_t slen = sizeof(saddr);
+    assert(getsockname(listen_sock, (struct sockaddr *)&saddr, &slen) == 0);
+    int port = ntohs(saddr.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        int race_seen = 0;
+        for (int i = 0; i < 40; i++) {
+            int cfd = accept(listen_sock, NULL, NULL);
+            if (cfd < 0) break;
+            char req[4096];
+            memset(req, 0, sizeof(req));
+            ssize_t r = recv(cfd, req, sizeof(req) - 1, 0);
+            if (r <= 0) { close(cfd); continue; }
+
+            if (strncmp(req, "PRI * HTTP/2.0", 14) == 0) {
+                c_mock_send_h2_server_reply(cfd, 1);
+                struct timespec ts_h2 = {0, 50000000L};
+                nanosleep(&ts_h2, NULL);
+                close(cfd);
+                continue;
+            }
+            if (strstr(req, "/__shutdown") != NULL) {
+                close(cfd);
+                break;
+            }
+            if (strstr(req, "Upgrade: websocket") != NULL) {
+                if (strstr(req, "Origin: https://blocked.example") != NULL) {
+                    static const char k_403[] = "HTTP/1.1 403 Forbidden\r\nContent-Length: 7\r\nConnection: close\r\n\r\nBlocked";
+                    (void)send(cfd, k_403, sizeof(k_403) - 1, 0);
+                } else {
+                    static const char k_101[] =
+                        "HTTP/1.1 101 Switching Protocols\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
+                    (void)send(cfd, k_101, sizeof(k_101) - 1, 0);
+                    uint8_t ws_in[256];
+                    (void)recv(cfd, ws_in, sizeof(ws_in), 0);
+                    static const uint8_t k_pong[8] = { 0x81U, 0x06U, 'P', 'O', 'N', 'G', '_', '1' };
+                    (void)send(cfd, k_pong, sizeof(k_pong), 0);
+                }
+                close(cfd);
+                continue;
+            }
+            if (strstr(req, "/oast-ssrf") != NULL && strstr(req, "http://127.0.0.1:") != NULL) {
+                const char *cb = strstr(req, "http://127.0.0.1:");
+                int cb_port = atoi(cb + 17);
+                const char *cb_path = strchr(cb + 17, '/');
+                char path_copy[128] = "/cb";
+                if (cb_path) {
+                    size_t pl = 0;
+                    while (cb_path[pl] && cb_path[pl] != ' ' && cb_path[pl] != '&' && cb_path[pl] != '"' && pl + 1 < sizeof(path_copy)) {
+                        path_copy[pl] = cb_path[pl];
+                        pl++;
+                    }
+                    path_copy[pl] = '\0';
+                }
+                if (cb_port > 0) {
+                    int osock = socket(AF_INET, SOCK_STREAM, 0);
+                    if (osock >= 0) {
+                        struct sockaddr_in oaddr;
+                        memset(&oaddr, 0, sizeof(oaddr));
+                        oaddr.sin_family = AF_INET;
+                        oaddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                        oaddr.sin_port = htons((uint16_t)cb_port);
+                        if (connect(osock, (struct sockaddr *)&oaddr, sizeof(oaddr)) == 0) {
+                            char cb_req[512];
+                            int cn = snprintf(cb_req, sizeof(cb_req),
+                                              "GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUser-Agent: MockSSRF-Client/1.0\r\nConnection: close\r\n\r\n",
+                                              path_copy, cb_port);
+                            if (cn > 0) (void)send(osock, cb_req, (size_t)cn, 0);
+                        }
+                        close(osock);
+                    }
+                }
+                static const char k_200[] = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nfetched";
+                (void)send(cfd, k_200, sizeof(k_200) - 1, 0);
+                close(cfd);
+                continue;
+            }
+            if (strstr(req, "/race-protected") != NULL) {
+                race_seen++;
+                if (race_seen == 1) {
+                    static const char k_ok[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+                    (void)send(cfd, k_ok, sizeof(k_ok) - 1, 0);
+                } else {
+                    static const char k_409[] = "HTTP/1.1 409 Conflict\r\nContent-Length: 8\r\nConnection: close\r\n\r\nConflict";
+                    (void)send(cfd, k_409, sizeof(k_409) - 1, 0);
+                }
+                close(cfd);
+                continue;
+            }
+            if (strstr(req, "/blind-sqli") != NULL && strstr(req, "pg_sleep") != NULL) {
+                struct timespec ts_sq = {0, 600000000L};
+                nanosleep(&ts_sq, NULL);
+                static const char k_ok[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+                (void)send(cfd, k_ok, sizeof(k_ok) - 1, 0);
+                close(cfd);
+                continue;
+            }
+            static const char k_def[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+            (void)send(cfd, k_def, sizeof(k_def) - 1, 0);
+            close(cfd);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+    char params[512];
+
+    /* 356 Race protected */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/race-protected\",\"concurrency\":4}", port);
+    assert(probe_engine_execute("plugin-appsec-356-concurrent_idempotency_race", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"RACE_PROTECTED_IDEMPOTENT\"") != NULL);
+
+    /* 357 Blind SSRF Local Callback confirmed via POST JSON binding! */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/oast-ssrf\",\"http_method\":\"POST\",\"json_field\":\"webhookUrl\",\"wait_ms\":1500}", port);
+    assert(probe_engine_execute("plugin-appsec-357-blind_ssrf_callback_time_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"BLIND_SSRF_CALLBACK_CONFIRMED\"") != NULL);
+    assert(strstr(out_json, "\"callback_received\":true") != NULL);
+    assert(strstr(out_json, "\"nonce_matched\":true") != NULL);
+
+    /* 358 Statistical Blind SQLi latency anomaly with dynamic param_name */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/blind-sqli\",\"param_name\":\"search\",\"samples\":2,\"delay_threshold_ms\":500}", port);
+    assert(probe_engine_execute("plugin-appsec-358-blind_sqli_statistical_time", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"BLIND_TIME_ANOMALY_CONFIRMED\"") != NULL);
+
+    /* 359 RFC 6455 WebSocket accepted + rejected origin */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/ws\"}", port);
+    assert(probe_engine_execute("plugin-appsec-359-websocket_cswsh_frame_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"WS_CSWSH_CROSS_ORIGIN_ACCEPTED\"") != NULL);
+    assert(strstr(out_json, "\"accept_verified\":true") != NULL);
+    assert(strstr(out_json, "PONG_1") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/ws\",\"ws_origin\":\"https://blocked.example\"}", port);
+    assert(probe_engine_execute("plugin-appsec-359-websocket_cswsh_frame_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"WS_ORIGIN_OR_AUTH_REJECTED\"") != NULL);
+
+    /* 360 HTTP/2 h2c + gRPC binary frame */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", port);
+    assert(probe_engine_execute("plugin-appsec-360-http2_grpc_alpn_frame_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"GRPC_UNAUTH_OR_REFLECTION_EXPOSED\"") != NULL);
+
+    /* Wake mock accept() loop cleanly so waitpid exits immediately */
+    int qsock = socket(AF_INET, SOCK_STREAM, 0);
+    if (qsock >= 0) {
+        if (connect(qsock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0) {
+            static const char k_quit[] = "GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)send(qsock, k_quit, sizeof(k_quit) - 1, 0);
+        }
+        close(qsock);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified dynamic binding, Race (356), OAST Callback (357), Time Blind (358), WS (359), H2/gRPC (360).\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -1386,6 +1620,7 @@ int main(void) {
     test_appsec_binary_payload_and_empty_response();
     test_multiuser_authenticated_bola_flow();
     test_redis_resp_and_caddy_admin_probes();
+    test_dast_binding_race_blind_ws_h2();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();
