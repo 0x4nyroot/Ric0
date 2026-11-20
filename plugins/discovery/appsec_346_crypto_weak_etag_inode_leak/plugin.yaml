@@ -1,0 +1,66 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-appsec-346-crypto_weak_etag_inode_leak"
+  name: "Apache / Nginx Legacy Inode-Size-MTime ETag Metadata Disclosure Check"
+  version: "1.0.0"
+  author: "Rric00 Security Lab"
+  description: "Inspects ETag response headers for three-part hyphenated hex inode-size-mtime tuples leaking server filesystem metadata."
+  category: "Cryptography & TLS"
+mitre_attack:
+  tactic: "TA0007 - Discovery"
+  technique_id: "T1082"
+  matrix: "Enterprise"
+requirements:
+  target_os:
+    - "linux"
+    - "darwin"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+parameters:
+  target_host:
+    type: "string"
+    description: "Target backend host or IP address"
+    default: "127.0.0.1"
+    required: false
+  target_port:
+    type: "integer"
+    description: "Target backend HTTP/TLS port"
+    default: 8081
+    min: 1
+    max: 65535
+    required: false
+  target_path:
+    type: "string"
+    description: "Override HTTP request target path (validated against CRLF/control chars)"
+    default: "/"
+    required: false
+  api_prefix:
+    type: "string"
+    description: "Optional API prefix rewrite (e.g. /api, /v2, or /)"
+    default: ""
+    required: false
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Securely zeros transient HTTP/network buffers with zero disk or state residue."
+evidence_contract:
+  expected_keys:
+    - "target_host"
+    - "target_port"
+    - "target_path"
+    - "http_status"
+    - "verdict"
+    - "probe_id"
+  sha256_hashing: true
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_appsec_346_crypto_weak_etag_inode_leak"
+  source: "probe.c"
