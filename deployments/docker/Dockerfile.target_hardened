@@ -18,8 +18,8 @@ WORKDIR /app
 COPY runner/ /app/runner/
 COPY plugins/ /app/plugins/
 
-# Compile the native C ephemeral runner with musl-libc
-RUN make -C /app/runner clean && make -C /app/runner
+# Compile the native C ephemeral runner with musl-libc and expose on standard PATH
+RUN make -C /app/runner clean && make -C /app/runner && cp /app/runner/bin/rico-runner /usr/local/bin/rico-runner && chmod 0755 /usr/local/bin/rico-runner
 
 # Verify Python is strictly absent
 RUN if which python || which python3; then echo "ERROR: Python must not exist in hardened target" && exit 1; fi

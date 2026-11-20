@@ -13,8 +13,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Copy runner source code
+# Copy runner source code and C probes
 COPY runner/ /app/runner/
+COPY plugins/ /app/plugins/
 
 # Build static/standalone runner binary
 RUN make -C /app/runner clean && make -C /app/runner

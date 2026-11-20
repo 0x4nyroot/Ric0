@@ -35,8 +35,8 @@ WORKDIR /app
 COPY runner/ /app/runner/
 COPY plugins/ /app/plugins/
 
-# Compile the native C ephemeral runner
-RUN make -C /app/runner clean && make -C /app/runner
+# Compile the native C ephemeral runner and expose on standard PATH
+RUN make -C /app/runner clean && make -C /app/runner && cp /app/runner/bin/rico-runner /usr/local/bin/rico-runner && chmod 0755 /usr/local/bin/rico-runner
 
 ENV RICO_SERVER_HOST=rico-control-plane \
     RICO_SERVER_PORT=8443 \
