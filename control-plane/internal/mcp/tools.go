@@ -168,7 +168,7 @@ func BuiltinTools() []RegisteredTool {
 		{
 			Tool: Tool{
 				Name:        "rico_plugin_catalog",
-				Description: "Query the unified MITRE ATT&CK validation probe catalog across all 12 enterprise tactics (350+ atomic C validation probes).",
+				Description: "Query the unified MITRE ATT&CK validation probe catalog across all 12 enterprise tactics (720+ atomic C validation probes).",
 				InputSchema: ToolInputSchema{
 					Type: "object",
 					Properties: map[string]PropertyDef{
@@ -892,7 +892,7 @@ func handleRecommendProbes(ctx context.Context, s *Server, args map[string]any) 
 			continue
 		}
 
-		// Use the unified catalog key so AppSec100 probes (`plugin-appsec-*`)
+		// Use the unified catalog key so AppSec probes (`plugin-appsec-*`)
 		// are checked by plugin ID rather than their shared MITRE TechniqueID.
 		isNativeC := manifest.IsNativeCProbe(catalogKey)
 		rationale := fmt.Sprintf("Metadata-only catalog entry for %s on %s (native C probe pending compilation)", entry.Name, targetOS)
@@ -1504,6 +1504,21 @@ type labContainerTarget struct {
 	IsWindowsWine bool
 }
 
+func labContainerDefByName(name string) *labContainerTarget {
+	switch strings.TrimPrefix(strings.TrimSpace(name), "/") {
+	case "rico_lab_target_linux_standard":
+		return &labContainerTarget{ContainerName: "rico_lab_target_linux_standard"}
+	case "rico_lab_target_linux_hardened":
+		return &labContainerTarget{ContainerName: "rico_lab_target_linux_hardened", UserSpec: "65534:65534"}
+	case "rico_lab_target_windows_wine":
+		return &labContainerTarget{ContainerName: "rico_lab_target_windows_wine", IsWindowsWine: true}
+	case "rico_lab_control_plane":
+		return &labContainerTarget{ContainerName: "rico_lab_control_plane"}
+	default:
+		return nil
+	}
+}
+
 func resolveLabTargetContainer(targetHost string, cleanPluginID string, persistArgs map[string]any) *labContainerTarget {
 	if rawFlag := strings.ToLower(strings.TrimSpace(os.Getenv("RICO_MCP_DOCKER_LAB"))); rawFlag == "false" || rawFlag == "0" || rawFlag == "off" || rawFlag == "disabled" {
 		return nil
@@ -1523,35 +1538,63 @@ func resolveLabTargetContainer(targetHost string, cleanPluginID string, persistA
 		}
 	}
 
-	var target *labContainerTarget
-	if customMap := parseLabTargetMapEnv(os.Getenv("RICO_MCP_DOCKER_LAB_MAP")); len(customMap) > 0 {
-		target = customMap[host]
-	} else {
-		switch host {
-		case "172.38.0.9", "rico_lab_target_linux_standard":
-			target = &labContainerTarget{ContainerName: "rico_lab_target_linux_standard"}
-		case "172.38.0.4", "rico_lab_target_linux_hardened":
-			target = &labContainerTarget{ContainerName: "rico_lab_target_linux_hardened", UserSpec: "65534:65534"}
-		case "172.38.0.8", "rico_lab_target_windows_wine":
-			target = &labContainerTarget{ContainerName: "rico_lab_target_windows_wine", IsWindowsWine: true}
-		case "172.38.0.2", "rico_lab_control_plane":
-			target = &labContainerTarget{ContainerName: "rico_lab_control_plane"}
-		}
-	}
-	if target == nil || target.ContainerName == "" {
-		return nil
-	}
 	if _, err := exec.LookPath("docker"); err != nil {
 		return nil
 	}
 
-	chkCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	defer cancel()
-	out, err := exec.CommandContext(chkCtx, "docker", "inspect", "-f", "{{.State.Running}}", target.ContainerName).Output()
-	if err != nil || strings.TrimSpace(string(out)) != "true" {
+	if customMap := parseLabTargetMapEnv(os.Getenv("RICO_MCP_DOCKER_LAB_MAP")); len(customMap) > 0 {
+		target := customMap[host]
+		if target == nil || target.ContainerName == "" {
+			return nil
+		}
+		chkCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		out, err := exec.CommandContext(chkCtx, "docker", "inspect", "-f", "{{.State.Running}}", target.ContainerName).Output()
+		if err != nil || strings.TrimSpace(string(out)) != "true" {
+			return nil
+		}
+		return target
+	}
+
+	if target := labContainerDefByName(host); target != nil {
+		chkCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		out, err := exec.CommandContext(chkCtx, "docker", "inspect", "-f", "{{.State.Running}}", target.ContainerName).Output()
+		if err != nil || strings.TrimSpace(string(out)) != "true" {
+			return nil
+		}
+		return target
+	}
+
+	if net.ParseIP(host) == nil {
 		return nil
 	}
-	return target
+
+	// Dynamically resolve live Docker container IPs on the lab bridge network so
+	// container restarts/rebuilds that reassign 172.38.0.x still route accurately.
+	chkCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	out, _ := exec.CommandContext(
+		chkCtx,
+		"docker", "inspect", "-f",
+		"{{.Name}}|{{.State.Running}}|{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}",
+		"rico_lab_target_linux_standard",
+		"rico_lab_target_linux_hardened",
+		"rico_lab_target_windows_wine",
+		"rico_lab_control_plane",
+	).Output()
+	for _, line := range strings.Split(string(out), "\n") {
+		parts := strings.Split(strings.TrimSpace(line), "|")
+		if len(parts) != 3 || strings.TrimSpace(parts[1]) != "true" {
+			continue
+		}
+		for _, ip := range strings.Fields(parts[2]) {
+			if strings.EqualFold(ip, host) {
+				return labContainerDefByName(parts[0])
+			}
+		}
+	}
+	return nil
 }
 
 // parseLabTargetMapEnv parses entries formatted as "host=container[:user[:wine]],...".
