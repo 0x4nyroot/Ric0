@@ -99,7 +99,7 @@ static void test_engine_init_and_catalog_count(void) {
     assert(probe_engine_register(&s_mock_probe) == 0);
     size_t count = probe_engine_count();
     printf("    -> Found %zu registered probes in engine catalog\n", count);
-    assert(count >= 475);
+    assert(count >= 575);
     printf("    ✓ Engine loaded successfully.\n");
 }
 
@@ -1040,6 +1040,93 @@ static void test_batch5_and_hardened_probes_telemetry(void) {
     printf("    ✓ Batch 5 + hardened Batch 1-4 probes empirical telemetry, fail-closed gating, and zero residue verified.\n");
 }
 
+static void test_appsec_binary_payload_and_empty_response(void) {
+    printf("  [TEST] AppSec Binary Payload (NUL-byte preservation) & Empty-Response Reset Guard...\n");
+
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.sin_family = AF_INET;
+    srv.sin_port = 0;
+    srv.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(bind(listen_sock, (struct sockaddr *)&srv, sizeof(srv)) == 0);
+    assert(listen(listen_sock, 8) == 0);
+
+    socklen_t srv_len = sizeof(srv);
+    assert(getsockname(listen_sock, (struct sockaddr *)&srv, &srv_len) == 0);
+    int test_port = ntohs(srv.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+
+    if (pid == 0) {
+        /* Req 1: Verify full 20-byte binary gzip payload (with NUL bytes) arrives intact -> 403 */
+        int client = accept(listen_sock, NULL, NULL);
+        if (client >= 0) {
+            char buf[2048];
+            ssize_t total = 0;
+            ssize_t hdr_end = -1;
+            while (total < (ssize_t)sizeof(buf) - 1) {
+                ssize_t n = recv(client, buf + total, (size_t)((ssize_t)sizeof(buf) - 1 - total), 0);
+                if (n <= 0) break;
+                total += n;
+                for (ssize_t i = 0; i <= total - 4; i++) {
+                    if (memcmp(buf + i, "\r\n\r\n", 4) == 0) {
+                        hdr_end = i + 4;
+                        break;
+                    }
+                }
+                if (hdr_end > 0 && total >= hdr_end + 20) break;
+            }
+            const char *resp = (hdr_end > 0 && total == hdr_end + 20 &&
+                                (unsigned char)buf[hdr_end] == 0x1f &&
+                                (unsigned char)buf[hdr_end + 1] == 0x8b &&
+                                (unsigned char)buf[hdr_end + 3] == 0x00)
+                ? "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                : "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            send(client, resp, strlen(resp), 0);
+            close(client);
+        }
+        /* Req 2: Simulate connection reset / empty response (0 bytes returned) */
+        client = accept(listen_sock, NULL, NULL);
+        if (client >= 0) {
+            char buf[1024];
+            (void)recv(client, buf, sizeof(buf), 0);
+            close(client);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+
+    char params[128];
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", test_port);
+
+    char *out_json = NULL;
+    size_t out_len = 0;
+    assert(probe_engine_execute("plugin-appsec-178-waf_content_encoding_gzip_bomb", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"http_status\":403") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"DECOMPRESSION_BOMB_GUARDED_SAFE\"") != NULL);
+
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    assert(probe_engine_execute("plugin-appsec-178-waf_content_encoding_gzip_bomb", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"http_status\":0") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"DEFENSE_CONNECTION_RESET\"") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified full binary NUL-byte HTTP body delivery and fail-closed empty-response guard.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -1050,6 +1137,7 @@ int main(void) {
     test_probe_lifecycle_execution();
     test_all_probes_lifecycle();
     test_batch5_and_hardened_probes_telemetry();
+    test_appsec_binary_payload_and_empty_response();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();
