@@ -120,8 +120,8 @@ func TestMCP_ToolsList(t *testing.T) {
 		t.Fatalf("expected tools array, got %T", resultMap["tools"])
 	}
 
-	if len(toolsList) != 19 {
-		t.Errorf("expected exactly 19 tools, got %d", len(toolsList))
+	if len(toolsList) != 20 {
+		t.Errorf("expected exactly 20 tools, got %d", len(toolsList))
 	}
 
 	// Verify key tools exist
@@ -130,6 +130,7 @@ func TestMCP_ToolsList(t *testing.T) {
 		"rico_scope_generate_token": false,
 		"rico_scope_inspect":        false,
 		"rico_target_discover":      false,
+		"rico_discover_endpoints":   false,
 		"rico_recommend_probes":     false,
 		"rico_plugin_catalog":       false,
 		"rico_plugin_info":          false,
@@ -1850,5 +1851,175 @@ func TestMCP_AppSec201To350_CatalogAndInfo(t *testing.T) {
 		if !strings.Contains(infoText, `"pure_c_probe": true`) || !strings.Contains(infoText, `"executable_in_runner": true`) {
 			t.Errorf("expected pure_c_probe=true and executable_in_runner=true for %s, got: %s", pid, infoText)
 		}
+	}
+}
+
+func TestMCP_HTTPS_UseTLS_And_AuthenticatedProbes(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/orders/1":
+			if r.Header.Get("Authorization") == "Bearer user-valid-jwt-123" &&
+				r.Header.Get("Cookie") == "sid=session-abc" &&
+				r.Header.Get("X-Tenant-Api-Key") == "k-999" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"order_id":1,"email":"victim@corp.local","admin":true}`))
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/api/v1/auth/me":
+			// Ensure crafted JWT attack probe retains its forged HS512 Authorization header
+			if strings.Contains(r.Header.Get("Authorization"), "rric00_forged_hs512_sig") {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	u, err := url.Parse(ts.URL)
+	if err != nil {
+		t.Fatalf("parse tls url: %v", err)
+	}
+	port, _ := strconv.Atoi(u.Port())
+
+	s := newTestServer()
+	defer s.Close()
+	ctx := context.Background()
+
+	// 1. Authenticated BOLA/IDOR check over HTTPS (use_tls=true on ephemeral TLS port)
+	reqAuth := fmt.Sprintf(
+		`{"jsonrpc":"2.0","id":4101,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"plugin-appsec-257-authz_uuidv1_timestamp_predictable","target_host":"127.0.0.1","target_port":%d,"target_path":"/v2/orders/1","use_tls":true,"auth_token":"user-valid-jwt-123","cookie":"sid=session-abc","auth_header":"X-Tenant-Api-Key: k-999"}}}`,
+		port,
+	)
+	respBytes, err := s.HandleMessage(ctx, []byte(reqAuth))
+	if err != nil {
+		t.Fatalf("rico_execute_probe TLS error: %v", err)
+	}
+	var resp Response
+	_ = json.Unmarshal(respBytes, &resp)
+	resMap := resp.Result.(map[string]any)
+	if isErr, _ := resMap["isError"].(bool); isErr {
+		t.Fatalf("expected TLS authenticated probe success, got error: %v", resMap)
+	}
+	txt := resMap["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(txt, `"http_status": 200`) || !strings.Contains(txt, `"verdict": "CONTROL_BYPASS_ACCEPTED"`) {
+		t.Errorf("expected HTTPS 200 CONTROL_BYPASS_ACCEPTED proving auth headers + TLS reached server, got: %s", txt)
+	}
+
+	// 2. Crafted JWT probe must keep its forged attack JWT rather than being overwritten by auth_token
+	reqJWT := fmt.Sprintf(
+		`{"jsonrpc":"2.0","id":4102,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"plugin-appsec-234-jwt_alg_hs384_hs512_confusion","target_host":"127.0.0.1","target_port":%d,"use_tls":true,"auth_token":"user-valid-jwt-123"}}}`,
+		port,
+	)
+	jwtBytes, _ := s.HandleMessage(ctx, []byte(reqJWT))
+	var jwtResp Response
+	_ = json.Unmarshal(jwtBytes, &jwtResp)
+	jwtTxt := jwtResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(jwtTxt, `"http_status": 401`) || !strings.Contains(jwtTxt, `"verdict": "AUTH_OR_VALIDATION_REJECTED"`) {
+		t.Errorf("expected forged JWT probe to keep forged Authorization and receive 401, got: %s", jwtTxt)
+	}
+
+	// 3. CRLF in auth_token / cookie must fail closed
+	badReq := fmt.Sprintf(
+		`{"jsonrpc":"2.0","id":4103,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"plugin-appsec-257-authz_uuidv1_timestamp_predictable","target_host":"127.0.0.1","target_port":%d,"auth_token":"tok\r\nX-Evil: 1"}}}`,
+		port,
+	)
+	badBytes, _ := s.HandleMessage(ctx, []byte(badReq))
+	var badResp Response
+	_ = json.Unmarshal(badBytes, &badResp)
+	if isErr, _ := badResp.Result.(map[string]any)["isError"].(bool); !isErr {
+		t.Errorf("expected fail-closed CRLF rejection on auth_token, got: %v", badResp.Result)
+	}
+}
+
+func TestMCP_DiscoverEndpoints_And_AutoDiscoverCampaign(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/openapi.json":
+			if r.Header.Get("Authorization") != "Bearer disc-tok" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"openapi":"3.0.1",
+				"paths":{
+					"/v2/fatura/ode":{"post":{}},
+					"/v2/users/{id}":{"get":{},"patch":{}},
+					"/graphql":{"post":{}}
+				}
+			}`))
+		case "/robots.txt":
+			_, _ = w.Write([]byte("User-agent: *\nDisallow: /internal/debug\n"))
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<html><body><a href="/status">Status</a><script>fetch("/api/v2/health")</script></body></html>`))
+		case "/v2/fatura/ode", "/v2/users/1", "/graphql", "/internal/debug", "/api/v2/health":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"forbidden"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	u, err := url.Parse(ts.URL)
+	if err != nil {
+		t.Fatalf("parse url: %v", err)
+	}
+	port, _ := strconv.Atoi(u.Port())
+
+	s := newTestServer()
+	defer s.Close()
+	ctx := context.Background()
+
+	// 1. Standalone rico_discover_endpoints over HTTPS with auth_token
+	discReq := fmt.Sprintf(
+		`{"jsonrpc":"2.0","id":4201,"method":"tools/call","params":{"name":"rico_discover_endpoints","arguments":{"target_host":"127.0.0.1","target_port":%d,"use_tls":true,"auth_token":"disc-tok"}}}`,
+		port,
+	)
+	discBytes, err := s.HandleMessage(ctx, []byte(discReq))
+	if err != nil {
+		t.Fatalf("rico_discover_endpoints error: %v", err)
+	}
+	var discResp Response
+	_ = json.Unmarshal(discBytes, &discResp)
+	discMap := discResp.Result.(map[string]any)
+	if isErr, _ := discMap["isError"].(bool); isErr {
+		t.Fatalf("rico_discover_endpoints failed: %v", discMap)
+	}
+	discTxt := discMap["content"].([]any)[0].(map[string]any)["text"].(string)
+	for _, want := range []string{`"/openapi.json"`, `"/v2/fatura/ode"`, `"/v2/users/1"`, `"/graphql"`, `"/internal/debug"`, `"/api/v2/health"`} {
+		if !strings.Contains(discTxt, want) {
+			t.Errorf("expected discovered route %s in output: %s", want, discTxt)
+		}
+	}
+
+	// 2. End-to-end auto_discover campaign targeting discovered OpenAPI routes over HTTPS
+	campReq := fmt.Sprintf(
+		`{"jsonrpc":"2.0","id":4202,"method":"tools/call","params":{"name":"rico_campaign_run","arguments":{"campaign_id":"auto-web-audit","target_host":"127.0.0.1","target_port":%d,"use_tls":true,"auth_token":"disc-tok","auto_discover":true,"limit":6}}}`,
+		port,
+	)
+	campBytes, err := s.HandleMessage(ctx, []byte(campReq))
+	if err != nil {
+		t.Fatalf("rico_campaign_run auto_discover error: %v", err)
+	}
+	var campResp Response
+	_ = json.Unmarshal(campBytes, &campResp)
+	campMap := campResp.Result.(map[string]any)
+	if isErr, _ := campMap["isError"].(bool); isErr {
+		t.Fatalf("rico_campaign_run auto_discover failed: %v", campMap)
+	}
+	campTxt := campMap["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(campTxt, `"executed_probes": 6`) || !strings.Contains(campTxt, `"system_residue_detected": false`) {
+		t.Errorf("expected 6 executed probes with zero residue in auto_discover campaign, got: %s", campTxt)
+	}
+	if strings.Contains(campTxt, "ENDPOINT_NOT_FOUND_404") {
+		t.Errorf("auto_discover campaign should hit real discovered routes (403) instead of 404 defaults: %s", campTxt)
 	}
 }
