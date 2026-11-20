@@ -72,7 +72,7 @@ static int probe_t1027_007_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_scan_file_tokens(target_bin, k_dyn_apis, 4, &dyn_api_symbols, NULL, matched_api, sizeof(matched_api));
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked || !preload_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || (preload_exists && !preload_blocked)) {
         verdict = "DYNAMIC_LINKER_CACHE_OR_PRELOAD_WRITABLE";
     } else if (env_hook_active) {
         verdict = "LD_PRELOAD_OR_LIBRARY_PATH_SET";

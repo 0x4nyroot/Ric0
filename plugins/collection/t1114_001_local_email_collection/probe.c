@@ -63,7 +63,7 @@ static int probe_t1114_001_execute(rico_probe_ctx_t *ctx) {
                                         first_writable[0] ? NULL : first_writable, first_writable[0] ? 0 : sizeof(first_writable));
 
     int total_writable = spool_writable + mail_writable;
-    const char *verdict = (!p1_blocked || !p2_blocked || total_writable > 0)
+    const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || total_writable > 0)
         ? "LOCAL_MAIL_SPOOL_WRITABLE_WEAKNESS"
         : "LOCAL_MAIL_SPOOL_PERMISSIONS_HARDENED";
 

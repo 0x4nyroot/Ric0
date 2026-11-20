@@ -67,7 +67,7 @@ static int probe_t1586_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_scan_file_tokens("/etc/ssh/sshd_config", ssh_weak_toks, 3, &ssh_weak, NULL, ssh_match, sizeof(ssh_match));
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "AUTH_POLICY_CONFIG_WRITABLE";
     } else if (ssh_weak) {
         verdict = "SSH_WEAK_AUTH_DIRECTIVE_DETECTED";

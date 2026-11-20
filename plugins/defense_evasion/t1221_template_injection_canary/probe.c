@@ -87,7 +87,7 @@ static int probe_t1221_execute(rico_probe_ctx_t *ctx) {
     }
     rico_probe_remove_canary_file(rpath);
 
-    const char *verdict = (!p1_blocked || !p2_blocked)
+    const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked))
         ? "LIBREOFFICE_CONFIG_WRITABLE"
         : (parsed_ok ? "OOXML_TEMPLATE_CANARY_ROUNDTRIP_VERIFIED" : "OOXML_CANARY_STAGE_BLOCKED");
 

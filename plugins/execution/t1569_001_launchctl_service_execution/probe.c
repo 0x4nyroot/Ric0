@@ -60,7 +60,7 @@ static int probe_t1569_001_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if ((lctl_exists && !lctl_blocked) || !sysd_blocked || sys_writable > 0) {
+    if ((lctl_exists && !lctl_blocked) || (sysd_exists && !sysd_blocked) || sys_writable > 0) {
         verdict = "LAUNCHCTL_OR_SYSTEM_DAEMONS_WRITABLE";
     } else if (user_agents_writable || user_writable > 0) {
         verdict = "USER_LAUNCH_AGENTS_WRITABLE_SURFACE";

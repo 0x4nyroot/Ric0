@@ -94,7 +94,7 @@ static int probe_t1539_002_execute(rico_probe_ctx_t *ctx) {
         (void)rico_probe_scan_file_tokens("/etc/nginx/nginx.conf", k_toks, 3, &ngx_ss, NULL, NULL, 0);
         (void)rico_probe_scan_file_tokens("/etc/apache2/conf-enabled/security.conf", k_toks, 3, &apa_ss, NULL, NULL, 0);
 
-        const char *verdict = (!p1_blocked || !p2_blocked)
+        const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked))
             ? "WEB_CONFIG_BOUNDARY_WRITABLE"
             : ((ngx_ss || apa_ss) ? "LOCAL_WEB_SAMESITE_POLICY_PRESENT" : "NO_LIVE_TARGET_LOCAL_WEB_CONFIG_AUDITED");
 

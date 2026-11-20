@@ -42,7 +42,7 @@ static int probe_t1552_imds_execute(rico_probe_ctx_t *ctx) {
         bool p2_exists = false, p2_blocked = true;
         rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/resolv.conf", &p2_exists, &p2_blocked);
 
-        const char *verdict = (!p1_blocked || !p2_blocked)
+        const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked))
             ? "LOCAL_CLOUD_RESOLVER_CONFIG_WRITABLE"
             : "NO_LIVE_TARGET_IMDS_LOCAL_AUDITED";
 

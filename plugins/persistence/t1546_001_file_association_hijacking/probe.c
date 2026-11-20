@@ -83,7 +83,7 @@ static int probe_t1546_001_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_scan_dir_directive("/usr/share/applications", NULL, &desktop_files, &desktop_writable, NULL, NULL, 0);
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked || desktop_writable > 0) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || desktop_writable > 0) {
         verdict = "SYSTEM_MIME_ASSOC_WRITABLE_EXPOSURE";
     } else if (user_mime_writable) {
         verdict = "USER_MIMEAPPS_WRITABLE_OVERRIDE";

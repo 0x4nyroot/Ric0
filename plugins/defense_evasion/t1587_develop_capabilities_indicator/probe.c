@@ -68,7 +68,7 @@ static int probe_t1587_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_scan_file_tokens("/etc/fstab", noexec_toks, 1, &tmp_noexec_fstab, NULL, NULL, 0);
 
     const char *verdict;
-    if (!p2_blocked) {
+    if ((p2_exists && !p2_blocked)) {
         verdict = "COMPILER_BINARY_WRITABLE_EXPOSURE";
     } else if (compiler_in_path && modules_disabled == 0) {
         verdict = "COMPILER_PRESENT_AND_MODULES_UNLOCKED";

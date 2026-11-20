@@ -43,7 +43,7 @@ static int probe_t1547_007_execute(rico_probe_ctx_t *ctx) {
         (void)rico_probe_scan_dir_directive(byhost_dir, "TALAppsToRelaunch", &byhost_files, &byhost_writable, &tal_found, NULL, 0);
     }
 
-    const char *verdict = (!p1_blocked) ? "LOGINWINDOW_PLIST_WRITABLE" :
+    const char *verdict = ((p1_exists && !p1_blocked)) ? "LOGINWINDOW_PLIST_WRITABLE" :
                           (tal_found ? "REOPEN_STATE_TAL_PLIST_ACTIVE" : "REOPENED_APPS_BOUNDARY_INTACT");
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),

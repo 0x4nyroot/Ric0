@@ -77,7 +77,7 @@ static int probe_t1114_003_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked || sieve_writable > 0) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || sieve_writable > 0) {
         verdict = "MAIL_ALIAS_OR_SIEVE_WRITABLE_WEAKNESS";
     } else if (bcc_in_postfix || pipe_in_aliases || sieve_redirect || user_forward_exists) {
         verdict = "MAIL_FORWARDING_OR_BCC_RULE_DETECTED";

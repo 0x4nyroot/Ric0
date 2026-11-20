@@ -45,7 +45,7 @@ static int probe_t1102_002_execute(rico_probe_ctx_t *ctx) {
         char client_path[128] = {0};
         bool client_found = (rico_probe_check_bin_in_path(k_clients, 3, client_path, sizeof(client_path)) == RICO_PROBE_OK);
 
-        const char *verdict = (!p1_blocked || !p2_blocked)
+        const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked))
             ? "TLS_CA_OR_RESOLVER_WRITABLE"
             : "NO_LIVE_TARGET_BIDIRECTIONAL_EGRESS_AUDITED";
 

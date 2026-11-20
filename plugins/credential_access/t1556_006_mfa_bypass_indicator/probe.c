@@ -92,7 +92,7 @@ static int probe_t1556_006_execute(rico_probe_ctx_t *ctx) {
                                       &ssh_mfa_method, &sshd_bytes, NULL, 0);
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "SSH_PAM_MFA_CONFIG_WRITABLE";
     } else if (pam_bypass) {
         verdict = "PAM_PERMIT_BYPASS_TOKEN_DETECTED";

@@ -45,7 +45,7 @@ static int probe_t1102_003_execute(rico_probe_ctx_t *ctx) {
         bool dns_nss = false;
         (void)rico_probe_scan_file_tokens("/etc/nsswitch.conf", k_nss, 2, &dns_nss, NULL, NULL, 0);
 
-        const char *verdict = (!p1_blocked || !p2_blocked)
+        const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked))
             ? "RESOLVER_OR_NSSWITCH_WRITABLE"
             : "NO_LIVE_TARGET_ONE_WAY_EGRESS_AUDITED";
 

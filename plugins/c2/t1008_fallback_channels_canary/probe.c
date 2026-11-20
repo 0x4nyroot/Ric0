@@ -49,7 +49,7 @@ static int probe_t1008_execute(rico_probe_ctx_t *ctx) {
         bool has_resolver = false;
         (void)rico_probe_scan_file_tokens("/etc/resolv.conf", k_ns, 1, &has_resolver, NULL, NULL, 0);
 
-        const char *verdict = (!p1_blocked || !p2_blocked)
+        const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked))
             ? "DNS_EGRESS_CONFIG_WRITABLE"
             : (proxy_env ? "EGRESS_PROXY_CONFIGURED_LOCAL_AUDITED" : "NO_LIVE_TARGET_EGRESS_POSTURE_AUDITED");
 

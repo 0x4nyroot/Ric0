@@ -72,7 +72,7 @@ static int probe_t1588_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_scan_file_tokens("/etc/apt/sources.list", insecure_toks, 2, &main_sources_insecure, NULL, NULL, 0);
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked || trusted_gpg_writable > 0 || sources_d_writable > 0) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || trusted_gpg_writable > 0 || sources_d_writable > 0) {
         verdict = "PACKAGE_TRUST_STORE_WRITABLE_EXPOSURE";
     } else if (insecure_http_repo || main_sources_insecure) {
         verdict = "PLAINTEXT_OR_UNTRUSTED_REPO_DETECTED";

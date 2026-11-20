@@ -67,7 +67,7 @@ static int probe_t1027_008_execute(rico_probe_ctx_t *ctx) {
 
     bool stripped = (elf.is_elf && (!elf.has_symtab || elf.section_count == 0));
     const char *verdict;
-    if (!p2_blocked) {
+    if ((p2_exists && !p2_blocked)) {
         verdict = "LD_SO_CACHE_WRITABLE";
     } else if (elf.is_elf && stripped) {
         verdict = "STRIPPED_BINARY_SYMTAB_ABSENT";

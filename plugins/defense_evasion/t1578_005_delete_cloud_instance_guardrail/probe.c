@@ -53,7 +53,7 @@ static int probe_t1578_005_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_scan_file_tokens("/var/lib/cloud/data/status.json", status_toks, 1, &status_ok, &status_bytes, NULL, 0);
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked || dropin_writable > 0) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || dropin_writable > 0) {
         verdict = "CLOUD_CFG_D_WRITABLE_EXPOSURE";
     } else if (disable_directive) {
         verdict = "CLOUD_GUARDRAIL_DISABLE_DIRECTIVE_FOUND";

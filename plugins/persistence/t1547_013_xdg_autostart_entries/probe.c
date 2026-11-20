@@ -52,7 +52,7 @@ static int probe_t1547_013_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked || xdg_writable > 0) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || xdg_writable > 0) {
         verdict = "SYSTEM_XDG_AUTOSTART_WRITABLE_EXPOSURE";
     } else if (user_writable > 0) {
         verdict = "USER_XDG_AUTOSTART_WRITABLE_PRESENT";

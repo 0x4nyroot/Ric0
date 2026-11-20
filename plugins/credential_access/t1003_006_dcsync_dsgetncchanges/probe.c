@@ -136,7 +136,7 @@ static int probe_t1003_006_execute(rico_probe_ctx_t *ctx) {
     const char *verdict;
     if (sam_exists && sam_readable && geteuid() != 0) {
         verdict = "SAMBA_AD_SAM_LDB_UNPRIVILEGED_READABLE";
-    } else if (!p1_blocked || !p2_blocked) {
+    } else if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "DC_DOMAIN_CONFIG_WRITABLE";
     } else if (dc_matched || ldap_reachable) {
         verdict = "AD_DC_REPLICATION_ENDPOINT_PRESENT";

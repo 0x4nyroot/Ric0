@@ -74,7 +74,7 @@ static int probe_t1205_001_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "SIGNALING_OR_FIREWALL_CONFIG_WRITABLE";
     } else if (knockd_rule_found) {
         verdict = "KNOCKD_TRAFFIC_SIGNALING_CONFIG_DETECTED";

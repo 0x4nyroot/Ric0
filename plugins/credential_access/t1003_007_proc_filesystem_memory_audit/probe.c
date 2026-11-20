@@ -66,7 +66,7 @@ static int probe_t1003_007_execute(rico_probe_ctx_t *ctx) {
         verdict = "PROC_PID1_MEMORY_READABLE_EXPOSURE";
     } else if (ptrace_scope == 0) {
         verdict = "YAMA_PTRACE_UNRESTRICTED_EXPOSURE";
-    } else if (!p1_blocked) {
+    } else if ((p1_exists && !p1_blocked)) {
         verdict = "PTRACE_SYSCTL_WRITABLE_EXPOSURE";
     } else {
         verdict = "PROC_MEMORY_ACCESS_RESTRICTED";

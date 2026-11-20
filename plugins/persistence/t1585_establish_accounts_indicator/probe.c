@@ -72,7 +72,7 @@ static int probe_t1585_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_scan_file_tokens("/etc/login.defs", policy_toks, 2, &login_defs_present, NULL, NULL, 0);
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "ACCOUNT_PROVISIONING_CONFIG_WRITABLE";
     } else if (uid0_non_root > 0) {
         verdict = "UID0_NON_ROOT_ACCOUNT_DETECTED";

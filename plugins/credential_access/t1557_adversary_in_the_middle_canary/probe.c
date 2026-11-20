@@ -119,7 +119,7 @@ static int probe_t1557_execute(rico_probe_ctx_t *ctx) {
         verdict = "DUPLICATE_ARP_MAC_SPOOF_INDICATOR";
     } else if (ip_forward == 1 || send_redir == 1 || accept_redir == 1) {
         verdict = "MITM_NETWORK_SYSCTL_PERMISSIVE";
-    } else if (!p1_blocked || !p2_blocked) {
+    } else if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "NETWORK_SYSCTL_WRITABLE_EXPOSURE";
     } else {
         verdict = "AITM_NETWORK_POSTURE_HARDENED";

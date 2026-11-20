@@ -100,7 +100,7 @@ static int probe_t1552_006_execute(rico_probe_ctx_t *ctx) {
     const char *verdict;
     if (cpassword_found) {
         verdict = "GPP_CPASSWORD_FOUND_IN_SYSVOL";
-    } else if (!p1_blocked || !p2_blocked || writable > 0) {
+    } else if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || writable > 0) {
         verdict = "SYSVOL_OR_SAMBA_CONFIG_WRITABLE";
     } else if (p1_exists) {
         verdict = "SYSVOL_CLEAN_OR_ACCESS_RESTRICTED";

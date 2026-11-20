@@ -86,7 +86,7 @@ static int probe_t1027_009_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if (!p2_blocked) {
+    if ((p2_exists && !p2_blocked)) {
         verdict = "MIME_TYPES_WRITABLE";
     } else if (embedded_magic_found) {
         verdict = "EMBEDDED_ELF_HEADER_IN_OVERLAY_DETECTED";

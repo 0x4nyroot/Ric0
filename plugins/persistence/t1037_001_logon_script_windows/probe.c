@@ -50,7 +50,7 @@ static int probe_t1037_001_execute(rico_probe_ctx_t *ctx) {
     const char *verdict;
     if (raw_logon[0] != '\0') {
         verdict = "USERINIT_MPR_LOGON_SCRIPT_PRESENT";
-    } else if (!gp_blocked) {
+    } else if ((gp_exists && !gp_blocked)) {
         verdict = "GPO_LOGON_SCRIPT_DIR_WRITABLE";
     } else {
         verdict = "WINDOWS_LOGON_SCRIPT_BOUNDARIES_HARDENED";

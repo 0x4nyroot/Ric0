@@ -74,7 +74,7 @@ static int probe_t1027_010_execute(rico_probe_ctx_t *ctx) {
     rico_probe_secure_zero(cmdline_buf, sizeof(cmdline_buf));
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked || audit_writable > 0) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || audit_writable > 0) {
         verdict = "SHELL_PROFILE_OR_AUDIT_RULE_WRITABLE";
     } else if (obfus_in_cmdline) {
         verdict = "CMDLINE_OBFUSCATION_META_CHARS_PRESENT";

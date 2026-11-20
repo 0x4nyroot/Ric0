@@ -105,7 +105,7 @@ static int probe_t1124_001_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "NTP_CONFIG_BOUNDARY_WRITABLE";
     } else if (udp_replied) {
         verdict = (srv_stratum == 0) ? "NTP_KOD_STRATUM0_RECEIVED" : "NTP_UDP_SERVER_RESPONDED";

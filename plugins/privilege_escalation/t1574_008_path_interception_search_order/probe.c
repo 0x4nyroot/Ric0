@@ -101,7 +101,7 @@ static int probe_t1574_008_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "PATH_POLICY_CONFIG_WRITABLE_EXPOSURE";
     } else if (relative_dot_in_path || unsafe_dot_in_config || writable_path_dirs > 0) {
         verdict = "PATH_HIJACK_WRITABLE_OR_RELATIVE_DIR";

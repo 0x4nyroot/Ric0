@@ -55,7 +55,7 @@ static int probe_t1578_004_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_scan_file_tokens("/var/lib/cloud/instance/user-data.txt", ud_toks, 4, &userdata_sensitive, &userdata_bytes, NULL, 0);
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "CLOUD_INIT_CONFIG_WRITABLE_EXPOSURE";
     } else if (userdata_sensitive || insecure_ssh_or_root) {
         verdict = "CLOUD_INSTANCE_CONFIG_WEAKNESS_DETECTED";

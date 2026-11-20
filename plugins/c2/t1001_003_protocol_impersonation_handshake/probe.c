@@ -83,7 +83,7 @@ static int probe_t1001_003_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "SERVICE_PROTOCOL_TABLE_WRITABLE";
     } else if (tls_server_hello) {
         verdict = "TLS_SERVER_HELLO_NEGOTIATED";

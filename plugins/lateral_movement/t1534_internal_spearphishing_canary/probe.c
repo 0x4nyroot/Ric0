@@ -75,7 +75,7 @@ static int probe_t1534_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "MAIL_ALIAS_CONFIG_WRITABLE_WEAKNESS";
     } else if (postfix_open_net) {
         verdict = "POSTFIX_OPEN_MYNETWORKS_EXPOSURE";

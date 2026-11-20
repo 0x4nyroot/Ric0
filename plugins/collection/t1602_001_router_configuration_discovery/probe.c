@@ -103,7 +103,7 @@ static int probe_t1602_001_execute(rico_probe_ctx_t *ctx) {
         verdict = "SNMP_DEFAULT_PUBLIC_COMMUNITY_EXPOSURE";
     } else if (frr_plaintext_pw) {
         verdict = "FRR_CONFIG_PLAINTEXT_PASSWORD_EXPOSURE";
-    } else if (!p1_blocked || !p2_blocked) {
+    } else if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "ROUTER_CONFIG_REPOSITORY_WRITABLE";
     } else {
         verdict = "ROUTER_CONFIG_REPOSITORY_HARDENED";

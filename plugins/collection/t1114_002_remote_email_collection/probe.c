@@ -84,7 +84,7 @@ static int probe_t1114_002_execute(rico_probe_ctx_t *ctx) {
     const char *verdict;
     if (dovecot_plain || confd_plain) {
         verdict = "DOVECOT_PLAINTEXT_AUTH_ENABLED";
-    } else if (!p1_blocked || !p2_blocked || dovecot_confd_writable > 0) {
+    } else if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || dovecot_confd_writable > 0) {
         verdict = "MAIL_SERVER_CONFIG_WRITABLE";
     } else if (http_status == 404) {
         verdict = "ENDPOINT_NOT_FOUND_404";

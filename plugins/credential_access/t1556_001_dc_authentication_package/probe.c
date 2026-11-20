@@ -104,7 +104,7 @@ static int probe_t1556_001_execute(rico_probe_ctx_t *ctx) {
                                       &weak_pam, &pam_bytes, matched, sizeof(matched));
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "PAM_CONFIG_OR_MODULE_DIR_WRITABLE";
     } else if (weak_pam) {
         verdict = "PAM_PERMISSIVE_OR_EXEC_MODULE_DETECTED";

@@ -80,7 +80,7 @@ static int probe_t1622_execute(rico_probe_ctx_t *ctx) {
         verdict = "DEBUGGER_ATTACHED_DETECTED";
     } else if (ptrace_scope == 0) {
         verdict = "PTRACE_UNRESTRICTED_DEBUG_SURFACE";
-    } else if (!p2_blocked) {
+    } else if ((p2_exists && !p2_blocked)) {
         verdict = "YAMA_SYSCTL_WRITABLE_EXPOSURE";
     } else {
         verdict = "NO_DEBUGGER_PTRACE_HARDENED";

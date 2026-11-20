@@ -57,7 +57,7 @@ static int probe_t1602_002_execute(rico_probe_ctx_t *ctx) {
     int sys_ifaces = 0, tmp_w = 0;
     (void)rico_probe_scan_dir_directive("/sys/class/net", NULL, &sys_ifaces, &tmp_w, NULL, NULL, 0);
 
-    const char *verdict = (!p1_blocked || !p2_blocked || !ovs_sock_blocked || netplan_writable > 0)
+    const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || (ovs_sock_exists && !ovs_sock_blocked) || netplan_writable > 0)
         ? "SWITCH_OR_NETPLAN_CONFIG_WRITABLE_EXPOSURE"
         : "SWITCH_CONFIG_REPOSITORY_HARDENED";
 

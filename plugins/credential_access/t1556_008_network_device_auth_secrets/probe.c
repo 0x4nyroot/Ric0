@@ -94,7 +94,7 @@ static int probe_t1556_008_execute(rico_probe_ctx_t *ctx) {
     bool readable_nonroot = (p1_exists && access(rad_path, R_OK) == 0 && geteuid() != 0);
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "RADIUS_OR_TACACS_CONFIG_WRITABLE";
     } else if (readable_nonroot && weak_or_secret) {
         verdict = "WEAK_OR_READABLE_RADIUS_SECRET_FOUND";

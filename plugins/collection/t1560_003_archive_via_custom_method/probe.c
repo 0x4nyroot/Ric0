@@ -104,7 +104,7 @@ static int probe_t1560_003_execute(rico_probe_ctx_t *ctx) {
 #endif
     rico_probe_secure_zero(rle_buf, sizeof(rle_buf));
 
-    const char *verdict = (!p1_blocked || !p2_blocked)
+    const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked))
         ? "MIME_MAGIC_BOUNDARY_WRITABLE"
         : (canary_decoded_ok ? "CUSTOM_RLE_XOR_ARCHIVE_ROUNDTRIP_VERIFIED" : "CUSTOM_ARCHIVE_STAGE_BLOCKED");
 

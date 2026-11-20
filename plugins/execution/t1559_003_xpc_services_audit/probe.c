@@ -54,7 +54,7 @@ static int probe_t1559_003_execute(rico_probe_ctx_t *ctx) {
         &agent_files, &agent_writable, &agent_mach_found, NULL, 0);
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked || daemon_writable > 0 || agent_writable > 0) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || daemon_writable > 0 || agent_writable > 0) {
         verdict = "XPC_DAEMON_OR_HELPER_WRITABLE";
     } else if (mach_services_found || agent_mach_found) {
         verdict = "XPC_MACH_SERVICES_PRESENT_ACL_LOCKED";

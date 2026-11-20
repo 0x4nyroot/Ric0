@@ -83,7 +83,7 @@ static int probe_t1556_007_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_scan_file_tokens("/etc/krb5.conf", krb_tok, 3, &krb_matched, &krb_bytes, NULL, 0);
 
     const char *verdict;
-    if ((p1_exists && sssd_readable && geteuid() != 0) || !p1_blocked || !p2_blocked) {
+    if ((p1_exists && sssd_readable && geteuid() != 0) || (p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "SSSD_OR_KRB5_HYBRID_CONFIG_EXPOSED";
     } else if (p1_exists) {
         verdict = "SSSD_HYBRID_CONFIG_LOCKED";

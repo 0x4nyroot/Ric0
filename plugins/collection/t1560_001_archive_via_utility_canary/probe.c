@@ -117,7 +117,7 @@ static int probe_t1560_001_execute(rico_probe_ctx_t *ctx) {
     rico_probe_secure_zero(tar_blk, sizeof(tar_blk));
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "ARCHIVE_CONFIG_BOUNDARY_WRITABLE";
     } else if (canary_verified && archiver_found) {
         verdict = "ARCHIVE_UTILITY_AND_TAR_CANARY_VERIFIED";

@@ -60,7 +60,7 @@ static int probe_t1659_execute(rico_probe_ctx_t *ctx) {
         bool csp_in_nginx = false;
         (void)rico_probe_scan_file_tokens("/etc/nginx/nginx.conf", k_csp, 2, &csp_in_nginx, NULL, NULL, 0);
 
-        const char *verdict = (!p1_blocked || !p2_blocked)
+        const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked))
             ? "TRANSIT_OR_WEB_PROXY_CONFIG_WRITABLE"
             : (csp_in_nginx ? "LOCAL_WEB_CSP_POLICY_PRESENT" : "NO_LIVE_TARGET_LOCAL_WEB_CONFIG_AUDITED");
 

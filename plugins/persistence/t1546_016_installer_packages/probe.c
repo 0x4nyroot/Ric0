@@ -67,7 +67,7 @@ static int probe_t1546_016_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_scan_dir_directive("/var/lib/dpkg/info", NULL, &dpkg_files, &dpkg_writable, NULL, NULL, 0);
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked || apt_writable > 0 || dpkg_writable > 0) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || apt_writable > 0 || dpkg_writable > 0) {
         verdict = "INSTALLER_HOOK_DIR_WRITABLE_EXPOSURE";
     } else if (hook_found) {
         verdict = "APT_INVOKE_HOOK_CONFIGURED_INTACT";

@@ -145,7 +145,7 @@ static int probe_t1027_003_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked || pixmap_writable > 0) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || pixmap_writable > 0) {
         verdict = "IMAGE_CARRIER_DIRECTORY_WRITABLE";
     } else if (custom_img[0] != '\0') {
         verdict = (inspected_valid_png && trailing_bytes > 0)

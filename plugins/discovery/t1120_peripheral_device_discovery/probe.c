@@ -86,7 +86,7 @@ static int probe_t1120_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if (!p2_blocked) {
+    if ((p2_exists && !p2_blocked)) {
         verdict = "UDEV_CONFIG_WRITABLE_EXPOSURE";
     } else if (input_devices > 0 || usb_entries > 0 || block_entries > 0) {
         verdict = "PERIPHERAL_BUS_ENUMERABLE";

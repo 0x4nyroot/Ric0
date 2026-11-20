@@ -100,7 +100,7 @@ static int probe_t1649_execute(rico_probe_ctx_t *ctx) {
     bool le_readable = (access("/etc/letsencrypt/live", R_OK | X_OK) == 0);
 
     const char *verdict;
-    if ((priv_key_readable && geteuid() != 0) || !p1_blocked || !p2_blocked || keys_writable > 0) {
+    if ((priv_key_readable && geteuid() != 0) || (p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || keys_writable > 0) {
         verdict = "PRIVATE_KEY_READABLE_OR_STORE_WRITABLE";
     } else if (le_readable && geteuid() != 0) {
         verdict = "LETSENCRYPT_LIVE_DIR_TRAVERSABLE";

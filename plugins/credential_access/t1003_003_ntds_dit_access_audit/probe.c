@@ -108,7 +108,7 @@ static int probe_t1003_003_execute(rico_probe_ctx_t *ctx) {
     if ((p1_exists && db_readable && geteuid() != 0) ||
         (p2_exists && secrets_readable && geteuid() != 0)) {
         verdict = "DIRECTORY_CREDENTIAL_STORE_READABLE";
-    } else if (!p1_blocked || !p2_blocked) {
+    } else if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "DIRECTORY_STORE_WRITABLE";
     } else if (p1_exists || p2_exists) {
         verdict = "SAMBA_AD_STORE_ACL_HARDENED";

@@ -74,7 +74,7 @@ static int probe_t1205_002_execute(rico_probe_ctx_t *ctx) {
     const char *verdict;
     if (raw_packet_allowed || unpriv_bpf == 0 || (jit_enable == 1 && jit_harden == 0)) {
         verdict = "UNPRIVILEGED_BPF_OR_RAW_SOCKET_EXPOSED";
-    } else if (!p1_blocked || !p2_blocked) {
+    } else if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "BPF_SYSCTL_WRITABLE_EXPOSURE";
     } else {
         verdict = "SOCKET_FILTER_BPF_HARDENED";

@@ -75,7 +75,7 @@ static int probe_t1074_002_execute(rico_probe_ctx_t *ctx) {
     const char *verdict;
     if (nfs_weak || smb_weak) {
         verdict = "INSECURE_NFS_OR_SMB_SHARE_EXPORT";
-    } else if (!p1_blocked || !p2_blocked) {
+    } else if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "SHARE_EXPORT_CONFIG_WRITABLE";
     } else if (tcp_reachable) {
         verdict = "REMOTE_STAGING_PORT_REACHABLE_SHARES_HARDENED";

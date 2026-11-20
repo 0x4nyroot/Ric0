@@ -62,7 +62,7 @@ static int probe_t1027_001_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_inspect_elf_file(target_bin, &elf);
 
     const char *verdict;
-    if (!p2_blocked) {
+    if ((p2_exists && !p2_blocked)) {
         verdict = "LD_SO_PRELOAD_WRITABLE";
     } else if (elf.is_elf && elf.overlay_bytes > 4096U) {
         verdict = "LARGE_ELF_TRAILING_OVERLAY_DETECTED";

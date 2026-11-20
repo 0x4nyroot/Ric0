@@ -85,7 +85,7 @@ static int probe_t1656_execute(rico_probe_ctx_t *ctx) {
     bool euid_mismatch = (getuid() != geteuid());
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "IDENTITY_POLICY_WRITABLE_EXPOSURE";
     } else if (euid_mismatch || permit_user_env) {
         verdict = "IMPERSONATION_SURFACE_ELEVATED";

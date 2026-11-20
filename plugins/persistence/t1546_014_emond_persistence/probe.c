@@ -41,7 +41,7 @@ static int probe_t1546_014_execute(rico_probe_ctx_t *ctx) {
     bool run_command_found = false;
     (void)rico_probe_scan_dir_directive("/etc/emond.d/rules", "RunCommand", &rules_files, &rules_writable, &run_command_found, NULL, 0);
 
-    const char *verdict = (!p1_blocked || !p2_blocked || rules_writable > 0)
+    const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || rules_writable > 0)
         ? "EMOND_RULES_WRITABLE_EXPOSURE"
         : (run_command_found ? "EMOND_RUNCOMMAND_RULE_PRESENT" : "EMOND_PERSISTENCE_BOUNDARIES_INTACT");
 

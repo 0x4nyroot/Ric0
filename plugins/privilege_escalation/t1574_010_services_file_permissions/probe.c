@@ -60,7 +60,7 @@ static int probe_t1574_010_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_scan_dir_directive("/lib/systemd/system", NULL, &libsd_files, &libsd_writable, NULL, NULL, 0);
 
     int total_writable = sd_writable + initd_writable + libsd_writable;
-    const char *verdict = (!p1_blocked || !p2_blocked || total_writable > 0)
+    const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || total_writable > 0)
         ? "SERVICE_DEFINITION_WRITABLE_WEAKNESS"
         : "SERVICES_FILE_PERMISSIONS_HARDENED";
 

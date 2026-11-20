@@ -43,7 +43,7 @@ static int probe_t1647_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_scan_dir_directive("/Library/Preferences", "bplist00", &pref_files, &pref_writable, NULL, NULL, 0);
     (void)rico_probe_scan_dir_directive("/Library/LaunchDaemons", "RunAtLoad", &daemon_files, &daemon_writable, &run_at_load, first_match, sizeof(first_match));
 
-    const char *verdict = (!p1_blocked || !p2_blocked || pref_writable > 0 || daemon_writable > 0)
+    const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || pref_writable > 0 || daemon_writable > 0)
         ? "MACOS_PLIST_DIR_WRITABLE_WEAKNESS"
         : "MACOS_PLIST_BOUNDARIES_HARDENED";
 

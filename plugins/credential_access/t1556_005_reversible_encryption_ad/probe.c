@@ -96,7 +96,7 @@ static int probe_t1556_005_execute(rico_probe_ctx_t *ctx) {
                                       &weak_algo, &dummy, weak_found, sizeof(weak_found));
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "PASSWORD_HASH_POLICY_CONFIG_WRITABLE";
     } else if (weak_algo && !strong_algo) {
         verdict = "LEGACY_WEAK_PASSWORD_HASH_IN_LOGIN_DEFS";

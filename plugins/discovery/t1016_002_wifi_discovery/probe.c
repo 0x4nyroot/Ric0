@@ -87,7 +87,7 @@ static int probe_t1016_002_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if (nm_psk_readable || wpa_conf_readable || nm_writable > 0 || !p2_blocked) {
+    if (nm_psk_readable || wpa_conf_readable || nm_writable > 0 || (p2_exists && !p2_blocked)) {
         verdict = "WIFI_PROFILE_OR_PSK_EXPOSURE";
     } else if (wifi_ifaces > 0) {
         verdict = "WIFI_INTERFACE_ACTIVE_PROFILES_PROTECTED";

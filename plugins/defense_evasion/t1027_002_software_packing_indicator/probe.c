@@ -67,7 +67,7 @@ static int probe_t1027_002_execute(rico_probe_ctx_t *ctx) {
     const char *verdict;
     if (packer_sig || (elf.is_elf && elf.has_wx_segment && elf.trailing_entropy > 7.2)) {
         verdict = "PACKED_SIGNATURE_OR_WX_HIGH_ENTROPY";
-    } else if (!p2_blocked) {
+    } else if ((p2_exists && !p2_blocked)) {
         verdict = "LD_SO_CACHE_WRITABLE";
     } else if (elf.is_elf) {
         verdict = "ELF_UNPACKED_WX_HARDENED";

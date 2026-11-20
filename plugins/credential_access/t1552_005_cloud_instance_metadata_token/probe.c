@@ -62,7 +62,7 @@ static int probe_t1552_005_execute(rico_probe_ctx_t *ctx) {
 
         const char *verdict = env_tokens
             ? "CLOUD_IDENTITY_ENV_VARS_PRESENT"
-            : ((!p1_blocked || !p2_blocked) ? "LOCAL_CLOUD_CONFIG_WRITABLE" : "NO_LIVE_TARGET_LOCAL_POSTURE_AUDITED");
+            : (((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) ? "LOCAL_CLOUD_CONFIG_WRITABLE" : "NO_LIVE_TARGET_LOCAL_POSTURE_AUDITED");
 
         char telemetry[1280];
         snprintf(telemetry, sizeof(telemetry),

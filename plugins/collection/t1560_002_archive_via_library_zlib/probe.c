@@ -134,7 +134,7 @@ static int probe_t1560_002_execute(rico_probe_ctx_t *ctx) {
     rico_probe_secure_zero(zlib_stream, sizeof(zlib_stream));
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "LD_SO_LIBRARY_BOUNDARY_WRITABLE";
     } else if (canary_verified) {
         verdict = "RFC1950_ZLIB_CANARY_DISK_ROUNDTRIP_VERIFIED";

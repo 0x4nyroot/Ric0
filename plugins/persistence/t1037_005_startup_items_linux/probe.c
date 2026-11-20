@@ -50,7 +50,7 @@ static int probe_t1037_005_execute(rico_probe_ctx_t *ctx) {
                                         first_writable[0] ? NULL : first_writable, first_writable[0] ? 0 : sizeof(first_writable));
 
     int total_writable = initd_writable + mac_writable;
-    const char *verdict = (!p1_blocked || !p2_blocked || total_writable > 0)
+    const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || total_writable > 0)
         ? "STARTUP_ITEMS_WRITABLE_WEAKNESS"
         : "STARTUP_ITEMS_BOUNDARIES_HARDENED";
 

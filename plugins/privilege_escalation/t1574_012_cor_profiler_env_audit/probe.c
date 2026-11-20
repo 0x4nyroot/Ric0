@@ -99,7 +99,7 @@ static int probe_t1574_012_execute(rico_probe_ctx_t *ctx) {
     const char *verdict;
     if (cor_env_active || any_persisted) {
         verdict = "COR_PROFILER_ACTIVE_OR_PERSISTED";
-    } else if (!p1_blocked || !p2_blocked || profd_writable > 0) {
+    } else if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || profd_writable > 0) {
         verdict = "GLOBAL_ENV_BOUNDARY_WRITABLE";
     } else {
         verdict = "COR_PROFILER_BOUNDARIES_HARDENED";

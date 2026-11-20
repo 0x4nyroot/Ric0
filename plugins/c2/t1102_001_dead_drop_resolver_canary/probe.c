@@ -42,7 +42,7 @@ static int probe_t1102_001_execute(rico_probe_ctx_t *ctx) {
         rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/hosts", &p2_exists, &p2_blocked);
 
         bool proxy_env = (getenv("HTTPS_PROXY") != NULL || getenv("ALL_PROXY") != NULL);
-        const char *verdict = (!p1_blocked || !p2_blocked)
+        const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked))
             ? "DNS_RESOLVER_FILES_WRITABLE"
             : (proxy_env ? "EGRESS_PROXY_CONFIGURED_LOCAL_AUDITED" : "NO_LIVE_TARGET_LOCAL_RESOLVER_AUDITED");
 

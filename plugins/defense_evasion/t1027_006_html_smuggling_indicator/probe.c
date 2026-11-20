@@ -62,7 +62,7 @@ static int probe_t1027_006_execute(rico_probe_ctx_t *ctx) {
                                             &www_files, &www_writable, &www_smuggle, NULL, 0);
 
         const char *verdict;
-        if (!p1_blocked || !p2_blocked || www_writable > 0) {
+        if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || www_writable > 0) {
             verdict = "MIME_OR_WEBROOT_WRITABLE_EXPOSURE";
         } else if (www_smuggle) {
             verdict = "LOCAL_WEBROOT_BLOB_SMUGGLING_API_DETECTED";

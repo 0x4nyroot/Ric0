@@ -92,7 +92,7 @@ static int probe_t1548_execute(rico_probe_ctx_t *ctx) {
     bool pkexec_suid = (stat("/usr/bin/pkexec", &st_pkexec) == 0 && (st_pkexec.st_mode & S_ISUID) != 0);
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked || sudoers_d_writable > 0) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || sudoers_d_writable > 0) {
         verdict = "ELEVATION_CONFIG_WRITABLE_EXPOSURE";
     } else if (nopasswd_in_d || nopasswd_main) {
         verdict = "SUDO_NOPASSWD_RULE_DETECTED";

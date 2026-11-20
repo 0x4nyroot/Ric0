@@ -52,7 +52,7 @@ static int probe_t1037_002_execute(rico_probe_ctx_t *ctx) {
 
     const char *verdict = (global_hook || user_hook)
         ? "MACOS_LOGINWINDOW_HOOK_PRESENT"
-        : ((!p1_blocked) ? "GLOBAL_LOGINWINDOW_PLIST_WRITABLE" : "MACOS_LOGIN_HOOK_HARDENED");
+        : (((p1_exists && !p1_blocked)) ? "GLOBAL_LOGINWINDOW_PLIST_WRITABLE" : "MACOS_LOGIN_HOOK_HARDENED");
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),

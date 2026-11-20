@@ -103,7 +103,7 @@ static int probe_t1568_003_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked)) {
         verdict = "DNS_RESOLVER_FILE_WRITABLE_WEAKNESS";
     } else if (udp_replied) {
         verdict = "DNS_UDP_QUERY_EXCHANGE_VERIFIED";

@@ -62,7 +62,7 @@ static int probe_t1574_005_execute(rico_probe_ctx_t *ctx) {
     }
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked || world_writable) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || world_writable) {
         verdict = "INSTALLER_BINARY_WRITABLE_HIJACK_RISK";
     } else if (elf_parsed && elf_info.has_wx_segment) {
         verdict = "INSTALLER_BINARY_WX_SEGMENT_WEAKNESS";

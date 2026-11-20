@@ -70,7 +70,7 @@ static int probe_t1037_004_execute(rico_probe_ctx_t *ctx) {
     (void)rico_probe_scan_dir_directive("/etc/rc2.d", NULL, &rc2_files, &rc2_writable, NULL, NULL, 0);
 
     const char *verdict;
-    if (!p1_blocked || !p2_blocked || rc2_writable > 0) {
+    if ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || rc2_writable > 0) {
         verdict = "RC_SCRIPT_WRITABLE_WEAKNESS";
     } else if (rc_local_active || rc_d_active) {
         verdict = "RC_LOCAL_CUSTOM_COMMANDS_PRESENT";
