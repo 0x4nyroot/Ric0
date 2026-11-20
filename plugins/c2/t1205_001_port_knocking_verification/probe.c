@@ -59,14 +59,16 @@ static int probe_t1205_001_execute(rico_probe_ctx_t *ctx) {
         (void)rico_probe_tcp_exchange(host, port, 1200, k_probe, strlen(k_probe), &tcp_reachable, rbuf, sizeof(rbuf), &rlen);
         rico_probe_secure_zero(rbuf, sizeof(rbuf));
         if (!tcp_reachable) {
+            char safe_host[128] = {0};
+            rico_probe_sanitize_json_ascii(host, safe_host, sizeof(safe_host));
             char telemetry[512];
             snprintf(telemetry, sizeof(telemetry),
                      "{\"technique_id\":\"T1205.001\",\"live_probe_attempted\":true,"
                      "\"target_host\":\"%s\",\"target_port\":%d,\"target_reachable\":false,"
                      "\"verdict\":\"TARGET_PORT_CLOSED_OR_FILTERED\",\"status\":\"FAILED\"}",
-                     host, port);
+                     safe_host, port);
             rico_probe_set_telemetry(ctx, telemetry);
-            snprintf(ctx->message, sizeof(ctx->message), "T1205.001 target %s:%d closed or filtered", host, port);
+            snprintf(ctx->message, sizeof(ctx->message), "T1205.001 target %s:%d closed or filtered", safe_host, port);
             return RICO_PROBE_ERR_FAILED;
         }
     }

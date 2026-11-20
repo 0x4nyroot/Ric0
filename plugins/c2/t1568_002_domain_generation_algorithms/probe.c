@@ -49,7 +49,7 @@ static int probe_t1568_002_execute(rico_probe_ctx_t *ctx) {
             consonant_count++;
         }
     }
-    strcpy(&dga_domain[16], ".invalid");
+    memcpy(&dga_domain[16], ".invalid", sizeof(".invalid"));
 
 #if defined(_WIN32)
     rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(

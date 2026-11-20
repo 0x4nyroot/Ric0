@@ -67,14 +67,16 @@ static int probe_t1114_002_execute(rico_probe_ctx_t *ctx) {
         http_status = resp.http_status;
         rico_probe_secure_zero(&resp, sizeof(resp));
         if (!live_reachable) {
+            char safe_host[128] = {0};
+            rico_probe_sanitize_json_ascii(host, safe_host, sizeof(safe_host));
             char telemetry[512];
             snprintf(telemetry, sizeof(telemetry),
                      "{\"technique_id\":\"T1114.002\",\"live_probe_attempted\":true,"
                      "\"target_host\":\"%s\",\"target_port\":%d,\"target_reachable\":false,"
                      "\"verdict\":\"TARGET_UNREACHABLE\",\"status\":\"FAILED\"}",
-                     host, port);
+                     safe_host, port);
             rico_probe_set_telemetry(ctx, telemetry);
-            snprintf(ctx->message, sizeof(ctx->message), "T1114.002 target %s:%d unreachable", host, port);
+            snprintf(ctx->message, sizeof(ctx->message), "T1114.002 target %s:%d unreachable", safe_host, port);
             return RICO_PROBE_ERR_FAILED;
         }
     }

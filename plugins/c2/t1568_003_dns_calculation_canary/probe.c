@@ -88,14 +88,16 @@ static int probe_t1568_003_execute(rico_probe_ctx_t *ctx) {
                                       &udp_replied, recv_buf, sizeof(recv_buf), &udp_resp_bytes);
         rico_probe_secure_zero(recv_buf, sizeof(recv_buf));
         if (!udp_replied) {
+            char safe_dns_host[128] = {0};
+            rico_probe_sanitize_json_ascii(dns_host, safe_dns_host, sizeof(safe_dns_host));
             char telemetry[768];
             snprintf(telemetry, sizeof(telemetry),
                      "{\"technique_id\":\"T1568.003\",\"dns_udp_attempted\":true,"
                      "\"dns_server\":\"%s\",\"dns_port\":%d,\"target_reachable\":false,"
                      "\"verdict\":\"DNS_SERVER_UNREACHABLE\",\"status\":\"FAILED\"}",
-                     dns_host, dns_port);
+                     safe_dns_host, dns_port);
             rico_probe_set_telemetry(ctx, telemetry);
-            snprintf(ctx->message, sizeof(ctx->message), "T1568.003 DNS server %s:%d did not reply", dns_host, dns_port);
+            snprintf(ctx->message, sizeof(ctx->message), "T1568.003 DNS server %s:%d did not reply", safe_dns_host, dns_port);
             return RICO_PROBE_ERR_FAILED;
         }
     }
@@ -111,6 +113,8 @@ static int probe_t1568_003_execute(rico_probe_ctx_t *ctx) {
         verdict = "DNS_CALCULATION_POSTURE_AUDITED";
     }
 
+    char safe_ns[64] = {0};
+    rico_probe_sanitize_json_ascii(first_ns, safe_ns, sizeof(safe_ns));
     char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1568.003\",\"nameserver_count\":%d,\"primary_nameserver\":\"%s\","
@@ -118,7 +122,7 @@ static int probe_t1568_003_execute(rico_probe_ctx_t *ctx) {
              "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             nameserver_count, first_ns,
+             nameserver_count, safe_ns,
              dot_or_dnssec ? "true" : "false",
              udp_attempted ? "true" : "false", udp_replied ? "true" : "false", udp_resp_bytes,
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),

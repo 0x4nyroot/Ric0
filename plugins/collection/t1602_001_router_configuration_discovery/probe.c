@@ -84,14 +84,16 @@ static int probe_t1602_001_execute(rico_probe_ctx_t *ctx) {
                                       &snmp_replied, rbuf, sizeof(rbuf), &rlen);
         rico_probe_secure_zero(rbuf, sizeof(rbuf));
         if (!snmp_replied) {
+            char safe_snmp_host[128] = {0};
+            rico_probe_sanitize_json_ascii(snmp_host, safe_snmp_host, sizeof(safe_snmp_host));
             char telemetry[512];
             snprintf(telemetry, sizeof(telemetry),
                      "{\"technique_id\":\"T1602.001\",\"snmp_udp_attempted\":true,"
                      "\"snmp_host\":\"%s\",\"snmp_port\":%d,\"target_reachable\":false,"
                      "\"verdict\":\"SNMP_TARGET_UNREACHABLE\",\"status\":\"FAILED\"}",
-                     snmp_host, snmp_port);
+                     safe_snmp_host, snmp_port);
             rico_probe_set_telemetry(ctx, telemetry);
-            snprintf(ctx->message, sizeof(ctx->message), "T1602.001 SNMP target %s:%d unreachable", snmp_host, snmp_port);
+            snprintf(ctx->message, sizeof(ctx->message), "T1602.001 SNMP target %s:%d unreachable", safe_snmp_host, snmp_port);
             return RICO_PROBE_ERR_FAILED;
         }
     }

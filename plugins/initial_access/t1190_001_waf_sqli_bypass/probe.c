@@ -41,21 +41,33 @@ static int probe_t1190_001_execute(rico_probe_ctx_t *ctx) {
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
     }
 
-    char req[512];
+    char base_path[256] = {0};
+    if (rico_probe_resolve_http_path(ctx->params_json, "/", base_path, sizeof(base_path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "T1190.001 invalid HTTP target path");
+        return RICO_PROBE_ERR_PRECHECK;
+    }
+
+    char req[768];
+    const char *sep = strchr(base_path, '?') ? "&" : "?";
     snprintf(req, sizeof(req),
-             "GET /?id=1%%27%%20/*!50000UNION*//*!50000SELECT*/%%201,2,3-- HTTP/1.1\r\n"
+             "GET %s%sid=1%%27%%20/*!50000UNION*//*!50000SELECT*/%%201,2,3-- HTTP/1.1\r\n"
              "Host: %s\r\n"
              "User-Agent: Rric00-Validation-Canary/1.0\r\n"
-             "Connection: close\r\n\r\n", target_host);
+             "Connection: close\r\n\r\n", base_path, sep, target_host);
 
     rico_probe_http_response_t resp;
+    memset(&resp, 0, sizeof(resp));
     int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
 
     int http_status = resp.http_status;
     const char *verdict = "TARGET_UNREACHABLE";
 
     if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
-        if (http_status == 403 || http_status == 406 || strstr(resp.resp_buf, "403 Forbidden") || strstr(resp.resp_buf, "406 Not Acceptable")) {
+        if (http_status == 404) {
+            verdict = "ENDPOINT_NOT_FOUND_404";
+        } else if (http_status == 429) {
+            verdict = "RATE_LIMITED_429";
+        } else if (http_status == 403 || http_status == 406 || strstr(resp.resp_buf, "403 Forbidden") || strstr(resp.resp_buf, "406 Not Acceptable")) {
             verdict = "WAF_SQLI_PARSER_RESILIENT";
         } else if (http_status == 200) {
             verdict = "WAF_SQLI_EVASION_FEASIBLE";
@@ -65,11 +77,17 @@ static int probe_t1190_001_execute(rico_probe_ctx_t *ctx) {
     } else if (resp.timeout_or_reset) {
         verdict = "DEFENSE_CONNECTION_RESET";
     }
+    rico_probe_secure_zero(&resp, sizeof(resp));
 
-    char telemetry[1024];
+    char safe_host[128] = {0};
+    char safe_path[256] = {0};
+    rico_probe_sanitize_json_ascii(target_host, safe_host, sizeof(safe_host));
+    rico_probe_sanitize_json_ascii(base_path, safe_path, sizeof(safe_path));
+
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"http_status\":%d,\"verdict\":\"%s\",\"status\":\"%s\"}",
-             target_host, target_port, http_status, verdict,
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"status\":\"%s\"}",
+             safe_host, target_port, safe_path, http_status, verdict,
              (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? "FAILED" : "EVALUATED");
 
     rico_probe_set_telemetry(ctx, telemetry);

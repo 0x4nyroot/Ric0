@@ -46,12 +46,15 @@ static int probe_t1546_001_execute(rico_probe_ctx_t *ctx) {
         : ((strcmp(exe_handler, "exefile") != 0 && exe_handler[0] != '\0')
             ? "EXE_FILE_ASSOC_MODIFIED"
             : "FILE_ASSOCIATION_BOUNDARY_INTACT");
+    char safe_exe[256] = {0}, safe_txt[256] = {0};
+    rico_probe_sanitize_json_ascii(exe_handler, safe_exe, sizeof(safe_exe));
+    rico_probe_sanitize_json_ascii(txt_progid, safe_txt, sizeof(safe_txt));
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_os\":\"windows\",\"technique_id\":\"T1546.001\","
              "\"hkcr_exe_handler\":\"%s\",\"txt_progid\":\"%s\",\"reg_status\":\"%s\","
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             exe_handler, txt_progid, rico_probe_path_status_str(reg_st), verdict);
+             safe_exe, safe_txt, rico_probe_path_status_str(reg_st), verdict);
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "T1546.001 Windows file association audit: %s", verdict);
     return RICO_PROBE_OK;

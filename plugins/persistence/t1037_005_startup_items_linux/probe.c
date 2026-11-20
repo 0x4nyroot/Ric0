@@ -54,6 +54,9 @@ static int probe_t1037_005_execute(rico_probe_ctx_t *ctx) {
         ? "STARTUP_ITEMS_WRITABLE_WEAKNESS"
         : "STARTUP_ITEMS_BOUNDARIES_HARDENED";
 
+    char safe_writable[128] = {0};
+    rico_probe_sanitize_json_ascii(first_writable, safe_writable, sizeof(safe_writable));
+
     char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1037.005\",\"initd_entries\":%d,\"initd_writable\":%d,"
@@ -61,7 +64,7 @@ static int probe_t1037_005_execute(rico_probe_ctx_t *ctx) {
              "\"first_writable\":\"%s\",\"path1_status\":\"%s\",\"path2_status\":\"%s\","
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             initd_files, initd_writable, mac_files, mac_writable, first_writable,
+             initd_files, initd_writable, mac_files, mac_writable, safe_writable,
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",

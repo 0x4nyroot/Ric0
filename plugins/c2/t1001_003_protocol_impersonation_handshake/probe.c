@@ -68,14 +68,16 @@ static int probe_t1001_003_execute(rico_probe_ctx_t *ctx) {
         tls_server_hello = (resp_bytes >= 3 && (uint8_t)rbuf[0] == 0x16U && (uint8_t)rbuf[1] == 0x03U);
         rico_probe_secure_zero(rbuf, sizeof(rbuf));
         if (!live_reachable) {
+            char safe_host[128] = {0};
+            rico_probe_sanitize_json_ascii(host, safe_host, sizeof(safe_host));
             char telemetry[512];
             snprintf(telemetry, sizeof(telemetry),
                      "{\"technique_id\":\"T1001.003\",\"live_probe_attempted\":true,"
                      "\"target_host\":\"%s\",\"target_port\":%d,\"target_reachable\":false,"
                      "\"verdict\":\"TARGET_UNREACHABLE\",\"status\":\"FAILED\"}",
-                     host, port);
+                     safe_host, port);
             rico_probe_set_telemetry(ctx, telemetry);
-            snprintf(ctx->message, sizeof(ctx->message), "T1001.003 target %s:%d unreachable", host, port);
+            snprintf(ctx->message, sizeof(ctx->message), "T1001.003 target %s:%d unreachable", safe_host, port);
             return RICO_PROBE_ERR_FAILED;
         }
     }

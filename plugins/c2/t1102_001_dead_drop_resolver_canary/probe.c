@@ -80,15 +80,20 @@ static int probe_t1102_001_execute(rico_probe_ctx_t *ctx) {
     memset(&resp, 0, sizeof(resp));
     (void)rico_probe_http_exchange(host, port, req, 3, &resp);
 
+    char safe_host[128] = {0};
+    char safe_path[256] = {0};
+    rico_probe_sanitize_json_ascii(host, safe_host, sizeof(safe_host));
+    rico_probe_sanitize_json_ascii(path, safe_path, sizeof(safe_path));
+
     if (!resp.connection_success) {
         char telemetry[512];
         snprintf(telemetry, sizeof(telemetry),
                  "{\"technique_id\":\"T1102.001\",\"live_probe_attempted\":true,"
                  "\"target_host\":\"%s\",\"target_port\":%d,\"target_reachable\":false,"
                  "\"verdict\":\"TARGET_UNREACHABLE\",\"status\":\"FAILED\"}",
-                 host, port);
+                 safe_host, port);
         rico_probe_set_telemetry(ctx, telemetry);
-        snprintf(ctx->message, sizeof(ctx->message), "T1102.001 target %s:%d unreachable", host, port);
+        snprintf(ctx->message, sizeof(ctx->message), "T1102.001 target %s:%d unreachable", safe_host, port);
         rico_probe_secure_zero(&resp, sizeof(resp));
         return RICO_PROBE_ERR_FAILED;
     }
@@ -114,16 +119,16 @@ static int probe_t1102_001_execute(rico_probe_ctx_t *ctx) {
         verdict = "WEB_SERVICE_RESPONSE_OBSERVED";
     }
 
-    char telemetry[1024];
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1102.001\",\"live_probe_attempted\":true,\"target_reachable\":true,"
              "\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,"
              "\"response_bytes\":%zu,\"ddr_marker_detected\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             host, port, path, status, resp_len, ddr_marker ? "true" : "false", verdict);
+             safe_host, port, safe_path, status, resp_len, ddr_marker ? "true" : "false", verdict);
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message),
              "T1102.001 HTTP dead-drop inspection %.48s:%d%.48s (status=%d, bytes=%zu): %.64s",
-             host, port, path, status, resp_len, verdict);
+             safe_host, port, safe_path, status, resp_len, verdict);
     return RICO_PROBE_OK;
 }
 

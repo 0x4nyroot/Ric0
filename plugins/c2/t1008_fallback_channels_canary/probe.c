@@ -70,9 +70,15 @@ static int probe_t1008_execute(rico_probe_ctx_t *ctx) {
         return RICO_PROBE_OK;
     }
 
-    char head_req[512];
+    char path[256] = {0};
+    if (rico_probe_resolve_http_path(ctx->params_json, "/", path, sizeof(path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "T1008 invalid HTTP target path");
+        return RICO_PROBE_ERR_PRECHECK;
+    }
+
+    char head_req[768];
     snprintf(head_req, sizeof(head_req),
-             "HEAD / HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n", host, port);
+             "HEAD %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n", path, host, port);
 
     rico_probe_http_response_t resp1;
     memset(&resp1, 0, sizeof(resp1));
@@ -84,9 +90,9 @@ static int probe_t1008_execute(rico_probe_ctx_t *ctx) {
     bool fallback_ok = false;
     int fallback_status = 0;
     if (fallback_port > 0 && fallback_port <= 65535) {
-        char fb_req[512];
+        char fb_req[768];
         snprintf(fb_req, sizeof(fb_req),
-                 "HEAD / HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n", host, fallback_port);
+                 "HEAD %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n", path, host, fallback_port);
         rico_probe_http_response_t resp2;
         memset(&resp2, 0, sizeof(resp2));
         (void)rico_probe_http_exchange(host, fallback_port, fb_req, 2, &resp2);
@@ -95,38 +101,50 @@ static int probe_t1008_execute(rico_probe_ctx_t *ctx) {
         rico_probe_secure_zero(&resp2, sizeof(resp2));
     }
 
+    char safe_host[128] = {0};
+    char safe_path[256] = {0};
+    rico_probe_sanitize_json_ascii(host, safe_host, sizeof(safe_host));
+    rico_probe_sanitize_json_ascii(path, safe_path, sizeof(safe_path));
+
     if (!primary_ok && !fallback_ok) {
-        char telemetry[512];
+        char telemetry[768];
         snprintf(telemetry, sizeof(telemetry),
                  "{\"technique_id\":\"T1008\",\"live_probe_attempted\":true,"
-                 "\"target_host\":\"%s\",\"target_port\":%d,\"fallback_port\":%d,"
+                 "\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"fallback_port\":%d,"
                  "\"primary_reachable\":false,\"fallback_reachable\":false,"
                  "\"verdict\":\"ALL_TARGET_CHANNELS_UNREACHABLE\",\"status\":\"FAILED\"}",
-                 host, port, fallback_port);
+                 safe_host, port, safe_path, fallback_port);
         rico_probe_set_telemetry(ctx, telemetry);
-        snprintf(ctx->message, sizeof(ctx->message), "T1008 target %s:%d unreachable", host, port);
+        snprintf(ctx->message, sizeof(ctx->message), "T1008 target %s:%d unreachable", safe_host, port);
         return RICO_PROBE_ERR_FAILED;
     }
 
-    const char *verdict = primary_ok
-        ? (fallback_ok ? "PRIMARY_AND_FALLBACK_CHANNELS_REACHABLE" : "PRIMARY_CHANNEL_REACHABLE")
-        : "FALLBACK_CHANNEL_FAILOVER_ACTIVE";
+    const char *verdict;
+    if ((primary_ok && primary_status == 429) || (fallback_ok && fallback_status == 429)) {
+        verdict = "RATE_LIMITED_429";
+    } else if (primary_ok && primary_status == 404 && (!fallback_ok || fallback_status == 404)) {
+        verdict = "ENDPOINT_NOT_FOUND_404";
+    } else if (primary_ok) {
+        verdict = fallback_ok ? "PRIMARY_AND_FALLBACK_CHANNELS_REACHABLE" : "PRIMARY_CHANNEL_REACHABLE";
+    } else {
+        verdict = "FALLBACK_CHANNEL_FAILOVER_ACTIVE";
+    }
 
-    char telemetry[1024];
+    char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1008\",\"live_probe_attempted\":true,\"target_reachable\":true,"
-             "\"target_host\":\"%s\",\"target_port\":%d,\"fallback_port\":%d,"
+             "\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"fallback_port\":%d,"
              "\"primary_reachable\":%s,\"primary_http_status\":%d,"
              "\"fallback_reachable\":%s,\"fallback_http_status\":%d,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             host, port, fallback_port,
+             safe_host, port, safe_path, fallback_port,
              primary_ok ? "true" : "false", primary_status,
              fallback_ok ? "true" : "false", fallback_status,
              verdict);
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message),
              "T1008 fallback channel check %s:%d (primary=%s, fallback=%s): %s",
-             host, port, primary_ok ? "up" : "down", fallback_ok ? "up" : "down", verdict);
+             safe_host, port, primary_ok ? "up" : "down", fallback_ok ? "up" : "down", verdict);
     return RICO_PROBE_OK;
 }
 

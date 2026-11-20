@@ -94,12 +94,14 @@ static int probe_t1021_004_execute(rico_probe_ctx_t *ctx) {
         close(sock);
     }
 
+    char safe_banner[128] = {0};
+    rico_probe_sanitize_json_ascii(banner, safe_banner, sizeof(safe_banner));
     const char *verdict = ssh_open ? "SSH_PORT_OPEN" : "SSH_PORT_CLOSED";
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"port\":22,\"target\":\"127.0.0.1\",\"open\":%s,\"banner_captured\":%s,\"banner\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             ssh_open ? "true" : "false", (banner[0] != '\0') ? "true" : "false",
-             banner, verdict);
+             ssh_open ? "true" : "false", (safe_banner[0] != '\0') ? "true" : "false",
+             safe_banner, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "SSH port 22 probe evaluated: %s", verdict);

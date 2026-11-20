@@ -52,13 +52,15 @@ static int probe_t1574_009_execute(rico_probe_ctx_t *ctx) {
         }
         RegCloseKey(hServices);
     }
+    char safe_unquoted[128] = {0};
+    rico_probe_sanitize_json_ascii(first_unquoted, safe_unquoted, sizeof(safe_unquoted));
     const char *verdict = (unquoted > 0) ? "UNQUOTED_SERVICE_IMAGE_PATH_DETECTED" : "SERVICE_IMAGE_PATHS_QUOTED";
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_os\":\"windows\",\"technique_id\":\"T1574.009\","
              "\"services_scanned\":%d,\"unquoted_count\":%d,\"first_unquoted_service\":\"%s\","
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             scanned, unquoted, first_unquoted, verdict);
+             scanned, unquoted, safe_unquoted, verdict);
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "T1574.009 Windows unquoted service path audit: %s", verdict);
     return RICO_PROBE_OK;
@@ -82,6 +84,9 @@ static int probe_t1574_009_execute(rico_probe_ctx_t *ctx) {
         verdict = "SERVICE_EXEC_PATHS_BOUNDARY_INTACT";
     }
 
+    char safe_unit[128] = {0};
+    rico_probe_sanitize_json_ascii(matched_unit, safe_unit, sizeof(safe_unit));
+
     char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1574.009\",\"etc_systemd_units\":%d,\"etc_systemd_writable\":%d,"
@@ -91,7 +96,7 @@ static int probe_t1574_009_execute(rico_probe_ctx_t *ctx) {
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              sys_units, sys_writable, usr_units, usr_writable,
-             exec_found ? "true" : "false", matched_unit,
+             exec_found ? "true" : "false", safe_unit,
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",

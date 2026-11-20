@@ -34,13 +34,15 @@ static int probe_t1574_010_execute(rico_probe_ctx_t *ctx) {
     int drv_files = 0, drv_writable = 0;
     char first_w[128] = {0};
     (void)rico_probe_scan_dir_directive("C:\\Windows\\System32\\drivers", NULL, &drv_files, &drv_writable, NULL, first_w, sizeof(first_w));
+    char safe_w[128] = {0};
+    rico_probe_sanitize_json_ascii(first_w, safe_w, sizeof(safe_w));
     const char *verdict = (drv_writable > 0) ? "WINDOWS_DRIVER_BINARY_WRITABLE" : "WINDOWS_SERVICE_FILES_HARDENED";
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_os\":\"windows\",\"technique_id\":\"T1574.010\","
              "\"drivers_scanned\":%d,\"drivers_writable\":%d,\"first_writable\":\"%s\","
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             drv_files, drv_writable, first_w, verdict);
+             drv_files, drv_writable, safe_w, verdict);
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "T1574.010 Windows service binary permissions audit: %s", verdict);
     return RICO_PROBE_OK;
@@ -62,6 +64,9 @@ static int probe_t1574_010_execute(rico_probe_ctx_t *ctx) {
         ? "SERVICE_DEFINITION_WRITABLE_WEAKNESS"
         : "SERVICES_FILE_PERMISSIONS_HARDENED";
 
+    char safe_w[128] = {0};
+    rico_probe_sanitize_json_ascii(first_w, safe_w, sizeof(safe_w));
+
     char telemetry[1280];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1574.010\",\"systemd_files\":%d,\"systemd_writable\":%d,"
@@ -71,7 +76,7 @@ static int probe_t1574_010_execute(rico_probe_ctx_t *ctx) {
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              sd_files, sd_writable, initd_files, initd_writable, libsd_files, libsd_writable,
-             first_w,
+             safe_w,
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",

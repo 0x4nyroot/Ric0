@@ -33,10 +33,12 @@ static int probe_t1082_execute(rico_probe_ctx_t *ctx) {
     char comp_name[MAX_COMPUTERNAME_LENGTH + 1] = {0};
     DWORD sz = sizeof(comp_name);
     GetComputerNameA(comp_name, &sz);
+    char safe_comp[128] = {0};
+    rico_probe_sanitize_json_ascii(comp_name, safe_comp, sizeof(safe_comp));
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"sysname\":\"Windows\",\"nodename\":\"%s\",\"release\":\"NT\",\"version\":\"10.0\",\"machine\":\"x86_64\",\"status\":\"DISCOVERED\"}",
-             comp_name);
+             safe_comp);
 #else
     struct utsname un;
     memset(&un, 0, sizeof(un));
@@ -45,10 +47,17 @@ static int probe_t1082_execute(rico_probe_ctx_t *ctx) {
         return RICO_PROBE_ERR_FAILED;
     }
 
+    char s_sys[64] = {0}, s_node[128] = {0}, s_rel[128] = {0}, s_ver[256] = {0}, s_mach[64] = {0};
+    rico_probe_sanitize_json_ascii(un.sysname, s_sys, sizeof(s_sys));
+    rico_probe_sanitize_json_ascii(un.nodename, s_node, sizeof(s_node));
+    rico_probe_sanitize_json_ascii(un.release, s_rel, sizeof(s_rel));
+    rico_probe_sanitize_json_ascii(un.version, s_ver, sizeof(s_ver));
+    rico_probe_sanitize_json_ascii(un.machine, s_mach, sizeof(s_mach));
+
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"sysname\":\"%s\",\"nodename\":\"%s\",\"release\":\"%s\",\"version\":\"%s\",\"machine\":\"%s\",\"status\":\"DISCOVERED\"}",
-             un.sysname, un.nodename, un.release, un.version, un.machine);
+             s_sys, s_node, s_rel, s_ver, s_mach);
 #endif
 
     rico_probe_set_telemetry(ctx, telemetry);
