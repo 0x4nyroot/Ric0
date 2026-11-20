@@ -383,6 +383,145 @@ int rico_probe_finish_multiuser_authz(
 );
 
 /* ============================================================================
+ * DYNAMIC HTTP REQUEST BINDING, BLIND TIMING, OAST CALLBACK, WS & H2/gRPC
+ * ============================================================================ */
+
+int rico_probe_bind_http_request(
+    const char *params_json,
+    const char *http_req,
+    size_t req_len,
+    char *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+typedef struct {
+    int concurrency;
+    int count_2xx;
+    int count_401_403;
+    int count_409_429;
+    int count_4xx_other;
+    int count_5xx;
+    int count_failed;
+    int last_status;
+    uint64_t burst_elapsed_ms;
+    char verdict[64];
+} rico_probe_burst_result_t;
+
+int rico_probe_concurrent_http_burst(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    size_t req_len,
+    int concurrency,
+    uint32_t timeout_sec,
+    rico_probe_burst_result_t *out_res
+);
+
+typedef struct {
+    uint64_t baseline_median_ms;
+    uint64_t baseline_max_ms;
+    uint64_t probe_median_ms;
+    uint64_t probe_min_ms;
+    int64_t delta_ms;
+    int baseline_status;
+    int probe_status;
+    int samples_run;
+    bool statistically_significant;
+    bool connection_reset;
+    char verdict[64];
+} rico_probe_time_stats_t;
+
+int rico_probe_measure_time_anomaly(
+    const char *target_host,
+    int target_port,
+    const char *baseline_req,
+    size_t baseline_len,
+    const char *probe_req,
+    size_t probe_len,
+    int samples,
+    uint64_t threshold_ms,
+    uint32_t timeout_sec,
+    rico_probe_time_stats_t *out_stats
+);
+
+typedef struct {
+    int listen_port;
+    int trigger_http_status;
+    bool trigger_sent;
+    bool callback_received;
+    bool nonce_matched;
+    bool timeout_or_reset;
+    char callback_url[256];
+    char observed_method[16];
+    char observed_path[256];
+    char observed_ua[128];
+    char verdict[64];
+} rico_probe_callback_result_t;
+
+int rico_probe_local_callback_audit(
+    const char *params_json,
+    const char *target_host,
+    int target_port,
+    const char *method,
+    const char *default_path,
+    uint32_t wait_ms,
+    uint32_t timeout_sec,
+    rico_probe_callback_result_t *out_res
+);
+
+typedef struct {
+    int http_status;
+    bool handshake_ok;
+    bool tls_established;
+    bool accept_verified;
+    bool frame_sent;
+    bool frame_received;
+    uint8_t recv_opcode;
+    size_t recv_payload_len;
+    char recv_payload[512];
+    char error_msg[128];
+} rico_probe_ws_response_t;
+
+int rico_probe_ws_exchange(
+    const char *target_host,
+    int target_port,
+    const char *path,
+    const char *origin,
+    const char *send_text,
+    uint32_t timeout_sec,
+    rico_probe_ws_response_t *out_resp
+);
+
+typedef struct {
+    bool connected;
+    bool tls_established;
+    bool h2_settings_acked;
+    bool response_headers_ok;
+    bool goaway_received;
+    int http_status;
+    int grpc_status;
+    char alpn_negotiated[32];
+    char grpc_message[192];
+    size_t data_len;
+    uint8_t data_preview[256];
+    char error_msg[128];
+} rico_probe_h2_response_t;
+
+int rico_probe_h2_grpc_exchange(
+    const char *target_host,
+    int target_port,
+    const char *method,
+    const char *path,
+    const char *content_type,
+    const uint8_t *grpc_msg,
+    size_t grpc_msg_len,
+    bool force_tls,
+    uint32_t timeout_sec,
+    rico_probe_h2_response_t *out_resp
+);
+
+/* ============================================================================
  * FILESYSTEM, REGISTRY & ZERO-RESIDUE AUDIT HELPERS
  * ============================================================================ */
 
