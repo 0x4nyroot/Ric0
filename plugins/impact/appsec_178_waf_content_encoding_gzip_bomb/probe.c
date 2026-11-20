@@ -67,11 +67,13 @@ static int probe_appsec_178_waf_content_encoding_gzip_bomb_execute(rico_probe_ct
     req_buf[hdr_len + sizeof(gzip_payload)] = '\0';
 
     rico_probe_http_response_t resp;
-    int ex_rc = rico_probe_http_exchange(target_host, target_port, req_buf, 2, &resp);
+    int ex_rc = rico_probe_http_exchange_len(target_host, target_port, req_buf, (size_t)hdr_len + sizeof(gzip_payload), 2, &resp);
 
     if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
         http_status = resp.http_status;
-        if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found")) {
+        if (http_status <= 0) {
+            verdict = "DEFENSE_CONNECTION_RESET";
+        } else if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found")) {
             verdict = "ENDPOINT_NOT_FOUND_404";
         } else if (http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")) {
             verdict = "RATE_LIMITED_429";
