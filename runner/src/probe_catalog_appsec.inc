@@ -354,6 +354,11 @@
 #include "../../plugins/discovery/appsec_353_caddy_admin_api_exposure/probe.c"
 #include "../../plugins/discovery/appsec_354_worker_health_queue_exposure/probe.c"
 #include "../../plugins/initial_access/appsec_355_api_mass_assignment_nested_owner/probe.c"
+#include "../../plugins/initial_access/appsec_356_concurrent_idempotency_race/probe.c"
+#include "../../plugins/initial_access/appsec_357_blind_ssrf_callback_time_audit/probe.c"
+#include "../../plugins/initial_access/appsec_358_blind_sqli_statistical_time/probe.c"
+#include "../../plugins/discovery/appsec_359_websocket_cswsh_frame_audit/probe.c"
+#include "../../plugins/discovery/appsec_360_http2_grpc_alpn_frame_audit/probe.c"
 
 /* Registration block */
 static void register_appsec_probes(void) {
@@ -712,4 +717,9 @@ static void register_appsec_probes(void) {
     probe_engine_register(&g_probe_appsec_353_caddy_admin_api_exposure);
     probe_engine_register(&g_probe_appsec_354_worker_health_queue_exposure);
     probe_engine_register(&g_probe_appsec_355_api_mass_assignment_nested_owner);
+    probe_engine_register(&g_probe_appsec_356_concurrent_idempotency_race);
+    probe_engine_register(&g_probe_appsec_357_blind_ssrf_callback_time_audit);
+    probe_engine_register(&g_probe_appsec_358_blind_sqli_statistical_time);
+    probe_engine_register(&g_probe_appsec_359_websocket_cswsh_frame_audit);
+    probe_engine_register(&g_probe_appsec_360_http2_grpc_alpn_frame_audit);
 }

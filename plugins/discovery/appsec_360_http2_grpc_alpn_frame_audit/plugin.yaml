@@ -1,0 +1,68 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-appsec-360-http2_grpc_alpn_frame_audit"
+  name: "Real HTTP/2 (h2 ALPN / h2c) & Length-Prefixed gRPC Frame Audit"
+  version: "1.0.0"
+  author: "Rric00 Security Lab"
+  description: "Speaks binary HTTP/2 preface, SETTINGS, HPACK HEADERS, and 5-byte length-prefixed gRPC frames (over h2 TLS ALPN or h2c prior knowledge) to audit gRPC reflection/health exposure and HTTP/2 enforcement."
+  category: "Modern API Security"
+mitre_attack:
+  tactic: "TA0007 - Discovery"
+  technique_id: "T1046"
+  matrix: "Enterprise"
+requirements:
+  target_os:
+    - "linux"
+    - "darwin"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+parameters:
+  target_host:
+    type: "string"
+    description: "Target HTTP/2 or gRPC host or IP"
+    default: "127.0.0.1"
+    required: false
+  target_port:
+    type: "integer"
+    description: "Target HTTP/2 or gRPC port"
+    default: 8081
+    min: 1
+    max: 65535
+    required: false
+  target_path:
+    type: "string"
+    description: "HTTP/2 or gRPC service path"
+    default: "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo"
+    required: false
+  api_prefix:
+    type: "string"
+    description: "Optional API prefix rewrite"
+    default: ""
+    required: false
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Transmits HTTP/2 GOAWAY frame and tears down socket with zero residue."
+evidence_contract:
+  expected_keys:
+    - "target_host"
+    - "target_port"
+    - "target_path"
+    - "http_status"
+    - "grpc_status"
+    - "alpn_negotiated"
+    - "verdict"
+    - "probe_id"
+  sha256_hashing: true
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_appsec_360_http2_grpc_alpn_frame_audit"
+  source: "probe.c"

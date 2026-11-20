@@ -1,0 +1,75 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-appsec-356-concurrent_idempotency_race"
+  name: "Concurrent HTTP Burst Idempotency & TOCTOU Race Condition Audit"
+  version: "1.0.0"
+  author: "Rric00 Security Lab"
+  description: "Pre-connects N parallel HTTP/TLS sockets and fires a synchronized request burst to empirically verify atomic idempotency and single-winner enforcement."
+  category: "Modern API Security"
+mitre_attack:
+  tactic: "TA0001 - Initial Access"
+  technique_id: "T1190"
+  matrix: "Enterprise"
+requirements:
+  target_os:
+    - "linux"
+    - "darwin"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+parameters:
+  target_host:
+    type: "string"
+    description: "Target web backend host or IP"
+    default: "127.0.0.1"
+    required: false
+  target_port:
+    type: "integer"
+    description: "Target web HTTP/TLS port"
+    default: 8081
+    min: 1
+    max: 65535
+    required: false
+  target_path:
+    type: "string"
+    description: "Mutating endpoint path under concurrency validation"
+    default: "/api/v1/checkout/redeem"
+    required: false
+  api_prefix:
+    type: "string"
+    description: "Optional API prefix rewrite"
+    default: ""
+    required: false
+  concurrency:
+    type: "integer"
+    description: "Number of simultaneous pre-connected burst sockets (2-16)"
+    default: 8
+    min: 2
+    max: 16
+    required: false
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Closes all burst sockets and securely wipes request buffers with zero residue."
+evidence_contract:
+  expected_keys:
+    - "target_host"
+    - "target_port"
+    - "target_path"
+    - "concurrency"
+    - "count_2xx"
+    - "count_409_429"
+    - "verdict"
+    - "probe_id"
+  sha256_hashing: true
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_appsec_356_concurrent_idempotency_race"
+  source: "probe.c"
