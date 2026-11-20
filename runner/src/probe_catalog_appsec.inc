@@ -349,6 +349,11 @@
 #include "../../plugins/credential_access/appsec_348_crypto_cookie_predictable_entropy/probe.c"
 #include "../../plugins/discovery/appsec_349_error_500_verbose_sql_db_banner/probe.c"
 #include "../../plugins/discovery/appsec_350_api_deprecated_v0_shadow_route/probe.c"
+#include "../../plugins/credential_access/appsec_351_redis_resp_unauth_audit/probe.c"
+#include "../../plugins/discovery/appsec_352_redis_config_command_exposure/probe.c"
+#include "../../plugins/discovery/appsec_353_caddy_admin_api_exposure/probe.c"
+#include "../../plugins/discovery/appsec_354_worker_health_queue_exposure/probe.c"
+#include "../../plugins/initial_access/appsec_355_api_mass_assignment_nested_owner/probe.c"
 
 /* Registration block */
 static void register_appsec_probes(void) {
@@ -702,4 +707,9 @@ static void register_appsec_probes(void) {
     probe_engine_register(&g_probe_appsec_348_crypto_cookie_predictable_entropy);
     probe_engine_register(&g_probe_appsec_349_error_500_verbose_sql_db_banner);
     probe_engine_register(&g_probe_appsec_350_api_deprecated_v0_shadow_route);
+    probe_engine_register(&g_probe_appsec_351_redis_resp_unauth_audit);
+    probe_engine_register(&g_probe_appsec_352_redis_config_command_exposure);
+    probe_engine_register(&g_probe_appsec_353_caddy_admin_api_exposure);
+    probe_engine_register(&g_probe_appsec_354_worker_health_queue_exposure);
+    probe_engine_register(&g_probe_appsec_355_api_mass_assignment_nested_owner);
 }

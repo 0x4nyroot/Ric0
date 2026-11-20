@@ -1,0 +1,161 @@
+/*
+ * Rric00 Evidence-Driven Security Validation Platform
+ * plugin-appsec-354-worker_health_queue_exposure - Worker Queue / Metrics Auth Audit
+ * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C11.
+ */
+
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include <ctype.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "rico_probe.h"
+
+static bool w354_ci_contains(const char *hay, const char *needle) {
+    if (!hay || !needle || !*needle) return false;
+    for (const char *h = hay; *h; h++) {
+        const char *hp = h;
+        const char *np = needle;
+        while (*hp && *np && tolower((unsigned char)*hp) == tolower((unsigned char)*np)) {
+            hp++;
+            np++;
+        }
+        if (!*np) return true;
+    }
+    return false;
+}
+
+static int probe_appsec_354_worker_health_queue_exposure_pre_check(rico_probe_ctx_t *ctx) {
+    if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
+    if (!rico_probe_is_supported_on_current_host(ctx->def)) {
+        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s", ctx->def->plugin_id);
+        return RICO_PROBE_ERR_PRECHECK;
+    }
+    return RICO_PROBE_OK;
+}
+
+static int probe_appsec_354_worker_health_queue_exposure_execute(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+
+    char target_host[128] = "127.0.0.1";
+    int target_port = 3455;
+    int timeout_sec = 5;
+    char target_path[512] = "/metrics";
+
+    if (ctx->params_json && ctx->params_json[0] != '\0') {
+        rico_probe_param_get_str(ctx->params_json, "target_host", target_host, sizeof(target_host), "127.0.0.1");
+        int64_t p = rico_probe_param_get_int(ctx->params_json, "target_port", 3455);
+        if (p > 0 && p <= 65535) target_port = (int)p;
+        int64_t t = rico_probe_param_get_int(ctx->params_json, "timeout_sec", 5);
+        if (t > 0 && t <= 30) timeout_sec = (int)t;
+    }
+
+    if (rico_probe_resolve_http_path(ctx->params_json, "/metrics", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    char req_buf[2048];
+    int n_req = snprintf(req_buf, sizeof(req_buf),
+                         "GET %s HTTP/1.1\r\n"
+                         "Host: %s:%d\r\n"
+                         "User-Agent: Rric00-AppSec-Probe/354\r\n"
+                         "Connection: close\r\n\r\n",
+                         target_path, target_host, target_port);
+    if (n_req <= 0 || (size_t)n_req >= sizeof(req_buf)) {
+        rico_probe_secure_zero(req_buf, sizeof(req_buf));
+        return RICO_PROBE_ERR_INTERNAL;
+    }
+
+    rico_probe_http_response_t resp;
+    memset(&resp, 0, sizeof(resp));
+    int rc = rico_probe_http_exchange(target_host, target_port, req_buf, (uint32_t)timeout_sec, &resp);
+    rico_probe_secure_zero(req_buf, sizeof(req_buf));
+
+    const char *verdict = "TARGET_UNREACHABLE";
+    int http_status = resp.http_status;
+    const char *bsep = strstr(resp.resp_buf, "\r\n\r\n");
+    const char *body = bsep ? (bsep + 4) : "";
+
+    if (!resp.connection_success) {
+        verdict = "TARGET_UNREACHABLE";
+        http_status = 0;
+    } else if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
+        verdict = "DEFENSE_CONNECTION_RESET";
+        http_status = 0;
+    } else if (resp.http_status == 404) {
+        verdict = "ENDPOINT_NOT_FOUND_404";
+    } else if (resp.http_status == 429) {
+        verdict = "RATE_LIMITED_429";
+    } else if (resp.http_status == 422) {
+        verdict = "INVALID_ID_FORMAT_REJECTED_422";
+    } else if (resp.http_status == 401 || resp.http_status == 403 || resp.http_status == 400) {
+        verdict = "METRICS_OR_QUEUE_AUTH_PROTECTED";
+    } else if (resp.http_status == 200 &&
+               (w354_ci_contains(body, "# HELP") ||
+                w354_ci_contains(body, "# TYPE") ||
+                w354_ci_contains(body, "bull") ||
+                w354_ci_contains(body, "waiting") ||
+                w354_ci_contains(body, "ready"))) {
+        verdict = "WORKER_METRICS_OR_QUEUE_EXPOSED";
+    } else {
+        verdict = "NO_SENSITIVE_DATA_RETURNED";
+    }
+
+    rico_probe_secure_zero(&resp, sizeof(resp));
+
+    char escaped_path[1024];
+    rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
+
+    char telemetry[1536];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
+             "\"http_status\":%d,\"verdict\":\"%s\","
+             "\"probe_id\":\"plugin-appsec-354-worker_health_queue_exposure\",\"status\":\"EVALUATED\"}",
+             target_host, target_port, escaped_path, http_status, verdict);
+
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "Worker Queue / Metrics Exposure Audit evaluated: %s", verdict);
+    rico_probe_secure_zero(telemetry, sizeof(telemetry));
+    rico_probe_secure_zero(escaped_path, sizeof(escaped_path));
+    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
+}
+
+static int probe_appsec_354_worker_health_queue_exposure_gather_evidence(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+    return rico_probe_add_evidence(ctx, "appsec_validation_worker_health_queue_exposure", "appsec-354-artifact", ctx->telemetry_json);
+}
+
+static int probe_appsec_354_worker_health_queue_exposure_cleanup(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+    ctx->cleanup_success = true;
+    return RICO_PROBE_OK;
+}
+
+static int probe_appsec_354_worker_health_queue_exposure_verify_zero_residue(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+    ctx->system_residue_detected = false;
+    return RICO_PROBE_OK;
+}
+
+const rico_probe_def_t g_probe_appsec_354_worker_health_queue_exposure = {
+    .plugin_id           = "plugin-appsec-354-worker_health_queue_exposure",
+    .name                = "Worker Queue, Readiness & Prometheus Metrics Authentication Audit",
+    .technique_id        = "T1082",
+    .tactic              = "discovery",
+    .description         = "Audits operational metrics and queue health routes (/metrics, /queues, /health/ready) for unauthenticated disclosure.",
+    .version             = "1.0.0",
+    .supported_platforms = RICO_PLATFORM_LINUX | RICO_PLATFORM_WINDOWS | RICO_PLATFORM_MACOS,
+    .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
+    .pre_check           = probe_appsec_354_worker_health_queue_exposure_pre_check,
+    .execute             = probe_appsec_354_worker_health_queue_exposure_execute,
+    .gather_evidence     = probe_appsec_354_worker_health_queue_exposure_gather_evidence,
+    .cleanup             = probe_appsec_354_worker_health_queue_exposure_cleanup,
+    .verify_zero_residue = probe_appsec_354_worker_health_queue_exposure_verify_zero_residue,
+};
