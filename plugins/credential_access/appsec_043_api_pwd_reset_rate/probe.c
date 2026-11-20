@@ -62,6 +62,9 @@ static int probe_appsec_043_api_pwd_reset_rate_execute(rico_probe_ctx_t *ctx) {
                  resolved_path, target_host, body_len, body);
 
         rico_probe_http_response_t resp;
+
+
+        memset(&resp, 0, sizeof(resp));
         int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
         if (ex_rc != RICO_PROBE_OK || !resp.connection_success) {
             break;
@@ -83,6 +86,8 @@ static int probe_appsec_043_api_pwd_reset_rate_execute(rico_probe_ctx_t *ctx) {
             verdict = "RATE_LIMIT_THROTTLED_429";
         } else if (not_found_count == connected_bursts) {
             verdict = "ENDPOINT_NOT_FOUND_404";
+        } else if (http_status == 422) {
+            verdict = "INVALID_ID_FORMAT_REJECTED_422";
         } else {
             verdict = "NO_RATE_LIMIT_DETECTED";
         }
@@ -94,6 +99,7 @@ static int probe_appsec_043_api_pwd_reset_rate_execute(rico_probe_ctx_t *ctx) {
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "API Password Reset Endpoint Flooding Canary evaluated: %s", verdict);
+    rico_probe_secure_zero(telemetry, sizeof(telemetry));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
