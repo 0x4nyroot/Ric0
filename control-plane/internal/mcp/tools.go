@@ -349,6 +349,42 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "string",
 							Description: "Optional session Cookie value for User B (victim/owner baseline) in multi-user BOLA/IDOR probes",
 						},
+						"http_method": {
+							Type:        "string",
+							Description: "Optional HTTP method override (GET, POST, PUT, PATCH, DELETE) for parameter/JSON body probes",
+						},
+						"param_name": {
+							Type:        "string",
+							Description: "Optional query/form parameter name override replacing default query key (e.g. 'search' instead of 'q')",
+						},
+						"json_field": {
+							Type:        "string",
+							Description: "Optional JSON body field name to bind probe payload as JSON (e.g. 'email' -> {\"email\":\"<payload>\"})",
+						},
+						"content_type": {
+							Type:        "string",
+							Description: "Optional body Content-Type override (application/json or application/x-www-form-urlencoded)",
+						},
+						"body_template": {
+							Type:        "string",
+							Description: "Optional JSON/body template containing {{PAYLOAD}} placeholder",
+						},
+						"callback_host": {
+							Type:        "string",
+							Description: "Optional callback host/IP reachable from target for blind SSRF local OAST verification",
+						},
+						"concurrency": {
+							Type:        "integer",
+							Description: "Concurrent socket burst count for idempotency/race probes (2-16)",
+						},
+						"samples": {
+							Type:        "integer",
+							Description: "Sample count per phase for statistical time-based blind probes (2-5)",
+						},
+						"delay_threshold_ms": {
+							Type:        "integer",
+							Description: "Latency delta threshold in milliseconds for statistical blind probes (500-5000)",
+						},
 						"timeout_sec": {
 							Type:        "integer",
 							Description: "Per-HTTP exchange socket timeout in seconds forwarded to C probe (1-60)",
@@ -495,6 +531,34 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "string",
 							Description: "Optional session Cookie for User B (victim/owner baseline)",
 						},
+						"http_method": {
+							Type:        "string",
+							Description: "Optional HTTP method override (GET, POST, PUT, PATCH, DELETE) propagated to compatible probes",
+						},
+						"param_name": {
+							Type:        "string",
+							Description: "Optional query/form parameter name override propagated to compatible probes",
+						},
+						"json_field": {
+							Type:        "string",
+							Description: "Optional JSON body field name propagated to compatible probes",
+						},
+						"content_type": {
+							Type:        "string",
+							Description: "Optional body Content-Type override (application/json or application/x-www-form-urlencoded)",
+						},
+						"body_template": {
+							Type:        "string",
+							Description: "Optional JSON/body template containing {{PAYLOAD}} placeholder",
+						},
+						"callback_host": {
+							Type:        "string",
+							Description: "Optional callback host/IP reachable from target for blind SSRF verification",
+						},
+						"concurrency": {
+							Type:        "integer",
+							Description: "Concurrent socket burst count for idempotency/race probes (2-16)",
+						},
 						"auto_discover": {
 							Type:        "boolean",
 							Description: "When true, automatically discovers OpenAPI/Swagger/HTML routes on target and runs matching AppSec probes against each route",
@@ -560,6 +624,59 @@ func BuiltinTools() []RegisteredTool {
 				},
 			},
 			Handler: handleCampaignRun,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_workflow_run",
+				Description: "Execute a stateful multi-step HTTP/TLS validation workflow with JSON/header/cookie variable extraction ({{var}}) and synchronized parallel barrier steps for idempotency/race testing, persisted to the WORM audit ledger.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"campaign_id": {
+							Type:        "string",
+							Description: "Optional campaign UUID under which workflow validation is recorded",
+						},
+						"target_host": {
+							Type:        "string",
+							Description: "Target web backend host or IP (default: 127.0.0.1)",
+						},
+						"target_port": {
+							Type:        "integer",
+							Description: "Target web HTTP/TLS TCP port (default: 80, or 443 when use_tls=true)",
+						},
+						"use_tls": {
+							Type:        "boolean",
+							Description: "Use HTTPS/TLS transport (auto-enabled on port 443/8443)",
+						},
+						"auth_token": {
+							Type:        "string",
+							Description: "Optional default Bearer JWT/API token for workflow requests",
+						},
+						"cookie": {
+							Type:        "string",
+							Description: "Optional default Cookie header for workflow requests",
+						},
+						"vars": {
+							Type:        "object",
+							Description: "Optional initial workflow variable bindings referenced via {{var}}",
+						},
+						"steps": {
+							Type:        "array",
+							Description: "Ordered workflow steps ({name, method, path, headers, body, extract_json, extract_header, extract_cookie, concurrency, assert_status})",
+						},
+						"scope_token": {
+							Type:        "string",
+							Description: "Signed Ed25519 scope authorization token",
+						},
+						"timeout_seconds": {
+							Type:        "integer",
+							Description: "HTTP request timeout in seconds (1-60, default: 15)",
+						},
+					},
+					Required: []string{"steps"},
+				},
+			},
+			Handler: handleWorkflowRun,
 		},
 		{
 			Tool: Tool{
@@ -1672,6 +1789,95 @@ func mergeProbeRuntimeParams(args map[string]any, targetHost string) (string, ma
 		merged["timeout_sec"] = ts
 	}
 
+	if rawMeth, exists := merged["http_method"]; !exists || rawMeth == nil {
+		rawMeth = args["http_method"]
+		if rawMeth != nil {
+			merged["http_method"] = rawMeth
+		}
+	}
+	if rawMeth, exists := merged["http_method"]; exists && rawMeth != nil {
+		ms, ok := rawMeth.(string)
+		if !ok {
+			return "", nil, fmt.Errorf("http_method must be a string")
+		}
+		up := strings.ToUpper(strings.TrimSpace(ms))
+		if up == "" {
+			delete(merged, "http_method")
+		} else {
+			switch up {
+			case "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS":
+				merged["http_method"] = up
+			default:
+				return "", nil, fmt.Errorf("http_method %q must be one of GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS", up)
+			}
+		}
+	}
+
+	for _, key := range []string{"param_name", "json_field", "content_type", "callback_host", "callback_bind_host", "callback_url", "ws_origin"} {
+		rawVal, exists := merged[key]
+		if !exists || rawVal == nil {
+			rawVal = args[key]
+		}
+		if rawVal == nil {
+			continue
+		}
+		s, ok := rawVal.(string)
+		if !ok {
+			return "", nil, fmt.Errorf("%s must be a string", key)
+		}
+		trimmed := strings.TrimSpace(s)
+		if trimmed == "" {
+			delete(merged, key)
+			continue
+		}
+		if hasHTTPControlOrSpace(trimmed) {
+			return "", nil, fmt.Errorf("%s contains invalid control or whitespace characters", key)
+		}
+		merged[key] = trimmed
+	}
+
+	rawBodyTmpl, existsBT := merged["body_template"]
+	if !existsBT || rawBodyTmpl == nil {
+		rawBodyTmpl = args["body_template"]
+	}
+	if rawBodyTmpl != nil {
+		s, ok := rawBodyTmpl.(string)
+		if !ok {
+			return "", nil, fmt.Errorf("body_template must be a string")
+		}
+		trimmed := strings.TrimSpace(s)
+		if hasCRLFOrCtrl(trimmed) {
+			return "", nil, fmt.Errorf("body_template contains invalid CR/LF or control characters")
+		}
+		if trimmed != "" {
+			merged["body_template"] = trimmed
+		}
+	}
+
+	for _, ikey := range []struct {
+		name string
+		min  int
+		max  int
+	}{
+		{"concurrency", 2, 16},
+		{"samples", 2, 5},
+		{"delay_threshold_ms", 500, 5000},
+		{"wait_ms", 200, 5000},
+	} {
+		rawV, exists := merged[ikey.name]
+		if !exists || rawV == nil {
+			rawV = args[ikey.name]
+		}
+		if rawV == nil {
+			continue
+		}
+		iv := parseTimeoutArg(rawV, -1)
+		if iv < ikey.min || iv > ikey.max {
+			return "", nil, fmt.Errorf("%s must be between %d and %d", ikey.name, ikey.min, ikey.max)
+		}
+		merged[ikey.name] = iv
+	}
+
 	if targetHost != "" {
 		if _, hasHost := merged["target_host"]; !hasHost {
 			if _, topHostProvided := args["target_host"]; topHostProvided || targetHost != "127.0.0.1" {
@@ -2597,15 +2803,50 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 	allClean := true
 	anyResidue := false
 
+	discoveredByPath := make(map[string]discoveredEndpoint, len(discovered))
+	for _, ep := range discovered {
+		discoveredByPath[ep.Path] = ep
+	}
+	acceptsFieldBinding := func(pid string) bool {
+		low := strings.ToLower(pid)
+		for _, tok := range []string{
+			"sqli", "nosql", "ssti", "ssrf", "xss", "xxe", "orm",
+			"blind", "mass_assignment", "race", "cmd_inject", "command_inject",
+			"path_traversal", "ldap", "xpath", "deserial",
+		} {
+			if strings.Contains(low, tok) {
+				return true
+			}
+		}
+		return false
+	}
+
 	for _, item := range execItems {
 		pid := item.pluginID
 		runParamsJSON := paramsJSON
 		if item.targetPath != "" {
-			perProbeMap := make(map[string]any, len(mergedParams)+1)
+			perProbeMap := make(map[string]any, len(mergedParams)+5)
 			for k, v := range mergedParams {
 				perProbeMap[k] = v
 			}
 			perProbeMap["target_path"] = item.targetPath
+			if ep, ok := discoveredByPath[item.targetPath]; ok && acceptsFieldBinding(pid) {
+				if _, hasM := perProbeMap["http_method"]; !hasM && ep.PreferredMethod != "" {
+					perProbeMap["http_method"] = ep.PreferredMethod
+				}
+				_, hasJF := perProbeMap["json_field"]
+				_, hasPN := perProbeMap["param_name"]
+				if !hasJF && !hasPN {
+					if len(ep.BodyFields) > 0 {
+						perProbeMap["json_field"] = ep.BodyFields[0]
+						if ep.ContentType != "" {
+							perProbeMap["content_type"] = ep.ContentType
+						}
+					} else if len(ep.QueryParams) > 0 {
+						perProbeMap["param_name"] = ep.QueryParams[0]
+					}
+				}
+			}
 			if pb, mErr := json.Marshal(perProbeMap); mErr == nil {
 				runParamsJSON = string(pb)
 			}

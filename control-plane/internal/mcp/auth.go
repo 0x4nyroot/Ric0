@@ -71,6 +71,7 @@ var toolRequiredRole = map[string]string{
 	"rico_execute_probe":   RoleOperator,
 	"rico_campaign_create": RoleOperator,
 	"rico_campaign_run":    RoleOperator,
+	"rico_workflow_run":    RoleOperator,
 
 	// Cryptographic scope token signing (admin tier)
 	"rico_scope_generate_token": RoleAdmin,

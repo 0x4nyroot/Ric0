@@ -22,17 +22,22 @@ const (
 )
 
 var (
-	reAttrRoute = regexp.MustCompile(`(?i)(?:href|src|action|data-url)\s*=\s*["']([^"'#?\s>]+(?:\?[^"'\s>]*)?)["']`)
-	reJSRoute   = regexp.MustCompile(`["'](/(?:api|v[0-9]+|graphql|auth|oauth|admin|users?|webhook|upload|search|actuator|metrics|ws)[^"'\s\\<>]*)["']`)
-	reSitemap   = regexp.MustCompile(`(?i)<loc>\s*([^<\s]+)\s*</loc>`)
+	reAttrRoute  = regexp.MustCompile(`(?i)(?:href|src|action|data-url)\s*=\s*["']([^"'#?\s>]+(?:\?[^"'\s>]*)?)["']`)
+	reJSRoute    = regexp.MustCompile(`["'](/(?:api|v[0-9]+|graphql|auth|oauth|admin|users?|webhook|upload|search|actuator|metrics|ws)[^"'\s\\<>]*)["']`)
+	reSitemap    = regexp.MustCompile(`(?i)<loc>\s*([^<\s]+)\s*</loc>`)
+	reInputField = regexp.MustCompile(`(?i)<(?:input|textarea|select)\b[^>]*\bname\s*=\s*["']([a-zA-Z0-9_.-]{1,64})["']`)
 )
 
 type discoveredEndpoint struct {
-	Path               string   `json:"path"`
-	Methods            []string `json:"methods"`
-	Sources            []string `json:"sources"`
-	Category           string   `json:"category"`
-	RecommendedProbes  []string `json:"recommended_probes"`
+	Path              string   `json:"path"`
+	Methods           []string `json:"methods"`
+	Sources           []string `json:"sources"`
+	Category          string   `json:"category"`
+	RecommendedProbes []string `json:"recommended_probes"`
+	QueryParams       []string `json:"query_params,omitempty"`
+	BodyFields        []string `json:"body_fields,omitempty"`
+	ContentType       string   `json:"content_type,omitempty"`
+	PreferredMethod   string   `json:"preferred_method,omitempty"`
 }
 
 type discoveryOptions struct {
@@ -279,6 +284,135 @@ func concreteOpenAPIPath(tpl string) string {
 	return b.String()
 }
 
+func appendUniqueString(slice []string, val string) []string {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return slice
+	}
+	for _, existing := range slice {
+		if existing == val {
+			return slice
+		}
+	}
+	return append(slice, val)
+}
+
+func resolveOpenAPISchemaRef(doc map[string]any, node map[string]any, depth int) map[string]any {
+	if node == nil || depth > 4 {
+		return node
+	}
+	ref, _ := node["$ref"].(string)
+	if ref == "" || !strings.HasPrefix(ref, "#/") {
+		return node
+	}
+	parts := strings.Split(strings.TrimPrefix(ref, "#/"), "/")
+	var cur any = doc
+	for _, seg := range parts {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return node
+		}
+		cur, ok = m[seg]
+		if !ok {
+			return node
+		}
+	}
+	if resolved, ok := cur.(map[string]any); ok {
+		return resolveOpenAPISchemaRef(doc, resolved, depth+1)
+	}
+	return node
+}
+
+func extractSchemaProperties(doc map[string]any, schemaMap map[string]any, depth int) []string {
+	if schemaMap == nil || depth > 4 {
+		return nil
+	}
+	resolved := resolveOpenAPISchemaRef(doc, schemaMap, depth)
+	var fields []string
+	if props, ok := resolved["properties"].(map[string]any); ok {
+		for k := range props {
+			fields = appendUniqueString(fields, k)
+		}
+	}
+	if allOf, ok := resolved["allOf"].([]any); ok {
+		for _, sub := range allOf {
+			if subMap, ok := sub.(map[string]any); ok {
+				for _, f := range extractSchemaProperties(doc, subMap, depth+1) {
+					fields = appendUniqueString(fields, f)
+				}
+			}
+		}
+	}
+	sort.Strings(fields)
+	return fields
+}
+
+func extractOpenAPIOpParams(doc map[string]any, opMap map[string]any) ([]string, []string, string) {
+	var qParams []string
+	var bFields []string
+	var contentType string
+
+	collectParamList := func(rawParams any) {
+		plist, ok := rawParams.([]any)
+		if !ok {
+			return
+		}
+		for _, item := range plist {
+			pm, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			pm = resolveOpenAPISchemaRef(doc, pm, 0)
+			inLoc, _ := pm["in"].(string)
+			name, _ := pm["name"].(string)
+			switch strings.ToLower(strings.TrimSpace(inLoc)) {
+			case "query":
+				qParams = appendUniqueString(qParams, name)
+			case "formdata":
+				if contentType == "" {
+					contentType = "application/x-www-form-urlencoded"
+				}
+				bFields = appendUniqueString(bFields, name)
+			case "body":
+				if schema, ok := pm["schema"].(map[string]any); ok {
+					if contentType == "" {
+						contentType = "application/json"
+					}
+					for _, f := range extractSchemaProperties(doc, schema, 0) {
+						bFields = appendUniqueString(bFields, f)
+					}
+				}
+			}
+		}
+	}
+
+	collectParamList(opMap["parameters"])
+
+	if reqBody, ok := opMap["requestBody"].(map[string]any); ok {
+		reqBody = resolveOpenAPISchemaRef(doc, reqBody, 0)
+		if contentMap, ok := reqBody["content"].(map[string]any); ok {
+			for _, ctCandidate := range []string{"application/json", "application/x-www-form-urlencoded"} {
+				mediaObj, ok := contentMap[ctCandidate].(map[string]any)
+				if !ok {
+					continue
+				}
+				if contentType == "" {
+					contentType = ctCandidate
+				}
+				if schema, ok := mediaObj["schema"].(map[string]any); ok {
+					for _, f := range extractSchemaProperties(doc, schema, 0) {
+						bFields = appendUniqueString(bFields, f)
+					}
+				}
+			}
+		}
+	}
+
+	sort.Strings(qParams)
+	sort.Strings(bFields)
+	return qParams, bFields, contentType
+}
+
 func classifyAndRecommendProbes(route string) (string, []string) {
 	lower := strings.ToLower(route)
 	switch {
@@ -290,6 +424,18 @@ func classifyAndRecommendProbes(route string) (string, []string) {
 			"plugin-appsec-292-graphql_mutation_over_get_csrf",
 			"plugin-appsec-295-graphql_field_suggestion_schema_oracle",
 		}
+	case strings.Contains(lower, "grpc"):
+		return "grpc", []string{
+			"plugin-appsec-360-http2_grpc_alpn_frame_audit",
+			"plugin-appsec-296-grpc_h2c_cleartext_upgrade",
+			"plugin-appsec-297-grpc_status_message_trace_leak",
+		}
+	case strings.Contains(lower, "/ws") || strings.Contains(lower, "websocket") || strings.Contains(lower, "socket"):
+		return "websocket", []string{
+			"plugin-appsec-359-websocket_cswsh_frame_audit",
+			"plugin-appsec-125-websocket_cswsh_origin",
+			"plugin-appsec-126-websocket_unauth_handshake",
+		}
 	case strings.Contains(lower, "login") || strings.Contains(lower, "auth") || strings.Contains(lower, "token") || strings.Contains(lower, "oauth") || strings.Contains(lower, "sso"):
 		return "auth", []string{
 			"plugin-appsec-026-jwt_none_alg",
@@ -298,12 +444,19 @@ func classifyAndRecommendProbes(route string) (string, []string) {
 			"plugin-appsec-261-sqli_unicode_escape_json_waf_bypass",
 			"plugin-appsec-267-nosql_mongodb_expr_operator",
 		}
+	case strings.Contains(lower, "redeem") || strings.Contains(lower, "coupon") || strings.Contains(lower, "checkout") || strings.Contains(lower, "transfer") || strings.Contains(lower, "claim"):
+		return "transactional_race", []string{
+			"plugin-appsec-356-concurrent_idempotency_race",
+			"plugin-appsec-253-authz_negative_quantity_price_logic",
+			"plugin-appsec-355-api_mass_assignment_nested_owner",
+			"plugin-appsec-250-authz_json_patch_rfc6902_privesc",
+		}
 	case strings.Contains(lower, "admin") || strings.Contains(lower, "user") || strings.Contains(lower, "profile") || strings.Contains(lower, "account") || strings.Contains(lower, "order") || strings.Contains(lower, "payment") || strings.Contains(lower, "fatura"):
 		return "authz_resource", []string{
 			"plugin-appsec-246-authz_x_impersonate_user_header",
 			"plugin-appsec-248-authz_case_trailing_slash_acl_bypass",
 			"plugin-appsec-250-authz_json_patch_rfc6902_privesc",
-			"plugin-appsec-253-authz_negative_quantity_price_logic",
+			"plugin-appsec-355-api_mass_assignment_nested_owner",
 			"plugin-appsec-257-authz_uuidv1_timestamp_predictable",
 		}
 	case strings.Contains(lower, "upload") || strings.Contains(lower, "import") || strings.Contains(lower, "file") || strings.Contains(lower, "export") || strings.Contains(lower, "pdf"):
@@ -318,17 +471,18 @@ func classifyAndRecommendProbes(route string) (string, []string) {
 		return "injection_search", []string{
 			"plugin-appsec-262-sqli_mysql_version_comment_bypass",
 			"plugin-appsec-263-sqli_postgres_dollar_quote_bypass",
+			"plugin-appsec-358-blind_sqli_statistical_time",
 			"plugin-appsec-269-nosql_elasticsearch_script_query",
 			"plugin-appsec-273-orm_typeorm_find_relations_leak",
 			"plugin-appsec-279-ssti_mako_python_block",
 		}
 	case strings.Contains(lower, "webhook") || strings.Contains(lower, "fetch") || strings.Contains(lower, "proxy") || strings.Contains(lower, "callback"):
 		return "ssrf_webhook", []string{
+			"plugin-appsec-357-blind_ssrf_callback_time_audit",
 			"plugin-appsec-259-authz_webhook_event_type_spoof",
 			"plugin-appsec-311-ssrf_ipv6_ula_fc00_bypass",
 			"plugin-appsec-312-ssrf_dns_nipio_wildcard_bypass",
 			"plugin-appsec-313-ssrf_url_userinfo_at_confusion",
-			"plugin-appsec-345-crypto_timing_hmac_compare_probe",
 		}
 	default:
 		return "api_general", []string{
@@ -345,15 +499,15 @@ func discoverTargetEndpoints(ctx context.Context, opts discoveryOptions) (map[st
 	client := newDiscoveryHTTPClient(opts)
 
 	routeMap := make(map[string]*discoveredEndpoint)
-	addRoute := func(rawPath, method, source string) {
+	addRoute := func(rawPath, method, source string) *discoveredEndpoint {
 		norm := normalizeCandidateRoute(rawPath)
 		if norm == "" {
-			return
+			return nil
 		}
 		ep, exists := routeMap[norm]
 		if !exists {
 			if len(routeMap) >= opts.MaxEndpoints {
-				return
+				return nil
 			}
 			cat, recs := classifyAndRecommendProbes(norm)
 			ep = &discoveredEndpoint{
@@ -367,27 +521,15 @@ func discoverTargetEndpoints(ctx context.Context, opts discoveryOptions) (map[st
 		}
 		if method != "" {
 			upperM := strings.ToUpper(method)
-			found := false
-			for _, m := range ep.Methods {
-				if m == upperM {
-					found = true
-					break
-				}
-			}
-			if !found {
-				ep.Methods = append(ep.Methods, upperM)
+			ep.Methods = appendUniqueString(ep.Methods, upperM)
+			if ep.PreferredMethod == "" {
+				ep.PreferredMethod = upperM
+			} else if upperM == "POST" || upperM == "PUT" || upperM == "PATCH" {
+				ep.PreferredMethod = upperM
 			}
 		}
-		foundSrc := false
-		for _, s := range ep.Sources {
-			if s == source {
-				foundSrc = true
-				break
-			}
-		}
-		if !foundSrc {
-			ep.Sources = append(ep.Sources, source)
-		}
+		ep.Sources = appendUniqueString(ep.Sources, source)
+		return ep
 	}
 
 	// 1. OpenAPI v3 / Swagger v2 probing
@@ -428,13 +570,37 @@ func discoverTargetEndpoints(ctx context.Context, opts discoveryOptions) (map[st
 				fullPath = apiPrefixDetected + "/" + strings.TrimPrefix(fullPath, "/")
 			}
 			itemMap, _ := rawItem.(map[string]any)
+			pathLevelQ, pathLevelB, pathLevelCT := extractOpenAPIOpParams(doc, itemMap)
 			addedMethod := false
-			for mKey := range itemMap {
+			for mKey, opRaw := range itemMap {
 				up := strings.ToUpper(mKey)
 				switch up {
 				case "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD":
-					addRoute(fullPath, up, "openapi:"+specPath)
+					ep := addRoute(fullPath, up, "openapi:"+specPath)
 					addedMethod = true
+					if ep != nil {
+						for _, qp := range pathLevelQ {
+							ep.QueryParams = appendUniqueString(ep.QueryParams, qp)
+						}
+						for _, bf := range pathLevelB {
+							ep.BodyFields = appendUniqueString(ep.BodyFields, bf)
+						}
+						if ep.ContentType == "" && pathLevelCT != "" {
+							ep.ContentType = pathLevelCT
+						}
+						if opMap, ok := opRaw.(map[string]any); ok {
+							opQ, opB, opCT := extractOpenAPIOpParams(doc, opMap)
+							for _, qp := range opQ {
+								ep.QueryParams = appendUniqueString(ep.QueryParams, qp)
+							}
+							for _, bf := range opB {
+								ep.BodyFields = appendUniqueString(ep.BodyFields, bf)
+							}
+							if ep.ContentType == "" && opCT != "" {
+								ep.ContentType = opCT
+							}
+						}
+					}
 				}
 			}
 			if !addedMethod {
@@ -482,9 +648,24 @@ func discoverTargetEndpoints(ctx context.Context, opts discoveryOptions) (map[st
 	landingStatus, _, landingBody, landingErr := fetchDiscoveryPath(ctx, client, opts, "/")
 	if landingErr == nil && landingStatus > 0 && len(landingBody) > 0 {
 		bodyStr := string(landingBody)
+		var htmlFields []string
+		for _, fm := range reInputField.FindAllStringSubmatch(bodyStr, 50) {
+			if len(fm) > 1 {
+				htmlFields = appendUniqueString(htmlFields, fm[1])
+			}
+		}
 		for _, m := range reAttrRoute.FindAllStringSubmatch(bodyStr, 150) {
 			if len(m) > 1 {
-				addRoute(m[1], "GET", "html_attr")
+				ep := addRoute(m[1], "GET", "html_attr")
+				if ep != nil && len(htmlFields) > 0 && strings.Contains(strings.ToLower(m[0]), "action=") {
+					for _, hf := range htmlFields {
+						ep.BodyFields = appendUniqueString(ep.BodyFields, hf)
+					}
+					if ep.ContentType == "" {
+						ep.ContentType = "application/x-www-form-urlencoded"
+					}
+					ep.PreferredMethod = "POST"
+				}
 			}
 		}
 		for _, m := range reJSRoute.FindAllStringSubmatch(bodyStr, 150) {
