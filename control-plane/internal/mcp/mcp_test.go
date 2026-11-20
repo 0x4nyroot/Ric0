@@ -2023,3 +2023,120 @@ func TestMCP_DiscoverEndpoints_And_AutoDiscoverCampaign(t *testing.T) {
 		t.Errorf("auto_discover campaign should hit real discovered routes (403) instead of 404 defaults: %s", campTxt)
 	}
 }
+
+func TestMCP_MultiUser_BOLA_DifferentialFlow(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		ck := r.Header.Get("Cookie")
+		switch r.URL.Path {
+		case "/v2/orders/100":
+			if auth == "Bearer jwt-user-a" {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"order_id":100,"owner":"alice"}`))
+				return
+			}
+			w.WriteHeader(http.StatusForbidden)
+		case "/v2/orders/200":
+			// Secure ownership isolation: only User B can read order 200
+			if auth == "Bearer jwt-user-b" {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"order_id":200,"owner":"bob","iban":"TR001"}`))
+				return
+			}
+			w.WriteHeader(http.StatusForbidden)
+		case "/v2/invoices/999":
+			// Vulnerable BOLA endpoint: both User B and User A receive User B's invoice
+			if ck == "session=bob" || ck == "session=alice" {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"invoice_id":999,"owner":"bob","amount":4500}`))
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	u, err := url.Parse(ts.URL)
+	if err != nil {
+		t.Fatalf("parse url: %v", err)
+	}
+	port, _ := strconv.Atoi(u.Port())
+
+	s := newTestServer()
+	defer s.Close()
+	ctx := context.Background()
+
+	// 1. Secure tenant isolation: User B -> 200, User A -> 403 on /v2/orders/200 over HTTPS
+	secureReq := fmt.Sprintf(
+		`{"jsonrpc":"2.0","id":4301,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"plugin-appsec-034-api_bola_tenant","target_host":"127.0.0.1","target_port":%d,"use_tls":true,"target_path":"/v2/orders/100","target_path_b":"/v2/orders/200","auth_token":"jwt-user-a","auth_token_b":"jwt-user-b"}}}`,
+		port,
+	)
+	secBytes, err := s.HandleMessage(ctx, []byte(secureReq))
+	if err != nil {
+		t.Fatalf("rico_execute_probe multi-user secure error: %v", err)
+	}
+	var secResp Response
+	_ = json.Unmarshal(secBytes, &secResp)
+	secMap := secResp.Result.(map[string]any)
+	if isErr, _ := secMap["isError"].(bool); isErr {
+		t.Fatalf("expected multi-user secure probe success, got error: %v", secMap)
+	}
+	secTxt := secMap["content"].([]any)[0].(map[string]any)["text"].(string)
+	for _, want := range []string{`"multi_user_mode": true`, `"owner_status_b": 200`, `"attacker_status_a": 403`, `"self_status_a": 200`, `"verdict": "CROSS_USER_ACCESS_BLOCKED"`} {
+		if !strings.Contains(secTxt, want) {
+			t.Errorf("expected %s in secure BOLA result, got: %s", want, secTxt)
+		}
+	}
+
+	// 2. Vulnerable BOLA exposure via Cookie A vs Cookie B over HTTPS
+	vulnReq := fmt.Sprintf(
+		`{"jsonrpc":"2.0","id":4302,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"plugin-appsec-035-api_idor_user_profile","target_host":"127.0.0.1","target_port":%d,"use_tls":true,"target_path":"/v2/invoices/999","cookie":"session=alice","cookie_b":"session=bob"}}}`,
+		port,
+	)
+	vulnBytes, err := s.HandleMessage(ctx, []byte(vulnReq))
+	if err != nil {
+		t.Fatalf("rico_execute_probe multi-user vuln error: %v", err)
+	}
+	var vulnResp Response
+	_ = json.Unmarshal(vulnBytes, &vulnResp)
+	vulnTxt := vulnResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	for _, want := range []string{`"multi_user_mode": true`, `"owner_status_b": 200`, `"attacker_status_a": 200`, `"identical_body_leak": true`, `"verdict": "CROSS_USER_BOLA_EXPOSURE_CONFIRMED"`} {
+		if !strings.Contains(vulnTxt, want) {
+			t.Errorf("expected %s in vulnerable BOLA result, got: %s", want, vulnTxt)
+		}
+	}
+
+	// 3. Campaign run with User A + User B credentials must redact tokens/cookies in summary JSON
+	campReq := fmt.Sprintf(
+		`{"jsonrpc":"2.0","id":4303,"method":"tools/call","params":{"name":"rico_campaign_run","arguments":{"campaign_id":"bola-multiuser-camp","target_host":"127.0.0.1","target_port":%d,"use_tls":true,"target_path":"/v2/orders/100","target_path_b":"/v2/orders/200","auth_token":"jwt-user-a","auth_token_b":"jwt-user-b","plugins":["plugin-appsec-034-api_bola_tenant"]}}}`,
+		port,
+	)
+	campBytes, err := s.HandleMessage(ctx, []byte(campReq))
+	if err != nil {
+		t.Fatalf("rico_campaign_run multi-user error: %v", err)
+	}
+	var campResp Response
+	_ = json.Unmarshal(campBytes, &campResp)
+	campTxt := campResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if strings.Contains(campTxt, "jwt-user-a") || strings.Contains(campTxt, "jwt-user-b") {
+		t.Errorf("campaign summary must redact raw auth tokens, got: %s", campTxt)
+	}
+	if !strings.Contains(campTxt, `"CROSS_USER_ACCESS_BLOCKED"`) {
+		t.Errorf("expected multi-user verdict in campaign results, got: %s", campTxt)
+	}
+
+	// 4. Fail-closed CRLF rejection on auth_token_b
+	badReq := fmt.Sprintf(
+		`{"jsonrpc":"2.0","id":4304,"method":"tools/call","params":{"name":"rico_execute_probe","arguments":{"plugin_id":"plugin-appsec-034-api_bola_tenant","target_host":"127.0.0.1","target_port":%d,"auth_token_b":"tok\r\nX-Evil: 1"}}}`,
+		port,
+	)
+	badBytes, _ := s.HandleMessage(ctx, []byte(badReq))
+	var badResp Response
+	_ = json.Unmarshal(badBytes, &badResp)
+	badMap := badResp.Result.(map[string]any)
+	if isErr, _ := badMap["isError"].(bool); !isErr {
+		t.Errorf("expected fail-closed CRLF rejection on auth_token_b, got: %v", badMap)
+	}
+}

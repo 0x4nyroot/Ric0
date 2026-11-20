@@ -1127,6 +1127,158 @@ static void test_appsec_binary_payload_and_empty_response(void) {
     printf("    ✓ Verified full binary NUL-byte HTTP body delivery and fail-closed empty-response guard.\n");
 }
 
+static void test_multiuser_authenticated_bola_flow(void) {
+    printf("  [TEST] Multi-User Authenticated BOLA / IDOR Differential Flow (User A vs User B)...\n");
+
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.sin_family = AF_INET;
+    srv.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    srv.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&srv, sizeof(srv)) == 0);
+    assert(listen(listen_sock, 16) == 0);
+
+    socklen_t slen = sizeof(srv);
+    assert(getsockname(listen_sock, (struct sockaddr *)&srv, &slen) == 0);
+    int test_port = ntohs(srv.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+
+    if (pid == 0) {
+        /* Handle 8 requests covering Enforced 403, BOLA Leak 200, Idempotency 409, Single-User Override */
+        for (int req_i = 0; req_i < 8; req_i++) {
+            int client = accept(listen_sock, NULL, NULL);
+            if (client < 0) continue;
+            char buf[4096];
+            memset(buf, 0, sizeof(buf));
+            ssize_t n = recv(client, buf, sizeof(buf) - 1, 0);
+            if (n > 0) buf[n] = '\0';
+
+            const char *resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            if (req_i == 0) {
+                /* Step 0: User A reads own /api/v1/orders/100 */
+                if (strstr(buf, "GET /api/v1/orders/100 ") && strstr(buf, "Authorization: Bearer tok-user-a")) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{\"owner\":\"userA\"}";
+                }
+            } else if (req_i == 1) {
+                /* Step 1: User B reads own /api/v1/orders/200 */
+                if (strstr(buf, "GET /api/v1/orders/200 ") && strstr(buf, "Authorization: Bearer tok-user-b")) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Length: 40\r\nConnection: close\r\n\r\n{\"owner\":\"userB\",\"secret\":\"bob-invoice\"}";
+                }
+            } else if (req_i == 2) {
+                /* Step 2: User A tries /api/v1/orders/200 -> 403 enforced */
+                if (strstr(buf, "GET /api/v1/orders/200 ") && strstr(buf, "Authorization: Bearer tok-user-a")) {
+                    resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                }
+            } else if (req_i == 3 || req_i == 4) {
+                /* Scenario 2: Vulnerable BOLA /api/v1/users/2 returning identical PII to both Cookie: sid=bob and Cookie: sid=alice */
+                bool ok_cookie = (req_i == 3) ? (strstr(buf, "Cookie: sid=bob") != NULL)
+                                              : (strstr(buf, "Cookie: sid=alice") != NULL);
+                if (strstr(buf, "GET /api/v1/users/2 ") && ok_cookie) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Length: 31\r\nConnection: close\r\n\r\n{\"id\":2,\"email\":\"bob@corp.local\"}";
+                }
+            } else if (req_i == 5) {
+                /* Scenario 3 Step 1: User B idempotency POST */
+                if (strstr(buf, "POST /api/v1/payments ") && strstr(buf, "Authorization: Bearer tok-b") && strstr(buf, "Idempotency-Key: rric00-shared-key-0001")) {
+                    resp = "HTTP/1.1 201 Created\r\nContent-Length: 10\r\nConnection: close\r\n\r\n{\"tx\":901}";
+                }
+            } else if (req_i == 6) {
+                /* Scenario 3 Step 2: User A reuses same Idempotency-Key -> 409 isolated */
+                if (strstr(buf, "POST /api/v1/payments ") && strstr(buf, "Authorization: Bearer tok-a") && strstr(buf, "Idempotency-Key: rric00-shared-key-0001")) {
+                    resp = "HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                }
+            } else if (req_i == 7) {
+                /* Scenario 4: Single-user real auth_token must override hardcoded user-tenant-1-token */
+                if (strstr(buf, "GET /api/v1/tenants/99999/orders ") &&
+                    strstr(buf, "Authorization: Bearer real-alice-jwt") &&
+                    strstr(buf, "user-tenant-1-token") == NULL) {
+                    resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                }
+            }
+            send(client, resp, strlen(resp), 0);
+            close(client);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+    char params[1024];
+    char *out_json = NULL;
+    size_t out_len = 0;
+
+    /* 1. Enforced cross-tenant BOLA (403) */
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,"
+             "\"target_path\":\"/api/v1/orders/100\",\"target_path_b\":\"/api/v1/orders/200\","
+             "\"auth_token\":\"tok-user-a\",\"auth_token_b\":\"tok-user-b\"}",
+             test_port);
+    assert(probe_engine_execute("plugin-appsec-034-api_bola_tenant", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"multi_user_mode\":true") != NULL);
+    assert(strstr(out_json, "\"self_status_a\":200") != NULL);
+    assert(strstr(out_json, "\"owner_status_b\":200") != NULL);
+    assert(strstr(out_json, "\"attacker_status_a\":403") != NULL);
+    assert(strstr(out_json, "\"identical_body_leak\":false") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"CROSS_USER_ACCESS_BLOCKED\"") != NULL);
+
+    /* 2. Confirmed vulnerable BOLA exposure with identical body leak over Cookie A vs Cookie B */
+    arena.offset = 0;
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,"
+             "\"target_path\":\"/api/v1/users/2\","
+             "\"cookie\":\"sid=alice\",\"cookie_b\":\"sid=bob\"}",
+             test_port);
+    assert(probe_engine_execute("plugin-appsec-035-api_idor_user_profile", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"multi_user_mode\":true") != NULL);
+    assert(strstr(out_json, "\"owner_status_b\":200") != NULL);
+    assert(strstr(out_json, "\"attacker_status_a\":200") != NULL);
+    assert(strstr(out_json, "\"identical_body_leak\":true") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"CROSS_USER_BOLA_EXPOSURE_CONFIRMED\"") != NULL);
+
+    /* 3. Cross-user Idempotency-Key scoping (409) */
+    arena.offset = 0;
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,"
+             "\"auth_token\":\"tok-a\",\"auth_token_b\":\"tok-b\"}",
+             test_port);
+    assert(probe_engine_execute("plugin-appsec-255-authz_idempotency_key_cross_user_replay", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"owner_status_b\":201") != NULL);
+    assert(strstr(out_json, "\"attacker_status_a\":409") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"CROSS_USER_CONFLICT_REJECTED_409\"") != NULL);
+
+    /* 4. Single-user auth_token overrides hardcoded dummy token in appsec_034 */
+    arena.offset = 0;
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"auth_token\":\"real-alice-jwt\"}",
+             test_port);
+    assert(probe_engine_execute("plugin-appsec-034-api_bola_tenant", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CROSS_TENANT_BLOCKED_403\"") != NULL);
+
+    /* 5. Fail-closed CRLF rejection in target_path_b */
+    arena.offset = 0;
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,"
+             "\"target_path_b\":\"/api/v1/orders/2\\r\\nX-Evil: 1\","
+             "\"auth_token\":\"tok-a\",\"auth_token_b\":\"tok-b\"}",
+             test_port);
+    assert(probe_engine_execute("plugin-appsec-034-api_bola_tenant", params, &arena, &out_json, &out_len) == 0);
+    assert(out_json != NULL);
+    assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+    assert(strstr(out_json, "Invalid target_path or api_prefix parameter") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified multi-user User A vs User B differential BOLA (403 blocked, 200 leak, 409 idempotency, real auth override, CRLF fail-closed).\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -1138,6 +1290,7 @@ int main(void) {
     test_all_probes_lifecycle();
     test_batch5_and_hardened_probes_telemetry();
     test_appsec_binary_payload_and_empty_response();
+    test_multiuser_authenticated_bola_flow();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();
