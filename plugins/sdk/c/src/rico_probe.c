@@ -1168,6 +1168,68 @@ static int rico_stage_authenticated_request(
     return RICO_PROBE_OK;
 }
 
+static void rico_set_socket_timeout(int sock, uint32_t timeout_ms) {
+#if defined(_WIN32)
+    DWORD tv_ms = (DWORD)timeout_ms;
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv_ms, sizeof(tv_ms));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv_ms, sizeof(tv_ms));
+#else
+    struct timeval tv;
+    tv.tv_sec = (time_t)(timeout_ms / 1000U);
+    tv.tv_usec = (suseconds_t)((timeout_ms % 1000U) * 1000U);
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof(tv));
+#endif
+}
+
+static int rico_tcp_connect_socket(
+    const char *target_host,
+    int target_port,
+    uint32_t timeout_sec,
+    bool *conn_ok_out,
+    char *err_buf,
+    size_t err_cap)
+{
+    if (conn_ok_out) *conn_ok_out = false;
+    char port_str[16];
+    snprintf(port_str, sizeof(port_str), "%d", target_port);
+
+    const char *resolved_host = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
+
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+
+    struct addrinfo *res = NULL;
+    int gai_rc = getaddrinfo(resolved_host, port_str, &hints, &res);
+    if (gai_rc != 0 || !res) {
+        if (err_buf && err_cap > 0) {
+            snprintf(err_buf, err_cap, "DNS resolution failed for %s", target_host);
+        }
+        return -1;
+    }
+
+    int sock = -1;
+    for (struct addrinfo *rp = res; rp != NULL; rp = rp->ai_next) {
+        sock = (int)socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (sock < 0) continue;
+        rico_set_socket_timeout(sock, timeout_sec * 1000U);
+        if (connect(sock, rp->ai_addr, (int)rp->ai_addrlen) == 0) {
+            if (conn_ok_out) *conn_ok_out = true;
+            break;
+        }
+        close(sock);
+        sock = -1;
+    }
+    freeaddrinfo(res);
+
+    if (sock < 0 && err_buf && err_cap > 0) {
+        snprintf(err_buf, err_cap, "Failed connecting to %s:%d", target_host, target_port);
+    }
+    return sock;
+}
+
 int rico_probe_http_exchange_len(
     const char *target_host,
     int target_port,
@@ -1204,56 +1266,11 @@ int rico_probe_http_exchange_len(
         return RICO_PROBE_ERR_INVALID;
     }
 
-    char port_str[16];
-    snprintf(port_str, sizeof(port_str), "%d", target_port);
-
-    const char *resolved_host = (strcmp(target_host, "localhost") == 0) ? "127.0.0.1" : target_host;
-
-    struct addrinfo hints;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-
-    struct addrinfo *res = NULL;
-    int gai_rc = getaddrinfo(resolved_host, port_str, &hints, &res);
-    if (gai_rc != 0 || !res) {
-        if (used_stage) rico_secure_wipe_internal(req_stage, sizeof(req_stage));
-        snprintf(out_resp->error_msg, sizeof(out_resp->error_msg),
-                 "DNS resolution failed for %s", target_host);
-        return RICO_PROBE_ERR_FAILED;
-    }
-
-    int sock = -1;
-    for (struct addrinfo *rp = res; rp != NULL; rp = rp->ai_next) {
-        sock = (int)socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-        if (sock < 0) continue;
-
-#if defined(_WIN32)
-        DWORD tv_ms = timeout_sec * 1000;
-        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv_ms, sizeof(tv_ms));
-        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv_ms, sizeof(tv_ms));
-#else
-        struct timeval tv;
-        tv.tv_sec = (time_t)timeout_sec;
-        tv.tv_usec = 0;
-        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof(tv));
-        setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof(tv));
-#endif
-
-        if (connect(sock, rp->ai_addr, (int)rp->ai_addrlen) == 0) {
-            out_resp->connection_success = true;
-            break;
-        }
-
-        close(sock);
-        sock = -1;
-    }
-    freeaddrinfo(res);
-
+    int sock = rico_tcp_connect_socket(target_host, target_port, timeout_sec,
+                                       &out_resp->connection_success,
+                                       out_resp->error_msg, sizeof(out_resp->error_msg));
     if (sock < 0 || !out_resp->connection_success) {
         if (used_stage) rico_secure_wipe_internal(req_stage, sizeof(req_stage));
-        snprintf(out_resp->error_msg, sizeof(out_resp->error_msg),
-                 "Failed connecting to %s:%d", target_host, target_port);
         return RICO_PROBE_ERR_FAILED;
     }
 
