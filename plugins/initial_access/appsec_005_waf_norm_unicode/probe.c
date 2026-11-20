@@ -60,11 +60,22 @@ static int probe_appsec_005_waf_norm_unicode_execute(rico_probe_ctx_t *ctx) {
     const char *req = req_buf;
 
     rico_probe_http_response_t resp;
+
+
+    memset(&resp, 0, sizeof(resp));
     int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
 
     if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
         http_status = resp.http_status;
-        if (http_status == 400 || http_status == 403 || strstr(resp.resp_buf, "400 Bad Request") || strstr(resp.resp_buf, "403 Forbidden")) {
+        if (http_status <= 0) {
+            verdict = "DEFENSE_CONNECTION_RESET";
+        } else if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found")) {
+            verdict = "ENDPOINT_NOT_FOUND_404";
+        } else if (http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")) {
+            verdict = "RATE_LIMITED_429";
+        } else if (http_status == 422 || strstr(resp.resp_buf, "422 Unprocessable")) {
+            verdict = "INVALID_ID_FORMAT_REJECTED_422";
+        } else if (http_status == 400 || http_status == 403 || strstr(resp.resp_buf, "400 Bad Request") || strstr(resp.resp_buf, "403 Forbidden")) {
                         verdict = "WAF_UNICODE_NORMALIZATION_BLOCKED";
                     } else {
                         verdict = "OVERLONG_UTF8_PASSTHROUGH";
@@ -80,6 +91,9 @@ static int probe_appsec_005_waf_norm_unicode_execute(rico_probe_ctx_t *ctx) {
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "WAF Normalization Overlong UTF-8 Unicode Canary evaluated: %s", verdict);
+    rico_probe_secure_zero(req_buf, sizeof(req_buf));
+    rico_probe_secure_zero(&resp, sizeof(resp));
+    rico_probe_secure_zero(telemetry, sizeof(telemetry));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
