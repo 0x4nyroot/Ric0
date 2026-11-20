@@ -60,15 +60,39 @@ static int probe_appsec_066_imds_azure_instance_execute(rico_probe_ctx_t *ctx) {
     const char *req = req_buf;
 
     rico_probe_http_response_t resp;
+
+
+    memset(&resp, 0, sizeof(resp));
     int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
 
     if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
         http_status = resp.http_status;
-        if (http_status == 200) {
-                        verdict = "AZURE_IMDS_HEADER_ACCEPTED";
-                    } else {
-                        verdict = "AZURE_IMDS_REJECTED_OR_ABSENT";
-                    }
+        const char *bsep = strstr(resp.resp_buf, "\r\n\r\n");
+        const char *rbody = bsep ? (bsep + 4) : "";
+        bool is_echo = (rbody[0] != '\0' && strstr(rbody, "Hostname:") != NULL &&
+                        strstr(rbody, "RemoteAddr:") != NULL &&
+                        (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
+        (void)rbody;
+        (void)is_echo;
+        if (http_status <= 0) {
+            verdict = "DEFENSE_CONNECTION_RESET";
+        } else if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found")) {
+            verdict = "ENDPOINT_NOT_FOUND_404";
+        } else if (http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")) {
+            verdict = "RATE_LIMITED_429";
+        } else if (http_status == 422 || strstr(resp.resp_buf, "422 Unprocessable")) {
+            verdict = "INVALID_ID_FORMAT_REJECTED_422";
+        } else if (http_status == 400 || http_status == 401 || http_status == 403 || strstr(resp.resp_buf, "403 Forbidden")) {
+            verdict = "AZURE_IMDS_REJECTED_OR_ABSENT";
+        } else if (is_echo) {
+            verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_EXPOSURE";
+        } else if (http_status == 200 && (strstr(rbody, "\"compute\"") || strstr(rbody, "\"azEnvironment\""))) {
+            verdict = "AZURE_IMDS_HEADER_ACCEPTED";
+        } else if (http_status == 200) {
+            verdict = "AZURE_IMDS_REJECTED_OR_ABSENT";
+        } else {
+            verdict = "AZURE_IMDS_REJECTED_OR_ABSENT";
+        }
     } else if (resp.timeout_or_reset) {
         verdict = "DEFENSE_CONNECTION_RESET";
         http_status = 0;
@@ -80,6 +104,9 @@ static int probe_appsec_066_imds_azure_instance_execute(rico_probe_ctx_t *ctx) {
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Azure Instance Metadata Service (IMDS) Header Verification Canary evaluated: %s", verdict);
+    rico_probe_secure_zero(req_buf, sizeof(req_buf));
+    rico_probe_secure_zero(&resp, sizeof(resp));
+    rico_probe_secure_zero(telemetry, sizeof(telemetry));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 

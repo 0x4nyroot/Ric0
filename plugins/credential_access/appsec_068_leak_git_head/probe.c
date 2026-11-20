@@ -52,7 +52,7 @@ static int probe_appsec_068_leak_git_head_execute(rico_probe_ctx_t *ctx) {
 
     char req_buf[2560];
     const char *host_hdr = (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0) ? target_host : "localhost";
-    int req_len = snprintf(req_buf, sizeof(req_buf), "HEAD %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", resolved_path, host_hdr);
+    int req_len = snprintf(req_buf, sizeof(req_buf), "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", resolved_path, host_hdr);
     if (req_len < 0 || (size_t)req_len >= sizeof(req_buf)) {
         snprintf(ctx->message, sizeof(ctx->message), "Constructed HTTP request exceeds buffer capacity");
         return RICO_PROBE_ERR_INVALID;
@@ -60,15 +60,39 @@ static int probe_appsec_068_leak_git_head_execute(rico_probe_ctx_t *ctx) {
     const char *req = req_buf;
 
     rico_probe_http_response_t resp;
+
+
+    memset(&resp, 0, sizeof(resp));
     int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
 
     if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
         http_status = resp.http_status;
-        if (http_status == 404 || http_status == 403 || http_status == 400 || strstr(resp.resp_buf, "404 Not Found") || strstr(resp.resp_buf, "403 Forbidden")) {
-                        verdict = "GIT_DIR_NOT_EXPOSED_404";
-                    } else {
-                        verdict = "GIT_HEAD_EXPOSED_CRITICAL";
-                    }
+        const char *bsep = strstr(resp.resp_buf, "\r\n\r\n");
+        const char *rbody = bsep ? (bsep + 4) : "";
+        bool is_echo = (rbody[0] != '\0' && strstr(rbody, "Hostname:") != NULL &&
+                        strstr(rbody, "RemoteAddr:") != NULL &&
+                        (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
+        (void)rbody;
+        (void)is_echo;
+        if (http_status <= 0) {
+            verdict = "DEFENSE_CONNECTION_RESET";
+        } else if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found")) {
+            verdict = "ENDPOINT_NOT_FOUND_404";
+        } else if (http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")) {
+            verdict = "RATE_LIMITED_429";
+        } else if (http_status == 422 || strstr(resp.resp_buf, "422 Unprocessable")) {
+            verdict = "INVALID_ID_FORMAT_REJECTED_422";
+        } else if (http_status == 400 || http_status == 401 || http_status == 403 || strstr(resp.resp_buf, "403 Forbidden")) {
+            verdict = "HTTP_200_NO_EXPOSURE_SIGNATURE";
+        } else if (is_echo) {
+            verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_EXPOSURE";
+        } else if (http_status == 200 && (strstr(rbody, "ref:") != NULL)) {
+            verdict = "GIT_HEAD_EXPOSED_CRITICAL";
+        } else if (http_status == 200) {
+            verdict = "HTTP_200_NO_EXPOSURE_SIGNATURE";
+        } else {
+            verdict = "HTTP_200_NO_EXPOSURE_SIGNATURE";
+        }
     } else if (resp.timeout_or_reset) {
         verdict = "DEFENSE_CONNECTION_RESET";
         http_status = 0;
@@ -80,6 +104,9 @@ static int probe_appsec_068_leak_git_head_execute(rico_probe_ctx_t *ctx) {
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Source Control /.git/HEAD Information Disclosure Canary evaluated: %s", verdict);
+    rico_probe_secure_zero(req_buf, sizeof(req_buf));
+    rico_probe_secure_zero(&resp, sizeof(resp));
+    rico_probe_secure_zero(telemetry, sizeof(telemetry));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
