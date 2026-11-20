@@ -135,6 +135,58 @@ func BuiltinTools() []RegisteredTool {
 		},
 		{
 			Tool: Tool{
+				Name:        "rico_discover_endpoints",
+				Description: "Automatically discover web project endpoints via OpenAPI/Swagger, OIDC well-known, robots.txt/sitemap.xml, and HTML/JS route extraction with fail-closed scope verification.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"target_host": {
+							Type:        "string",
+							Description: "Target web host or IP (default: 127.0.0.1)",
+						},
+						"target_port": {
+							Type:        "integer",
+							Description: "Target web TCP port (default: 80 or 443 when use_tls=true)",
+						},
+						"use_tls": {
+							Type:        "boolean",
+							Description: "Use HTTPS/TLS for endpoint discovery (auto-enabled on ports 443/8443)",
+						},
+						"openapi_path": {
+							Type:        "string",
+							Description: "Optional explicit OpenAPI/Swagger JSON spec path (e.g. /v2/openapi.json)",
+						},
+						"auth_token": {
+							Type:        "string",
+							Description: "Optional Bearer token sent during authenticated API schema discovery",
+						},
+						"auth_header": {
+							Type:        "string",
+							Description: "Optional custom auth header ('Header-Name: value') for schema discovery",
+						},
+						"cookie": {
+							Type:        "string",
+							Description: "Optional session Cookie header for authenticated discovery",
+						},
+						"scope_token": {
+							Type:        "string",
+							Description: "Signed Ed25519 scope authorization token (required outside RFC 1918/loopback)",
+						},
+						"max_endpoints": {
+							Type:        "integer",
+							Description: "Maximum routes to collect (default: 100, max: 500)",
+						},
+						"timeout_seconds": {
+							Type:        "integer",
+							Description: "HTTP discovery timeout in seconds (default: 10)",
+						},
+					},
+				},
+			},
+			Handler: handleDiscoverEndpoints,
+		},
+		{
+			Tool: Tool{
 				Name:        "rico_recommend_probes",
 				Description: "Target-aware C validation probe recommender. Evaluates target OS, privileges, and MITRE tactics to recommend optimal atomic C probes with reversibility and safety guarantees.",
 				InputSchema: ToolInputSchema{
@@ -265,6 +317,26 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "string",
 							Description: "Optional API prefix rewrite for AppSec probes (e.g. /api, /v2, or / to rewrite /api/v1 or /api routes)",
 						},
+						"use_tls": {
+							Type:        "boolean",
+							Description: "Force HTTPS/TLS transport (auto-enabled on ports 443/8443)",
+						},
+						"auth_token": {
+							Type:        "string",
+							Description: "Optional Bearer JWT/API token injected as Authorization: Bearer <token> for authenticated probes",
+						},
+						"auth_header": {
+							Type:        "string",
+							Description: "Optional custom auth header ('Header-Name: value') injected for authenticated probes",
+						},
+						"cookie": {
+							Type:        "string",
+							Description: "Optional session Cookie value injected for authenticated multi-user probes",
+						},
+						"timeout_sec": {
+							Type:        "integer",
+							Description: "Per-HTTP exchange socket timeout in seconds forwarded to C probe (1-60)",
+						},
 						"target_file_1": {
 							Type:        "string",
 							Description: "Optional primary filesystem path override for host boundary audit probes (must be absolute, no '..')",
@@ -374,6 +446,34 @@ func BuiltinTools() []RegisteredTool {
 						"api_prefix": {
 							Type:        "string",
 							Description: "Optional API prefix rewrite propagated to executed AppSec probes (e.g. /api, /v2, or /)",
+						},
+						"use_tls": {
+							Type:        "boolean",
+							Description: "Force HTTPS/TLS transport across all executed probes (auto-enabled on 443/8443)",
+						},
+						"auth_token": {
+							Type:        "string",
+							Description: "Optional Bearer JWT/API token injected into campaign HTTP probes",
+						},
+						"auth_header": {
+							Type:        "string",
+							Description: "Optional custom auth header ('Header-Name: value') injected into campaign HTTP probes",
+						},
+						"cookie": {
+							Type:        "string",
+							Description: "Optional session Cookie injected into campaign HTTP probes",
+						},
+						"auto_discover": {
+							Type:        "boolean",
+							Description: "When true, automatically discovers OpenAPI/Swagger/HTML routes on target and runs matching AppSec probes against each route",
+						},
+						"openapi_path": {
+							Type:        "string",
+							Description: "Optional OpenAPI/Swagger spec path when auto_discover=true",
+						},
+						"target_paths": {
+							Type:        "array",
+							Description: "Optional list of concrete HTTP routes to test across campaign probes (overrides default paths)",
 						},
 						"parameters": {
 							Type:        "string",
@@ -1480,6 +1580,62 @@ func mergeProbeRuntimeParams(args map[string]any, targetHost string) (string, ma
 		}
 	}
 
+	for _, key := range []string{"auth_token", "auth_header", "cookie"} {
+		rawVal, exists := merged[key]
+		if !exists || rawVal == nil {
+			rawVal = args[key]
+		}
+		if rawVal == nil {
+			continue
+		}
+		s, ok := rawVal.(string)
+		if !ok {
+			return "", nil, fmt.Errorf("%s must be a string", key)
+		}
+		trimmed := strings.TrimSpace(s)
+		if trimmed == "" {
+			delete(merged, key)
+			continue
+		}
+		if key == "auth_token" {
+			if hasHTTPControlOrSpace(trimmed) {
+				return "", nil, fmt.Errorf("auth_token contains invalid control or whitespace characters")
+			}
+		} else {
+			if hasCRLFOrCtrl(trimmed) {
+				return "", nil, fmt.Errorf("%s contains invalid CR/LF or control characters", key)
+			}
+			if key == "auth_header" && !strings.Contains(trimmed, ":") {
+				return "", nil, fmt.Errorf("auth_header must be in 'Header-Name: value' format")
+			}
+		}
+		merged[key] = trimmed
+	}
+
+	rawTLS, hasTLS := merged["use_tls"]
+	if !hasTLS || rawTLS == nil {
+		rawTLS = args["use_tls"]
+	}
+	if rawTLS != nil {
+		b, ok := rawTLS.(bool)
+		if !ok {
+			return "", nil, fmt.Errorf("use_tls must be a boolean")
+		}
+		merged["use_tls"] = b
+	}
+
+	rawTS, hasTS := merged["timeout_sec"]
+	if !hasTS || rawTS == nil {
+		rawTS = args["timeout_sec"]
+	}
+	if rawTS != nil {
+		ts := parseTimeoutArg(rawTS, 0)
+		if ts < 1 || ts > 60 {
+			return "", nil, fmt.Errorf("timeout_sec must be between 1 and 60")
+		}
+		merged["timeout_sec"] = ts
+	}
+
 	if targetHost != "" {
 		if _, hasHost := merged["target_host"]; !hasHost {
 			if _, topHostProvided := args["target_host"]; topHostProvided || targetHost != "127.0.0.1" {
@@ -2274,6 +2430,31 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		probeLimit = 300
 	}
 
+	autoDiscover, _ := args["auto_discover"].(bool)
+	explicitPaths, pathErr := parseStringArrayArg(args["target_paths"])
+	if pathErr != nil {
+		return errorResult(fmt.Sprintf("campaign_run: target_paths: %v", pathErr)), nil
+	}
+	for _, p := range explicitPaths {
+		if hasHTTPControlOrSpace(p) {
+			return errorResult(fmt.Sprintf("campaign_run: invalid control or whitespace in target_path %q", p)), nil
+		}
+	}
+
+	var discovered []discoveredEndpoint
+	var discoverySummary map[string]any
+	if autoDiscover {
+		dOpts, dOptErr := parseDiscoveryOptions(args)
+		if dOptErr != nil {
+			return errorResult(fmt.Sprintf("campaign_run: %v", dOptErr)), nil
+		}
+		var dErr error
+		discoverySummary, discovered, dErr = discoverTargetEndpoints(ctx, dOpts)
+		if dErr != nil {
+			return errorResult(fmt.Sprintf("campaign_run: auto_discover failed: %v", dErr)), nil
+		}
+	}
+
 	poolCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	pool, cfg, dbErr := s.getDBPool(poolCtx)
@@ -2281,23 +2462,88 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		return errorResult(fmt.Sprintf("campaign_run: %v", dbErr)), nil
 	}
 
+	type campaignExecItem struct {
+		pluginID   string
+		targetPath string
+	}
+	execItems := make([]campaignExecItem, 0)
+
 	if len(pluginIDs) == 0 {
-		if dbErr != nil {
-			return errorResult(fmt.Sprintf("campaign_run: cannot resolve probes when DB is unavailable (%v) and no 'plugins' list was provided", dbErr)), nil
+		if len(discovered) > 0 {
+			for _, ep := range discovered {
+				for _, rec := range ep.RecommendedProbes {
+					execItems = append(execItems, campaignExecItem{pluginID: rec, targetPath: ep.Path})
+					if len(execItems) >= probeLimit {
+						break
+					}
+				}
+				if len(execItems) >= probeLimit {
+					break
+				}
+			}
+			for _, item := range execItems {
+				pluginIDs = append(pluginIDs, item.pluginID)
+			}
+		} else if len(explicitPaths) > 0 {
+			for _, p := range explicitPaths {
+				_, recs := classifyAndRecommendProbes(p)
+				for _, rec := range recs {
+					execItems = append(execItems, campaignExecItem{pluginID: rec, targetPath: p})
+					if len(execItems) >= probeLimit {
+						break
+					}
+				}
+				if len(execItems) >= probeLimit {
+					break
+				}
+			}
+			for _, item := range execItems {
+				pluginIDs = append(pluginIDs, item.pluginID)
+			}
+		} else if autoDiscover {
+			_, recs := classifyAndRecommendProbes("/")
+			for _, rec := range recs {
+				execItems = append(execItems, campaignExecItem{pluginID: rec, targetPath: "/"})
+				pluginIDs = append(pluginIDs, rec)
+				if len(execItems) >= probeLimit {
+					break
+				}
+			}
+		} else {
+			if dbErr != nil {
+				return errorResult(fmt.Sprintf("campaign_run: cannot resolve probes when DB is unavailable (%v) and no 'plugins' list was provided", dbErr)), nil
+			}
+			if !store.IsValidUUID(campaignID) {
+				return errorResult("campaign_run: campaign_id must be a valid UUID when resolving from DB"), nil
+			}
+			camp, campErr := repository.NewCampaignRepository(pool).GetByID(poolCtx, campaignID)
+			if campErr != nil {
+				return errorResult(fmt.Sprintf("campaign_run: failed loading campaign '%s': %v", campaignID, campErr)), nil
+			}
+			if p := PrincipalFromContext(ctx); p != nil && p.WorkspaceID != "" && camp.WorkspaceID != p.WorkspaceID {
+				return errorResult(fmt.Sprintf("campaign_run: TENANT_ISOLATION_VIOLATION: campaign %q belongs to workspace %q, not %q", campaignID, camp.WorkspaceID, p.WorkspaceID)), nil
+			}
+			pluginIDs = selectNativeProbesForTactics(camp.MitreProfile, probeLimit)
+			if len(pluginIDs) == 0 {
+				return errorResult(fmt.Sprintf("campaign_run: no native C probes matched campaign profile '%s'", camp.MitreProfile)), nil
+			}
 		}
-		if !store.IsValidUUID(campaignID) {
-			return errorResult("campaign_run: campaign_id must be a valid UUID when resolving from DB"), nil
+	}
+
+	if len(execItems) == 0 {
+		routePool := explicitPaths
+		if len(routePool) == 0 && len(discovered) > 0 {
+			for _, ep := range discovered {
+				routePool = append(routePool, ep.Path)
+			}
 		}
-		camp, campErr := repository.NewCampaignRepository(pool).GetByID(poolCtx, campaignID)
-		if campErr != nil {
-			return errorResult(fmt.Sprintf("campaign_run: failed loading campaign '%s': %v", campaignID, campErr)), nil
-		}
-		if p := PrincipalFromContext(ctx); p != nil && p.WorkspaceID != "" && camp.WorkspaceID != p.WorkspaceID {
-			return errorResult(fmt.Sprintf("campaign_run: TENANT_ISOLATION_VIOLATION: campaign %q belongs to workspace %q, not %q", campaignID, camp.WorkspaceID, p.WorkspaceID)), nil
-		}
-		pluginIDs = selectNativeProbesForTactics(camp.MitreProfile, probeLimit)
-		if len(pluginIDs) == 0 {
-			return errorResult(fmt.Sprintf("campaign_run: no native C probes matched campaign profile '%s'", camp.MitreProfile)), nil
+		_, hasExplicitPath := mergedParams["target_path"]
+		for idx, pid := range pluginIDs {
+			tp := ""
+			if !hasExplicitPath && len(routePool) > 0 {
+				tp = routePool[idx%len(routePool)]
+			}
+			execItems = append(execItems, campaignExecItem{pluginID: pid, targetPath: tp})
 		}
 	}
 
@@ -2309,18 +2555,30 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		return jsonResult(clusterRes), nil
 	}
 
-	results := make([]map[string]any, 0, len(pluginIDs))
+	results := make([]map[string]any, 0, len(execItems))
 	succeeded := 0
 	failed := 0
 	allClean := true
 	anyResidue := false
 
-	for _, pid := range pluginIDs {
-		persistArgs := map[string]any{"campaign_id": campaignID}
-		if paramsJSON != "" {
-			persistArgs["parameters"] = paramsJSON
+	for _, item := range execItems {
+		pid := item.pluginID
+		runParamsJSON := paramsJSON
+		if item.targetPath != "" {
+			perProbeMap := make(map[string]any, len(mergedParams)+1)
+			for k, v := range mergedParams {
+				perProbeMap[k] = v
+			}
+			perProbeMap["target_path"] = item.targetPath
+			if pb, mErr := json.Marshal(perProbeMap); mErr == nil {
+				runParamsJSON = string(pb)
+			}
 		}
-		probeRes, execErr := runNativeProbe(ctx, s, pid, targetHost, paramsJSON, timeoutSec, persistArgs)
+		persistArgs := map[string]any{"campaign_id": campaignID}
+		if runParamsJSON != "" {
+			persistArgs["parameters"] = runParamsJSON
+		}
+		probeRes, execErr := runNativeProbe(ctx, s, pid, targetHost, runParamsJSON, timeoutSec, persistArgs)
 		if execErr != nil {
 			failed++
 			allClean = false
@@ -2385,7 +2643,7 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		"campaign_id":             campaignID,
 		"target_host":             targetHost,
 		"status":                  campaignStatus,
-		"executed_probes":         len(pluginIDs),
+		"executed_probes":         len(results),
 		"succeeded":               succeeded,
 		"failed":                  failed,
 		"runs_in_campaign":        dbRunsCount,
@@ -2398,6 +2656,9 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 	}
 	if len(mergedParams) > 0 {
 		res["parameters"] = mergedParams
+	}
+	if discoverySummary != nil {
+		res["discovery"] = discoverySummary
 	}
 
 	return jsonResult(res), nil
