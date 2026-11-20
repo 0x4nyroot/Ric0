@@ -60,11 +60,22 @@ static int probe_appsec_092_csp_unsafe_eval_execute(rico_probe_ctx_t *ctx) {
     const char *req = req_buf;
 
     rico_probe_http_response_t resp;
+
+
+    memset(&resp, 0, sizeof(resp));
     int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
 
     if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
         http_status = resp.http_status;
-        if (!strcasestr(resp.resp_buf, "'unsafe-eval'") && !strcasestr(resp.resp_buf, "'unsafe-inline'")) {
+        if (http_status <= 0) {
+            verdict = "DEFENSE_CONNECTION_RESET";
+        } else if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found")) {
+            verdict = "ENDPOINT_NOT_FOUND_404";
+        } else if (http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")) {
+            verdict = "RATE_LIMITED_429";
+        } else if (http_status == 422 || strstr(resp.resp_buf, "422 Unprocessable")) {
+            verdict = "INVALID_ID_FORMAT_REJECTED_422";
+        } else if (!strcasestr(resp.resp_buf, "'unsafe-eval'") && !strcasestr(resp.resp_buf, "'unsafe-inline'")) {
                         verdict = "CSP_DIRECTIVES_STRICT";
                     } else {
                         verdict = "CSP_UNSAFE_DIRECTIVES_DETECTED";
@@ -80,6 +91,9 @@ static int probe_appsec_092_csp_unsafe_eval_execute(rico_probe_ctx_t *ctx) {
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "CSP unsafe-eval / unsafe-inline Directive Audit evaluated: %s", verdict);
+    rico_probe_secure_zero(req_buf, sizeof(req_buf));
+    rico_probe_secure_zero(&resp, sizeof(resp));
+    rico_probe_secure_zero(telemetry, sizeof(telemetry));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 

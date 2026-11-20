@@ -4,8 +4,9 @@
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
-#define _GNU_SOURCE
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,20 +39,36 @@ static int probe_appsec_084_grpc_h2c_cleartext_execute(rico_probe_ctx_t *ctx) {
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
     }
 
+    char resolved_path[512] = {0};
+    if (rico_probe_resolve_http_path(ctx->params_json, "/", resolved_path, sizeof(resolved_path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");
+        return RICO_PROBE_ERR_INVALID;
+    }
+
+    char escaped_path[1024] = {0};
+    rico_probe_json_escape(resolved_path, strlen(resolved_path), escaped_path, sizeof(escaped_path));
+
     int http_status = 0;
     const char *verdict = "TARGET_UNREACHABLE";
 
-        const char *req = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+    const char *req = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 
     rico_probe_http_response_t resp;
+    memset(&resp, 0, sizeof(resp));
     int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
 
     if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
         http_status = resp.http_status;
-        if (http_status == 400 || http_status == 426 || http_status == 505 || strstr(resp.resp_buf, "400 Bad Request") || strstr(resp.resp_buf, "426 Upgrade Required")) {
-            verdict = "H2C_CLEARTEXT_REJECTED";
+        if (http_status <= 0) {
+            verdict = "DEFENSE_CONNECTION_RESET";
         } else if (http_status == 404) {
-            verdict = "GRPC_ENDPOINT_NOT_FOUND_404";
+            verdict = "ENDPOINT_NOT_FOUND_404";
+        } else if (http_status == 429) {
+            verdict = "RATE_LIMITED_429";
+        } else if (http_status == 422) {
+            verdict = "INVALID_ID_FORMAT_REJECTED_422";
+        } else if (http_status == 400 || http_status == 426 || http_status == 505 || strstr(resp.resp_buf, "400 Bad Request") || strstr(resp.resp_buf, "426 Upgrade Required")) {
+            verdict = "H2C_CLEARTEXT_REJECTED";
         } else if (resp.resp_len > 0 && strstr(resp.resp_buf, "SETTINGS")) {
             verdict = "H2C_CLEARTEXT_EXPOSED";
         } else {
@@ -61,13 +78,16 @@ static int probe_appsec_084_grpc_h2c_cleartext_execute(rico_probe_ctx_t *ctx) {
         verdict = "DEFENSE_CONNECTION_RESET";
         http_status = 0;
     }
-    char telemetry[1024];
+
+    char telemetry[1536];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-084-grpc_h2c_cleartext\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-084-grpc_h2c_cleartext\",\"status\":\"EVALUATED\"}",
+             target_host, target_port, escaped_path, http_status, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "gRPC Cleartext HTTP/2 (h2c) Prior Knowledge Audit evaluated: %s", verdict);
+    rico_probe_secure_zero(&resp, sizeof(resp));
+    rico_probe_secure_zero(telemetry, sizeof(telemetry));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
