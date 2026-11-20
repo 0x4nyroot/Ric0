@@ -2871,9 +2871,16 @@ func handleEvidenceVerify(ctx context.Context, s *Server, args map[string]any) (
 		return res, nil
 	}
 
-	// Verify Ed25519 attestations on all attested blocks
+	rawRunID, _ := args["run_id"].(string)
+	runID := strings.TrimSpace(rawRunID)
+	if runID != "" && !store.IsValidUUID(runID) {
+		return errorResult("evidence_verify: run_id must be a valid UUID"), nil
+	}
+
+	// Verify Ed25519 attestations (scoped to run_id if provided, otherwise full ledger)
 	attestedCount := 0
 	invalidAttestations := 0
+	runBlocks := 0
 	var fromSeq uint64 = 1
 	for {
 		batch, err := auditRepo.ReadChain(poolCtx, fromSeq, 1000)
@@ -2884,6 +2891,13 @@ func handleEvidenceVerify(ctx context.Context, s *Server, args map[string]any) (
 			break
 		}
 		for _, entry := range batch {
+			if runID != "" {
+				if entry.RunID == nil || *entry.RunID != runID {
+					fromSeq = entry.SequenceID + 1
+					continue
+				}
+				runBlocks++
+			}
 			if entry.AttestationPublicKey != "" || entry.AttestationSignature != "" {
 				attestedCount++
 				if entry.ArtifactSHA == "" || !scope.VerifyDigestAttestation(entry.ArtifactSHA, entry.AttestationPublicKey, entry.AttestationSignature) {
@@ -2897,27 +2911,50 @@ func handleEvidenceVerify(ctx context.Context, s *Server, args map[string]any) (
 		}
 	}
 
-	if invalidAttestations > 0 {
+	if runID != "" && runBlocks == 0 {
 		res := jsonResult(map[string]any{
+			"verified":      false,
+			"run_id":        runID,
+			"ledger_blocks": totalBlocks,
+			"db_port":       cfg.Port,
+			"verdict":       "RUN_NOT_FOUND_IN_LEDGER",
+		})
+		res.IsError = true
+		return res, nil
+	}
+
+	if invalidAttestations > 0 {
+		out := map[string]any{
 			"verified":             false,
 			"ledger_blocks":        totalBlocks,
 			"attested_blocks":      attestedCount,
 			"invalid_attestations": invalidAttestations,
 			"db_port":              cfg.Port,
 			"verdict":              "ATTESTATION_TAMPERED",
-		})
+		}
+		if runID != "" {
+			out["run_id"] = runID
+			out["run_blocks"] = runBlocks
+		}
+		res := jsonResult(out)
 		res.IsError = true
 		return res, nil
 	}
 
-	return jsonResult(map[string]any{
+	out := map[string]any{
 		"verified":        true,
 		"ledger_blocks":   totalBlocks,
 		"attested_blocks": attestedCount,
 		"db_port":         cfg.Port,
 		"hash_chain":      "SHA-256 Chained Blocks + Ed25519 Attestations Verified",
 		"verdict":         "AUTHENTIC",
-	}), nil
+	}
+	if runID != "" {
+		out["run_id"] = runID
+		out["run_blocks"] = runBlocks
+		out["hash_chain"] = "SHA-256 Full Chain + Scoped Ed25519 Attestation Verified"
+	}
+	return jsonResult(out), nil
 }
 
 func severityRank(sev string) int {
