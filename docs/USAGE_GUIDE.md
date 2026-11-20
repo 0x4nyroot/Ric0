@@ -29,7 +29,7 @@ Rric00, hedef sistemlerde kalıcı zararlı yazılım veya C2 botnet'i gibi çal
 Platform 3 temel bileşenden oluşur:
 * **Control Plane (`rico-server` / `rico`):** Go ile yazılmış; iş kuyruğu, state machine, PostgreSQL (Port 5099), mTLS gRPC kümeleme ve REST/MCP API sunucusudur.
 * **Ephemeral Runner (`rico-runner`):** Saf C dili ile yazılmış; hedefte bağımsız ve geçici çalışan, işi bittiğinde belleği `explicit_bzero` ile sıfırlayıp geride iz bırakmayan test çalıştırıcısıdır.
-* **Eklenti Kütüphanesi (`plugins/`):** 575 adet MITRE ATT&CK ve AppSec doğrulama probunu barındıran bildirimsel (`plugin.yaml`) ve yürütülebilir modüllerdir.
+* **Eklenti Kütüphanesi (`plugins/`):** 725 adet MITRE ATT&CK ve AppSec web-backend doğrulama probunu barındıran bildirimsel (`plugin.yaml`) ve yürütülebilir saf C11 modülleridir.
 
 ---
 
@@ -167,7 +167,7 @@ Sunucu açıldığında aşağıdaki arayüzleri dinler:
 
 ## 6. Eklenti Kataloğu & Öneri Motoru
 
-Rric00, 575 adet modül içerir. İhtiyacınız olan modülleri keşfetmek veya hedef ortama göre öneri almak için:
+Rric00, 725 adet saf C11 modül (375 MITRE ATT&CK + 350 Web Backend / AppSec probu) içerir. İhtiyacınız olan modülleri keşfetmek veya hedef ortama göre öneri almak için:
 
 ```bash
 # 1. Kayıtlı tüm eklentileri listeleme
@@ -217,7 +217,7 @@ Eklenti testleri, izole alt süreçlerde Python ve C SDK üzerinden atomik olara
 # 1. Runner'ın kendi bellek ve arena testini çalıştırma
 ./bin/rico-runner --self-test
 
-# 2. Yerleşik 535 native C probu kataloğunu listeleme
+# 2. Yerleşik 725+ native C probu kataloğunu listeleme
 ./bin/rico-runner --catalog
 
 # 3. Doğrudan yerel bir probu parametrelerle koşturma

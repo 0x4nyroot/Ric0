@@ -1,8 +1,8 @@
-# 🛡️ Rric00 — 375 Pure C MITRE ATT&CK + 100 AppSec Coverage Matrix (475 Native C Probes)
+# 🛡️ Rric00 — 375 Pure C MITRE ATT&CK + 350 AppSec Coverage Matrix (725 Native C Probes)
 
 > **Architecture Status:** Refactor / Production-Readiness Architecture Transformation Stage (per [`GEMINI.md`](../../GEMINI.md))  
-> **Compiled Runner Inventory:** `375` MITRE ATT&CK Enterprise techniques + `100` AppSec HTTP/API validation probes = **`475` Pure C11 Native Probes** registered in [`runner/src/probe_catalog_all.c`](../../runner/src/probe_catalog_all.c) and [`runner/src/probe_catalog_appsec.inc`](../../runner/src/probe_catalog_appsec.inc).  
-> **Control Plane Catalog:** Unified Go catalog (`control-plane/internal/manifest/`) exposing `464` unique `IsNativeCProbe(id) == true` entries (`364` unique MITRE technique IDs + `100` AppSec IDs; `11` baseline HTTP probes share parent technique IDs such as `T1190` and `T1552.005` with canonical MITRE probes).
+> **Compiled Runner Inventory:** `375` MITRE ATT&CK Enterprise techniques + `350` AppSec HTTP/API/Web-Backend validation probes (`appsec_001..350`) = **`725` Pure C11 Native Probes** registered in [`runner/src/probe_catalog_all.c`](../../runner/src/probe_catalog_all.c) and [`runner/src/probe_catalog_appsec.inc`](../../runner/src/probe_catalog_appsec.inc).  
+> **Control Plane Catalog:** Unified Go catalog (`control-plane/internal/manifest/`) exposing `720` unique `IsNativeCProbe(id) == true` entries (`370` unique MITRE technique IDs + `350` AppSec IDs; `5` baseline HTTP probes share parent technique IDs such as `T1190`, `T1552.005`, and `T1557.002` with canonical MITRE probes).
 
 ---
 
@@ -130,3 +130,19 @@
 - `T1037.002` (`plugins/persistence/t1037_002_logon_script_mac`) — macOS-only (`darwin`) `/Library/Preferences/com.apple.loginwindow` `LoginHook`/`LogoutHook` & `/etc/profile` audit
 - `T1037.004` (`plugins/persistence/t1037_004_rc_scripts_linux`) — Linux-only `/etc/rc.local` executable/writable audit & `/etc/init.d` script permission scanner
 - `T1037.005` (`plugins/persistence/t1037_005_startup_items_linux`) — Linux/macOS (`linux|darwin`) `/etc/systemd/system-generators` & `/Library/StartupItems` writability audit
+
+---
+
+## 3. AppSec Web Backend Expansion (`appsec_201..350`, Phase: `AppSec350`)
+
+150 additional pure C11 HTTP/API/Backend security validation probes registered across tactics:
+- `201..215`: HTTP/1.0 hostless downgrade, absolute-URI routing, TRACE/TRACK XST, duplicate Content-Length/Authorization, obs-fold, Expect-100, RFC 7239 Forwarded, X-Forwarded-Ssl, overlapping Range DoS, TE trailers, Max-Forwards, HTTP CONNECT proxy check, 6KB header limit.
+- `216..230`: Cache poisoning (`X-Original-Host`, `X-Forwarded-Port`, `Vary: Origin`, `utm_content`, `206 Range`), `Cache-Control: no-store`, `PURGE`, `X-Original-Method`, `%23`/`%3f` desync, Host/case/HTTP9.9 parser checks.
+- `231..245`: Basic Auth reflection, wildcard Cookie domain, `__Secure-` HTTP downgrade, JWT HS512/inline-EC-JWK/`kid`-cmd/`kid`-NUL/`aud`/`iss`, OAuth2 query secret/`prompt=none`/dynamic reg/device code, refresh rotation, MFA recovery brute-force guard.
+- `246..260`: `X-Impersonate-User`, role array/scalar confusion, case/dot-segment ACL desync, JSON Patch RFC 6902, Merge Patch, bulk BOLA, negative quantity/sub-unit currency logic, Idempotency-Key replay, cursor IDOR, UUIDv1 enum, GraphQL alias DoS, unsigned webhook spoof, Referrer-Policy leak.
+- `261..275`: Unicode JSON SQLi, MySQL version comments, PostgreSQL dollar-quoting, scientific notation SQLi, `ORDER BY CASE`, JSONB operator SQLi, Mongo `$expr`/`$lookup`, ES Painless `script_fields`, Lucene regex DoS, `%00` SQL error leak, Prisma/TypeORM relation leaks, CouchDB `$regex`, MSSQL `WAITFOR` header.
+- `276..290`: SSTI (Thymeleaf, Freemarker, Velocity, Mako, EJS, Pug, Go template), XInclude/XSLT SSRF, CSV formula injection, ReDoS latency guard, deep JSON nesting, duplicate JSON keys, XML CDATA split, INI/TOML CRLF injection.
+- `291..305`: GraphQL fragment cycles, mutation over GET, JSON-array batching, directive stacking, field suggestion oracle, gRPC `h2c`/trace/max-frame-len, WebSocket subprotocol/version/permessage-deflate, JSON-RPC batch, SSE `Last-Event-ID`, CloudEvents spoof, GraphQL APQ hash check.
+- `306..320`: Multipart `Content-Disposition`/dual-boundary/`ibm037`, `nosniff`, `.htaccess` upload rejection, SSRF IPv6 ULA / `nip.io` / `@` userinfo / `127.1` / HTML-to-PDF iframe, S3 `x-amz-acl` & MinIO XML policy, Unicode NFC & Spring `;` traversal, malformed binary gzip crash guard.
+- `321..335`: Next.js RSC/`_next` chunks, OpenAPI exposure, Swagger `configUrl`, source maps, `.well-known/openid-configuration`, `.DS_Store`, Express dev stacktrace, Actuator `httptrace`, Rails routes, Nginx `stub_status`, Prometheus `/metrics`, GraphiQL, CORS subdomain regex & Private Network Access preflight.
+- `336..350`: COOP/CORP, Permissions-Policy, `Server`/`X-Powered-By` banners, CSP `object-src`, `Clear-Site-Data`, X-Real-IP / CF-Connecting-IP / mixed-case / nonce rate-limit differential probes, HMAC error oracle, weak inode ETag, TLS/HTTPS upgrade check, dual-cookie entropy, 500 stacktrace mask, `/api/v0` shadow route.
