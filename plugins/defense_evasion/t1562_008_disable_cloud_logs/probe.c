@@ -34,10 +34,57 @@ static int probe_t1562_008_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1562_008_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1562.008", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Services\\AmazonCloudWatchAgent",
-        "/etc/rsyslog.d", "/var/log/cloud-init.log");
+
+#if defined(_WIN32)
+    uint32_t svc_start = 0;
+    (void)rico_probe_read_reg_dword(RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Services\\AmazonCloudWatchAgent", "Start", &svc_start);
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Services\\AmazonCloudWatchAgent");
+    const char *verdict = rico_probe_reg_verdict(reg_st);
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1562.008\","
+             "\"cloudwatch_start_mode\":%u,\"reg_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             (unsigned int)svc_start, rico_probe_path_status_str(reg_st), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1562.008 Windows cloud log agent audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/rsyslog.d", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/var/log/cloud-init.log", &p2_exists, &p2_blocked);
+
+    int rsyslog_files = 0, rsyslog_writable = 0;
+    bool remote_fwd = false;
+    (void)rico_probe_scan_dir_directive("/etc/rsyslog.d", "@@", &rsyslog_files, &rsyslog_writable, &remote_fwd, NULL, 0);
+
+    bool cw_agent = (access("/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent", F_OK) == 0);
+    bool fluentd_agent = (access("/etc/google-fluentd", F_OK) == 0);
+
+    const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || rsyslog_writable > 0)
+        ? "CLOUD_LOGGING_CONFIG_WRITABLE"
+        : "CLOUD_LOGGING_BOUNDARIES_HARDENED";
+
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"T1562.008\",\"rsyslog_rules\":%d,\"rsyslog_writable\":%d,"
+             "\"remote_syslog_forward_configured\":%s,\"aws_cw_agent_present\":%s,\"gcp_fluentd_present\":%s,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rsyslog_files, rsyslog_writable, remote_fwd ? "true" : "false",
+             cw_agent ? "true" : "false", fluentd_agent ? "true" : "false",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1562.008 cloud/syslog tamper boundary audit (rsyslog=%d, writable=%d): %s",
+             rsyslog_files, rsyslog_writable, verdict);
+    return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1562_008_gather_evidence(rico_probe_ctx_t *ctx) {

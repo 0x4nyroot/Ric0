@@ -4,7 +4,7 @@ metadata:
   name: "CMSTP and Electron Application Proxy Execution Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-situ atomic probe auditing ELECTRON_RUN_AS_NODE environment posture and staging a reversible CMSTP INF canary"
+  description: "In-memory atomic probe auditing ELECTRON_RUN_AS_NODE, kernel unprivileged_userns_clone, and Windows Connection Manager registry ACLs"
   category: "Defense Evasion"
 
 mitre_attack:
@@ -23,7 +23,7 @@ requirements:
 
 safety_contract:
   timeout_seconds: 15
-  reversibility: "full"
+  reversibility: "read_only"
   impact_level: "low"
   requires_network: false
 

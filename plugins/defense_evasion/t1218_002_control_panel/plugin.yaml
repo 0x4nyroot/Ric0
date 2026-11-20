@@ -4,7 +4,7 @@ metadata:
   name: "Control Panel Item (CPL) Proxy Execution Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-situ atomic probe staging a benign CPlApplet Control Panel (.cpl) indicator canary with zero residue"
+  description: "In-memory atomic probe auditing Windows CPL policy registry controls and POSIX desktop/autostart proxy handler permissions"
   category: "Defense Evasion"
 
 mitre_attack:
@@ -23,7 +23,7 @@ requirements:
 
 safety_contract:
   timeout_seconds: 15
-  reversibility: "full"
+  reversibility: "read_only"
   impact_level: "low"
   requires_network: false
 

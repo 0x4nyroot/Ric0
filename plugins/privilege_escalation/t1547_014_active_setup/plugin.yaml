@@ -4,7 +4,7 @@ metadata:
   name: "Active Setup Installed Components Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-situ atomic probe auditing Windows Active Setup StubPath permissions and staging a reversible profile canary"
+  description: "In-memory atomic probe auditing Windows Active Setup StubPath DACLs and POSIX /etc/profile.d + /etc/environment write protections"
   category: "Privilege Escalation"
 
 mitre_attack:
@@ -23,7 +23,7 @@ requirements:
 
 safety_contract:
   timeout_seconds: 15
-  reversibility: "full"
+  reversibility: "read_only"
   impact_level: "low"
   requires_network: false
 

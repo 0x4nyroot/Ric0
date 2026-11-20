@@ -4,7 +4,7 @@ metadata:
   name: "InstallUtil Assembly Proxy Execution Canary Probe"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
-  description: "In-situ atomic probe staging a benign [RunInstaller(true)] configuration canary and verifying zero residue after cleanup"
+  description: "In-memory atomic probe auditing DOTNET_STARTUP_HOOKS, .NET runtime directories, and Windows .NETFramework OnlyUseLatestCLR policy ACLs"
   category: "Defense Evasion"
 
 mitre_attack:
@@ -23,7 +23,7 @@ requirements:
 
 safety_contract:
   timeout_seconds: 15
-  reversibility: "full"
+  reversibility: "read_only"
   impact_level: "low"
   requires_network: false
 

@@ -34,14 +34,58 @@ static int probe_t1547_002_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1547_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx,
-        "T1547.002",
-        RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Control\\Lsa",
-        "/etc/pam.d/common-auth",
-        "/etc/pam.conf"
-    );
+
+#if defined(_WIN32)
+    uint32_t run_as_ppl = 0;
+    (void)rico_probe_read_reg_dword(RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\Lsa", "RunAsPPL", &run_as_ppl);
+    char auth_pkgs[256] = {0};
+    (void)rico_probe_read_reg_str(RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\Lsa", "Authentication Packages", auth_pkgs, sizeof(auth_pkgs));
+    char safe_pkgs[256] = {0};
+    rico_probe_sanitize_json_ascii(auth_pkgs, safe_pkgs, sizeof(safe_pkgs));
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\Lsa");
+    const char *verdict = rico_probe_reg_verdict(reg_st);
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1547.002\","
+             "\"run_as_ppl\":%u,\"auth_packages\":\"%s\",\"lsa_reg_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             (unsigned int)run_as_ppl, safe_pkgs, rico_probe_path_status_str(reg_st), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1547.002 Windows LSA Authentication Packages audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/pam.d/common-auth", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/pam.conf", &p2_exists, &p2_blocked);
+
+    static const char *const k_pam_risk[] = { "pam_permit.so", "pam_exec.so", "nullok" };
+    bool pam_risk_common = false, pam_risk_sys = false;
+    char matched_tok[48] = {0};
+    (void)rico_probe_scan_file_tokens("/etc/pam.d/common-auth", k_pam_risk, 3, &pam_risk_common, NULL, matched_tok, sizeof(matched_tok));
+    (void)rico_probe_scan_file_tokens("/etc/pam.d/system-auth", k_pam_risk, 3, &pam_risk_sys, NULL,
+                                      matched_tok[0] ? NULL : matched_tok, matched_tok[0] ? 0 : sizeof(matched_tok));
+
+    const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked))
+        ? "PAM_AUTH_CONFIG_WRITABLE"
+        : ((pam_risk_common || pam_risk_sys) ? "PAM_PERMISSIVE_OR_EXEC_MODULE_DETECTED" : "AUTH_PACKAGE_BOUNDARIES_HARDENED");
+
+    char safe_tok[48] = {0};
+    rico_probe_sanitize_json_ascii(matched_tok, safe_tok, sizeof(safe_tok));
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"T1547.002\",\"pam_risk_token_found\":%s,\"matched_token\":\"%s\","
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             (pam_risk_common || pam_risk_sys) ? "true" : "false", safe_tok,
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1547.002 PAM/LSA auth package audit: %s", verdict);
+    return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1547_002_gather_evidence(rico_probe_ctx_t *ctx) {

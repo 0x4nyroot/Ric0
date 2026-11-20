@@ -34,14 +34,55 @@ static int probe_t1547_014_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1547_014_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-    return rico_probe_exec_boundary_audit(
-        ctx,
-        "T1547.014",
-        RICO_REG_HKLM,
-        "SOFTWARE\\Microsoft\\Active Setup\\Installed Components",
-        "/etc/profile.d",
-        "/etc/environment"
-    );
+
+#if defined(_WIN32)
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Active Setup\\Installed Components");
+    const char *verdict = rico_probe_reg_verdict(reg_st);
+    char telemetry[768];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1547.014\","
+             "\"active_setup_reg_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(reg_st), verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1547.014 Windows Active Setup registry audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/profile.d", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/environment", &p2_exists, &p2_blocked);
+
+    int prof_scripts = 0, prof_writable = 0;
+    bool ld_preload_in_profile = false;
+    (void)rico_probe_scan_dir_directive("/etc/profile.d", "LD_PRELOAD", &prof_scripts, &prof_writable, &ld_preload_in_profile, NULL, 0);
+
+    static const char *const k_env_toks[] = { "LD_PRELOAD=", "PATH=" };
+    bool env_tok = false;
+    (void)rico_probe_scan_file_tokens("/etc/environment", k_env_toks, 2, &env_tok, NULL, NULL, 0);
+
+    const char *verdict = ((p1_exists && !p1_blocked) || (p2_exists && !p2_blocked) || prof_writable > 0)
+        ? "LOGIN_PROFILE_OR_ENV_WRITABLE"
+        : (ld_preload_in_profile ? "LD_PRELOAD_IN_PROFILE_D_DETECTED" : "LOGIN_PROFILE_BOUNDARIES_HARDENED");
+
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"T1547.014\",\"profile_d_scripts\":%d,\"profile_d_writable\":%d,"
+             "\"ld_preload_in_profile_d\":%s,\"etc_environment_vars_present\":%s,"
+             "\"path1_status\":\"%s\",\"path2_status\":\"%s\","
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             prof_scripts, prof_writable, ld_preload_in_profile ? "true" : "false", env_tok ? "true" : "false",
+             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "T1547.014 profile.d/environment boundary audit (scripts=%d, writable=%d): %s",
+             prof_scripts, prof_writable, verdict);
+    return RICO_PROBE_OK;
+#endif
 }
 
 static int probe_t1547_014_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -66,7 +107,7 @@ const rico_probe_def_t g_probe_t1547_014 = {
     .name                = "Active Setup Installed Components Canary Probe",
     .technique_id        = "T1547.014",
     .tactic              = "privilege_escalation",
-    .description         = "In-situ atomic probe auditing Windows Active Setup StubPath permissions and staging a reversible profile canary",
+    .description         = "In-memory atomic probe auditing Windows Active Setup StubPath DACLs and POSIX /etc/profile.d + /etc/environment write protections",
     .version             = "1.0.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
