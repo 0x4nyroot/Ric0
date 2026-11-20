@@ -29375,12 +29375,32 @@ ON CONFLICT (id) DO UPDATE SET
     updated_at = NOW();
 
 
--- Ensure Local Lab Scope window is active for lab validation
-UPDATE public.scopes
-SET allowed_cidrs = '["127.0.0.0/8", "192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "172.38.0.0/24"]'::jsonb,
-    window_start = NOW() - INTERVAL '7 days',
-    window_end = NOW() + INTERVAL '365 days'
-WHERE id = '00000000-0000-0000-0000-000000000002';
+-- Ensure Default Workspace and Local Lab Scope exist before updating/seeding targets
+INSERT INTO public.workspaces (id, name, client_organization, created_at)
+VALUES (
+    '00000000-0000-0000-0000-000000000001',
+    'Default Rric00 Workspace',
+    'Rric00 Internal Lab',
+    NOW()
+)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.scopes (id, workspace_id, name, allowed_cidrs, blacklisted_ips, window_start, window_end, signing_pubkey, created_at)
+VALUES (
+    '00000000-0000-0000-0000-000000000002',
+    '00000000-0000-0000-0000-000000000001',
+    'Local Lab Validation Scope',
+    '["127.0.0.0/8", "192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "172.38.0.0/16"]'::jsonb,
+    '[]'::jsonb,
+    NOW() - INTERVAL '7 days',
+    NOW() + INTERVAL '365 days',
+    'a6b1c120ac9f0d6230270b31a35a15ffe236eca76ee86ce2879ba706e37ff93e',
+    NOW()
+)
+ON CONFLICT (id) DO UPDATE SET
+    allowed_cidrs = EXCLUDED.allowed_cidrs,
+    window_start = EXCLUDED.window_start,
+    window_end = EXCLUDED.window_end;
 
 INSERT INTO public.targets (id, scope_id, ip_address, hostname, os_type, arch, last_verified_at, created_at)
 VALUES
