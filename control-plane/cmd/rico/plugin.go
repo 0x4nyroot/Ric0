@@ -105,7 +105,7 @@ func handlePluginList(args []string) error {
 	}
 
 	if summaryOnly {
-		fmt.Printf("[INFO] Unified Plugin Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d, Phase 16: %d, Phase 17: %d, AppSec100: %d)\n",
+		fmt.Printf("[INFO] Unified Plugin Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d, Phase 16: %d, Phase 17: %d, AppSec: %d)\n",
 			count, baselineCount, phase14ACount, phase14BCount, phase16Count, phase17Count, appsecCount)
 		return nil
 	}
@@ -129,7 +129,7 @@ func handlePluginList(args []string) error {
 	}
 	_ = w.Flush()
 	fmt.Println()
-	fmt.Printf("[SUMMARY] Unified Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d, Phase 16: %d, Phase 17: %d, AppSec100: %d) strictly verified.\n",
+	fmt.Printf("[SUMMARY] Unified Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d, Phase 16: %d, Phase 17: %d, AppSec: %d) strictly verified.\n",
 		count, baselineCount, phase14ACount, phase14BCount, phase16Count, phase17Count, appsecCount)
 	return nil
 }
