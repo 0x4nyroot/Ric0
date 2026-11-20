@@ -301,6 +301,15 @@ int rico_probe_http_exchange(
     rico_probe_http_response_t *out_resp
 );
 
+int rico_probe_http_exchange_len(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    size_t req_len,
+    uint32_t timeout_sec,
+    rico_probe_http_response_t *out_resp
+);
+
 int rico_probe_https_exchange(
     const char *target_host,
     int target_port,

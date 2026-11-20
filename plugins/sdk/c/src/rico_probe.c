@@ -799,10 +799,12 @@ static int rico_probe_openssl_exchange(
     int sock,
     const char *target_host,
     const char *http_req,
+    size_t req_len,
     rico_probe_http_response_t *out_resp)
 {
 #if defined(RICO_STATIC_BUILD)
     (void)http_req;
+    (void)req_len;
     return rico_probe_tls_canary_handshake(sock, target_host, out_resp);
 #else
     static void *s_libssl = NULL;
@@ -885,7 +887,7 @@ static int rico_probe_openssl_exchange(
     }
 
     /* Send HTTP Request over TLS */
-    size_t req_len = http_req ? strlen(http_req) : 0;
+    if (!http_req) req_len = 0;
     size_t sent = 0;
     while (sent < req_len) {
         int w = fn_SSL_write(ssl, http_req + sent, (int)(req_len - sent));
@@ -926,14 +928,16 @@ static int rico_probe_openssl_exchange(
 }
 #endif
 
-int rico_probe_http_exchange(
+int rico_probe_http_exchange_len(
     const char *target_host,
     int target_port,
     const char *http_req,
+    size_t req_len,
     uint32_t timeout_sec,
     rico_probe_http_response_t *out_resp)
 {
     if (!out_resp) return RICO_PROBE_ERR_INVALID;
+    if (!http_req && req_len > 0) return RICO_PROBE_ERR_INVALID;
     memset(out_resp, 0, sizeof(*out_resp));
     out_resp->http_status = 0;
     out_resp->connection_success = false;
@@ -1002,7 +1006,7 @@ int rico_probe_http_exchange(
     bool is_tls = (target_port == 443 || target_port == 8443);
     if (is_tls) {
 #if !defined(_WIN32)
-        int tls_rc = rico_probe_openssl_exchange(sock, target_host, http_req, out_resp);
+        int tls_rc = rico_probe_openssl_exchange(sock, target_host, http_req, req_len, out_resp);
 #else
         int tls_rc = rico_probe_tls_canary_handshake(sock, target_host, out_resp);
 #endif
@@ -1016,8 +1020,7 @@ int rico_probe_http_exchange(
         return (tls_rc == RICO_PROBE_OK || out_resp->tls_established) ? RICO_PROBE_OK : RICO_PROBE_ERR_FAILED;
     }
 
-    /* Send full HTTP request */
-    size_t req_len = http_req ? strlen(http_req) : 0;
+    /* Send full HTTP request (length-bounded so binary NUL payloads are not truncated) */
     size_t sent = 0;
     while (sent < req_len) {
         ssize_t n = send(sock, http_req + sent, (int)(req_len - sent), 0);
@@ -1058,6 +1061,13 @@ int rico_probe_http_exchange(
     out_resp->resp_len = total_recv;
     out_resp->resp_buf[total_recv] = '\0';
 
+    if (total_recv == 0) {
+        out_resp->timeout_or_reset = true;
+        snprintf(out_resp->error_msg, sizeof(out_resp->error_msg),
+                 "empty HTTP response / connection reset or timeout");
+        return RICO_PROBE_ERR_FAILED;
+    }
+
     /* Parse HTTP Status code */
     if (total_recv >= 12 && strncmp(out_resp->resp_buf, "HTTP/", 5) == 0) {
         const char *sp = strchr(out_resp->resp_buf, ' ');
@@ -1067,6 +1077,22 @@ int rico_probe_http_exchange(
     }
 
     return RICO_PROBE_OK;
+}
+
+int rico_probe_http_exchange(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    uint32_t timeout_sec,
+    rico_probe_http_response_t *out_resp)
+{
+    return rico_probe_http_exchange_len(
+        target_host,
+        target_port,
+        http_req,
+        http_req ? strlen(http_req) : 0,
+        timeout_sec,
+        out_resp);
 }
 
 int rico_probe_https_exchange(
