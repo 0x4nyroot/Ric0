@@ -59,6 +59,23 @@ static int probe_appsec_255_authz_idempotency_key_cross_user_replay_execute(rico
         if (t > 0 && t <= 30) timeout_sec = (int)t;
     }
 
+    rico_probe_authz_diff_t diff;
+    const char *mu_hdrs = "Content-Type: application/json\r\nIdempotency-Key: rric00-shared-key-0001\r\n";
+    const char *mu_body = "{\"amount\":100}";
+    int diff_rc = rico_probe_evaluate_multiuser_authz(
+        ctx, target_host, target_port, "POST", "/api/v1/payments",
+        mu_hdrs, mu_body, strlen(mu_body), (uint32_t)timeout_sec, &diff);
+    if (diff_rc == RICO_PROBE_ERR_INVALID) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
+        return RICO_PROBE_ERR_FAILED;
+    }
+    if (diff.multi_user_executed) {
+        return rico_probe_finish_multiuser_authz(
+            ctx, "plugin-appsec-255-authz_idempotency_key_cross_user_replay",
+            "Idempotency-Key Header Cross-Request Payload Replay Enforcement",
+            target_host, target_port, &diff);
+    }
+
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/payments", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
         return RICO_PROBE_ERR_FAILED;

@@ -38,6 +38,21 @@ static int probe_appsec_036_api_idor_uuid_entropy_execute(rico_probe_ctx_t *ctx)
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
     }
 
+    rico_probe_authz_diff_t diff;
+    int diff_rc = rico_probe_evaluate_multiuser_authz(
+        ctx, target_host, target_port, "GET", "/api/v1/documents/1001",
+        "", NULL, 0, 2, &diff);
+    if (diff_rc == RICO_PROBE_ERR_INVALID) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");
+        return RICO_PROBE_ERR_INVALID;
+    }
+    if (diff.multi_user_executed) {
+        return rico_probe_finish_multiuser_authz(
+            ctx, "plugin-appsec-036-api_idor_uuid_entropy",
+            "IDOR Sequential Document Identifier Enumeration Canary",
+            target_host, target_port, &diff);
+    }
+
     char resolved_path[512] = {0};
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/documents/1001", resolved_path, sizeof(resolved_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");

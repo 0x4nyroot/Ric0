@@ -59,6 +59,23 @@ static int probe_appsec_251_authz_json_merge_patch_role_inject_execute(rico_prob
         if (t > 0 && t <= 30) timeout_sec = (int)t;
     }
 
+    rico_probe_authz_diff_t diff;
+    const char *mu_hdrs = "Content-Type: application/merge-patch+json\r\n";
+    const char *mu_body = "{\"isAdmin\":true,\"permissions\":[\"*\"],\"verified\":true}";
+    int diff_rc = rico_probe_evaluate_multiuser_authz(
+        ctx, target_host, target_port, "PATCH", "/api/v1/users/1",
+        mu_hdrs, mu_body, strlen(mu_body), (uint32_t)timeout_sec, &diff);
+    if (diff_rc == RICO_PROBE_ERR_INVALID) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
+        return RICO_PROBE_ERR_FAILED;
+    }
+    if (diff.multi_user_executed) {
+        return rico_probe_finish_multiuser_authz(
+            ctx, "plugin-appsec-251-authz_json_merge_patch_role_inject",
+            "RFC 7396 JSON Merge Patch Privilege Escalation Canary",
+            target_host, target_port, &diff);
+    }
+
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/users/1", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
         return RICO_PROBE_ERR_FAILED;

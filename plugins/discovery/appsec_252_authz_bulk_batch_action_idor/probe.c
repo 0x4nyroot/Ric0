@@ -59,6 +59,23 @@ static int probe_appsec_252_authz_bulk_batch_action_idor_execute(rico_probe_ctx_
         if (t > 0 && t <= 30) timeout_sec = (int)t;
     }
 
+    rico_probe_authz_diff_t diff;
+    const char *mu_hdrs = "Content-Type: application/json\r\n";
+    const char *mu_body = "{\"ids\":[1,2,999999]}";
+    int diff_rc = rico_probe_evaluate_multiuser_authz(
+        ctx, target_host, target_port, "POST", "/api/v1/items/bulk",
+        mu_hdrs, mu_body, strlen(mu_body), (uint32_t)timeout_sec, &diff);
+    if (diff_rc == RICO_PROBE_ERR_INVALID) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
+        return RICO_PROBE_ERR_FAILED;
+    }
+    if (diff.multi_user_executed) {
+        return rico_probe_finish_multiuser_authz(
+            ctx, "plugin-appsec-252-authz_bulk_batch_action_idor",
+            "Bulk Batch Resource Array ([1,2,999999]) Partial BOLA Guardrail",
+            target_host, target_port, &diff);
+    }
+
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/items/bulk", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
         return RICO_PROBE_ERR_FAILED;

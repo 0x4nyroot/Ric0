@@ -59,6 +59,22 @@ static int probe_appsec_256_authz_cursor_base64_tamper_idor_execute(rico_probe_c
         if (t > 0 && t <= 30) timeout_sec = (int)t;
     }
 
+    rico_probe_authz_diff_t diff;
+    int diff_rc = rico_probe_evaluate_multiuser_authz(
+        ctx, target_host, target_port, "GET",
+        "/api/v1/items?cursor=eyJ0ZW5hbnRfaWQiOjEsIm9mZnNldCI6MH0=",
+        "", NULL, 0, (uint32_t)timeout_sec, &diff);
+    if (diff_rc == RICO_PROBE_ERR_INVALID) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
+        return RICO_PROBE_ERR_FAILED;
+    }
+    if (diff.multi_user_executed) {
+        return rico_probe_finish_multiuser_authz(
+            ctx, "plugin-appsec-256-authz_cursor_base64_tamper_idor",
+            "Base64 Opaque Pagination Cursor Tampering Ownership Audit",
+            target_host, target_port, &diff);
+    }
+
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/items?cursor=eyJ0ZW5hbnRfaWQiOjEsIm9mZnNldCI6MH0=", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
         return RICO_PROBE_ERR_FAILED;

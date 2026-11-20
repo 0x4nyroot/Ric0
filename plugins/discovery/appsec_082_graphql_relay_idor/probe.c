@@ -38,6 +38,22 @@ static int probe_appsec_082_graphql_relay_idor_execute(rico_probe_ctx_t *ctx) {
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
     }
 
+    rico_probe_authz_diff_t diff;
+    const char *gql_body = "{\"query\":\"{node(id:100){id}}\"}";
+    int diff_rc = rico_probe_evaluate_multiuser_authz(
+        ctx, target_host, target_port, "POST", "/graphql",
+        "Content-Type: application/json\r\n", gql_body, strlen(gql_body), 2, &diff);
+    if (diff_rc == RICO_PROBE_ERR_INVALID) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");
+        return RICO_PROBE_ERR_INVALID;
+    }
+    if (diff.multi_user_executed) {
+        return rico_probe_finish_multiuser_authz(
+            ctx, "plugin-appsec-082-graphql_relay_idor",
+            "GraphQL Relay Global Object Node ID Enumeration Canary",
+            target_host, target_port, &diff);
+    }
+
     char resolved_path[512] = {0};
     if (rico_probe_resolve_http_path(ctx->params_json, "/graphql", resolved_path, sizeof(resolved_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");

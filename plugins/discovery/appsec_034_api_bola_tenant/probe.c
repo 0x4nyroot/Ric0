@@ -38,6 +38,21 @@ static int probe_appsec_034_api_bola_tenant_execute(rico_probe_ctx_t *ctx) {
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
     }
 
+    rico_probe_authz_diff_t diff;
+    int diff_rc = rico_probe_evaluate_multiuser_authz(
+        ctx, target_host, target_port, "GET", "/api/v1/tenants/99999/orders",
+        "", NULL, 0, 2, &diff);
+    if (diff_rc == RICO_PROBE_ERR_INVALID) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");
+        return RICO_PROBE_ERR_INVALID;
+    }
+    if (diff.multi_user_executed) {
+        return rico_probe_finish_multiuser_authz(
+            ctx, "plugin-appsec-034-api_bola_tenant",
+            "BOLA / IDOR Cross-Tenant Role Boundary Canary",
+            target_host, target_port, &diff);
+    }
+
     char resolved_path[512] = {0};
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/tenants/99999/orders", resolved_path, sizeof(resolved_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");
@@ -52,7 +67,8 @@ static int probe_appsec_034_api_bola_tenant_execute(rico_probe_ctx_t *ctx) {
 
     char req_buf[2560];
     const char *host_hdr = (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0) ? target_host : "localhost";
-    int req_len = snprintf(req_buf, sizeof(req_buf), "GET %s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer user-tenant-1-token\r\nConnection: close\r\n\r\n", resolved_path, host_hdr);
+    const char *fallback_auth = rico_probe_has_auth_context(ctx->params_json, false) ? "" : "Authorization: Bearer user-tenant-1-token\r\n";
+    int req_len = snprintf(req_buf, sizeof(req_buf), "GET %s HTTP/1.1\r\nHost: %s\r\n%sConnection: close\r\n\r\n", resolved_path, host_hdr, fallback_auth);
     if (req_len < 0 || (size_t)req_len >= sizeof(req_buf)) {
         snprintf(ctx->message, sizeof(ctx->message), "Constructed HTTP request exceeds buffer capacity");
         return RICO_PROBE_ERR_INVALID;
