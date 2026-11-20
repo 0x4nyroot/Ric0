@@ -313,6 +313,10 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "string",
 							Description: "Optional HTTP request path override for AppSec/HTTP probes (preserves default query parameters if omitted)",
 						},
+						"target_path_b": {
+							Type:        "string",
+							Description: "Optional secondary victim/owner HTTP resource path for multi-user BOLA/IDOR differential probes (User A calls target_path_b vs User B baseline)",
+						},
 						"api_prefix": {
 							Type:        "string",
 							Description: "Optional API prefix rewrite for AppSec probes (e.g. /api, /v2, or / to rewrite /api/v1 or /api routes)",
@@ -323,15 +327,27 @@ func BuiltinTools() []RegisteredTool {
 						},
 						"auth_token": {
 							Type:        "string",
-							Description: "Optional Bearer JWT/API token injected as Authorization: Bearer <token> for authenticated probes",
+							Description: "Optional Bearer JWT/API token injected as Authorization: Bearer <token> for User A / primary caller",
+						},
+						"auth_token_b": {
+							Type:        "string",
+							Description: "Optional Bearer JWT/API token for User B (victim/owner baseline) in multi-user BOLA/IDOR probes",
 						},
 						"auth_header": {
 							Type:        "string",
-							Description: "Optional custom auth header ('Header-Name: value') injected for authenticated probes",
+							Description: "Optional custom auth header ('Header-Name: value') injected for User A / primary caller",
+						},
+						"auth_header_b": {
+							Type:        "string",
+							Description: "Optional custom auth header ('Header-Name: value') for User B (victim/owner baseline) in multi-user BOLA/IDOR probes",
 						},
 						"cookie": {
 							Type:        "string",
-							Description: "Optional session Cookie value injected for authenticated multi-user probes",
+							Description: "Optional session Cookie value injected for User A / primary caller",
+						},
+						"cookie_b": {
+							Type:        "string",
+							Description: "Optional session Cookie value for User B (victim/owner baseline) in multi-user BOLA/IDOR probes",
 						},
 						"timeout_sec": {
 							Type:        "integer",
@@ -443,6 +459,10 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "string",
 							Description: "Optional HTTP request path override propagated to executed AppSec/HTTP probes",
 						},
+						"target_path_b": {
+							Type:        "string",
+							Description: "Optional secondary victim/owner HTTP resource path propagated to multi-user BOLA/IDOR probes",
+						},
 						"api_prefix": {
 							Type:        "string",
 							Description: "Optional API prefix rewrite propagated to executed AppSec probes (e.g. /api, /v2, or /)",
@@ -453,15 +473,27 @@ func BuiltinTools() []RegisteredTool {
 						},
 						"auth_token": {
 							Type:        "string",
-							Description: "Optional Bearer JWT/API token injected into campaign HTTP probes",
+							Description: "Optional Bearer JWT/API token injected for User A / primary caller into campaign HTTP probes",
+						},
+						"auth_token_b": {
+							Type:        "string",
+							Description: "Optional Bearer JWT/API token for User B (victim/owner baseline) propagated to multi-user BOLA/IDOR probes",
 						},
 						"auth_header": {
 							Type:        "string",
-							Description: "Optional custom auth header ('Header-Name: value') injected into campaign HTTP probes",
+							Description: "Optional custom auth header ('Header-Name: value') for User A / primary caller",
+						},
+						"auth_header_b": {
+							Type:        "string",
+							Description: "Optional custom auth header ('Header-Name: value') for User B (victim/owner baseline)",
 						},
 						"cookie": {
 							Type:        "string",
-							Description: "Optional session Cookie injected into campaign HTTP probes",
+							Description: "Optional session Cookie for User A / primary caller",
+						},
+						"cookie_b": {
+							Type:        "string",
+							Description: "Optional session Cookie for User B (victim/owner baseline)",
 						},
 						"auto_discover": {
 							Type:        "boolean",
@@ -1522,7 +1554,7 @@ func mergeProbeRuntimeParams(args map[string]any, targetHost string) (string, ma
 		merged["target_port"] = port
 	}
 
-	for _, key := range []string{"target_path", "api_prefix"} {
+	for _, key := range []string{"target_path", "target_path_b", "api_prefix"} {
 		if rawVal, exists := merged[key]; exists && rawVal != nil {
 			s, ok := rawVal.(string)
 			if !ok {
@@ -1580,7 +1612,11 @@ func mergeProbeRuntimeParams(args map[string]any, targetHost string) (string, ma
 		}
 	}
 
-	for _, key := range []string{"auth_token", "auth_header", "cookie"} {
+	for _, key := range []string{
+		"auth_token", "auth_token_a", "auth_token_b",
+		"auth_header", "auth_header_a", "auth_header_b",
+		"cookie", "cookie_a", "cookie_b",
+	} {
 		rawVal, exists := merged[key]
 		if !exists || rawVal == nil {
 			rawVal = args[key]
@@ -1597,16 +1633,16 @@ func mergeProbeRuntimeParams(args map[string]any, targetHost string) (string, ma
 			delete(merged, key)
 			continue
 		}
-		if key == "auth_token" {
+		if strings.HasPrefix(key, "auth_token") {
 			if hasHTTPControlOrSpace(trimmed) {
-				return "", nil, fmt.Errorf("auth_token contains invalid control or whitespace characters")
+				return "", nil, fmt.Errorf("%s contains invalid control or whitespace characters", key)
 			}
 		} else {
 			if hasCRLFOrCtrl(trimmed) {
 				return "", nil, fmt.Errorf("%s contains invalid CR/LF or control characters", key)
 			}
-			if key == "auth_header" && !strings.Contains(trimmed, ":") {
-				return "", nil, fmt.Errorf("auth_header must be in 'Header-Name: value' format")
+			if strings.HasPrefix(key, "auth_header") && !strings.Contains(trimmed, ":") {
+				return "", nil, fmt.Errorf("%s must be in 'Header-Name: value' format", key)
 			}
 		}
 		merged[key] = trimmed
@@ -2655,7 +2691,15 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		"completed_at":            time.Now().UTC().Format(time.RFC3339),
 	}
 	if len(mergedParams) > 0 {
-		res["parameters"] = mergedParams
+		redacted := make(map[string]any, len(mergedParams))
+		for k, v := range mergedParams {
+			if strings.HasPrefix(k, "auth_token") || strings.HasPrefix(k, "auth_header") || strings.HasPrefix(k, "cookie") {
+				redacted[k] = "***REDACTED***"
+			} else {
+				redacted[k] = v
+			}
+		}
+		res["parameters"] = redacted
 	}
 	if discoverySummary != nil {
 		res["discovery"] = discoverySummary
