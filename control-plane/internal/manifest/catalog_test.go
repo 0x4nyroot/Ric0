@@ -85,10 +85,25 @@ func TestUnifiedCatalog_Registration(t *testing.T) {
 	if _, ok := GetCatalogTechnique("plugin-appsec-100-open_redirect"); !ok {
 		t.Errorf("expected plugin-appsec-100-open_redirect (AppSec100) in unified catalog")
 	}
+	if _, ok := GetCatalogTechnique("plugin-appsec-101-saml_xsw_signature_wrapping"); !ok {
+		t.Errorf("expected plugin-appsec-101-saml_xsw_signature_wrapping (AppSec200) in unified catalog")
+	}
+	if _, ok := GetCatalogTechnique("plugin-appsec-200-jwt_public_key_as_hmac_secret"); !ok {
+		t.Errorf("expected plugin-appsec-200-jwt_public_key_as_hmac_secret (AppSec200) in unified catalog")
+	}
+	if _, ok := GetCatalogTechnique("plugin-appsec-201-http10_downgrade_hostless_smuggle"); !ok {
+		t.Errorf("expected plugin-appsec-201-http10_downgrade_hostless_smuggle (AppSec350) in unified catalog")
+	}
+	if _, ok := GetCatalogTechnique("plugin-appsec-350-api_deprecated_v0_shadow_route"); !ok {
+		t.Errorf("expected plugin-appsec-350-api_deprecated_v0_shadow_route (AppSec350) in unified catalog")
+	}
+	if _, ok := GetCatalogTechnique("T1082"); !ok {
+		t.Errorf("expected T1082 (Baseline) in unified catalog")
+	}
 	if Phase14ACatalog["T1543.001"].Name != "Launch Agent and User Daemon Persistence Audit Probe" {
 		t.Errorf("unexpected Phase14A T1543.001 Name: %q", Phase14ACatalog["T1543.001"].Name)
 	}
-	for _, id := range []string{"T1552.005", "T1046", "T1071.001", "T1190", "T1539", "T1557.002", "T1498.001", "T1003.006", "T1578.004", "plugin-appsec-001-waf_smuggling_clte"} {
+	for _, id := range []string{"T1082", "T1552.005", "T1046", "T1071.001", "T1190", "T1539", "T1557.002", "T1498.001", "T1003.006", "T1578.004", "plugin-appsec-001-waf_smuggling_clte", "plugin-appsec-101-saml_xsw_signature_wrapping", "plugin-appsec-200-jwt_public_key_as_hmac_secret", "plugin-appsec-201-http10_downgrade_hostless_smuggle", "plugin-appsec-350-api_deprecated_v0_shadow_route"} {
 		if !IsNativeCProbe(id) {
 			t.Errorf("expected IsNativeCProbe(%q) == true", id)
 		}

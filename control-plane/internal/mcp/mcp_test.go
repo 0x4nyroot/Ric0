@@ -915,8 +915,8 @@ func TestMCP_PluginInfo_HonestAndFailClosed(t *testing.T) {
 		t.Fatalf("expected isError=true for unknown plugin ID, got: %v", resMap)
 	}
 
-	// 2. Catalog reports real counts without fabricated 350 scale claims
-	catReq := `{"jsonrpc":"2.0","id":1401,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":500}}}`
+	// 2. Catalog reports real counts without fabricated scale claims
+	catReq := `{"jsonrpc":"2.0","id":1401,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":1000}}}`
 	catBytes, _ := s.HandleMessage(ctx, []byte(catReq))
 	var catResp Response
 	_ = json.Unmarshal(catBytes, &catResp)
@@ -1354,7 +1354,7 @@ func TestMCP_Batch4Probes_ExecuteAndCatalog(t *testing.T) {
 	s := newTestServer()
 	ctx := context.Background()
 
-	// 1. Verify rico_plugin_catalog includes Batch4 compiled pure C probes and updated native_c_count >= 464
+	// 1. Verify rico_plugin_catalog includes Batch4 compiled pure C probes and updated native_c_count == 570
 	catReq := `{"jsonrpc":"2.0","id":2401,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":100}}}`
 	catBytes, err := s.HandleMessage(ctx, []byte(catReq))
 	if err != nil {
@@ -1363,8 +1363,8 @@ func TestMCP_Batch4Probes_ExecuteAndCatalog(t *testing.T) {
 	var catResp Response
 	_ = json.Unmarshal(catBytes, &catResp)
 	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(catText, `"native_c_count": 464`) || !strings.Contains(catText, `"phase": "Batch4"`) {
-		t.Errorf("expected native_c_count: 464 and Batch4 probes in rico_plugin_catalog, got: %s", catText)
+	if !strings.Contains(catText, `"native_c_count": 720`) || !strings.Contains(catText, `"phase": "Batch4"`) {
+		t.Errorf("expected native_c_count: 720 and Batch4 probes in rico_plugin_catalog, got: %s", catText)
 	}
 
 	// 2. Verify rico_plugin_info and live in-situ C execution across Batch 4 groups (4A, 4B, 4C, 4D)
@@ -1415,7 +1415,7 @@ func TestMCP_Batch5Probes_ExecuteAndCatalog(t *testing.T) {
 	s := newTestServer()
 	ctx := context.Background()
 
-	// 1. Verify rico_plugin_catalog includes Batch5 compiled pure C probes and updated native_c_count == 464
+	// 1. Verify rico_plugin_catalog includes Batch5 compiled pure C probes and updated native_c_count == 720
 	catReq := `{"jsonrpc":"2.0","id":2501,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":100}}}`
 	catBytes, err := s.HandleMessage(ctx, []byte(catReq))
 	if err != nil {
@@ -1424,8 +1424,8 @@ func TestMCP_Batch5Probes_ExecuteAndCatalog(t *testing.T) {
 	var catResp Response
 	_ = json.Unmarshal(catBytes, &catResp)
 	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(catText, `"native_c_count": 464`) || !strings.Contains(catText, `"phase": "Batch5"`) {
-		t.Errorf("expected native_c_count: 464 and Batch5 probes in rico_plugin_catalog, got: %s", catText)
+	if !strings.Contains(catText, `"native_c_count": 720`) || !strings.Contains(catText, `"phase": "Batch5"`) {
+		t.Errorf("expected native_c_count: 720 and Batch5 probes in rico_plugin_catalog, got: %s", catText)
 	}
 
 	// 2. Verify rico_plugin_info and live in-situ C execution across Batch 5 groups (5A..5E)
@@ -1743,6 +1743,112 @@ func TestMCP_Batch5UpgradedTelemetryAndRunnerLocator(t *testing.T) {
 		text := resMap["content"].([]any)[0].(map[string]any)["text"].(string)
 		if !strings.Contains(text, "PRECHECK") && !strings.Contains(text, "failed") {
 			t.Errorf("expected Windows-only T1218.007 to fail closed on Linux, got: %s", text)
+		}
+	}
+}
+
+func TestMCP_AppSec101To200_AndBaselineCatalog(t *testing.T) {
+	s := newTestServer()
+	defer s.Close()
+	ctx := context.Background()
+
+	// 1. Catalog search surfaces AppSec200 entries with pure_c_probe=true
+	catReq := `{"jsonrpc":"2.0","id":3700,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"search":"saml","limit":50}}}`
+	catBytes, err := s.HandleMessage(ctx, []byte(catReq))
+	if err != nil {
+		t.Fatalf("rico_plugin_catalog failed: %v", err)
+	}
+	var catResp Response
+	_ = json.Unmarshal(catBytes, &catResp)
+	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	for _, needle := range []string{
+		"plugin-appsec-101-saml_xsw_signature_wrapping",
+		"plugin-appsec-102-saml_assertion_replay",
+		`"phase": "AppSec200"`,
+		`"pure_c_probe": true`,
+	} {
+		if !strings.Contains(catText, needle) {
+			t.Errorf("expected %q in SAML catalog search result, got: %s", needle, catText)
+		}
+	}
+
+	// 2. rico_plugin_info works for AppSec200 probes and Baseline T1082
+	for idx, pid := range []string{
+		"plugin-appsec-101-saml_xsw_signature_wrapping",
+		"plugin-appsec-141-sqli_boolean_blind",
+		"plugin-appsec-178-waf_content_encoding_gzip_bomb",
+		"plugin-appsec-200-jwt_public_key_as_hmac_secret",
+		"T1082",
+	} {
+		infoReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"%s"}}}`, 3710+idx, pid)
+		infoBytes, err := s.HandleMessage(ctx, []byte(infoReq))
+		if err != nil {
+			t.Fatalf("rico_plugin_info(%s) error: %v", pid, err)
+		}
+		var infoResp Response
+		_ = json.Unmarshal(infoBytes, &infoResp)
+		resMap := infoResp.Result.(map[string]any)
+		if isErr, _ := resMap["isError"].(bool); isErr {
+			t.Fatalf("rico_plugin_info(%s) returned unexpected error: %v", pid, resMap)
+		}
+		infoText := resMap["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !strings.Contains(infoText, `"pure_c_probe": true`) || !strings.Contains(infoText, `"executable_in_runner": true`) {
+			t.Errorf("expected pure_c_probe=true and executable_in_runner=true for %s, got: %s", pid, infoText)
+		}
+	}
+
+	// 3. selectNativeProbesForTactics can select AppSec200 categories
+	selected := selectNativeProbesForTactics("Identity & Federation Security", 25)
+	if len(selected) < 10 {
+		t.Errorf("expected Identity & Federation Security probes to be selectable, got %d (%v)", len(selected), selected)
+	}
+}
+
+func TestMCP_AppSec201To350_CatalogAndInfo(t *testing.T) {
+	s := newTestServer()
+	defer s.Close()
+	ctx := context.Background()
+
+	catReq := `{"jsonrpc":"2.0","id":3800,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"search":"http10_downgrade","limit":20}}}`
+	catBytes, err := s.HandleMessage(ctx, []byte(catReq))
+	if err != nil {
+		t.Fatalf("rico_plugin_catalog failed: %v", err)
+	}
+	var catResp Response
+	_ = json.Unmarshal(catBytes, &catResp)
+	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	for _, needle := range []string{
+		"plugin-appsec-201-http10_downgrade_hostless_smuggle",
+		`"phase": "AppSec350"`,
+		`"native_c_count": 720`,
+		`"pure_c_probe": true`,
+	} {
+		if !strings.Contains(catText, needle) {
+			t.Errorf("expected %q in AppSec350 catalog search result, got: %s", needle, catText)
+		}
+	}
+
+	for idx, pid := range []string{
+		"plugin-appsec-201-http10_downgrade_hostless_smuggle",
+		"plugin-appsec-234-jwt_alg_hs384_hs512_confusion",
+		"plugin-appsec-276-ssti_thymeleaf_spring_view_expr",
+		"plugin-appsec-320-tar_gzip_content_length_mismatch",
+		"plugin-appsec-350-api_deprecated_v0_shadow_route",
+	} {
+		infoReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"%s"}}}`, 3810+idx, pid)
+		infoBytes, err := s.HandleMessage(ctx, []byte(infoReq))
+		if err != nil {
+			t.Fatalf("rico_plugin_info(%s) error: %v", pid, err)
+		}
+		var infoResp Response
+		_ = json.Unmarshal(infoBytes, &infoResp)
+		resMap := infoResp.Result.(map[string]any)
+		if isErr, _ := resMap["isError"].(bool); isErr {
+			t.Fatalf("rico_plugin_info(%s) returned unexpected error: %v", pid, resMap)
+		}
+		infoText := resMap["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !strings.Contains(infoText, `"pure_c_probe": true`) || !strings.Contains(infoText, `"executable_in_runner": true`) {
+			t.Errorf("expected pure_c_probe=true and executable_in_runner=true for %s, got: %s", pid, infoText)
 		}
 	}
 }

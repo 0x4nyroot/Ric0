@@ -75,9 +75,11 @@ func TestPluginCommand_UnifiedCatalogStats(t *testing.T) {
 		t.Fatalf("failed getting unified catalog stats: %v", err)
 	}
 
-	// Catalog is reset clean for writing native C validation plugins from scratch
-	if stats.Total < 0 {
-		t.Errorf("invalid total plugins in catalog: %d", stats.Total)
+	if stats.Total < 725 {
+		t.Errorf("expected at least 725 plugins in catalog, got %d", stats.Total)
+	}
+	if stats.AppSec != 350 {
+		t.Errorf("expected 350 AppSec plugins in catalog, got %d", stats.AppSec)
 	}
 }
 
