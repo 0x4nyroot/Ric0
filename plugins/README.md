@@ -73,14 +73,15 @@ plugins/
 ├── persistence/             # TA0003: Persistence
 ├── privilege_escalation/    # TA0004: Privilege Escalation
 └── sdk/
-    └── c/                   # Native C Probe SDK (rico_probe.h & libricoprobe.a)
+    ├── c/                   # Native C Probe SDK (rico_probe.h & libricoprobe.a)
+    └── python/              # Python Validation SDK (rico_validation_sdk)
 ```
 
 ---
 
-## 4. Web, Backend & Application Security Suite (100 Native C Probes)
+## 4. Web, Backend & Application Security Suite (360 Native C Probes)
 
-In addition to OS and Host-level discovery and execution techniques, Rric00 integrates a dedicated suite of **100 pure C in-memory validation probes** targeting modern web applications, reverse proxies, microservices, and APIs:
+In addition to **375 OS, Host, Cloud, and Network MITRE ATT&CK techniques**, Rric00 integrates a dedicated suite of **360 pure C in-memory validation probes** (`appsec_001..360`) targeting modern web applications, reverse proxies, microservices, and APIs (735 plugin directories total under `plugins/`):
 
 1. **Domain 1: WAF & Reverse Proxy Verification (Probes 001 - 025)**
    - HTTP Request Smuggling & Desynchronization (CL.TE, TE.CL, TE.TE)

@@ -1607,6 +1607,123 @@ static void test_dast_binding_race_blind_ws_h2(void) {
     printf("    ✓ Verified dynamic binding, Race (356), OAST Callback (357), Time Blind (358), WS (359), H2/gRPC (360).\n");
 }
 
+static void test_mitre_http_calibration_and_enriched_probes(void) {
+    printf("  [TEST] MITRE HTTP 404/429/path Calibration & Enriched Empirical Probes...\n");
+
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_port = 0;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(bind(listen_sock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    assert(listen(listen_sock, 16) == 0);
+
+    socklen_t slen = sizeof(saddr);
+    assert(getsockname(listen_sock, (struct sockaddr *)&saddr, &slen) == 0);
+    int port = (int)ntohs(saddr.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        for (;;) {
+            int cfd = accept(listen_sock, NULL, NULL);
+            if (cfd < 0) break;
+            char req[1024] = {0};
+            ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
+            if (n <= 0) { close(cfd); continue; }
+            if (strstr(req, "/__shutdown") != NULL) { close(cfd); break; }
+            if (strstr(req, "/rate-limit") != NULL) {
+                static const char k_429[] = "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 4\r\nConnection: close\r\n\r\nSLOW";
+                (void)send(cfd, k_429, sizeof(k_429) - 1, 0);
+            } else if (strstr(req, "/missing") != NULL) {
+                static const char k_404[] = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
+                (void)send(cfd, k_404, sizeof(k_404) - 1, 0);
+            } else if (strstr(req, "/blocked") != NULL) {
+                static const char k_403[] = "HTTP/1.1 403 Forbidden\r\nContent-Length: 7\r\nConnection: close\r\n\r\nBlocked";
+                (void)send(cfd, k_403, sizeof(k_403) - 1, 0);
+            } else {
+                static const char k_200[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+                (void)send(cfd, k_200, sizeof(k_200) - 1, 0);
+            }
+            close(cfd);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+    char params[512];
+
+    const char *mitre_http[] = {
+        "T1190.001", "T1190.002", "T1190.003",
+        "T1008", "T1583", "T1584", "T1016.001"
+    };
+    for (size_t i = 0; i < sizeof(mitre_http) / sizeof(mitre_http[0]); i++) {
+        arena.offset = 0;
+        snprintf(params, sizeof(params),
+                 "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/missing\"}", port);
+        assert(probe_engine_execute(mitre_http[i], params, &arena, &out_json, &out_len) == 0);
+        assert(strstr(out_json, "ENDPOINT_NOT_FOUND_404") != NULL);
+
+        arena.offset = 0;
+        snprintf(params, sizeof(params),
+                 "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/rate-limit\"}", port);
+        assert(probe_engine_execute(mitre_http[i], params, &arena, &out_json, &out_len) == 0);
+        assert(strstr(out_json, "RATE_LIMITED_429") != NULL);
+
+        arena.offset = 0;
+        snprintf(params, sizeof(params),
+                 "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/bad\\r\\nInject:1\"}", port);
+        assert(probe_engine_execute(mitre_http[i], params, &arena, &out_json, &out_len) == 0);
+        assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+        assert(strstr(out_json, "invalid HTTP target path") != NULL ||
+               strstr(out_json, "rejected invalid") != NULL);
+    }
+
+    /* Verify T1190.003 accepts 403 as PATH_NORMALIZATION_ENFORCED on custom target_path */
+    arena.offset = 0;
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/blocked\"}", port);
+    assert(probe_engine_execute("T1190.003", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "PATH_NORMALIZATION_ENFORCED") != NULL);
+
+    /* Verify all 19 upgraded empirical probes run cleanly with zero residue */
+    const char *enriched[] = {
+        "T1036.004", "T1070.001", "T1218.002", "T1562.008", "T1564.002",
+        "T1069.003", "T1087.003", "T1217", "T1053.007", "T1078.002",
+        "T1543.001", "T1546.010", "T1547.002", "T1547.003", "T1547.005",
+        "T1547.012", "T1547.014", "T1547.015", "T1548.004", "T1568.002"
+    };
+    for (size_t i = 0; i < sizeof(enriched) / sizeof(enriched[0]); i++) {
+        arena.offset = 0;
+        assert(probe_engine_execute(enriched[i], "{}", &arena, &out_json, &out_len) == 0);
+        assert(strstr(out_json, "\"status\": \"SUCCESS\"") != NULL);
+        assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+    }
+
+    int qsock = socket(AF_INET, SOCK_STREAM, 0);
+    if (qsock >= 0) {
+        if (connect(qsock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0) {
+            static const char k_quit[] = "GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)send(qsock, k_quit, sizeof(k_quit) - 1, 0);
+        }
+        close(qsock);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified MITRE HTTP 404/429/CRLF calibration and 20 enriched/hardened probes.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -1621,6 +1738,7 @@ int main(void) {
     test_multiuser_authenticated_bola_flow();
     test_redis_resp_and_caddy_admin_probes();
     test_dast_binding_race_blind_ws_h2();
+    test_mitre_http_calibration_and_enriched_probes();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();

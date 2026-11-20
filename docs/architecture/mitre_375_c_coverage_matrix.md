@@ -1,8 +1,8 @@
-# 🛡️ Rric00 — 375 Pure C MITRE ATT&CK + 350 AppSec Coverage Matrix (725 Native C Probes)
+# 🛡️ Rric00 — 375 Pure C MITRE ATT&CK + 360 AppSec Coverage Matrix (735 Plugin Directories)
 
 > **Architecture Status:** Refactor / Production-Readiness Architecture Transformation Stage (per [`GEMINI.md`](../../GEMINI.md))  
-> **Compiled Runner Inventory:** `375` MITRE ATT&CK Enterprise techniques + `350` AppSec HTTP/API/Web-Backend validation probes (`appsec_001..350`) = **`725` Pure C11 Native Probes** registered in [`runner/src/probe_catalog_all.c`](../../runner/src/probe_catalog_all.c) and [`runner/src/probe_catalog_appsec.inc`](../../runner/src/probe_catalog_appsec.inc).  
-> **Control Plane Catalog:** Unified Go catalog (`control-plane/internal/manifest/`) exposing `720` unique `IsNativeCProbe(id) == true` entries (`370` unique MITRE technique IDs + `350` AppSec IDs; `5` baseline HTTP probes share parent technique IDs such as `T1190`, `T1552.005`, and `T1557.002` with canonical MITRE probes).
+> **Plugin & Runner Inventory:** `375` MITRE ATT&CK Enterprise plugin directories (`374` compiled & registered in [`runner/src/probe_catalog_all.c`](../../runner/src/probe_catalog_all.c); legacy `t1082_system_info` is superseded in the catalog by `g_probe_t1082_001`) + `360` AppSec HTTP/API/Web-Backend validation probes (`appsec_001..360` in [`runner/src/probe_catalog_appsec.inc`](../../runner/src/probe_catalog_appsec.inc)) = **`735` Plugin Directories** (`734` static entries across `probe_catalog_all.c` + `probe_catalog_appsec.inc`; `736` total slots reported at runtime in `test_probe_engine`). Note: `6` Resource Development (`TA0042`) probes (`T1583`–`T1588`) are housed under adjacent tactic directories (`c2/`, `credential_access/`, `defense_evasion/`, `persistence/`) while declaring `TA0042` / `resource_development` in their manifest and C metadata.  
+> **Control Plane Catalog:** Unified Go catalog (`control-plane/internal/manifest/`) exposing `IsNativeCProbe(id) == true` entries (`370` unique MITRE technique IDs + AppSec IDs; `5` baseline HTTP probes share parent technique IDs such as `T1190`, `T1552.005`, and `T1557.002` with canonical MITRE probes).
 
 ---
 
