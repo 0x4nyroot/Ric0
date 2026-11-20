@@ -60,11 +60,26 @@ static int probe_appsec_028_jwt_expired_token_execute(rico_probe_ctx_t *ctx) {
     const char *req = req_buf;
 
     rico_probe_http_response_t resp;
+
+
+    memset(&resp, 0, sizeof(resp));
     int ex_rc = rico_probe_http_exchange(target_host, target_port, req, 2, &resp);
 
     if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
         http_status = resp.http_status;
-        if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found")) {
+        const char *bsep = strstr(resp.resp_buf, "\r\n\r\n");
+        const char *rbody = bsep ? (bsep + 4) : "";
+        bool is_echo = (rbody[0] != '\0' && strstr(rbody, "Hostname:") != NULL &&
+                        strstr(rbody, "RemoteAddr:") != NULL &&
+                        (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
+        (void)is_echo;
+        if (http_status <= 0) {
+            verdict = "DEFENSE_CONNECTION_RESET";
+        } else if (http_status == 422 || strstr(resp.resp_buf, "422 Unprocessable")) {
+            verdict = "INVALID_ID_FORMAT_REJECTED_422";
+        } else if (http_status == 200 && is_echo) {
+            verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_AUTH_CONTEXT";
+        } else if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found")) {
             verdict = "ENDPOINT_NOT_FOUND_404";
         } else if (http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")) {
             verdict = "RATE_LIMITED_429";
@@ -84,6 +99,9 @@ static int probe_appsec_028_jwt_expired_token_execute(rico_probe_ctx_t *ctx) {
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "JWT Expired exp Timestamp Rejection Canary evaluated: %s", verdict);
+    rico_probe_secure_zero(req_buf, sizeof(req_buf));
+    rico_probe_secure_zero(&resp, sizeof(resp));
+    rico_probe_secure_zero(telemetry, sizeof(telemetry));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
