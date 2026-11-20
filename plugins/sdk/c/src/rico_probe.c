@@ -943,6 +943,65 @@ static int rico_probe_openssl_exchange(
 #endif
 
 static int s_force_tls_exchange = 0;
+static int s_active_auth_role = 0; /* 0 = User A / Primary, 1 = User B / Secondary */
+
+static bool rico_extract_role_credentials(
+    const char *params_json,
+    bool secondary,
+    char *auth_token, size_t tok_cap,
+    char *auth_header, size_t ahdr_cap,
+    char *cookie, size_t ck_cap,
+    bool *has_tok_out,
+    bool *has_ahdr_out,
+    bool *has_ck_out)
+{
+    if (auth_token && tok_cap > 0) auth_token[0] = '\0';
+    if (auth_header && ahdr_cap > 0) auth_header[0] = '\0';
+    if (cookie && ck_cap > 0) cookie[0] = '\0';
+
+    bool has_tok = false;
+    bool has_ahdr = false;
+    bool has_ck = false;
+
+    if (params_json && params_json[0] != '\0') {
+        if (secondary) {
+            has_tok = (rico_probe_param_get_str(params_json, "auth_token_b", auth_token, tok_cap, NULL) == RICO_PROBE_OK && auth_token[0] != '\0');
+            has_ahdr = (rico_probe_param_get_str(params_json, "auth_header_b", auth_header, ahdr_cap, NULL) == RICO_PROBE_OK && auth_header[0] != '\0');
+            has_ck = (rico_probe_param_get_str(params_json, "cookie_b", cookie, ck_cap, NULL) == RICO_PROBE_OK && cookie[0] != '\0');
+        } else {
+            has_tok = (rico_probe_param_get_str(params_json, "auth_token", auth_token, tok_cap, NULL) == RICO_PROBE_OK && auth_token[0] != '\0');
+            if (!has_tok) {
+                has_tok = (rico_probe_param_get_str(params_json, "auth_token_a", auth_token, tok_cap, NULL) == RICO_PROBE_OK && auth_token[0] != '\0');
+            }
+            has_ahdr = (rico_probe_param_get_str(params_json, "auth_header", auth_header, ahdr_cap, NULL) == RICO_PROBE_OK && auth_header[0] != '\0');
+            if (!has_ahdr) {
+                has_ahdr = (rico_probe_param_get_str(params_json, "auth_header_a", auth_header, ahdr_cap, NULL) == RICO_PROBE_OK && auth_header[0] != '\0');
+            }
+            has_ck = (rico_probe_param_get_str(params_json, "cookie", cookie, ck_cap, NULL) == RICO_PROBE_OK && cookie[0] != '\0');
+            if (!has_ck) {
+                has_ck = (rico_probe_param_get_str(params_json, "cookie_a", cookie, ck_cap, NULL) == RICO_PROBE_OK && cookie[0] != '\0');
+            }
+        }
+    }
+
+    if (has_tok_out) *has_tok_out = has_tok;
+    if (has_ahdr_out) *has_ahdr_out = has_ahdr;
+    if (has_ck_out) *has_ck_out = has_ck;
+    return has_tok || has_ahdr || has_ck;
+}
+
+bool rico_probe_has_auth_context(const char *params_json, bool secondary) {
+    char tok[1024];
+    char ahdr[1024];
+    char ck[1536];
+    bool has = rico_extract_role_credentials(params_json, secondary, tok, sizeof(tok),
+                                             ahdr, sizeof(ahdr), ck, sizeof(ck),
+                                             NULL, NULL, NULL);
+    rico_secure_wipe_internal(tok, sizeof(tok));
+    rico_secure_wipe_internal(ahdr, sizeof(ahdr));
+    rico_secure_wipe_internal(ck, sizeof(ck));
+    return has;
+}
 
 static const char *rico_mem_ci_find(const char *hay, size_t hay_len, const char *needle) {
     if (!hay || !needle || !*needle) return NULL;
@@ -1015,11 +1074,14 @@ static int rico_stage_authenticated_request(
     char auth_token[1024] = {0};
     char auth_header[1024] = {0};
     char cookie[1536] = {0};
-    bool has_tok = (rico_probe_param_get_str(s_active_probe_ctx->params_json, "auth_token", auth_token, sizeof(auth_token), NULL) == RICO_PROBE_OK && auth_token[0] != '\0');
-    bool has_ahdr = (rico_probe_param_get_str(s_active_probe_ctx->params_json, "auth_header", auth_header, sizeof(auth_header), NULL) == RICO_PROBE_OK && auth_header[0] != '\0');
-    bool has_ck = (rico_probe_param_get_str(s_active_probe_ctx->params_json, "cookie", cookie, sizeof(cookie), NULL) == RICO_PROBE_OK && cookie[0] != '\0');
-
-    if (!has_tok && !has_ahdr && !has_ck) {
+    bool has_tok = false;
+    bool has_ahdr = false;
+    bool has_ck = false;
+    if (!rico_extract_role_credentials(s_active_probe_ctx->params_json, s_active_auth_role != 0,
+                                       auth_token, sizeof(auth_token),
+                                       auth_header, sizeof(auth_header),
+                                       cookie, sizeof(cookie),
+                                       &has_tok, &has_ahdr, &has_ck)) {
         return RICO_PROBE_OK;
     }
 
@@ -1294,6 +1356,22 @@ int rico_probe_http_exchange(
         http_req ? strlen(http_req) : 0,
         timeout_sec,
         out_resp);
+}
+
+int rico_probe_http_exchange_as_role(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    size_t req_len,
+    uint32_t timeout_sec,
+    bool use_secondary_auth,
+    rico_probe_http_response_t *out_resp)
+{
+    int prev_role = s_active_auth_role;
+    s_active_auth_role = use_secondary_auth ? 1 : 0;
+    int rc = rico_probe_http_exchange_len(target_host, target_port, http_req, req_len, timeout_sec, out_resp);
+    s_active_auth_role = prev_role;
+    return rc;
 }
 
 int rico_probe_https_exchange(
@@ -1847,20 +1925,21 @@ static bool rico_http_token_is_safe(const char *s) {
     return true;
 }
 
-int rico_probe_resolve_http_path(
+int rico_probe_resolve_http_path_key(
     const char *params_json,
+    const char *path_key,
     const char *default_path,
     char *out_buf,
     size_t out_cap)
 {
-    if (!default_path || default_path[0] == '\0' || !out_buf || out_cap == 0) {
+    if (!path_key || path_key[0] == '\0' || !default_path || default_path[0] == '\0' || !out_buf || out_cap == 0) {
         return RICO_PROBE_ERR_INVALID;
     }
     out_buf[0] = '\0';
 
     char raw_target[512] = {0};
     if (params_json &&
-        rico_probe_param_get_str(params_json, "target_path", raw_target, sizeof(raw_target), NULL) == RICO_PROBE_OK &&
+        rico_probe_param_get_str(params_json, path_key, raw_target, sizeof(raw_target), NULL) == RICO_PROBE_OK &&
         raw_target[0] != '\0') {
         if (!rico_http_token_is_safe(raw_target)) {
             return RICO_PROBE_ERR_INVALID;
@@ -1878,6 +1957,10 @@ int rico_probe_resolve_http_path(
             return RICO_PROBE_ERR_INVALID;
         }
         return RICO_PROBE_OK;
+    }
+
+    if (strcmp(path_key, "target_path") != 0) {
+        return rico_probe_resolve_http_path_key(params_json, "target_path", default_path, out_buf, out_cap);
     }
 
     char raw_prefix[256] = {0};
@@ -1933,6 +2016,288 @@ int rico_probe_resolve_http_path(
         return RICO_PROBE_ERR_INVALID;
     }
     return RICO_PROBE_OK;
+}
+
+int rico_probe_resolve_http_path(
+    const char *params_json,
+    const char *default_path,
+    char *out_buf,
+    size_t out_cap)
+{
+    return rico_probe_resolve_http_path_key(params_json, "target_path", default_path, out_buf, out_cap);
+}
+
+static uint64_t rico_fnv1a64(const char *data, size_t len) {
+    uint64_t h = UINT64_C(14695981039346656037);
+    for (size_t i = 0; i < len; i++) {
+        h ^= (uint8_t)data[i];
+        h *= UINT64_C(1099511628211);
+    }
+    return h;
+}
+
+static int rico_build_http_req(
+    const char *target_host,
+    int target_port,
+    const char *method,
+    const char *path,
+    const char *extra_headers,
+    const char *req_body,
+    size_t req_body_len,
+    char *req_buf,
+    size_t req_cap,
+    size_t *out_len)
+{
+    const char *safe_host = (target_host && target_host[0] != '\0') ? target_host : "localhost";
+    const char *safe_method = (method && method[0] != '\0') ? method : "GET";
+    const char *hdrs = extra_headers ? extra_headers : "";
+    int hdr_len = 0;
+    if (req_body && req_body_len > 0) {
+        hdr_len = snprintf(req_buf, req_cap,
+                           "%s %s HTTP/1.1\r\n"
+                           "Host: %s:%d\r\n"
+                           "%s"
+                           "Content-Length: %zu\r\n"
+                           "Connection: close\r\n\r\n",
+                           safe_method, path, safe_host, target_port, hdrs, req_body_len);
+    } else {
+        hdr_len = snprintf(req_buf, req_cap,
+                           "%s %s HTTP/1.1\r\n"
+                           "Host: %s:%d\r\n"
+                           "%s"
+                           "Connection: close\r\n\r\n",
+                           safe_method, path, safe_host, target_port, hdrs);
+    }
+    if (hdr_len <= 0 || (size_t)hdr_len + req_body_len >= req_cap) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    if (req_body && req_body_len > 0) {
+        memcpy(req_buf + hdr_len, req_body, req_body_len);
+    }
+    req_buf[(size_t)hdr_len + req_body_len] = '\0';
+    *out_len = (size_t)hdr_len + req_body_len;
+    return RICO_PROBE_OK;
+}
+
+int rico_probe_evaluate_multiuser_authz(
+    rico_probe_ctx_t *ctx,
+    const char *target_host,
+    int target_port,
+    const char *method,
+    const char *default_path,
+    const char *extra_headers,
+    const char *req_body,
+    size_t req_body_len,
+    uint32_t timeout_sec,
+    rico_probe_authz_diff_t *out_diff)
+{
+    if (!ctx || !default_path || !out_diff) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    memset(out_diff, 0, sizeof(*out_diff));
+    out_diff->verdict = "TARGET_UNREACHABLE";
+
+    char primary_path[512] = {0};
+    if (rico_probe_resolve_http_path_key(ctx->params_json, "target_path", default_path, primary_path, sizeof(primary_path)) != RICO_PROBE_OK) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    if (rico_probe_resolve_http_path_key(ctx->params_json, "target_path_b", default_path, out_diff->victim_path, sizeof(out_diff->victim_path)) != RICO_PROBE_OK) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+
+    if (!rico_probe_has_auth_context(ctx->params_json, true)) {
+        out_diff->multi_user_executed = false;
+        return RICO_PROBE_OK;
+    }
+
+    out_diff->multi_user_executed = true;
+    const rico_probe_ctx_t *prev_ctx = s_active_probe_ctx;
+    s_active_probe_ctx = ctx;
+
+    char req_buf[8192];
+    size_t req_len = 0;
+    rico_probe_http_response_t resp;
+
+    /* Optional Step 0: verify User A on User A's own path when distinct target_path & target_path_b exist */
+    if (strcmp(primary_path, out_diff->victim_path) != 0 &&
+        rico_probe_has_auth_context(ctx->params_json, false)) {
+        memset(req_buf, 0, sizeof(req_buf));
+        if (rico_build_http_req(target_host, target_port, "GET", primary_path, "", NULL, 0,
+                                req_buf, sizeof(req_buf), &req_len) == RICO_PROBE_OK) {
+            memset(&resp, 0, sizeof(resp));
+            if (rico_probe_http_exchange_as_role(target_host, target_port, req_buf, req_len,
+                                                 timeout_sec, false, &resp) == RICO_PROBE_OK &&
+                resp.connection_success) {
+                out_diff->self_status_a = resp.http_status;
+            }
+            rico_secure_wipe_internal(&resp, sizeof(resp));
+        }
+    }
+
+    /* Step 1: Owner Baseline (User B accesses victim_path with User B credentials) */
+    memset(req_buf, 0, sizeof(req_buf));
+    if (rico_build_http_req(target_host, target_port, method, out_diff->victim_path, extra_headers,
+                            req_body, req_body_len, req_buf, sizeof(req_buf), &req_len) != RICO_PROBE_OK) {
+        rico_secure_wipe_internal(req_buf, sizeof(req_buf));
+        s_active_probe_ctx = prev_ctx;
+        return RICO_PROBE_ERR_INVALID;
+    }
+    memset(&resp, 0, sizeof(resp));
+    int rc_b = rico_probe_http_exchange_as_role(target_host, target_port, req_buf, req_len,
+                                                timeout_sec, true, &resp);
+    if (rc_b != RICO_PROBE_OK || !resp.connection_success) {
+        out_diff->verdict = resp.timeout_or_reset ? "DEFENSE_CONNECTION_RESET" : "TARGET_UNREACHABLE";
+        rico_secure_wipe_internal(req_buf, sizeof(req_buf));
+        rico_secure_wipe_internal(&resp, sizeof(resp));
+        s_active_probe_ctx = prev_ctx;
+        return (strcmp(out_diff->verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
+    }
+    out_diff->owner_status_b = resp.http_status;
+    const char *bsep_b = strstr(resp.resp_buf, "\r\n\r\n");
+    const char *body_b = bsep_b ? (bsep_b + 4) : "";
+    size_t body_len_b = (bsep_b && resp.resp_len >= (size_t)(body_b - resp.resp_buf))
+                            ? (resp.resp_len - (size_t)(body_b - resp.resp_buf))
+                            : 0;
+    out_diff->owner_body_len = body_len_b;
+    uint64_t owner_hash = rico_fnv1a64(body_b, body_len_b);
+    rico_secure_wipe_internal(&resp, sizeof(resp));
+
+    if (out_diff->owner_status_b <= 0) {
+        out_diff->verdict = "DEFENSE_CONNECTION_RESET";
+        rico_secure_wipe_internal(req_buf, sizeof(req_buf));
+        s_active_probe_ctx = prev_ctx;
+        return RICO_PROBE_OK;
+    } else if (out_diff->owner_status_b == 404) {
+        out_diff->verdict = "ENDPOINT_NOT_FOUND_404";
+        rico_secure_wipe_internal(req_buf, sizeof(req_buf));
+        s_active_probe_ctx = prev_ctx;
+        return RICO_PROBE_OK;
+    } else if (out_diff->owner_status_b == 429) {
+        out_diff->verdict = "RATE_LIMITED_429";
+        rico_secure_wipe_internal(req_buf, sizeof(req_buf));
+        s_active_probe_ctx = prev_ctx;
+        return RICO_PROBE_OK;
+    } else if (out_diff->owner_status_b == 422) {
+        out_diff->verdict = "INVALID_ID_FORMAT_REJECTED_422";
+        rico_secure_wipe_internal(req_buf, sizeof(req_buf));
+        s_active_probe_ctx = prev_ctx;
+        return RICO_PROBE_OK;
+    } else if (out_diff->owner_status_b == 401 || out_diff->owner_status_b == 403) {
+        out_diff->verdict = "OWNER_BASELINE_UNAUTHORIZED";
+        rico_secure_wipe_internal(req_buf, sizeof(req_buf));
+        s_active_probe_ctx = prev_ctx;
+        return RICO_PROBE_OK;
+    } else if (out_diff->owner_status_b >= 500) {
+        out_diff->verdict = "BACKEND_5XX_HANDLER_ERROR";
+        rico_secure_wipe_internal(req_buf, sizeof(req_buf));
+        s_active_probe_ctx = prev_ctx;
+        return RICO_PROBE_OK;
+    }
+
+    /* Step 2: Cross-User Probe (User A attempts access to User B's victim_path) */
+    memset(&resp, 0, sizeof(resp));
+    int rc_a = rico_probe_http_exchange_as_role(target_host, target_port, req_buf, req_len,
+                                                timeout_sec, false, &resp);
+    rico_secure_wipe_internal(req_buf, sizeof(req_buf));
+    if (rc_a != RICO_PROBE_OK || !resp.connection_success || resp.timeout_or_reset || resp.http_status <= 0) {
+        out_diff->attacker_status_a = resp.http_status;
+        out_diff->verdict = "DEFENSE_CONNECTION_RESET";
+        rico_secure_wipe_internal(&resp, sizeof(resp));
+        s_active_probe_ctx = prev_ctx;
+        return RICO_PROBE_OK;
+    }
+
+    out_diff->attacker_status_a = resp.http_status;
+    const char *bsep_a = strstr(resp.resp_buf, "\r\n\r\n");
+    const char *body_a = bsep_a ? (bsep_a + 4) : "";
+    size_t body_len_a = (bsep_a && resp.resp_len >= (size_t)(body_a - resp.resp_buf))
+                            ? (resp.resp_len - (size_t)(body_a - resp.resp_buf))
+                            : 0;
+    out_diff->attacker_body_len = body_len_a;
+    uint64_t attacker_hash = rico_fnv1a64(body_a, body_len_a);
+    out_diff->identical_body_leak = (body_len_b > 0 && body_len_a == body_len_b && owner_hash == attacker_hash);
+
+    bool is_echo = (body_a[0] != '\0' &&
+                    strstr(body_a, "Hostname:") != NULL &&
+                    strstr(body_a, "RemoteAddr:") != NULL &&
+                    (strstr(body_a, "HTTP/1.") != NULL || strstr(body_a, "Host:") != NULL));
+    bool has_err = (body_a[0] != '\0' &&
+                    (rico_mem_ci_find(body_a, body_len_a, "\"error\"") != NULL ||
+                     rico_mem_ci_find(body_a, body_len_a, "unauthorized") != NULL ||
+                     rico_mem_ci_find(body_a, body_len_a, "forbidden") != NULL ||
+                     rico_mem_ci_find(body_a, body_len_a, "accessdenied") != NULL));
+
+    if (resp.http_status == 404) {
+        out_diff->verdict = "CROSS_USER_RESOURCE_MASKED_404";
+    } else if (resp.http_status == 429) {
+        out_diff->verdict = "RATE_LIMITED_429";
+    } else if (resp.http_status == 422) {
+        out_diff->verdict = "INVALID_ID_FORMAT_REJECTED_422";
+    } else if (resp.http_status == 409) {
+        out_diff->verdict = "CROSS_USER_CONFLICT_REJECTED_409";
+    } else if (resp.http_status == 401 || resp.http_status == 403 || resp.http_status == 405) {
+        out_diff->verdict = "CROSS_USER_ACCESS_BLOCKED";
+    } else if (is_echo) {
+        out_diff->verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_AUTH_CONTEXT";
+    } else if (has_err) {
+        out_diff->verdict = "APPLICATION_ERROR_REJECTED";
+    } else if (resp.http_status >= 500) {
+        out_diff->verdict = "BACKEND_5XX_HANDLER_ERROR";
+    } else {
+        out_diff->verdict = "CROSS_USER_BOLA_EXPOSURE_CONFIRMED";
+    }
+
+    rico_secure_wipe_internal(&resp, sizeof(resp));
+    s_active_probe_ctx = prev_ctx;
+    return RICO_PROBE_OK;
+}
+
+int rico_probe_finish_multiuser_authz(
+    rico_probe_ctx_t *ctx,
+    const char *probe_id,
+    const char *label,
+    const char *target_host,
+    int target_port,
+    const rico_probe_authz_diff_t *diff)
+{
+    if (!ctx || !probe_id || !diff) return RICO_PROBE_ERR_INVALID;
+    char escaped_path[1024] = {0};
+    rico_probe_json_escape(diff->victim_path, strlen(diff->victim_path), escaped_path, sizeof(escaped_path));
+    int primary_http = (diff->attacker_status_a > 0) ? diff->attacker_status_a : diff->owner_status_b;
+
+    char telemetry[2048];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
+             "\"http_status\":%d,\"multi_user_mode\":true,\"self_status_a\":%d,"
+             "\"owner_status_b\":%d,\"attacker_status_a\":%d,"
+             "\"owner_body_len\":%zu,\"attacker_body_len\":%zu,"
+             "\"identical_body_leak\":%s,\"verdict\":\"%s\","
+             "\"probe_id\":\"%s\",\"status\":\"EVALUATED\"}",
+             target_host ? target_host : "127.0.0.1",
+             target_port,
+             escaped_path,
+             primary_http,
+             diff->self_status_a,
+             diff->owner_status_b,
+             diff->attacker_status_a,
+             diff->owner_body_len,
+             diff->attacker_body_len,
+             diff->identical_body_leak ? "true" : "false",
+             diff->verdict ? diff->verdict : "TARGET_UNREACHABLE",
+             probe_id);
+
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message),
+             "%s (multi-user A vs B) evaluated: %s (owner=%d attacker=%d)",
+             label ? label : probe_id,
+             diff->verdict ? diff->verdict : "TARGET_UNREACHABLE",
+             diff->owner_status_b,
+             diff->attacker_status_a);
+    rico_secure_wipe_internal(telemetry, sizeof(telemetry));
+    rico_secure_wipe_internal(escaped_path, sizeof(escaped_path));
+    return (diff->verdict && strcmp(diff->verdict, "TARGET_UNREACHABLE") == 0)
+               ? RICO_PROBE_ERR_FAILED
+               : RICO_PROBE_OK;
 }
 
 int rico_probe_set_nonblock(int sock) {

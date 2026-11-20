@@ -325,6 +325,63 @@ int rico_probe_resolve_http_path(
     size_t out_cap
 );
 
+int rico_probe_resolve_http_path_key(
+    const char *params_json,
+    const char *path_key,
+    const char *default_path,
+    char *out_buf,
+    size_t out_cap
+);
+
+bool rico_probe_has_auth_context(
+    const char *params_json,
+    bool secondary
+);
+
+int rico_probe_http_exchange_as_role(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    size_t req_len,
+    uint32_t timeout_sec,
+    bool use_secondary_auth,
+    rico_probe_http_response_t *out_resp
+);
+
+typedef struct {
+    bool multi_user_executed;
+    int self_status_a;
+    int owner_status_b;
+    int attacker_status_a;
+    size_t owner_body_len;
+    size_t attacker_body_len;
+    bool identical_body_leak;
+    char victim_path[512];
+    const char *verdict;
+} rico_probe_authz_diff_t;
+
+int rico_probe_evaluate_multiuser_authz(
+    rico_probe_ctx_t *ctx,
+    const char *target_host,
+    int target_port,
+    const char *method,
+    const char *default_path,
+    const char *extra_headers,
+    const char *req_body,
+    size_t req_body_len,
+    uint32_t timeout_sec,
+    rico_probe_authz_diff_t *out_diff
+);
+
+int rico_probe_finish_multiuser_authz(
+    rico_probe_ctx_t *ctx,
+    const char *probe_id,
+    const char *label,
+    const char *target_host,
+    int target_port,
+    const rico_probe_authz_diff_t *diff
+);
+
 /* ============================================================================
  * FILESYSTEM, REGISTRY & ZERO-RESIDUE AUDIT HELPERS
  * ============================================================================ */
