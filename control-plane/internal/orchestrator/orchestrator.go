@@ -289,19 +289,25 @@ func (o *Orchestrator) ExecuteJob(ctx context.Context, job *jobqueue.ValidationJ
 		return ErrNilDispatcher
 	}
 
-	// 1. Locate active wire session for target IP
-	session, ok := o.dispatcher.FindSessionByIP(job.TargetIP)
-	if !ok {
-		o.mu.RLock()
-		pfsm, exists := o.activeFSMs[job.RunID]
-		o.mu.RUnlock()
-		if exists {
-			_ = pfsm.TransitionTo(ctx, statemachine.StateAborted)
-		} else if loaded, err := statemachine.LoadPersistentFSM(ctx, job.RunID, o.runRepo); err == nil {
-			_ = loaded.TransitionTo(ctx, statemachine.StateAborted)
+	// 1. Locate active idle wire session for target IP (supporting NAT multi-worker isolation)
+	session, acquired := o.dispatcher.FindIdleSessionByIP(job.TargetIP)
+	if acquired {
+		defer session.Release()
+	} else {
+		var ok bool
+		session, ok = o.dispatcher.FindSessionByIP(job.TargetIP)
+		if !ok {
+			o.mu.RLock()
+			pfsm, exists := o.activeFSMs[job.RunID]
+			o.mu.RUnlock()
+			if exists {
+				_ = pfsm.TransitionTo(ctx, statemachine.StateAborted)
+			} else if loaded, err := statemachine.LoadPersistentFSM(ctx, job.RunID, o.runRepo); err == nil {
+				_ = loaded.TransitionTo(ctx, statemachine.StateAborted)
+			}
+			_ = o.runRepo.SetError(ctx, job.RunID, fmt.Sprintf("target %s has no active runner connection", job.TargetIP))
+			return fmt.Errorf("%w: target %s has no active runner connection", ErrNoSessionForTarget, job.TargetIP)
 		}
-		_ = o.runRepo.SetError(ctx, job.RunID, fmt.Sprintf("target %s has no active runner connection", job.TargetIP))
-		return fmt.Errorf("%w: target %s has no active runner connection", ErrNoSessionForTarget, job.TargetIP)
 	}
 
 	// Get or load FSM

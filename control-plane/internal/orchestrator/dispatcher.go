@@ -195,13 +195,7 @@ func (s *WireSession) HasIP(targetIP string) bool {
 	return s.hasParsedIP(target, net.ParseIP(target))
 }
 
-func (s *WireSession) hasParsedIP(target string, parsedTarget net.IP) bool {
-	if s.remoteIPStr == target {
-		return true
-	}
-	if parsedTarget != nil && s.parsedRemote != nil && s.parsedRemote.Equal(parsedTarget) {
-		return true
-	}
+func (s *WireSession) hasExactLocalIP(target string, parsedTarget net.IP) bool {
 	s.ipMu.RLock()
 	defer s.ipMu.RUnlock()
 	for i, lip := range s.localIPs {
@@ -213,6 +207,20 @@ func (s *WireSession) hasParsedIP(target string, parsedTarget net.IP) bool {
 		}
 	}
 	return false
+}
+
+func (s *WireSession) hasRemoteIP(target string, parsedTarget net.IP) bool {
+	if s.remoteIPStr == target {
+		return true
+	}
+	if parsedTarget != nil && s.parsedRemote != nil && s.parsedRemote.Equal(parsedTarget) {
+		return true
+	}
+	return false
+}
+
+func (s *WireSession) hasParsedIP(target string, parsedTarget net.IP) bool {
+	return s.hasExactLocalIP(target, parsedTarget) || s.hasRemoteIP(target, parsedTarget)
 }
 
 // NATDetected reports true when the Runner reported local NIC IPs that do not include the observed TCP peer IP.
@@ -692,7 +700,8 @@ func (d *WireDispatcher) MasterPubKey() []byte {
 	return pub
 }
 
-// FindSessionByIP searches for an active WireSession whose remote address or reported local NIC matches targetIP.
+// FindSessionByIP searches for an active WireSession whose reported local NIC or remote address matches targetIP.
+// Prefers exact reported local NIC matches first so multi-worker NAT/proxy deployments disambiguate private IPs.
 func (d *WireDispatcher) FindSessionByIP(targetIP string) (*WireSession, bool) {
 	trimmed := strings.TrimSpace(targetIP)
 	if trimmed == "" {
@@ -704,14 +713,24 @@ func (d *WireDispatcher) FindSessionByIP(targetIP string) (*WireSession, bool) {
 	defer d.mu.RUnlock()
 
 	for _, s := range d.sessions {
-		if !s.IsClosed() && s.hasParsedIP(trimmed, parsed) {
+		if !s.IsClosed() && s.hasExactLocalIP(trimmed, parsed) {
+			return s, true
+		}
+	}
+	for _, s := range d.sessions {
+		if !s.IsClosed() && !s.NATDetected() && s.hasRemoteIP(trimmed, parsed) {
+			return s, true
+		}
+	}
+	for _, s := range d.sessions {
+		if !s.IsClosed() && s.hasRemoteIP(trimmed, parsed) {
 			return s, true
 		}
 	}
 	return nil, false
 }
 
-// FindIdleSessionByIP searches for an active, idle WireSession matching targetIP (remote peer or reported local NIC, or any idle session if targetIP is empty)
+// FindIdleSessionByIP searches for an active, idle WireSession matching targetIP (reported local NIC or remote peer, or any idle session if targetIP is empty)
 // and atomically reserves it with TryAcquire(). Caller MUST call Release() when done.
 func (d *WireDispatcher) FindIdleSessionByIP(targetIP string) (*WireSession, bool) {
 	trimmed := strings.TrimSpace(targetIP)
@@ -721,11 +740,38 @@ func (d *WireDispatcher) FindIdleSessionByIP(targetIP string) (*WireSession, boo
 	}
 
 	d.mu.RLock()
-	for _, s := range d.sessions {
-		if s.IsClosed() {
-			continue
+	if trimmed == "" {
+		for _, s := range d.sessions {
+			if !s.IsClosed() && s.TryAcquire() {
+				d.mu.RUnlock()
+				return s, true
+			}
 		}
-		if trimmed == "" || s.hasParsedIP(trimmed, parsed) {
+		d.mu.RUnlock()
+		return nil, false
+	}
+
+	// Pass 1: Prefer exact reported local NIC IP match (critical for NAT/Proxy workers sharing peer IP)
+	for _, s := range d.sessions {
+		if !s.IsClosed() && s.hasExactLocalIP(trimmed, parsed) {
+			if s.TryAcquire() {
+				d.mu.RUnlock()
+				return s, true
+			}
+		}
+	}
+	// Pass 2: Prefer non-NAT sessions matching remote peer IP
+	for _, s := range d.sessions {
+		if !s.IsClosed() && !s.NATDetected() && s.hasRemoteIP(trimmed, parsed) {
+			if s.TryAcquire() {
+				d.mu.RUnlock()
+				return s, true
+			}
+		}
+	}
+	// Pass 3: Fallback to any session matching remote peer IP
+	for _, s := range d.sessions {
+		if !s.IsClosed() && s.hasRemoteIP(trimmed, parsed) {
 			if s.TryAcquire() {
 				d.mu.RUnlock()
 				return s, true

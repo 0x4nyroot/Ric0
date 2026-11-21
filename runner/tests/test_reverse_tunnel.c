@@ -166,6 +166,115 @@ static void test_http_connect_proxy_authenticated(void) {
     printf("    -> Proxy-Authorization: Basic header verified (PASS)\n");
 }
 
+static void test_http_connect_proxy_fail_closed_407(void) {
+    printf("  [TEST] Reverse Tunnel: Proxy 407 Unauthorized fail-closed rejection...\n");
+    mock_server_t *srv = start_mock_server(NULL, true);
+
+    reverse_tunnel_config_t cfg;
+    reverse_tunnel_init_config(&cfg);
+    cfg.mode = REVERSE_MODE_HTTP_PROXY;
+    snprintf(cfg.proxy_host, sizeof(cfg.proxy_host), "127.0.0.1");
+    cfg.proxy_port = (uint16_t)srv->port;
+    snprintf(cfg.target_host, sizeof(cfg.target_host), "c2.rric00.internal");
+    cfg.target_port = 8443;
+    snprintf(cfg.proxy_auth_user, sizeof(cfg.proxy_auth_user), "wrong_user");
+    snprintf(cfg.proxy_auth_pass, sizeof(cfg.proxy_auth_pass), "wrong_pass");
+    cfg.timeout_ms = 2000;
+
+    int fd = reverse_tunnel_dial(&cfg);
+    assert(fd == RICO_INVALID_SOCKET);
+    assert(srv->auth_succeeded == false);
+
+    stop_mock_server(srv);
+    printf("    -> Proxy 407 Authentication Required rejected fail-closed (PASS)\n");
+}
+
+static void *proxied_ws_server_thread(void *arg) {
+    mock_server_t *srv = (mock_server_t *)arg;
+    struct sockaddr_in client_addr;
+    socklen_t addrlen = sizeof(client_addr);
+    int client_fd = accept(srv->listen_fd, (struct sockaddr *)&client_addr, &addrlen);
+    if (client_fd < 0) return NULL;
+
+    char req_buf[2048] = {0};
+    ssize_t n = recv(client_fd, req_buf, sizeof(req_buf) - 1, 0);
+    if (n > 0 && strstr(req_buf, "CONNECT ") != NULL && strstr(req_buf, "Proxy-Authorization: Basic ") != NULL) {
+        const char *ok = "HTTP/1.1 200 Connection established\r\nProxy-Agent: Rric00-SSLBump\r\n\r\n";
+        send(client_fd, ok, strlen(ok), 0);
+
+        memset(req_buf, 0, sizeof(req_buf));
+        n = recv(client_fd, req_buf, sizeof(req_buf) - 1, 0);
+        if (n > 0 && strstr(req_buf, "Upgrade: websocket") != NULL) {
+            srv->auth_succeeded = true;
+            const char *ws_ok = "HTTP/1.1 101 Switching Protocols\r\n"
+                                "Upgrade: websocket\r\n"
+                                "Connection: Upgrade\r\n"
+                                "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
+            send(client_fd, ws_ok, strlen(ws_ok), 0);
+
+            /* Echo one 16-bit extended (>126 bytes) WebSocket binary frame */
+            uint8_t frame_buf[1024];
+            size_t frame_len = 0;
+            if (ws_recv_binary_frame(client_fd, frame_buf, sizeof(frame_buf), &frame_len, 2000) == RICO_NET_OK) {
+                ws_send_binary_frame(client_fd, frame_buf, frame_len, 2000);
+            }
+        }
+    }
+    close(client_fd);
+    return NULL;
+}
+
+static void test_proxied_websocket_extended_frame_stream(void) {
+    printf("  [TEST] Reverse Tunnel: Chained HTTP CONNECT Proxy + WebSocket Upgrade + 512B Extended Binary Frame...\n");
+    mock_server_t *srv = (mock_server_t *)calloc(1, sizeof(mock_server_t));
+    srv->listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    int opt = 1;
+    setsockopt(srv->listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sin.sin_port = 0;
+    bind(srv->listen_fd, (struct sockaddr *)&sin, sizeof(sin));
+    listen(srv->listen_fd, 5);
+    socklen_t slen = sizeof(sin);
+    getsockname(srv->listen_fd, (struct sockaddr *)&sin, &slen);
+    srv->port = ntohs(sin.sin_port);
+    pthread_create(&srv->thread, NULL, proxied_ws_server_thread, srv);
+
+    reverse_tunnel_config_t cfg;
+    reverse_tunnel_init_config(&cfg);
+    cfg.mode = REVERSE_MODE_WEBSOCKET;
+    snprintf(cfg.proxy_host, sizeof(cfg.proxy_host), "127.0.0.1");
+    cfg.proxy_port = (uint16_t)srv->port;
+    snprintf(cfg.proxy_auth_user, sizeof(cfg.proxy_auth_user), "rico");
+    snprintf(cfg.proxy_auth_pass, sizeof(cfg.proxy_auth_pass), "c2cred");
+    snprintf(cfg.target_host, sizeof(cfg.target_host), "gateway.rric00.internal");
+    cfg.target_port = 443;
+    cfg.timeout_ms = 2000;
+
+    int fd = reverse_tunnel_dial(&cfg);
+    assert(fd >= 0);
+    assert(srv->auth_succeeded == true);
+
+    uint8_t tx_payload[512];
+    for (size_t i = 0; i < sizeof(tx_payload); i++) {
+        tx_payload[i] = (uint8_t)((i * 37 + 13) & 0xFF);
+    }
+    assert(ws_send_binary_frame(fd, tx_payload, sizeof(tx_payload), 2000) == RICO_NET_OK);
+
+    uint8_t rx_payload[512] = {0};
+    size_t rx_len = 0;
+    assert(ws_recv_binary_frame(fd, rx_payload, sizeof(rx_payload), &rx_len, 2000) == RICO_NET_OK);
+    assert(rx_len == sizeof(tx_payload));
+    assert(memcmp(tx_payload, rx_payload, sizeof(tx_payload)) == 0);
+
+    close(fd);
+    stop_mock_server(srv);
+    printf("    -> Chained Proxy CONNECT + WebSocket Upgrade + 512B extended binary frame verified (PASS)\n");
+}
+
 static void test_websocket_upgrade_handshake(void) {
     printf("  [TEST] Reverse Tunnel: Direct WebSocket Upgrade (RFC 6455 101 Switching Protocols)...\n");
     const char *resp = "HTTP/1.1 101 Switching Protocols\r\n"
@@ -198,7 +307,9 @@ int main(void) {
     test_ws_framing_roundtrip();
     test_http_connect_proxy_success();
     test_http_connect_proxy_authenticated();
+    test_http_connect_proxy_fail_closed_407();
     test_websocket_upgrade_handshake();
+    test_proxied_websocket_extended_frame_stream();
 
     printf("=================================================================\n");
     printf("  ALL REVERSE TUNNEL AND EGRESS TESTS PASSED (0 ERRORS)\n");

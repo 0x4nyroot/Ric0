@@ -6,10 +6,12 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"strings"
 	"sync"
@@ -37,6 +39,7 @@ type SlaveConfig struct {
 	Region                 string
 	Capabilities           []string
 	MasterAddr             string
+	MasterAddrs            []string // Optional multi-master failover endpoints (merged with MasterAddr)
 	TLS                    ClusterTLSConfig
 	WireListenAddr         string
 	WireMasterPrivKey      ed25519.PrivateKey
@@ -44,6 +47,8 @@ type SlaveConfig struct {
 	EnableWebSocketGateway bool
 	WebSocketListenAddr    string
 	WebSocketPath          string
+	GatewayTLSConfig       *tls.Config                                     // Optional TLS/WSS config for reverse gateway
+	ContextDialer          func(context.Context, string) (net.Conn, error) // Optional custom proxy/firewall dialer for Master gRPC
 	HeartbeatInterval      time.Duration
 	ReconnectBackoff       time.Duration
 }
@@ -51,10 +56,11 @@ type SlaveConfig struct {
 // SlaveNode bridges outbound mTLS gRPC streams to Master Control Plane with a local
 // Wire Protocol v3 TCP dispatcher and optional WebSocket reverse gateway for Pure C Runners.
 type SlaveNode struct {
-	cfg        SlaveConfig
-	dispatcher *orchestrator.WireDispatcher
-	gateway    *orchestrator.ReverseConnectionGateway
-	wirePubKey []byte
+	cfg         SlaveConfig
+	masterAddrs []string
+	dispatcher  *orchestrator.WireDispatcher
+	gateway     *orchestrator.ReverseConnectionGateway
+	wirePubKey  []byte
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -65,6 +71,8 @@ type SlaveNode struct {
 	activeTasks     atomic.Int32
 
 	mu               sync.RWMutex
+	activeMasterAddr string
+	activeMasterID   string
 	masterScopePub   []byte
 	taskSessions     map[string]string // taskID -> sessionID
 	revokedTasks     map[string]time.Time
@@ -75,9 +83,27 @@ type SlaveNode struct {
 // Note: WireMasterPrivKey signs only the Wire v3 ECDH handshake for local C Runners;
 // Master Control Plane holds the separate Ed25519 Global Scope Authority key.
 func NewSlaveNode(cfg SlaveConfig) (*SlaveNode, error) {
-	if strings.TrimSpace(cfg.MasterAddr) == "" {
+	var masterAddrs []string
+	seenMasters := make(map[string]struct{})
+	addMaster := func(addr string) {
+		a := strings.TrimSpace(addr)
+		if a == "" {
+			return
+		}
+		if _, ok := seenMasters[a]; !ok {
+			seenMasters[a] = struct{}{}
+			masterAddrs = append(masterAddrs, a)
+		}
+	}
+	addMaster(cfg.MasterAddr)
+	for _, a := range cfg.MasterAddrs {
+		addMaster(a)
+	}
+	if len(masterAddrs) == 0 {
 		return nil, errors.New("cluster slave: MasterAddr cannot be empty")
 	}
+	cfg.MasterAddr = masterAddrs[0]
+
 	if strings.TrimSpace(cfg.Zone) == "" {
 		return nil, errors.New("cluster slave: Zone cannot be empty")
 	}
@@ -148,6 +174,7 @@ func NewSlaveNode(cfg SlaveConfig) (*SlaveNode, error) {
 			ListenAddr: wsAddr,
 			Mode:       orchestrator.ReverseModeWebSocket,
 			WSPath:     wsPath,
+			TLSConfig:  cfg.GatewayTLSConfig,
 		}, dispatcher)
 		if err != nil {
 			return nil, fmt.Errorf("cluster slave: failed creating reverse WS gateway: %w", err)
@@ -157,6 +184,7 @@ func NewSlaveNode(cfg SlaveConfig) (*SlaveNode, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	node := &SlaveNode{
 		cfg:              cfg,
+		masterAddrs:      masterAddrs,
 		dispatcher:       dispatcher,
 		gateway:          gw,
 		wirePubKey:       dispatcher.MasterPubKey(),
@@ -227,6 +255,28 @@ func (s *SlaveNode) Dispatcher() *orchestrator.WireDispatcher {
 	return s.dispatcher
 }
 
+// GatewayAddr returns the bound ReverseConnectionGateway address (if enabled), or empty string.
+func (s *SlaveNode) GatewayAddr() string {
+	if s.gateway != nil && s.gateway.Addr() != nil {
+		return s.gateway.Addr().String()
+	}
+	return ""
+}
+
+// ActiveMasterAddr returns the address of the Master Control Plane currently connected to this Slave.
+func (s *SlaveNode) ActiveMasterAddr() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.activeMasterAddr
+}
+
+// ActiveMasterID returns the MasterId received in the most recent MasterWelcome handshake.
+func (s *SlaveNode) ActiveMasterID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.activeMasterID
+}
+
 // WireListenAddr returns the bound Wire v3 TCP address for C Runners (`--server ... --port ...`).
 func (s *SlaveNode) WireListenAddr() string {
 	return s.dispatcher.ListenAddr()
@@ -281,18 +331,22 @@ func (s *SlaveNode) masterLinkLoop() {
 	defer s.wg.Done()
 
 	backoff := s.cfg.ReconnectBackoff
+	masterIdx := 0
 	for {
 		if s.ctx.Err() != nil {
 			return
 		}
 
-		err := s.runMasterSession()
+		targetMaster := s.masterAddrs[masterIdx%len(s.masterAddrs)]
+		err := s.runMasterSession(targetMaster)
 		s.connectedMaster.Store(false)
 		if s.ctx.Err() != nil {
 			return
 		}
 		if err == nil {
 			backoff = s.cfg.ReconnectBackoff
+		} else {
+			masterIdx = (masterIdx + 1) % len(s.masterAddrs)
 		}
 
 		timer := time.NewTimer(backoff)
@@ -310,13 +364,20 @@ func (s *SlaveNode) masterLinkLoop() {
 	}
 }
 
-func (s *SlaveNode) runMasterSession() error {
+func (s *SlaveNode) runMasterSession(masterAddr string) error {
 	creds, err := LoadClientTLSCredentials(s.cfg.TLS)
 	if err != nil {
 		return err
 	}
 
-	conn, err := grpc.NewClient(s.cfg.MasterAddr, grpc.WithTransportCredentials(creds))
+	dialTarget := masterAddr
+	dialOpts := []grpc.DialOption{grpc.WithTransportCredentials(creds)}
+	if s.cfg.ContextDialer != nil {
+		dialTarget = "passthrough:///" + masterAddr
+		dialOpts = append(dialOpts, grpc.WithContextDialer(s.cfg.ContextDialer))
+	}
+
+	conn, err := grpc.NewClient(dialTarget, dialOpts...)
 	if err != nil {
 		return fmt.Errorf("failed creating Master gRPC client: %w", err)
 	}
@@ -366,6 +427,8 @@ func (s *SlaveNode) runMasterSession() error {
 	}
 
 	s.mu.Lock()
+	s.activeMasterAddr = masterAddr
+	s.activeMasterID = welcome.GetMasterId()
 	s.masterScopePub = append([]byte(nil), welcome.GetMasterScopeEd25519Pubkey()...)
 	for _, revokedID := range welcome.GetActiveRevokedTaskIds() {
 		s.revokedTasks[revokedID] = time.Now()
@@ -566,6 +629,11 @@ func (s *SlaveNode) executeTaskOrder(ctx context.Context, sendEnv func(*ricov3.S
 
 	result.RunnerSessionId = session.ID()
 	result.RunnerIp = session.RemoteIP()
+	if reqIP := strings.TrimSpace(order.GetRunnerTargetIp()); reqIP != "" && session.HasIP(reqIP) {
+		result.RunnerIp = reqIP
+	} else if locs := session.LocalIPs(); len(locs) > 0 && session.NATDetected() {
+		result.RunnerIp = locs[0]
+	}
 
 	taskAssign := &protocol.TaskAssignPayload{
 		TaskID:           taskID,
