@@ -1,9 +1,9 @@
 # 🛡️ Rric00 (Rico) — Üretim Hazırlığı ve Doğrulama Raporu (Production Readiness Report)
 
-> **Tarih:** 2026-10-16  
-> **Aşama:** Faz 6 — Üretim Seviyesi Doğrulama, Bellek Güvenliği ve CI/CD Sertleştirme  
-> **Dal (Branch):** `refactor/production-readiness`  
-> **Bağlayıcı Standart:** [`GEMINI.md`](file:///home/mehmet/Rric00/GEMINI.md) (Mühendislik Dürüstlüğü, Ampirik Kanıt, Kesin Matematiksel Tutarlılık, Sıfır Kalıntı, Port 5099 Kuralı)  
+> **Tarih:** 2026-11-21  
+> **Aşama:** Refactor / Production-Readiness Mimari Dönüşüm Aşaması ([`GEMINI.md`](../GEMINI.md) Kural 1)  
+> **Dal (Branch):** `feature/mitre-attack-integration`  
+> **Bağlayıcı Standart:** [`GEMINI.md`](../GEMINI.md) (Mühendislik Dürüstlüğü, Ampirik Kanıt, Kesin Matematiksel Tutarlılık, Sıfır Kalıntı, Port 5099 Kuralı)  
 > **Ortak Geliştiriciler:** Mehmet8-Dev & `0x4nyroot <sefakocyigit10@gmail.com>`
 
 ---
@@ -12,15 +12,15 @@
 
 Rric00 (**Evidence-Driven Security Validation Platform**), kurumsal ortamlarda güvenlik kontrollerinin (EDR, SIEM, WAF, DLP, Ağ Segmentasyonu) gerçek saldırı tekniklerine karşı etkinliğini deterministik, atomik ve geride hiçbir kalıntı bırakmayan testlerle denetleyen bir doğrulama platformudur.
 
-Faz 6 kapsamında platform, gerçek kurumsal altyapılara ve CI/CD operasyonlarına hazır hale getirilmek üzere en üst düzey bellek güvenliği, hata enjeksiyonu, protokol fuzzing ve eşzamanlılık stres testlerinden geçirilmiştir.
+Bu mimari dönüşüm ve üretim hazırlığı (Architecture Transformation & Production-Readiness) aşamasında platform; bellek güvenliği, hata enjeksiyonu, protokol fuzzing, eşzamanlılık/Port `5099` I/O stres testleri, kurumsal SSL-inspection proxy / egress firewall soak testleri ve Multi-OS Active Directory / Kerberos + MDI/MDE/Falcon korelasyon testlerinden geçirilmiştir.
 
-Bu rapordaki tüm metrikler, **donanım üzerinde koşturulan gerçek test çıktıları** ile ampirik olarak doğrulanmıştır; hiçbir tahmini veya pazarlama odaklı soyut iddiaya yer verilmemiştir ([GEMINI.md Kural 1](file:///home/mehmet/Rric00/GEMINI.md)).
+Bu rapordaki tüm metrikler, **gerçek çalışan test harness'leri üzerinden alınan ölçüm çıktıları** ile ampirik olarak doğrulanmıştır; hiçbir tahmini veya pazarlama odaklı soyut iddiaya yer verilmemiştir ([`GEMINI.md` Kural 1](../GEMINI.md)).
 
 ---
 
 ## 2. SCOPE.md KPI Karşılaştırma ve Doğrulama Matrisi
 
-Aşağıdaki tablo, [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md) şartnamesinde taahhüt edilen hedefler ile Faz 6 test süitinde ölçülen fiili ampirik sonuçları karşılaştırmaktadır:
+Aşağıdaki tablo, [`plan/SCOPE.md`](../plan/SCOPE.md) şartnamesinde taahhüt edilen hedefler ile test süitinde ölçülen fiili ampirik sonuçları karşılaştırmaktadır:
 
 | Metrik / Alan | Hedef Değer | Ölçülen Ampirik Değer | Doğrulama Harness'i | Durum |
 | :--- | :--- | :--- | :--- | :---: |
@@ -38,12 +38,11 @@ Aşağıdaki tablo, [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md) 
 | **Chaos Dayanıklılığı (TCP/Crash)** | **Fail-Closed & Recovery** | **Graceful cleanup, zero orphaned tasks** | `runner/tests/test_crash_resilience.c` | ✅ GEÇTİ |
 | **Kurumsal SSL-Inspection Proxy & NAT Multi-Master Soak** | **%100 AEAD & Failover** | **96/96 run (`74.71 runs/s`, `P95: 8 ms`), Primary→Secondary failover `278.2 ms`, 48 TLS-Bump + 24 NAT worker** | `control-plane/internal/cluster/enterprise_egress_soak_test.go` | ✅ GEÇTİ |
 | **Canlı PostgreSQL 16.15 (Port 5099) & 300-Ajan Yük Testi** | **Sıfır Drop / T=N/Rate** | **`1,122.2 runs/s` satır/artifact, `1,242.8 blocks/s` WORM Ledger, `606.63 runs/s` tam FSM (`rico-loadbench`)** | `control-plane/internal/store/db_load_integration_test.go` | ✅ GEÇTİ |
-| **Windows HAL & Multi-Forest AD/Kerberos + MDI/EDR Matrisi** | **%100 KDC/LDAP & XDR Korelasyonu** | **9/9 Win32 HAL ASan/UBSan + 10/10 AD/Kerberos C probu (`T1558.001..004`, `T1003.006`, `T1482`, `T1087.002`, `T1069.002`, `T1550.002..003`), 30/30 MDI+MDE+Falcon XDR kanıtı** | `runner/tests/test_hal_windows_mock.c`, `control-plane/internal/detection/ad_forest_edr_matrix_test.go` | ✅ GEÇTİ |
+| **Windows HAL & Multi-Forest AD/Kerberos + MDI/EDR Matrisi** | **%100 KDC/LDAP & XDR Korelasyonu** | **10/10 Win32 HAL ASan/UBSan + 10/10 AD/Kerberos C probu (`T1558.001..004`, `T1003.006`, `T1482`, `T1087.002`, `T1069.002`, `T1550.002..003`), 40/40 MDI(`alerts_v2`+KQL)+MDE+Falcon XDR kanıtı** | `runner/tests/test_hal_windows_mock.c`, `control-plane/internal/detection/ad_forest_edr_matrix_test.go` | ✅ GEÇTİ |
 
-> **Test Donanım Özellikleri ([GEMINI.md Kural 2](file:///home/mehmet/Rric00/GEMINI.md)):**  
-> - **İşlemci:** AMD Ryzen 5 5600H with Radeon Graphics (12 Threads)  
-> - **Bellek:** 13.50 GB RAM (Sayfa boyutu: 4096 bayt)  
-> - **İşletim Sistemi:** Linux Kernel 6.8 (x86_64, Ubuntu)
+> **Test Donanım Özellikleri ([`GEMINI.md` Kural 2](../GEMINI.md)):**  
+> - **Güncel Scale / Port 5099 / Egress / AD Matrisi Ortamı:** `12th Gen Intel(R) Core(TM) i5-12450H` (12 Threads), `23 GiB` RAM, Linux x86_64, `go1.23.6`, `PostgreSQL 16.15`  
+> - **Tarihsel Faz 6 Ölçüm Ortamı (Startup/RSS/Fuzzing):** `AMD Ryzen 5 5600H` (12 Threads), `13.50 GB` RAM, Linux Kernel 6.8 (x86_64)
 
 ---
 
@@ -84,7 +83,7 @@ Aşağıdaki tablo, [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md) 
    - Canlı PostgreSQL 16.15 (`127.0.0.1:5099`, `fsync=on`) üzerinde 200 eşzamanlı ajanla **`1,122.2 runs/s`** satır/artifact yazımı, **`1,242.8 blocks/s`** WORM Audit Ledger blok üretimi ve `rico-loadbench --mode postgres-5099` ile **`606.63 runs/s`** (`329.69 ms`, 801 doğrulanmış WORM bloğu, 0 sızıntı) ölçüldü.
 3. **Platformlar Arası (Multi-OS) Windows HAL & Active Directory / Kerberos + Defender for Identity / EDR Matrisi ([`test_hal_windows_mock.c`](../runner/tests/test_hal_windows_mock.c), [`defender_identity.go`](../control-plane/internal/detection/defender_identity.go), [`ad_forest_edr_matrix_test.go`](../control-plane/internal/detection/ad_forest_edr_matrix_test.go)):**
    - `runner/src/hal/windows` katmanındaki `hal_windows_process.c` (`CREATE_UNICODE_ENVIRONMENT` geniş ortam bloğu, Win32 Job Object `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `PeekNamedPipe` 128 KB deadlock önleme), `hal_windows_net.c` (Winsock2 non-blocking connect/select), `hal_windows_memory.c` (`SecureZeroMemory`), `hal_windows_time.c` (QPC) ve `hal_windows_interface.c` (`GetAdaptersAddresses`) modülleri hem doğal hem ASan/UBSan altında (`0` hata, `0` sızıntı) doğrulandı.
-   - 10 saf C Active Directory & Kerberos probu (`T1558.001` Golden Ticket, `T1558.002` Silver Ticket, `T1558.003` Kerberoasting RC4 Downgrade, `T1558.004` AS-REP Roasting Pre-Auth, `T1003.006` DCSync Replication, `T1482` Cross-Forest Trust, `T1087.002` Domain Account Discovery, `T1069.002` Domain Groups, `T1550.002` Pass-the-Hash Credential Guard, `T1550.003` Pass-the-Ticket LSA Isolation) canlı RFC 4120 Kerberos KDC ve RFC 4511 LDAPv3 RootDSE/Trust uç noktalarına karşı koşturulup **Microsoft Defender for Identity (MDI)**, **Microsoft Defender for Endpoint (MDE)** ve **CrowdStrike Falcon XDR** ile kapalı döngü korele edildi (`10/10 VerdictBlocked`, teknik başına 3 XDR/MDI uyarısı ve SHA-256 kanıt dosyası).
+   - 10 saf C Active Directory & Kerberos probu (`T1558.001` Golden Ticket, `T1558.002` Silver Ticket, `T1558.003` Kerberoasting RC4 Downgrade, `T1558.004` AS-REP Roasting Pre-Auth, `T1003.006` DCSync Replication, `T1482` Cross-Forest Trust, `T1087.002` Domain Account Discovery, `T1069.002` Domain Groups, `T1550.002` Pass-the-Hash Credential Guard, `T1550.003` Pass-the-Ticket LSA Isolation) canlı RFC 4120 Kerberos KDC ve RFC 4511 LDAPv3 RootDSE/Trust uç noktalarına karşı koşturulup **Microsoft Defender for Identity (MDI `alerts_v2` + KQL `runHuntingQuery`)**, **Microsoft Defender for Endpoint (MDE)** ve **CrowdStrike Falcon XDR** (`/detects/queries/detects/v1` + `/detects/entities/summaries/GET/v1`) ile kapalı döngü korele edildi (`10/10 VerdictBlocked`, teknik başına 4 XDR/MDI uyarısı ve SHA-256 kanıt dosyası).
 
 ---
 
@@ -92,7 +91,7 @@ Aşağıdaki tablo, [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md) 
 
 Mühendislik dürüstlüğü gereğince platformun mevcut sınırları şeffafça ilan edilir:
 
-1. **Fiziksel Donanım ve Ağ Sınırları:** Windows HAL ve Active Directory / Kerberos + MDI/MDE/CrowdStrike XDR doğrulaması bu geliştirme ortamında Win32 API uyumluluk katmanı, gerçek RFC 4120 Kerberos KDC / RFC 4511 LDAPv3 TCP sunucuları ve gerçek Microsoft Graph Security / Defender for Identity KQL / CrowdStrike Falcon REST protokol emülatörleri üzerinde uçtan uca doğrulanmıştır.
+1. **Fiziksel Donanım ve Ağ Sınırları:** Windows HAL ve Active Directory / Kerberos + MDI/MDE/CrowdStrike XDR doğrulaması bu geliştirme ortamında Win32 API uyumluluk katmanı (`win32_compat_shim.h`), gerçek RFC 4120 Kerberos KDC / RFC 4511 LDAPv3 TCP sunucuları ve Microsoft Graph Security / Defender for Identity KQL / CrowdStrike Falcon REST protokol emülatörleri üzerinde uçtan uca doğrulanmıştır. Gerçek fiziksel Windows Server Active Directory forest'ı ve canlı bulut EDR kiracıları üzerinde ayrıca saha doğrulaması gereklidir (`x86_64-w64-mingw32-gcc` ve `wine` bu Linux ortamında kurulu değildir).
 2. **Kapsam Dışı Fiziksel Hatlar:** Rric00 bir ağ savunma donanımı (DDoS scrubber) değildir; hedef ağdaki fiziksel hat tıkanmalarını (uplink saturation) çözemez. Görevi, var olan güvenlik kontrollerinin doğrulanmasıdır.
 3. **Gelecek Sürümler:**
    - eBPF/XDP tabanlı çekirdek içi telemetri kancaları.
@@ -100,6 +99,6 @@ Mühendislik dürüstlüğü gereğince platformun mevcut sınırları şeffafç
 
 ---
 
-## 6. Onay ve Sonuç
+## 7. Sonuç ve Durum Değerlendirmesi
 
-Rric00 platformu, Faz 6'da belirlenen 20 atomik mühendislik şartını eksiksiz karşılamış, Valgrind, ASan, Go race detector ve STRIDE güvenlik testlerini sıfır hata ile geçmiştir. Sistem, pilot kurumsal ortamlarda güvenlik kontrolü doğrulaması yapmaya hazırdır.
+Rric00 platformu, mevcut **Architecture Transformation & Production-Readiness** aşamasında tanımlanan bellek güvenliği (ASan/UBSan), Go `-race` eşzamanlılık, canlı PostgreSQL `16.15` (Port `5099`) I/O benchmark, SSL-inspection proxy / egress firewall soak ve Win32 shim + AD/Kerberos XDR korelasyon doğrulamalarını mevcut test harness'leri kapsamında geçirmiştir. Tam kurumsal "production-grade" sertifikasyonu için fiziksel Windows Server AD forest'ı ve kurumsal donanım proxy/EDR cihazları üzerinde harici saha doğrulaması yapılmalıdır ([`GEMINI.md` Kural 1](../GEMINI.md)).

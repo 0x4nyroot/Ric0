@@ -17,6 +17,7 @@ log_section "PROD-GRADE TEST 08: MULTI-TARGET OS DIVERSITY & HAL VALIDATION"
 cd "$REPO_ROOT/runner"
 
 log_info "1. Running Linux HAL unit suite (prctl, sandboxed fork/exec, watchdog)..."
+make bin/test_hal_linux >/dev/null
 ./bin/test_hal_linux
 
 log_info "2. Running Windows HAL unit + ASan/UBSan suite (runner/src/hal/windows/*.c via POSIX Win32 shim)..."

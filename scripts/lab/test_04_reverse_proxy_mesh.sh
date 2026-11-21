@@ -17,6 +17,7 @@ log_section "PROD-GRADE TEST 04: REVERSE TUNNEL & EGRESS PROXY MESH"
 
 log_info "1. Running C Runner reverse tunnel & HTTP CONNECT proxy unit + ASan suite..."
 cd "$REPO_ROOT/runner"
+make bin/test_reverse_tunnel bin/asan_test_reverse_tunnel >/dev/null
 ./bin/test_reverse_tunnel
 ./bin/asan_test_reverse_tunnel
 

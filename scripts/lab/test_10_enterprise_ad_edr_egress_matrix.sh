@@ -23,7 +23,7 @@ log_section "PROD-GRADE TEST 10: ENTERPRISE EGRESS SOAK & MULTI-OS AD/KERBEROS E
 
 log_info "1. Running Windows HAL unit + ASan/UBSan verification (runner/src/hal/windows/*.c)..."
 cd "$REPO_ROOT/runner"
-make bin/test_hal_windows_mock bin/asan_test_hal_windows_mock >/dev/null
+make bin/rico-runner bin/test_hal_windows_mock bin/asan_test_hal_windows_mock >/dev/null
 ./bin/test_hal_windows_mock
 ./bin/asan_test_hal_windows_mock
 
