@@ -29,6 +29,7 @@ type simRunnerBehavior struct {
 	rejectBadScope   bool
 	localIPs         []string
 	expectedBindIP   string
+	taskDelay        time.Duration
 }
 
 func seedScopeRepo(t *testing.T, repos *store.Repositories, signer *scope.TokenSigner, allowedCIDRs []string) string {
@@ -244,6 +245,10 @@ func startSimulatedRunner(
 							return
 						}
 					}
+				}
+
+				if behavior.taskDelay > 0 {
+					time.Sleep(behavior.taskDelay)
 				}
 
 				evBody, _ := json.Marshal(map[string]any{
@@ -912,5 +917,222 @@ func TestCluster_ProductionCAAndTenantSANs(t *testing.T) {
 	}
 	if len(leaf.IPAddresses) != 1 || leaf.IPAddresses[0].String() != "203.0.113.45" {
 		t.Fatalf("unexpected IP SANs: %v", leaf.IPAddresses)
+	}
+}
+
+func TestCluster_OverlappingRFC1918SubnetsAcrossNATBranches(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	repos := store.NewMemoryRepositories()
+	pki, err := GenerateClusterPKI(nil)
+	if err != nil {
+		t.Fatalf("GenerateClusterPKI failed: %v", err)
+	}
+
+	master, err := NewMasterServer(MasterConfig{
+		MasterID:          "master-overlap-nat",
+		ListenAddr:        "127.0.0.1:0",
+		TLS:               pki.MasterTLSConfig(),
+		Repos:             repos,
+		HeartbeatInterval: 60 * time.Millisecond,
+		StaleSlaveTimeout: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewMasterServer failed: %v", err)
+	}
+	if err := master.Start(); err != nil {
+		t.Fatalf("master Start failed: %v", err)
+	}
+	defer master.Stop()
+
+	// Both branch-a and branch-b use overlapping RFC 1918 IP 10.0.0.10 behind NAT
+	scopeID := seedScopeRepo(t, repos, master.TokenSigner(), []string{"10.0.0.0/24"})
+
+	slaveA, err := NewSlaveNode(SlaveConfig{
+		SlaveID:           "slave-branch-alpha",
+		Zone:              "branch-a",
+		MasterAddr:        master.Addr(),
+		WireListenAddr:    "127.0.0.1:0",
+		TLS:               pki.SlaveTLSConfig(),
+		HeartbeatInterval: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode branch-a: %v", err)
+	}
+	slaveB, err := NewSlaveNode(SlaveConfig{
+		SlaveID:           "slave-branch-beta",
+		Zone:              "branch-b",
+		MasterAddr:        master.Addr(),
+		WireListenAddr:    "127.0.0.1:0",
+		TLS:               pki.SlaveTLSConfig(),
+		HeartbeatInterval: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode branch-b: %v", err)
+	}
+	if err := slaveA.Start(); err != nil {
+		t.Fatalf("slaveA.Start: %v", err)
+	}
+	defer func() { _ = slaveA.Stop() }()
+	if err := slaveB.Start(); err != nil {
+		t.Fatalf("slaveB.Start: %v", err)
+	}
+	defer func() { _ = slaveB.Stop() }()
+
+	if err := slaveA.WaitConnected(ctx); err != nil {
+		t.Fatalf("slaveA WaitConnected: %v", err)
+	}
+	if err := slaveB.WaitConnected(ctx); err != nil {
+		t.Fatalf("slaveB WaitConnected: %v", err)
+	}
+
+	stopA := startSimulatedRunner(t, slaveA.WireListenAddr(), slaveA.WirePubKeyHex(), master.TokenSigner().PublicKey(), simRunnerBehavior{
+		localIPs:       []string{"10.0.0.10"},
+		expectedBindIP: "10.0.0.10",
+	})
+	defer stopA()
+	stopB := startSimulatedRunner(t, slaveB.WireListenAddr(), slaveB.WirePubKeyHex(), master.TokenSigner().PublicKey(), simRunnerBehavior{
+		localIPs:       []string{"10.0.0.10"},
+		expectedBindIP: "10.0.0.10",
+	})
+	defer stopB()
+
+	for {
+		st, err := master.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{})
+		if err == nil && st.GetTotalRunners() == 2 {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("timeout waiting for 2 overlapping NAT branch runners: %+v", st)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	respA, err := master.ExecuteRemoteTask(ctx, &ricov3.RemoteTaskRequest{
+		ScopeId:        scopeID,
+		PluginId:       "T1082_sysinfo",
+		TargetHost:     "10.0.0.10",
+		RunnerTargetIp: "10.0.0.10",
+		Zone:           "branch-a",
+	})
+	if err != nil || !respA.GetSuccess() || respA.GetSlaveId() != "slave-branch-alpha" {
+		t.Fatalf("expected task routed strictly to slave-branch-alpha, got resp=%+v err=%v", respA, err)
+	}
+
+	respB, err := master.ExecuteRemoteTask(ctx, &ricov3.RemoteTaskRequest{
+		ScopeId:        scopeID,
+		PluginId:       "T1082_sysinfo",
+		TargetHost:     "10.0.0.10",
+		RunnerTargetIp: "10.0.0.10",
+		Zone:           "branch-b",
+	})
+	if err != nil || !respB.GetSuccess() || respB.GetSlaveId() != "slave-branch-beta" {
+		t.Fatalf("expected task routed strictly to slave-branch-beta, got resp=%+v err=%v", respB, err)
+	}
+
+	if respA.GetRunnerSessionId() == respB.GetRunnerSessionId() {
+		t.Fatalf("expected distinct RunnerSessionId per branch, got identical %q", respA.GetRunnerSessionId())
+	}
+}
+
+func TestCluster_DuplicateContainerIPWorkersBehindSingleNATSlave(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	repos := store.NewMemoryRepositories()
+	pki, err := GenerateClusterPKI(nil)
+	if err != nil {
+		t.Fatalf("GenerateClusterPKI failed: %v", err)
+	}
+
+	master, err := NewMasterServer(MasterConfig{
+		MasterID:          "master-dup-nat",
+		ListenAddr:        "127.0.0.1:0",
+		TLS:               pki.MasterTLSConfig(),
+		Repos:             repos,
+		HeartbeatInterval: 60 * time.Millisecond,
+		StaleSlaveTimeout: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewMasterServer failed: %v", err)
+	}
+	if err := master.Start(); err != nil {
+		t.Fatalf("master Start failed: %v", err)
+	}
+	defer master.Stop()
+
+	scopeID := seedScopeRepo(t, repos, master.TokenSigner(), []string{"172.17.0.0/16"})
+	slave, err := NewSlaveNode(SlaveConfig{
+		SlaveID:           "slave-k8s-pod-nat",
+		Zone:              "k8s-cluster",
+		MasterAddr:        master.Addr(),
+		WireListenAddr:    "127.0.0.1:0",
+		TLS:               pki.SlaveTLSConfig(),
+		HeartbeatInterval: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode: %v", err)
+	}
+	if err := slave.Start(); err != nil {
+		t.Fatalf("slave.Start: %v", err)
+	}
+	defer func() { _ = slave.Stop() }()
+	if err := slave.WaitConnected(ctx); err != nil {
+		t.Fatalf("slave WaitConnected: %v", err)
+	}
+
+	// Connect TWO distinct runners behind the same Slave sharing the identical container IP 172.17.0.2
+	stop1 := startSimulatedRunner(t, slave.WireListenAddr(), slave.WirePubKeyHex(), master.TokenSigner().PublicKey(), simRunnerBehavior{
+		localIPs:       []string{"172.17.0.2"},
+		expectedBindIP: "172.17.0.2",
+		taskDelay:      60 * time.Millisecond,
+	})
+	defer stop1()
+	stop2 := startSimulatedRunner(t, slave.WireListenAddr(), slave.WirePubKeyHex(), master.TokenSigner().PublicKey(), simRunnerBehavior{
+		localIPs:       []string{"172.17.0.2"},
+		expectedBindIP: "172.17.0.2",
+		taskDelay:      60 * time.Millisecond,
+	})
+	defer stop2()
+
+	for {
+		st, err := master.GetClusterStatus(ctx, &ricov3.ClusterStatusRequest{Zone: "k8s-cluster"})
+		if err == nil && st.GetTotalRunners() == 2 {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("timeout waiting for 2 duplicate-IP runners: %+v", st)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	campResp, err := master.RunRemoteCampaign(ctx, &ricov3.RemoteCampaignRequest{
+		Name:           "duplicate-container-ip-concurrent-campaign",
+		ScopeId:        scopeID,
+		Tactic:         "discovery",
+		PluginIds:      []string{"T1082_sysinfo", "T1057_process", "T1016_netcfg", "T1083_files"},
+		MaxConcurrency: 2,
+		Targets: []*ricov3.CampaignTargetSpec{
+			{TargetId: "dup-pod-target", TargetHost: "172.17.0.2", RunnerTargetIp: "172.17.0.2", Zone: "k8s-cluster"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunRemoteCampaign failed: %v", err)
+	}
+	if campResp.GetTotalRuns() != 4 || campResp.GetCompletedRuns() != 4 || campResp.GetFailedRuns() != 0 {
+		t.Fatalf("unexpected duplicate-IP campaign counts: %+v", campResp)
+	}
+	seenSessions := make(map[string]int)
+	for _, r := range campResp.GetResults() {
+		if strings.Contains(string(r.GetEvidenceJson()), "__rico_runner_session_id") {
+			t.Fatalf("internal routing parameter leaked to runner evidence: %s", string(r.GetEvidenceJson()))
+		}
+		if r.GetRunnerSessionId() != "" {
+			seenSessions[r.GetRunnerSessionId()]++
+		}
+	}
+	if len(seenSessions) != 2 {
+		t.Fatalf("expected concurrent dispatch across BOTH duplicate-IP runner sessions (len=2), got %+v", seenSessions)
 	}
 }

@@ -526,7 +526,7 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 			return nil, status.Errorf(codes.PermissionDenied, "%v", err)
 		}
 	}
-	runnerBindIP, _, err := m.scopeSvc.EvaluateRunnerHost(ctx, req.GetScopeId(), runnerPeerIP, runnerLocalIPs, runnerTargetIP, now)
+	runnerBindIP, _, err := m.scopeSvc.EvaluateRunnerHost(ctx, req.GetScopeId(), runnerPeerIP, runnerLocalIPs, firstNonEmpty(runnerTargetIP, targetIPForDB), now)
 	if err != nil {
 		return nil, status.Errorf(codes.PermissionDenied, "%v", err)
 	}
@@ -537,7 +537,11 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 	}
 
 	// 3. Persist ValidationRun in Store (Port 5099 PostgreSQL or memory store) + initialize PersistentFSM
-	campaignID, targetID, err := m.ensureCampaignAndTarget(ctx, req.GetCampaignId(), req.GetScopeId(), targetIPForDB, targetHost)
+	targetOS := "linux"
+	if req.GetParameters() != nil && strings.EqualFold(strings.TrimSpace(req.GetParameters()["target_os"]), "windows") {
+		targetOS = "windows"
+	}
+	campaignID, targetID, err := m.ensureCampaignAndTarget(ctx, req.GetCampaignId(), req.GetScopeId(), targetIPForDB, targetHost, targetOS)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed preparing campaign/target records: %v", err)
 	}
@@ -609,6 +613,9 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 	}
 
 	params := copyParamsWithTarget(req.GetParameters(), targetHost)
+	if runnerInfo != nil && runnerInfo.GetSessionId() != "" {
+		params["__rico_runner_session_id"] = runnerInfo.GetSessionId()
+	}
 	order := &ricov3.MasterEnvelope{
 		Body: &ricov3.MasterEnvelope_ExecuteTask{
 			ExecuteTask: &ricov3.ExecuteTaskOrder{
@@ -1126,7 +1133,10 @@ func (m *MasterServer) pickEligibleSlave(zone, slaveID, runnerTargetIP, preferre
 		if idleMatches[i].active != idleMatches[j].active {
 			return idleMatches[i].active < idleMatches[j].active
 		}
-		return idleMatches[i].cs.hello.GetSlaveId() < idleMatches[j].cs.hello.GetSlaveId()
+		if idleMatches[i].cs.hello.GetSlaveId() != idleMatches[j].cs.hello.GetSlaveId() {
+			return idleMatches[i].cs.hello.GetSlaveId() < idleMatches[j].cs.hello.GetSlaveId()
+		}
+		return idleMatches[i].runner.GetSessionId() < idleMatches[j].runner.GetSessionId()
 	})
 
 	chosen := idleMatches[0]
@@ -1238,7 +1248,7 @@ func (m *MasterServer) ensureWorkspace(ctx context.Context, preferredID string) 
 	return ws.ID, nil
 }
 
-func (m *MasterServer) ensureCampaignAndTarget(ctx context.Context, requestedCampaignID, scopeID, targetIP, targetHost string) (string, string, error) {
+func (m *MasterServer) ensureCampaignAndTarget(ctx context.Context, requestedCampaignID, scopeID, targetIP, targetHost, targetOS string) (string, string, error) {
 	sc, err := m.repos.Scopes.GetByID(ctx, scopeID)
 	if err != nil {
 		return "", "", fmt.Errorf("scope lookup failed: %w", err)
@@ -1285,6 +1295,9 @@ func (m *MasterServer) ensureCampaignAndTarget(ctx context.Context, requestedCam
 		parsedIP = net.ParseIP("127.0.0.1")
 	}
 
+	m.campaignMu.Lock()
+	defer m.campaignMu.Unlock()
+
 	targets, err := m.repos.Targets.GetByScopeID(ctx, scopeID)
 	if err == nil {
 		for _, t := range targets {
@@ -1298,10 +1311,15 @@ func (m *MasterServer) ensureCampaignAndTarget(ctx context.Context, requestedCam
 	if len(hostname) > 255 {
 		hostname = hostname[:255]
 	}
+	if targetOS == "" {
+		targetOS = "linux"
+	}
 	createdTarget, err := m.repos.Targets.Create(ctx, &store.Target{
 		ScopeID:   scopeID,
 		IPAddress: parsedIP,
 		Hostname:  hostname,
+		OSType:    targetOS,
+		Arch:      "x86_64",
 	})
 	if err != nil {
 		return "", "", err

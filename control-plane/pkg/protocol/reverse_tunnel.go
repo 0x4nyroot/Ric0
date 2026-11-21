@@ -227,24 +227,29 @@ func (ws *WebSocketConn) readBinaryFrame() ([]byte, error) {
 		isMasked := (b2 & 0x80) != 0
 		lenCode := int(b2 & 0x7F)
 
-		var payloadLen int
+		var payloadLen64 uint64
 		if lenCode < 126 {
-			payloadLen = lenCode
+			payloadLen64 = uint64(lenCode)
 		} else if lenCode == 126 {
 			var ext [2]byte
 			if _, err := io.ReadFull(ws.br, ext[:]); err != nil {
 				return nil, err
 			}
-			payloadLen = int(ext[0])<<8 | int(ext[1])
+			payloadLen64 = uint64(ext[0])<<8 | uint64(ext[1])
 		} else {
 			var ext [8]byte
 			if _, err := io.ReadFull(ws.br, ext[:]); err != nil {
 				return nil, err
 			}
 			for i := 0; i < 8; i++ {
-				payloadLen = (payloadLen << 8) | int(ext[i])
+				payloadLen64 = (payloadLen64 << 8) | uint64(ext[i])
 			}
 		}
+
+		if payloadLen64 > uint64(MaxPayloadLength)+1024 {
+			return nil, ErrPayloadTooLarge
+		}
+		payloadLen := int(payloadLen64)
 
 		var maskKey [4]byte
 		if isMasked {

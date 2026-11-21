@@ -134,6 +134,8 @@ static int establish_http_connect_proxy(rico_socket_t sock, const reverse_tunnel
                      cfg->target_host, cfg->target_port,
                      cfg->target_host, cfg->target_port,
                      b64_creds);
+        rico_hal_secure_zero(creds, sizeof(creds));
+        rico_hal_secure_zero(b64_creds, sizeof(b64_creds));
     } else {
         n = snprintf(req, sizeof(req),
                      "CONNECT %s:%u HTTP/1.1\r\n"
@@ -145,10 +147,12 @@ static int establish_http_connect_proxy(rico_socket_t sock, const reverse_tunnel
     }
 
     if (n < 0 || (size_t)n >= sizeof(req)) {
+        rico_hal_secure_zero(req, sizeof(req));
         return RICO_NET_ERR_INVALID_ARG;
     }
 
     int rc = runner_socket_send_all(sock, (const uint8_t *)req, (size_t)n, cfg->timeout_ms);
+    rico_hal_secure_zero(req, sizeof(req));
     if (rc != RICO_NET_OK) {
         return rc;
     }
@@ -299,56 +303,85 @@ int ws_send_binary_frame(rico_socket_t sock, const uint8_t *data, size_t len, in
     }
 
     rc = runner_socket_send_all(sock, masked, len, timeout_ms);
+    rico_hal_secure_zero(masked, len);
     free(masked);
     return rc;
+}
+
+static int ws_send_masked_pong(rico_socket_t sock, const uint8_t *payload, size_t len, int timeout_ms) {
+    if (len > 125) len = 125;
+    const uint8_t mask_key[4] = {0x1A, 0x2B, 0x3C, 0x4D};
+    uint8_t frame[6 + 125];
+    frame[0] = 0x8A; /* FIN=1, Opcode=0x0A (Pong) */
+    frame[1] = (uint8_t)(0x80 | len);
+    memcpy(frame + 2, mask_key, 4);
+    for (size_t i = 0; i < len; i++) {
+        frame[6 + i] = payload[i] ^ mask_key[i % 4];
+    }
+    return runner_socket_send_all(sock, frame, 6 + len, timeout_ms);
 }
 
 int ws_recv_binary_frame(rico_socket_t sock, uint8_t *out_buf, size_t max_len, size_t *out_len, int timeout_ms) {
     if (sock == RICO_INVALID_SOCKET || !out_buf || !out_len) return RICO_NET_ERR_INVALID_ARG;
 
-    uint8_t b1_b2[2];
-    int rc = runner_socket_recv_all(sock, b1_b2, 2, timeout_ms);
-    if (rc != RICO_NET_OK) return rc;
-
-    bool is_masked = (b1_b2[1] & 0x80) != 0;
-    uint64_t payload_len = b1_b2[1] & 0x7F;
-
-    if (payload_len == 126) {
-        uint8_t ext[2];
-        rc = runner_socket_recv_all(sock, ext, 2, timeout_ms);
-        if (rc != RICO_NET_OK) return rc;
-        payload_len = ((uint64_t)ext[0] << 8) | (uint64_t)ext[1];
-    } else if (payload_len == 127) {
-        uint8_t ext[8];
-        rc = runner_socket_recv_all(sock, ext, 8, timeout_ms);
-        if (rc != RICO_NET_OK) return rc;
-        payload_len = 0;
-        for (int i = 0; i < 8; i++) {
-            payload_len = (payload_len << 8) | (uint64_t)ext[i];
-        }
-    }
-
-    if (payload_len > max_len) {
-        return RICO_NET_ERR_BUFFER_OOM;
-    }
-
-    uint8_t mask_key[4] = {0};
-    if (is_masked) {
-        rc = runner_socket_recv_all(sock, mask_key, 4, timeout_ms);
-        if (rc != RICO_NET_OK) return rc;
-    }
-
-    if (payload_len > 0) {
-        rc = runner_socket_recv_all(sock, out_buf, (size_t)payload_len, timeout_ms);
+    for (;;) {
+        uint8_t b1_b2[2];
+        int rc = runner_socket_recv_all(sock, b1_b2, 2, timeout_ms);
         if (rc != RICO_NET_OK) return rc;
 
-        if (is_masked) {
-            for (size_t i = 0; i < (size_t)payload_len; i++) {
-                out_buf[i] ^= mask_key[i % 4];
+        uint8_t opcode = b1_b2[0] & 0x0F;
+        bool is_masked = (b1_b2[1] & 0x80) != 0;
+        uint64_t payload_len = b1_b2[1] & 0x7F;
+
+        if (payload_len == 126) {
+            uint8_t ext[2];
+            rc = runner_socket_recv_all(sock, ext, 2, timeout_ms);
+            if (rc != RICO_NET_OK) return rc;
+            payload_len = ((uint64_t)ext[0] << 8) | (uint64_t)ext[1];
+        } else if (payload_len == 127) {
+            uint8_t ext[8];
+            rc = runner_socket_recv_all(sock, ext, 8, timeout_ms);
+            if (rc != RICO_NET_OK) return rc;
+            payload_len = 0;
+            for (int i = 0; i < 8; i++) {
+                payload_len = (payload_len << 8) | (uint64_t)ext[i];
             }
         }
-    }
 
-    *out_len = (size_t)payload_len;
-    return RICO_NET_OK;
+        if (payload_len > max_len) {
+            return RICO_NET_ERR_BUFFER_OOM;
+        }
+
+        uint8_t mask_key[4] = {0};
+        if (is_masked) {
+            rc = runner_socket_recv_all(sock, mask_key, 4, timeout_ms);
+            if (rc != RICO_NET_OK) return rc;
+        }
+
+        if (payload_len > 0) {
+            rc = runner_socket_recv_all(sock, out_buf, (size_t)payload_len, timeout_ms);
+            if (rc != RICO_NET_OK) return rc;
+
+            if (is_masked) {
+                for (size_t i = 0; i < (size_t)payload_len; i++) {
+                    out_buf[i] ^= mask_key[i % 4];
+                }
+            }
+        }
+
+        if (opcode == 0x08) { /* RFC 6455 Close frame */
+            *out_len = 0;
+            return RICO_NET_ERR_CLOSED;
+        }
+        if (opcode == 0x09) { /* RFC 6455 Ping -> reply Pong and continue */
+            (void)ws_send_masked_pong(sock, out_buf, (size_t)payload_len, timeout_ms);
+            continue;
+        }
+        if (opcode == 0x0A) { /* RFC 6455 Pong -> ignore and continue */
+            continue;
+        }
+
+        *out_len = (size_t)payload_len;
+        return RICO_NET_OK;
+    }
 }

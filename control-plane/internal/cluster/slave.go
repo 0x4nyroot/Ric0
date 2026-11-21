@@ -606,7 +606,17 @@ func (s *SlaveNode) executeTaskOrder(ctx context.Context, sendEnv func(*ricov3.S
 		return
 	}
 
-	session, ok := s.acquireRunnerSession(ctx, order.GetRunnerTargetIp())
+	var preferredSessionID string
+	cleanParams := make(map[string]string, len(order.GetParameters()))
+	for k, v := range order.GetParameters() {
+		if k == "__rico_runner_session_id" {
+			preferredSessionID = strings.TrimSpace(v)
+			continue
+		}
+		cleanParams[k] = v
+	}
+
+	session, ok := s.acquireRunnerSession(ctx, preferredSessionID, order.GetRunnerTargetIp())
 	if !ok {
 		result.ErrorMessage = fmt.Sprintf("no idle C runner available on slave '%s' matching runner_ip '%s'", s.cfg.SlaveID, order.GetRunnerTargetIp())
 		return
@@ -640,7 +650,7 @@ func (s *SlaveNode) executeTaskOrder(ctx context.Context, sendEnv func(*ricov3.S
 		ScopeID:          order.GetScopeId(),
 		PluginID:         order.GetPluginId(),
 		PayloadType:      "native_c",
-		Parameters:       order.GetParameters(),
+		Parameters:       cleanParams,
 		TimeoutSeconds:   order.GetTimeoutSeconds(),
 		SignedScopeToken: order.GetSignedScopeToken(),
 	}
@@ -694,19 +704,38 @@ func (s *SlaveNode) executeTaskOrder(ctx context.Context, sendEnv func(*ricov3.S
 	result.Success = true
 }
 
-func (s *SlaveNode) acquireRunnerSession(ctx context.Context, runnerIP string) (*orchestrator.WireSession, bool) {
-	if sess, ok := s.dispatcher.FindIdleSessionByIP(runnerIP); ok {
+func (s *SlaveNode) acquireRunnerSession(ctx context.Context, preferredSessionID, runnerIP string) (*orchestrator.WireSession, bool) {
+	if preferredSessionID != "" {
+		if sess, ok := s.dispatcher.AcquireSessionByID(preferredSessionID); ok {
+			return sess, true
+		}
+		if !s.dispatcher.HasSession(preferredSessionID) {
+			if sess, ok := s.dispatcher.FindIdleSessionByIP(runnerIP); ok {
+				return sess, true
+			}
+		}
+	} else if sess, ok := s.dispatcher.FindIdleSessionByIP(runnerIP); ok {
 		return sess, true
 	}
-	// If runner is momentarily finishing an in-flight probe, wait briefly before failing.
+
+	// If the reserved/matching runner is momentarily finishing cleanup, wait briefly before failing.
 	deadline := time.Now().Add(1500 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
 			return nil, false
-		case <-time.After(25 * time.Millisecond):
+		case <-time.After(15 * time.Millisecond):
 		}
-		if sess, ok := s.dispatcher.FindIdleSessionByIP(runnerIP); ok {
+		if preferredSessionID != "" {
+			if sess, ok := s.dispatcher.AcquireSessionByID(preferredSessionID); ok {
+				return sess, true
+			}
+			if !s.dispatcher.HasSession(preferredSessionID) {
+				if sess, ok := s.dispatcher.FindIdleSessionByIP(runnerIP); ok {
+					return sess, true
+				}
+			}
+		} else if sess, ok := s.dispatcher.FindIdleSessionByIP(runnerIP); ok {
 			return sess, true
 		}
 	}

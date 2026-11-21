@@ -783,6 +783,66 @@ func (d *WireDispatcher) FindIdleSessionByIP(targetIP string) (*WireSession, boo
 	return nil, false
 }
 
+// HasSession reports whether a non-closed WireSession exists for sessionID.
+func (d *WireDispatcher) HasSession(sessionID string) bool {
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return false
+	}
+	d.mu.RLock()
+	s, ok := d.sessions[id]
+	active := ok && !s.IsClosed()
+	d.mu.RUnlock()
+	return active
+}
+
+// AcquireSessionByID looks up a specific active WireSession by ID and atomically reserves it with TryAcquire().
+// Caller MUST call Release() when done.
+func (d *WireDispatcher) AcquireSessionByID(sessionID string) (*WireSession, bool) {
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return nil, false
+	}
+	d.mu.RLock()
+	s, ok := d.sessions[id]
+	if ok && !s.IsClosed() && s.TryAcquire() {
+		d.mu.RUnlock()
+		return s, true
+	}
+	d.mu.RUnlock()
+	return nil, false
+}
+
+// WaitForIdleSessionByIP attempts to acquire an idle WireSession matching targetIP, polling up to maxWait
+// if matching sessions exist but are momentarily busy executing an in-flight task.
+// Caller MUST call Release() on the returned session when done.
+func (d *WireDispatcher) WaitForIdleSessionByIP(ctx context.Context, targetIP string, maxWait time.Duration) (*WireSession, bool) {
+	if s, ok := d.FindIdleSessionByIP(targetIP); ok {
+		return s, true
+	}
+	if _, exists := d.FindSessionByIP(targetIP); !exists {
+		return nil, false
+	}
+	if maxWait <= 0 {
+		maxWait = 2 * time.Second
+	}
+	deadline := time.Now().Add(maxWait)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-time.After(15 * time.Millisecond):
+		}
+		if s, ok := d.FindIdleSessionByIP(targetIP); ok {
+			return s, true
+		}
+		if _, exists := d.FindSessionByIP(targetIP); !exists {
+			return nil, false
+		}
+	}
+	return nil, false
+}
+
 // RegisterSession explicitly registers a WireSession with the dispatcher (used in testing and session bridging).
 func (d *WireDispatcher) RegisterSession(session *WireSession) {
 	d.mu.Lock()

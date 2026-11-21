@@ -1,6 +1,7 @@
 package protocol_test
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -8,6 +9,8 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
+	"io"
 	"math/big"
 	"net"
 	"strconv"
@@ -289,5 +292,109 @@ func TestEnterpriseEgress_SSLInspectionProxy_WSS_And_MITMFailClosed(t *testing.T
 	}
 	if fm.BlockedByDPIPolicy < 1 || fm.AllowedConnections < 3 {
 		t.Fatalf("unexpected Egress Firewall metrics: %+v", fm)
+	}
+}
+
+func tcpSocketPair(t *testing.T) (net.Conn, net.Conn) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	srvCh := make(chan net.Conn, 1)
+	go func() {
+		c, aErr := ln.Accept()
+		if aErr == nil {
+			srvCh <- c
+		}
+	}()
+	cli, err := net.DialTimeout("tcp", ln.Addr().String(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("net.DialTimeout: %v", err)
+	}
+	srv := <-srvCh
+	return srv, cli
+}
+
+func TestWebSocketConn_PingPongCloseAndOversizedFrameGuard(t *testing.T) {
+	// 1. Ping -> auto masked Pong, unsolicited Pong ignored, Binary frame delivered, Close -> io.EOF
+	srvRaw, cliRaw := tcpSocketPair(t)
+	defer func() { _ = srvRaw.Close() }()
+	defer func() { _ = cliRaw.Close() }()
+
+	wsCli := protocol.NewWebSocketConn(cliRaw, nil, true)
+
+	pongAckCh := make(chan []byte, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		// Send Ping("PING") + Pong("") + Binary("HELLO")
+		stream := []byte{
+			0x89, 0x04, 'P', 'I', 'N', 'G',
+			0x8A, 0x00,
+			0x82, 0x05, 'H', 'E', 'L', 'L', 'O',
+		}
+		if _, err := srvRaw.Write(stream); err != nil {
+			errCh <- err
+			return
+		}
+		// Read masked Pong echoed back by wsCli
+		pong := make([]byte, 10)
+		if _, err := io.ReadFull(srvRaw, pong); err != nil {
+			errCh <- err
+			return
+		}
+		pongAckCh <- pong
+		// Send Close frame (1000)
+		_, err := srvRaw.Write([]byte{0x88, 0x02, 0x03, 0xE8})
+		errCh <- err
+	}()
+
+	buf := make([]byte, 32)
+	n, err := wsCli.Read(buf)
+	if err != nil {
+		t.Fatalf("wsCli.Read binary failed: %v", err)
+	}
+	if string(buf[:n]) != "HELLO" {
+		t.Fatalf("expected HELLO, got %q", string(buf[:n]))
+	}
+
+	pong := <-pongAckCh
+	if pong[0] != 0x8A || pong[1] != (0x80|4) {
+		t.Fatalf("expected masked Pong header 0x8A 0x84, got %x %x", pong[0], pong[1])
+	}
+	unmasked := make([]byte, 4)
+	for i := 0; i < 4; i++ {
+		unmasked[i] = pong[6+i] ^ pong[2+i]
+	}
+	if !bytes.Equal(unmasked, []byte("PING")) {
+		t.Fatalf("expected echoed Pong payload PING, got %q", string(unmasked))
+	}
+	if sErr := <-errCh; sErr != nil {
+		t.Fatalf("server write failed: %v", sErr)
+	}
+
+	_, err = wsCli.Read(buf)
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("expected io.EOF on WebSocket Close frame, got %v", err)
+	}
+
+	// 2. Oversized 64-bit WebSocket length (including high-bit sign edge case and 32 MiB > MaxPayloadLength) must fail closed
+	for _, hdr := range [][]byte{
+		{0x82, 0x7F, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10}, // high-bit set -> negative if signed int
+		{0x82, 0x7F, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00}, // 32 MiB > MaxPayloadLength+1024
+	} {
+		s2, c2 := tcpSocketPair(t)
+		ws2 := protocol.NewWebSocketConn(c2, nil, false)
+		go func(payload []byte) {
+			_, _ = s2.Write(payload)
+			_ = s2.Close()
+		}(hdr)
+		_, rErr := ws2.Read(buf)
+		_ = ws2.Close()
+		if !errors.Is(rErr, protocol.ErrPayloadTooLarge) {
+			t.Fatalf("expected ErrPayloadTooLarge for oversized header %x, got %v", hdr, rErr)
+		}
 	}
 }

@@ -121,6 +121,46 @@ static void test_ws_framing_roundtrip(void) {
     printf("    -> Masked WebSocket binary frame encoded and decoded identically (PASS)\n");
 }
 
+static void test_ws_control_frames_ping_pong_and_close(void) {
+    printf("  [TEST] Reverse Tunnel: RFC 6455 Ping/Pong control frames & Close frame handling...\n");
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+
+    /* 1. Server sends unmasked Ping (0x89, len=4, "PING"), unmasked Pong (0x8A, len=0), then unmasked Binary (0x82, len=7, "WIRE_V3") */
+    const uint8_t server_stream[] = {
+        0x89, 0x04, 'P', 'I', 'N', 'G',
+        0x8A, 0x00,
+        0x82, 0x07, 'W', 'I', 'R', 'E', '_', 'V', '3'
+    };
+    assert(send(sv[0], server_stream, sizeof(server_stream), 0) == (ssize_t)sizeof(server_stream));
+
+    uint8_t rx_buf[64] = {0};
+    size_t rx_len = 0;
+    int rc = ws_recv_binary_frame(sv[1], rx_buf, sizeof(rx_buf), &rx_len, 1000);
+    assert(rc == RICO_NET_OK);
+    assert(rx_len == 7);
+    assert(memcmp(rx_buf, "WIRE_V3", 7) == 0);
+
+    /* Verify C runner automatically sent a masked Pong (0x8A) echoing "PING" back to server */
+    uint8_t raw_pong[10] = {0};
+    assert(recv(sv[0], raw_pong, sizeof(raw_pong), 0) == 10);
+    assert(raw_pong[0] == 0x8A); /* FIN + Pong */
+    assert(raw_pong[1] == (0x80 | 4)); /* Masked, len=4 */
+    for (int i = 0; i < 4; i++) {
+        assert((raw_pong[6 + i] ^ raw_pong[2 + i]) == server_stream[2 + i]);
+    }
+
+    /* 2. Server sends Close frame (0x88, len=2, status 1000) -> ws_recv_binary_frame must return RICO_NET_ERR_CLOSED */
+    const uint8_t close_frame[] = {0x88, 0x02, 0x03, 0xE8};
+    assert(send(sv[0], close_frame, sizeof(close_frame), 0) == (ssize_t)sizeof(close_frame));
+    rc = ws_recv_binary_frame(sv[1], rx_buf, sizeof(rx_buf), &rx_len, 1000);
+    assert(rc == RICO_NET_ERR_CLOSED);
+
+    close(sv[0]);
+    close(sv[1]);
+    printf("    -> RFC 6455 Ping->masked Pong auto-reply and Close frame handling verified (PASS)\n");
+}
+
 static void test_http_connect_proxy_success(void) {
     printf("  [TEST] Reverse Tunnel: HTTP CONNECT proxy tunnel establishment...\n");
     mock_server_t *srv = start_mock_server("HTTP/1.1 200 Connection established\r\nProxy-Agent: Mock\r\n\r\n", false);
@@ -305,6 +345,7 @@ int main(void) {
 
     test_config_defaults();
     test_ws_framing_roundtrip();
+    test_ws_control_frames_ping_pong_and_close();
     test_http_connect_proxy_success();
     test_http_connect_proxy_authenticated();
     test_http_connect_proxy_fail_closed_407();
