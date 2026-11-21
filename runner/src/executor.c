@@ -7,7 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#if defined(__linux__) || !defined(_WIN32)
+#if defined(RICO_WIN32_SHIM_TEST)
+#include "hal/win32_compat_shim.h"
+#elif defined(__linux__) || !defined(_WIN32)
 #include <unistd.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -302,7 +304,7 @@ bool executor_run_memfd(const executor_memfd_params_t *params, memory_arena_t *a
     result->stdout_buf[0] = '\0';
     result->stderr_buf[0] = '\0';
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(RICO_WIN32_SHIM_TEST)
     const char *fd_name = params->name ? params->name : "rico_memfd";
     int memfd = memfd_create(fd_name, 0);
     if (memfd < 0) {
@@ -395,23 +397,24 @@ bool executor_run_memfd(const executor_memfd_params_t *params, memory_arena_t *a
 
     uint32_t timeout_sec = params->timeout_seconds > 0 ? params->timeout_seconds : EXECUTOR_DEFAULT_TIMEOUT;
     return executor_drain_and_reap(pid, stdout_pipe, stderr_pipe, timeout_sec, max_out, result);
-#elif defined(_WIN32)
+#elif defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     /* Windows Ephemeral Payload Execution with Strict Zero-Residue Guarantee */
     WCHAR temp_dir[MAX_PATH];
     DWORD td_len = GetTempPathW(MAX_PATH, temp_dir);
     if (td_len == 0 || td_len >= MAX_PATH) {
         result->execution_failed = true;
         snprintf(result->error_message, sizeof(result->error_message),
-                 "GetTempPathW failed: Error %lu", GetLastError());
+                 "GetTempPathW failed: Error %lu", (unsigned long)GetLastError());
         return false;
     }
 
     bool is_pe = (params->payload_len >= 2 && params->payload_data[0] == 'M' && params->payload_data[1] == 'Z');
     const wchar_t *ext = is_pe ? L".exe" : L".cmd";
 
-    bool has_slash = (td_len > 0 && temp_dir[td_len - 1] == L'\\');
+    bool has_slash = (td_len > 0 && (temp_dir[td_len - 1] == L'\\' || temp_dir[td_len - 1] == L'/'));
     WCHAR temp_file[MAX_PATH];
     LARGE_INTEGER qpc;
+    memset(&qpc, 0, sizeof(qpc));
     QueryPerformanceCounter(&qpc);
     swprintf(temp_file, MAX_PATH, has_slash ? L"%lsrico_exec_%llx_%lx%ls" : L"%ls\\rico_exec_%llx_%lx%ls",
              temp_dir, (unsigned long long)qpc.QuadPart, (unsigned long)GetCurrentProcessId(), ext);
@@ -429,7 +432,7 @@ bool executor_run_memfd(const executor_memfd_params_t *params, memory_arena_t *a
     if (h_file == INVALID_HANDLE_VALUE) {
         result->execution_failed = true;
         snprintf(result->error_message, sizeof(result->error_message),
-                 "Failed to create ephemeral temp file (Error: %lu)", GetLastError());
+                 "Failed to create ephemeral temp file (Error: %lu)", (unsigned long)GetLastError());
         return false;
     }
 
@@ -544,7 +547,7 @@ bool executor_run_payload(const uint8_t *payload, size_t payload_len,
     const uint8_t *run_data = payload;
     size_t run_len = payload_len;
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     bool is_pe = (payload_len >= 2 && payload[0] == 'M' && payload[1] == 'Z');
     bool is_script = (payload[0] == '@' || payload[0] == '#');
 

@@ -38,7 +38,7 @@ CLANG_CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iincl
 CLANG_ASAN_CFLAGS ?= $(CLANG_CFLAGS) -fsanitize=address -fno-omit-frame-pointer
 CLANG_UBSAN_CFLAGS ?= $(CLANG_CFLAGS) -fsanitize=undefined -fno-omit-frame-pointer
 
-TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_crypto bin/test_handshake bin/test_network bin/test_reverse_tunnel bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience bin/test_probe_engine
+TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_crypto bin/test_handshake bin/test_network bin/test_reverse_tunnel bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_hal_windows_mock bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience bin/test_probe_engine
 RUNNER_BIN = bin/rico-runner
 MUSL_BIN = bin/rico_runner_musl
 WIN_BIN = bin/rico_runner.exe
@@ -145,6 +145,12 @@ ASAN_TEST_BINS = $(patsubst bin/%, bin/asan_%, $(TEST_BINS))
 CLANG_ASAN_TEST_BINS = $(patsubst bin/%, bin/clang_asan_%, $(TEST_BINS))
 CLANG_UBSAN_TEST_BINS = $(patsubst bin/%, bin/clang_ubsan_%, $(TEST_BINS))
 
+bin/test_hal_windows_mock: tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c $(HAL_WINDOWS_SRC) | bin
+	$(CC) $(CFLAGS) -DRICO_WIN32_SHIM_TEST $^ $(LDFLAGS) -lpthread -o $@
+
+bin/asan_test_hal_windows_mock: tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c $(HAL_WINDOWS_SRC) | bin
+	$(CC) $(ASAN_CFLAGS) -DRICO_WIN32_SHIM_TEST $^ $(ASAN_LDFLAGS) -lpthread -o $@
+
 bin/asan_%: tests/%.c $(ASAN_OBJS) | bin
 	$(CC) $(ASAN_CFLAGS) $< $(ASAN_OBJS) $(ASAN_LDFLAGS) -o $@
 
@@ -183,6 +189,7 @@ test: $(TEST_BINS)
 	./bin/test_scope_phase10
 	./bin/test_scope_security
 	./bin/test_hal_linux
+	./bin/test_hal_windows_mock
 	./bin/test_e2e_lifecycle
 	./bin/test_plugin_lifecycle_valgrind
 	./bin/test_valgrind_lifecycle

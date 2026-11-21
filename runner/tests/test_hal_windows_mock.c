@@ -1,4 +1,10 @@
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
 
 #include "hal/rico_hal.h"
 #include "arena.h"
@@ -8,7 +14,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <assert.h>
+#if defined(_WIN32)
 #include <windows.h>
+#else
+#include "hal/win32_compat_shim.h"
+#include <pthread.h>
+#endif
 
 static void test_win_hal_time_monotonic(void) {
     printf("  [TEST] Windows HAL: Monotonic time and sleep...\n");
@@ -56,17 +67,22 @@ static void test_win_hal_interface_verification(void) {
 
     char ip_list[16][64];
     int count = rico_hal_get_interface_ips(ip_list, 16);
-    assert(count >= 0);
-    printf("    -> Found %d Windows adapter IP addresses (PASS)\n", count);
+    assert(count > 0);
+    printf("    -> Found %d Windows adapter IP addresses (first=%s) (PASS)\n", count, ip_list[0]);
 }
 
-static void test_win_hal_process_basic(void) {
-    printf("  [TEST] Windows HAL: Sandboxed process execution (cmd.exe echo with Unicode)...\n");
+static void test_win_hal_process_basic_and_env(void) {
+    printf("  [TEST] Windows HAL: Sandboxed process execution (Unicode + custom envp block)...\n");
+    char *envp[] = {
+        "RICO_WIN_HAL_DOMAIN=CORP.RRIC00.INTERNAL",
+        "RICO_WIN_HAL_FOREST=FOREST-ROOT-DC01",
+        NULL
+    };
     rico_hal_process_params_t params = {
         .executable = NULL,
         .command_line = "cmd.exe /c echo rico_win_hal_success_güvenlik",
         .argv = NULL,
-        .envp = NULL,
+        .envp = envp,
         .stdin_data = NULL,
         .stdin_len = 0,
         .timeout_seconds = 5,
@@ -84,7 +100,7 @@ static void test_win_hal_process_basic(void) {
 
     free(res.stdout_buf);
     free(res.stderr_buf);
-    printf("    -> Basic Windows process output & Unicode handling verified (PASS)\n");
+    printf("    -> Basic Windows process output, CREATE_UNICODE_ENVIRONMENT & Unicode verified (PASS)\n");
 }
 
 static void test_win_hal_process_timeout_watchdog(void) {
@@ -143,15 +159,70 @@ static void test_win_hal_process_pipe_deadlock_prevention(void) {
     printf("    -> %zu KB read concurrently via PeekNamedPipe without pipe stall (PASS)\n", res.stdout_len / 1024);
 }
 
+#if !defined(_WIN32)
+typedef struct {
+    int listen_fd;
+    uint16_t port;
+} win_net_echo_srv_t;
+
+static void *win_net_echo_thread(void *arg) {
+    win_net_echo_srv_t *srv = (win_net_echo_srv_t *)arg;
+    struct sockaddr_in cli;
+    socklen_t clen = sizeof(cli);
+    int cfd = accept(srv->listen_fd, (struct sockaddr *)&cli, &clen);
+    if (cfd >= 0) {
+        char buf[64] = {0};
+        ssize_t n = recv(cfd, buf, 16, 0);
+        if (n == 16) {
+            send(cfd, "WIN32_WINSOCK_OK", 16, 0);
+        }
+        close(cfd);
+    }
+    return NULL;
+}
+#endif
+
 static void test_win_hal_net_lifecycle(void) {
-    printf("  [TEST] Windows HAL: Winsock2 lifecycle & invalid connect...\n");
+    printf("  [TEST] Windows HAL: Winsock2 lifecycle, non-blocking connect, send/recv & timeout...\n");
     assert(rico_hal_net_init() == 0);
 
-    rico_socket_t s = rico_hal_socket_connect("198.51.100.254", 9999, 150);
-    assert(s == RICO_INVALID_SOCKET);
+    rico_socket_t s_bad = rico_hal_socket_connect("198.51.100.254", 9999, 120);
+    assert(s_bad == RICO_INVALID_SOCKET);
+
+#if !defined(_WIN32)
+    win_net_echo_srv_t srv;
+    srv.listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    assert(srv.listen_fd >= 0);
+    int opt = 1;
+    setsockopt(srv.listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sin.sin_port = 0;
+    assert(bind(srv.listen_fd, (struct sockaddr *)&sin, sizeof(sin)) == 0);
+    assert(listen(srv.listen_fd, 4) == 0);
+    socklen_t slen = sizeof(sin);
+    getsockname(srv.listen_fd, (struct sockaddr *)&sin, &slen);
+    srv.port = ntohs(sin.sin_port);
+
+    pthread_t tid;
+    pthread_create(&tid, NULL, win_net_echo_thread, &srv);
+
+    rico_socket_t s_ok = rico_hal_socket_connect("127.0.0.1", srv.port, 1000);
+    assert(s_ok != RICO_INVALID_SOCKET);
+    assert(rico_hal_socket_send(s_ok, "PING_WINSOCK_123", 16) == 0);
+    char rx[17] = {0};
+    assert(rico_hal_socket_recv(s_ok, rx, 16) == 0);
+    assert(memcmp(rx, "WIN32_WINSOCK_OK", 16) == 0);
+    assert(rico_hal_socket_close(s_ok) == 0);
+
+    pthread_join(tid, NULL);
+    close(srv.listen_fd);
+#endif
 
     rico_hal_net_cleanup();
-    printf("    -> Winsock2 lifecycle and non-blocking timeout cleanly handled (PASS)\n");
+    printf("    -> Winsock2 lifecycle, non-blocking TCP roundtrip & timeout cleanly handled (PASS)\n");
 }
 
 static void test_win_payload_execution(void) {
@@ -169,25 +240,43 @@ static void test_win_payload_execution(void) {
     assert(res.execution_failed == false);
     assert(res.stdout_buf != NULL);
     assert(strstr(res.stdout_buf, "rico_win_payload_executed") != NULL);
-    printf("    -> Ephemeral payload ran cleanly with output captured (PASS)\n");
+    printf("    -> Ephemeral payload ran cleanly with output captured and temp wiped (PASS)\n");
 }
 
 static void test_win_cleanup_residual(void) {
-    printf("  [TEST] Windows Cleanup: Zero-residue verification & cleanup...\n");
+    printf("  [TEST] Windows Cleanup: Zero-residue verification & FindFirstFileW temp sweep...\n");
+    WCHAR temp_dir[MAX_PATH];
+    DWORD td_len = GetTempPathW(MAX_PATH, temp_dir);
+    assert(td_len > 0);
+    bool has_slash = (temp_dir[td_len - 1] == L'\\' || temp_dir[td_len - 1] == L'/');
+    WCHAR canary_path[MAX_PATH];
+    swprintf(canary_path, MAX_PATH, has_slash ? L"%lsrric00_win_canary_%lu.tmp" : L"%ls\\rric00_win_canary_%lu.tmp",
+             temp_dir, (unsigned long)GetCurrentProcessId());
+
+    HANDLE h_can = CreateFileW(canary_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    assert(h_can != INVALID_HANDLE_VALUE);
+    DWORD written = 0;
+    WriteFile(h_can, "RESIDUE_CANARY", 14, &written, NULL);
+    CloseHandle(h_can);
+
     int rc = runner_cleanup_verify_residual();
     assert(rc == 0);
-    printf("    -> Windows temp and process zero-residue verified (PASS)\n");
+
+    /* Confirm canary file was zero-overwritten and unlinked */
+    HANDLE h_check = CreateFileW(canary_path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    assert(h_check == INVALID_HANDLE_VALUE);
+    printf("    -> Windows temp directory swept and zero-residue verified (PASS)\n");
 }
 
 int main(void) {
     printf("=================================================================\n");
-    printf("  Rric00 Phase 11 Windows HAL Unit Test Suite (MinGW / Wine)\n");
+    printf("  Rric00 Phase 11 Windows HAL Unit Test Suite (Win32 / POSIX Shim)\n");
     printf("=================================================================\n");
 
     test_win_hal_time_monotonic();
     test_win_hal_memory_secure_zero();
     test_win_hal_interface_verification();
-    test_win_hal_process_basic();
+    test_win_hal_process_basic_and_env();
     test_win_hal_process_timeout_watchdog();
     test_win_hal_process_pipe_deadlock_prevention();
     test_win_hal_net_lifecycle();
@@ -203,7 +292,7 @@ int main(void) {
 #else
 #include <stdio.h>
 int main(void) {
-    printf("[INFO] Windows HAL test is only compiled for Win32 targets.\n");
+    printf("[INFO] Windows HAL test requires _WIN32 or RICO_WIN32_SHIM_TEST.\n");
     return 0;
 }
 #endif

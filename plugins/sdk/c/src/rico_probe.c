@@ -1452,7 +1452,7 @@ int rico_probe_bind_http_request(
     size_t orig_body_len = (size_t)((http_req + req_len) - orig_body);
 
     /* Extract path vs query and existing query payload */
-    char new_target[1536] = {0};
+    char new_target[2560] = {0};
     char raw_payload[1024] = {0};
     const char *qmark = strchr(orig_target, '?');
     size_t base_path_len = qmark ? (size_t)(qmark - orig_target) : strlen(orig_target);
@@ -3918,7 +3918,7 @@ int rico_probe_local_callback_audit(
         return RICO_PROBE_ERR_INVALID;
     }
 
-    char final_path[768] = {0};
+    char final_path[1024] = {0};
     if (!rico_subst_placeholder(resolved_path, "{{CALLBACK_URL}}", out_res->callback_url, final_path, sizeof(final_path))) {
         if (strchr(resolved_path, '?') != NULL) {
             snprintf(final_path, sizeof(final_path), "%s&url=%s", resolved_path, out_res->callback_url);

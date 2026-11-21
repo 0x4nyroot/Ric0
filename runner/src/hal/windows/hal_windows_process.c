@@ -1,4 +1,10 @@
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
 
 #include "hal/rico_hal_process.h"
 #include "hal/rico_hal_time.h"
@@ -8,7 +14,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#if defined(_WIN32)
 #include <windows.h>
+#else
+#include "hal/win32_compat_shim.h"
+#endif
 
 static volatile HANDLE g_hal_active_job = NULL;
 static volatile HANDLE g_hal_active_process = NULL;
@@ -83,7 +93,8 @@ static BOOL WINAPI hal_windows_ctrl_handler(DWORD ctrl_type) {
             if (g_hal_emergency_cleanup_cb) {
                 g_hal_emergency_cleanup_cb();
             }
-            ExitProcess(128 + ctrl_type);
+            ExitProcess((UINT)(128 + ctrl_type));
+            return TRUE;
         default:
             return FALSE;
     }
@@ -126,13 +137,35 @@ static wchar_t *hal_windows_utf8_to_wide(const char *utf8_str) {
     if (!utf8_str) return NULL;
     int len = MultiByteToWideChar(CP_UTF8, 0, utf8_str, -1, NULL, 0);
     if (len <= 0) return NULL;
-    wchar_t *wide_buf = (wchar_t *)malloc(len * sizeof(wchar_t));
+    wchar_t *wide_buf = (wchar_t *)malloc((size_t)len * sizeof(wchar_t));
     if (!wide_buf) return NULL;
     if (MultiByteToWideChar(CP_UTF8, 0, utf8_str, -1, wide_buf, len) <= 0) {
         free(wide_buf);
         return NULL;
     }
     return wide_buf;
+}
+
+static wchar_t *hal_windows_build_env_block(char *const *envp) {
+    if (!envp || !envp[0]) return NULL;
+    size_t total_wchars = 1; /* trailing second NUL */
+    for (int i = 0; envp[i] != NULL; i++) {
+        int len = MultiByteToWideChar(CP_UTF8, 0, envp[i], -1, NULL, 0);
+        if (len > 0) {
+            total_wchars += (size_t)len;
+        }
+    }
+    wchar_t *block = (wchar_t *)calloc(total_wchars + 1, sizeof(wchar_t));
+    if (!block) return NULL;
+    size_t offset = 0;
+    for (int i = 0; envp[i] != NULL; i++) {
+        int len = MultiByteToWideChar(CP_UTF8, 0, envp[i], -1, block + offset, (int)(total_wchars - offset));
+        if (len > 0) {
+            offset += (size_t)len;
+        }
+    }
+    block[offset] = L'\0';
+    return block;
 }
 
 int rico_hal_process_spawn_sandboxed(
@@ -219,6 +252,7 @@ int rico_hal_process_spawn_sandboxed(
 
     wchar_t *cmdline_w = hal_windows_utf8_to_wide(cmdline_utf8);
     wchar_t *exe_w = hal_windows_utf8_to_wide(params->executable);
+    wchar_t *env_w = hal_windows_build_env_block(params->envp);
 
     STARTUPINFOW si;
     memset(&si, 0, sizeof(si));
@@ -232,6 +266,9 @@ int rico_hal_process_spawn_sandboxed(
     memset(&pi, 0, sizeof(pi));
 
     DWORD creation_flags = CREATE_SUSPENDED | CREATE_NO_WINDOW;
+    if (env_w != NULL) {
+        creation_flags |= CREATE_UNICODE_ENVIRONMENT;
+    }
 
     BOOL ok = CreateProcessW(
         exe_w,
@@ -240,7 +277,7 @@ int rico_hal_process_spawn_sandboxed(
         NULL,
         TRUE,
         creation_flags,
-        NULL,
+        env_w,
         NULL,
         &si,
         &pi
@@ -255,11 +292,12 @@ int rico_hal_process_spawn_sandboxed(
 
     if (cmdline_w) free(cmdline_w);
     if (exe_w) free(exe_w);
+    if (env_w) free(env_w);
 
     if (!ok) {
         snprintf(out_result->error_message, sizeof(out_result->error_message),
-                 "CreateProcessW failed for '%s' (Error: %lu)",
-                 params->executable ? params->executable : cmdline_utf8, GetLastError());
+                 "CreateProcessW failed for '%.128s' (Error: %lu)",
+                 params->executable ? params->executable : cmdline_utf8, (unsigned long)GetLastError());
         out_result->execution_failed = true;
         CloseHandle(h_stdout_read);
         CloseHandle(h_stderr_read);
@@ -273,7 +311,7 @@ int rico_hal_process_spawn_sandboxed(
     /* Alt süreç henüz tek bir komut dahi icra etmeden Job Object'e hapsedilir */
     if (!AssignProcessToJobObject(h_job, pi.hProcess)) {
         snprintf(out_result->error_message, sizeof(out_result->error_message),
-                 "AssignProcessToJobObject failed (Error: %lu)", GetLastError());
+                 "AssignProcessToJobObject failed (Error: %lu)", (unsigned long)GetLastError());
         out_result->execution_failed = true;
         TerminateProcess(pi.hProcess, 1);
         CloseHandle(pi.hThread);
@@ -308,8 +346,9 @@ int rico_hal_process_spawn_sandboxed(
 
     bool stdout_open = true;
     bool stderr_open = true;
+    bool process_exited = false;
 
-    while (stdout_open || stderr_open) {
+    while (!process_exited) {
         uint64_t elapsed = rico_hal_get_monotonic_ms() - start_ms;
         if (elapsed >= timeout_ms) {
             out_result->timed_out = true;
@@ -339,12 +378,9 @@ int rico_hal_process_spawn_sandboxed(
                     }
                 }
             } else {
-                DWORD err = GetLastError();
-                if (err == ERROR_BROKEN_PIPE || err == ERROR_HANDLE_EOF) {
-                    stdout_open = false;
-                    CloseHandle(h_stdout_read);
-                    h_stdout_read = NULL;
-                }
+                stdout_open = false;
+                CloseHandle(h_stdout_read);
+                h_stdout_read = NULL;
             }
         }
 
@@ -366,18 +402,16 @@ int rico_hal_process_spawn_sandboxed(
                     }
                 }
             } else {
-                DWORD err = GetLastError();
-                if (err == ERROR_BROKEN_PIPE || err == ERROR_HANDLE_EOF) {
-                    stderr_open = false;
-                    CloseHandle(h_stderr_read);
-                    h_stderr_read = NULL;
-                }
+                stderr_open = false;
+                CloseHandle(h_stderr_read);
+                h_stderr_read = NULL;
             }
         }
 
         /* 50 ms zaman diliminde sürecin tamamlanmasını bekle */
         DWORD wait_res = WaitForSingleObject(pi.hProcess, 50);
         if (wait_res == WAIT_OBJECT_0) {
+            process_exited = true;
             /* Süreç sonlandı: Borudaki kalan son baytları tamamen boşalt */
             if (stdout_open && h_stdout_read) {
                 DWORD bytes_avail = 0;
@@ -438,4 +472,4 @@ int rico_hal_process_spawn_sandboxed(
     return 0;
 }
 
-#endif /* _WIN32 */
+#endif /* _WIN32 || RICO_WIN32_SHIM_TEST */

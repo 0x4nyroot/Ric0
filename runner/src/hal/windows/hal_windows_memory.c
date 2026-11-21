@@ -1,6 +1,10 @@
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
 #include "hal/rico_hal_memory.h"
+#if defined(_WIN32)
 #include <windows.h>
+#else
+#include "hal/win32_compat_shim.h"
+#endif
 
 /**
  * Windows Memory HAL:
