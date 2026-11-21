@@ -803,12 +803,18 @@ static inline BOOL CreateProcessW(
         if (environment != NULL && (creation_flags & CREATE_UNICODE_ENVIRONMENT) != 0) {
             const wchar_t *wp = (const wchar_t *)environment;
             while (*wp != L'\0') {
-                char entry[1024] = {0};
-                WideCharToMultiByte(CP_UTF8, 0, wp, -1, entry, sizeof(entry), NULL, NULL);
-                char *eq = strchr(entry, '=');
-                if (eq) {
-                    *eq = '\0';
-                    setenv(entry, eq + 1, 1);
+                int needed = WideCharToMultiByte(CP_UTF8, 0, wp, -1, NULL, 0, NULL, NULL);
+                if (needed > 0) {
+                    char *entry = (char *)calloc(1, (size_t)needed);
+                    if (entry) {
+                        WideCharToMultiByte(CP_UTF8, 0, wp, -1, entry, needed, NULL, NULL);
+                        char *eq = strchr(entry, '=');
+                        if (eq) {
+                            *eq = '\0';
+                            setenv(entry, eq + 1, 1);
+                        }
+                        free(entry);
+                    }
                 }
                 wp += wcslen(wp) + 1;
             }

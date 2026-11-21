@@ -146,11 +146,23 @@ static wchar_t *hal_windows_utf8_to_wide(const char *utf8_str) {
     return wide_buf;
 }
 
+static int hal_windows_ascii_strncasecmp(const char *a, const char *b, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        unsigned char ca = (unsigned char)a[i];
+        unsigned char cb = (unsigned char)b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+        if (ca != cb) return (int)ca - (int)cb;
+        if (ca == '\0') return 0;
+    }
+    return 0;
+}
+
 static bool hal_windows_envp_has_key(char *const *envp, const char *key_name) {
     if (!envp || !key_name) return false;
     size_t klen = strlen(key_name);
     for (int i = 0; envp[i] != NULL; i++) {
-        if (strncasecmp(envp[i], key_name, klen) == 0 && envp[i][klen] == '=') {
+        if (hal_windows_ascii_strncasecmp(envp[i], key_name, klen) == 0 && envp[i][klen] == '=') {
             return true;
         }
     }
@@ -165,17 +177,21 @@ static wchar_t *hal_windows_build_env_block(char *const *envp, size_t *out_wchar
     static const char *const k_essential_keys[] = {
         "SystemRoot", "WINDIR", "PATH", "COMSPEC", "PATHEXT", "TEMP", "TMP"
     };
-    char inherited_entries[7][1024];
+    char *inherited_entries[7] = {NULL};
     int inherited_count = 0;
     for (size_t k = 0; k < sizeof(k_essential_keys) / sizeof(k_essential_keys[0]); k++) {
         const char *kname = k_essential_keys[k];
         if (hal_windows_envp_has_key(envp, kname)) continue;
         const char *val = getenv(kname);
         if (val && val[0] != '\0') {
-            int n = snprintf(inherited_entries[inherited_count], sizeof(inherited_entries[0]), "%s=%s", kname, val);
-            if (n > 0 && (size_t)n < sizeof(inherited_entries[0])) {
-                inherited_count++;
+            size_t needed = strlen(kname) + 1U + strlen(val) + 1U;
+            char *entry = (char *)malloc(needed);
+            if (!entry) {
+                for (int i = 0; i < inherited_count; i++) free(inherited_entries[i]);
+                return NULL;
             }
+            snprintf(entry, needed, "%s=%s", kname, val);
+            inherited_entries[inherited_count++] = entry;
         }
     }
 
@@ -191,11 +207,15 @@ static wchar_t *hal_windows_build_env_block(char *const *envp, size_t *out_wchar
         }
     }
     wchar_t *block = (wchar_t *)calloc(total_wchars + 1, sizeof(wchar_t));
-    if (!block) return NULL;
+    if (!block) {
+        for (int i = 0; i < inherited_count; i++) free(inherited_entries[i]);
+        return NULL;
+    }
     size_t offset = 0;
     for (int i = 0; i < inherited_count; i++) {
         int len = MultiByteToWideChar(CP_UTF8, 0, inherited_entries[i], -1, block + offset, (int)(total_wchars - offset));
         if (len > 0) offset += (size_t)len;
+        free(inherited_entries[i]);
     }
     for (int i = 0; envp[i] != NULL; i++) {
         int len = MultiByteToWideChar(CP_UTF8, 0, envp[i], -1, block + offset, (int)(total_wchars - offset));
@@ -409,63 +429,85 @@ int rico_hal_process_spawn_sandboxed(
             break;
         }
 
-        /* Stdout tüketimi (PeekNamedPipe ile non-blocking kontrol) */
+        /* Stdout tüketimi (PeekNamedPipe ile non-blocking tam boşaltma) */
         if (stdout_open && h_stdout_read) {
-            DWORD bytes_avail = 0;
-            if (PeekNamedPipe(h_stdout_read, NULL, 0, NULL, &bytes_avail, NULL)) {
-                if (bytes_avail > 0) {
-                    char temp_buf[4096];
-                    DWORD to_read = (bytes_avail > sizeof(temp_buf)) ? (DWORD)sizeof(temp_buf) : bytes_avail;
-                    DWORD bytes_read = 0;
-                    if (ReadFile(h_stdout_read, temp_buf, to_read, &bytes_read, NULL) && bytes_read > 0) {
-                        size_t space = (out_result->stdout_len < max_out) ? (max_out - out_result->stdout_len) : 0;
-                        size_t to_copy = ((size_t)bytes_read < space) ? (size_t)bytes_read : space;
-                        if (to_copy > 0) {
-                            memcpy(out_result->stdout_buf + out_result->stdout_len, temp_buf, to_copy);
-                            out_result->stdout_len += to_copy;
-                        }
-                    }
+            size_t drained = 0;
+            for (;;) {
+                DWORD bytes_avail = 0;
+                if (!PeekNamedPipe(h_stdout_read, NULL, 0, NULL, &bytes_avail, NULL)) {
+                    stdout_open = false;
+                    CloseHandle(h_stdout_read);
+                    h_stdout_read = NULL;
+                    break;
                 }
-            } else {
-                stdout_open = false;
-                CloseHandle(h_stdout_read);
-                h_stdout_read = NULL;
+                if (bytes_avail == 0) break;
+
+                char temp_buf[16384];
+                DWORD to_read = (bytes_avail > sizeof(temp_buf)) ? (DWORD)sizeof(temp_buf) : bytes_avail;
+                DWORD bytes_read = 0;
+                if (!ReadFile(h_stdout_read, temp_buf, to_read, &bytes_read, NULL) || bytes_read == 0) {
+                    stdout_open = false;
+                    CloseHandle(h_stdout_read);
+                    h_stdout_read = NULL;
+                    break;
+                }
+                size_t space = (out_result->stdout_len < max_out) ? (max_out - out_result->stdout_len) : 0;
+                size_t to_copy = ((size_t)bytes_read < space) ? (size_t)bytes_read : space;
+                if (to_copy > 0) {
+                    memcpy(out_result->stdout_buf + out_result->stdout_len, temp_buf, to_copy);
+                    out_result->stdout_len += to_copy;
+                }
+                drained += (size_t)bytes_read;
+                if (drained >= (256U * 1024U) || (rico_hal_get_monotonic_ms() - start_ms) >= timeout_ms) {
+                    break;
+                }
             }
         }
 
-        /* Stderr tüketimi (PeekNamedPipe ile non-blocking kontrol) */
+        /* Stderr tüketimi (PeekNamedPipe ile non-blocking tam boşaltma) */
         if (stderr_open && h_stderr_read) {
-            DWORD bytes_avail = 0;
-            if (PeekNamedPipe(h_stderr_read, NULL, 0, NULL, &bytes_avail, NULL)) {
-                if (bytes_avail > 0) {
-                    char temp_buf[4096];
-                    DWORD to_read = (bytes_avail > sizeof(temp_buf)) ? (DWORD)sizeof(temp_buf) : bytes_avail;
-                    DWORD bytes_read = 0;
-                    if (ReadFile(h_stderr_read, temp_buf, to_read, &bytes_read, NULL) && bytes_read > 0) {
-                        size_t space = (out_result->stderr_len < max_out) ? (max_out - out_result->stderr_len) : 0;
-                        size_t to_copy = ((size_t)bytes_read < space) ? (size_t)bytes_read : space;
-                        if (to_copy > 0) {
-                            memcpy(out_result->stderr_buf + out_result->stderr_len, temp_buf, to_copy);
-                            out_result->stderr_len += to_copy;
-                        }
-                    }
+            size_t drained = 0;
+            for (;;) {
+                DWORD bytes_avail = 0;
+                if (!PeekNamedPipe(h_stderr_read, NULL, 0, NULL, &bytes_avail, NULL)) {
+                    stderr_open = false;
+                    CloseHandle(h_stderr_read);
+                    h_stderr_read = NULL;
+                    break;
                 }
-            } else {
-                stderr_open = false;
-                CloseHandle(h_stderr_read);
-                h_stderr_read = NULL;
+                if (bytes_avail == 0) break;
+
+                char temp_buf[16384];
+                DWORD to_read = (bytes_avail > sizeof(temp_buf)) ? (DWORD)sizeof(temp_buf) : bytes_avail;
+                DWORD bytes_read = 0;
+                if (!ReadFile(h_stderr_read, temp_buf, to_read, &bytes_read, NULL) || bytes_read == 0) {
+                    stderr_open = false;
+                    CloseHandle(h_stderr_read);
+                    h_stderr_read = NULL;
+                    break;
+                }
+                size_t space = (out_result->stderr_len < max_out) ? (max_out - out_result->stderr_len) : 0;
+                size_t to_copy = ((size_t)bytes_read < space) ? (size_t)bytes_read : space;
+                if (to_copy > 0) {
+                    memcpy(out_result->stderr_buf + out_result->stderr_len, temp_buf, to_copy);
+                    out_result->stderr_len += to_copy;
+                }
+                drained += (size_t)bytes_read;
+                if (drained >= (256U * 1024U) || (rico_hal_get_monotonic_ms() - start_ms) >= timeout_ms) {
+                    break;
+                }
             }
         }
 
-        /* 50 ms zaman diliminde sürecin tamamlanmasını bekle */
-        DWORD wait_res = WaitForSingleObject(pi.hProcess, 50);
+        /* 10 ms zaman diliminde sürecin tamamlanmasını bekle */
+        DWORD wait_res = WaitForSingleObject(pi.hProcess, 10);
         if (wait_res == WAIT_OBJECT_0) {
             process_exited = true;
             /* Süreç sonlandı: Borudaki kalan son baytları tamamen boşalt */
             if (stdout_open && h_stdout_read) {
                 DWORD bytes_avail = 0;
                 while (PeekNamedPipe(h_stdout_read, NULL, 0, NULL, &bytes_avail, NULL) && bytes_avail > 0) {
-                    char temp[4096];
+                    char temp[16384];
                     DWORD to_read = (bytes_avail > sizeof(temp)) ? (DWORD)sizeof(temp) : bytes_avail;
                     DWORD bytes_read = 0;
                     if (!ReadFile(h_stdout_read, temp, to_read, &bytes_read, NULL) || bytes_read == 0) break;
@@ -483,7 +525,7 @@ int rico_hal_process_spawn_sandboxed(
             if (stderr_open && h_stderr_read) {
                 DWORD bytes_avail = 0;
                 while (PeekNamedPipe(h_stderr_read, NULL, 0, NULL, &bytes_avail, NULL) && bytes_avail > 0) {
-                    char temp[4096];
+                    char temp[16384];
                     DWORD to_read = (bytes_avail > sizeof(temp)) ? (DWORD)sizeof(temp) : bytes_avail;
                     DWORD bytes_read = 0;
                     if (!ReadFile(h_stderr_read, temp, to_read, &bytes_read, NULL) || bytes_read == 0) break;

@@ -414,6 +414,7 @@ func NewWebSocketGatewayListenerWithTLS(listenAddr, path string, tlsCfg *tls.Con
 	gw.httpServer = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
+		TLSNextProto:      make(map[string]func(*http.Server, *tls.Conn, http.Handler)),
 	}
 
 	go func() {

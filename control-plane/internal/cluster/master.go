@@ -633,10 +633,12 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 	}
 
 	if err := cs.send(order); err != nil {
+		statusMu.Lock()
 		_ = m.repos.ValidationRuns.SetError(ctx, runID, err.Error())
 		_ = pfsm.TransitionTo(ctx, statemachine.StateError)
 		_ = pfsm.TransitionTo(ctx, statemachine.StateCleanupOrdered)
 		_ = pfsm.TransitionTo(ctx, statemachine.StateFailed)
+		statusMu.Unlock()
 		return nil, status.Errorf(codes.Unavailable, "failed sending ExecuteTaskOrder to slave '%s': %v", cs.hello.GetSlaveId(), err)
 	}
 
@@ -648,13 +650,17 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 	case taskRes = <-pt.ch:
 	case <-waitTimer.C:
 		_ = cs.send(buildRevokeEnvelope(runID, req.GetScopeId(), "master timeout", m.tokenSigner))
+		statusMu.Lock()
 		_ = m.repos.ValidationRuns.SetError(ctx, runID, "timeout awaiting remote runner evidence")
 		_ = advanceRunToTerminal(ctx, pfsm, m.repos.ValidationRuns, false, false, 0, "timeout awaiting remote runner evidence")
+		statusMu.Unlock()
 		return nil, status.Errorf(codes.DeadlineExceeded, "task %s timed out waiting for slave '%s'", runID, cs.hello.GetSlaveId())
 	case <-ctx.Done():
 		_ = cs.send(buildRevokeEnvelope(runID, req.GetScopeId(), "caller context canceled", m.tokenSigner))
+		statusMu.Lock()
 		_ = m.repos.ValidationRuns.SetError(ctx, runID, ctx.Err().Error())
 		_ = advanceRunToTerminal(ctx, pfsm, m.repos.ValidationRuns, false, false, 0, ctx.Err().Error())
+		statusMu.Unlock()
 		return nil, status.FromContextError(ctx.Err()).Err()
 	}
 

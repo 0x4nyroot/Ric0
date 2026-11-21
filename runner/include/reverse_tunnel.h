@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "network.h"
+#include "protocol.h"
+#include "arena.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -61,6 +63,35 @@ int ws_send_binary_frame(rico_socket_t sock, const uint8_t *data, size_t len, in
  * Receives an RFC 6455 Binary Frame and unmasks its payload.
  */
 int ws_recv_binary_frame(rico_socket_t sock, uint8_t *out_buf, size_t max_len, size_t *out_len, int timeout_ms);
+
+/**
+ * rico_ws_stream_t:
+ * Zero-allocation byte stream over a direct socket or RFC 6455 WebSocket session.
+ * Maintains frame boundaries so Wire Protocol v3 frames can span or share WS frames.
+ */
+typedef struct {
+    rico_socket_t sock;
+    bool is_websocket;
+    uint64_t ws_frame_remaining;
+    uint8_t ws_mask_key[4];
+    uint8_t ws_mask_pos;
+    bool ws_frame_masked;
+} rico_ws_stream_t;
+
+void ws_stream_init(rico_ws_stream_t *stream, rico_socket_t sock, bool is_websocket);
+
+int ws_stream_send_all(rico_ws_stream_t *stream, const uint8_t *data, size_t len, int timeout_ms);
+int ws_stream_recv_all(rico_ws_stream_t *stream, uint8_t *buf, size_t len, int timeout_ms);
+
+int ws_stream_send_frame_timeout(rico_ws_stream_t *stream, const frame_header_t *hdr,
+                                 const uint8_t *payload, const uint8_t *tag, int timeout_ms);
+int ws_stream_send_frame(rico_ws_stream_t *stream, const frame_header_t *hdr,
+                         const uint8_t *payload, const uint8_t *tag);
+int ws_stream_recv_frame(rico_ws_stream_t *stream, frame_header_t *hdr,
+                         uint8_t *payload_buf, size_t max_payload,
+                         uint8_t *tag_buf, int timeout_ms);
+int ws_stream_recv_frame_arena(rico_ws_stream_t *stream, frame_t *frame_out,
+                               memory_arena_t *arena, int timeout_ms);
 
 #ifdef __cplusplus
 }

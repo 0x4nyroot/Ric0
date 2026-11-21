@@ -344,8 +344,15 @@ func (p *DefenderForIdentityProvider) queryIdentityAdvancedHunting(
 			kql += fmt.Sprintf(" | where (TechniqueId == '%s' or TechniqueId startswith '%s.')", tech, tech)
 		}
 	}
-	if ip := sanitizeKQLLiteral(query.TargetIP); ip != "" {
+	ip := sanitizeKQLLiteral(query.TargetIP)
+	host := sanitizeKQLLiteral(query.TargetHost)
+	switch {
+	case ip != "" && host != "":
+		kql += fmt.Sprintf(" | where (IPAddress == '%s' or DestinationDeviceName =~ '%s')", ip, host)
+	case ip != "":
 		kql += fmt.Sprintf(" | where IPAddress == '%s'", ip)
+	case host != "":
+		kql += fmt.Sprintf(" | where DestinationDeviceName =~ '%s'", host)
 	}
 
 	bodyBytes, err := json.Marshal(map[string]string{"Query": kql})
@@ -405,8 +412,19 @@ func (p *DefenderForIdentityProvider) queryIdentityAdvancedHunting(
 		if query.TechniqueID != "" && row.TechniqueID != "" && !techniqueMatchesList(query.TechniqueID, []string{row.TechniqueID}) {
 			continue
 		}
-		if query.TargetIP != "" && row.IPAddress != "" && row.IPAddress != query.TargetIP {
-			continue
+		if query.TargetIP != "" || query.TargetHost != "" {
+			if row.IPAddress != "" || row.DestinationName != "" {
+				matchedTarget := false
+				if query.TargetIP != "" && row.IPAddress == query.TargetIP {
+					matchedTarget = true
+				}
+				if query.TargetHost != "" && strings.EqualFold(row.DestinationName, query.TargetHost) {
+					matchedTarget = true
+				}
+				if !matchedTarget {
+					continue
+				}
+			}
 		}
 
 		verdict := VerdictDetected

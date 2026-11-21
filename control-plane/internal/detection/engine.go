@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 )
@@ -177,6 +178,28 @@ func (e *Engine) Correlate(ctx context.Context, query DetectionQuery) (*Correlat
 	if fastestLatency < 0 {
 		fastestLatency = 0
 	}
+
+	sort.Slice(queriedSources, func(i, j int) bool {
+		return queriedSources[i] < queriedSources[j]
+	})
+	sort.Slice(allRecords, func(i, j int) bool {
+		if allRecords[i].Source != allRecords[j].Source {
+			return allRecords[i].Source < allRecords[j].Source
+		}
+		if allRecords[i].AlertID != allRecords[j].AlertID {
+			return allRecords[i].AlertID < allRecords[j].AlertID
+		}
+		if !allRecords[i].DetectedAt.Equal(allRecords[j].DetectedAt) {
+			return allRecords[i].DetectedAt.Before(allRecords[j].DetectedAt)
+		}
+		if allRecords[i].Severity != allRecords[j].Severity {
+			return allRecords[i].Severity < allRecords[j].Severity
+		}
+		if allRecords[i].Verdict != allRecords[j].Verdict {
+			return allRecords[i].Verdict < allRecords[j].Verdict
+		}
+		return allRecords[i].LatencyMs < allRecords[j].LatencyMs
+	})
 
 	summary := &CorrelationSummary{
 		RunID:              query.RunID,

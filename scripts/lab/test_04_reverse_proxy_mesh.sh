@@ -17,7 +17,7 @@ log_section "PROD-GRADE TEST 04: REVERSE TUNNEL & EGRESS PROXY MESH"
 
 log_info "1. Running C Runner reverse tunnel & HTTP CONNECT proxy unit + ASan suite..."
 cd "$REPO_ROOT/runner"
-make bin/test_reverse_tunnel bin/asan_test_reverse_tunnel >/dev/null
+make bin/rico-runner bin/test_reverse_tunnel bin/asan_test_reverse_tunnel >/dev/null
 ./bin/test_reverse_tunnel
 ./bin/asan_test_reverse_tunnel
 
@@ -25,7 +25,10 @@ log_info "2. Running Go Control Plane reverse gateway, Enterprise SSL-Inspection
 cd "$REPO_ROOT/control-plane"
 go test -v -race -run "TestReverseGateway|TestReverseDialer|TestEnterpriseEgress" ./internal/orchestrator/ ./pkg/protocol/ -count=1
 
-log_info "3. Running Multi-Master / Multi-Worker NAT & Enterprise SSL-Inspection Proxy soak suite..."
+log_info "3. Running Cross-Language Go<->C Ephemeral Runner --websocket E2E interop suite..."
+go test -v -race -run "TestInterop_LiveWebSocket_CRunner_EndToEnd" ./tests/e2e/ -count=1
+
+log_info "4. Running Multi-Master / Multi-Worker NAT & Enterprise SSL-Inspection Proxy soak suite..."
 go test -v -race -run "TestCluster_EnterpriseSSLInspectionProxy_EgressFirewall_NAT_MultiMasterSoak" ./internal/cluster/ -count=1
 
 log_pass "Reverse tunnel, Enterprise SSL-Inspection proxy, Strict Egress Firewall, and Multi-Master NAT mesh verified!"

@@ -769,6 +769,7 @@ func DialEnterpriseEgressTunnel(cfg EnterpriseEgressDialConfig) (net.Conn, error
 	if err != nil {
 		return nil, fmt.Errorf("enterprise-dial: connect %s failed: %w", entry, err)
 	}
+	_ = rawConn.SetDeadline(time.Now().Add(timeout))
 
 	// 1. If TargetAddr differs from EntryAddr (or proxy auth is set), perform HTTP CONNECT
 	reader := bufio.NewReader(rawConn)
@@ -790,10 +791,14 @@ func DialEnterpriseEgressTunnel(cfg EnterpriseEgressDialConfig) (net.Conn, error
 			_ = rawConn.Close()
 			return nil, fmt.Errorf("enterprise-dial: write CONNECT failed: %w", err)
 		}
-		resp, err := http.ReadResponse(reader, nil)
+		connectHTTPReq := &http.Request{Method: http.MethodConnect}
+		resp, err := http.ReadResponse(reader, connectHTTPReq)
 		if err != nil {
 			_ = rawConn.Close()
 			return nil, fmt.Errorf("enterprise-dial: read CONNECT response failed: %w", err)
+		}
+		if resp.Body != nil {
+			_ = resp.Body.Close()
 		}
 		if resp.StatusCode != http.StatusOK {
 			_ = rawConn.Close()
@@ -848,10 +853,14 @@ func DialEnterpriseEgressTunnel(cfg EnterpriseEgressDialConfig) (net.Conn, error
 			return nil, fmt.Errorf("enterprise-dial: write WebSocket upgrade failed: %w", err)
 		}
 		wsReader := bufio.NewReader(transportConn)
-		wsResp, err := http.ReadResponse(wsReader, nil)
+		wsHTTPReq := &http.Request{Method: http.MethodGet}
+		wsResp, err := http.ReadResponse(wsReader, wsHTTPReq)
 		if err != nil {
 			_ = transportConn.Close()
 			return nil, fmt.Errorf("enterprise-dial: read WebSocket upgrade response failed: %w", err)
+		}
+		if wsResp.Body != nil {
+			_ = wsResp.Body.Close()
 		}
 		if wsResp.StatusCode != http.StatusSwitchingProtocols {
 			_ = transportConn.Close()
@@ -862,8 +871,10 @@ func DialEnterpriseEgressTunnel(cfg EnterpriseEgressDialConfig) (net.Conn, error
 			_ = transportConn.Close()
 			return nil, fmt.Errorf("enterprise-dial: invalid Sec-WebSocket-Accept %q (want %q)", gotAccept, expectedAccept)
 		}
+		_ = transportConn.SetDeadline(time.Time{})
 		return NewWebSocketConn(transportConn, wsReader, true), nil
 	}
 
+	_ = transportConn.SetDeadline(time.Time{})
 	return transportConn, nil
 }

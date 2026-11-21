@@ -168,13 +168,19 @@ func TestE2E_WORM_StreamingAndPostgres5099Decoupled(t *testing.T) {
 	defer cancel()
 
 	// 1. Connect to PostgreSQL (Strict GEMINI.md compliance: Port 5099)
-	pgCfg := store.Config{
-		Host:     "127.0.0.1",
-		Port:     5099,
-		Database: "rric00_evidence_db",
-		User:     "rric00_admin",
-		Password: "rric00_secure_pass",
-		SSLMode:  "disable",
+	pgCfg, err := store.LoadConfigFromEnv()
+	if err != nil {
+		pgCfg = store.Config{
+			Host:     "127.0.0.1",
+			Port:     5099,
+			Database: "rric00_evidence_db",
+			User:     "rric00_admin",
+			Password: "rric00_secure_pass",
+			SSLMode:  "disable",
+		}
+	}
+	if err := store.ValidateConfig(pgCfg); err != nil {
+		t.Fatalf("config validation failed: %v", err)
 	}
 
 	pool, err := store.NewPostgresPool(ctx, pgCfg)
@@ -187,6 +193,13 @@ func TestE2E_WORM_StreamingAndPostgres5099Decoupled(t *testing.T) {
 	if err := pool.Ping(ctx); err != nil {
 		t.Skipf("skipping live PostgreSQL 5099 WORM test: ping failed (%v)", err)
 		return
+	}
+
+	// Ensure schema migrations are applied before querying schema/repositories
+	migrationsPath := findMigrationsDir()
+	migrator := store.NewMigrator(pool, migrationsPath)
+	if _, err := migrator.Up(); err != nil {
+		t.Fatalf("live PostgreSQL migration up failed with path '%s': %v", migrationsPath, err)
 	}
 
 	// Verify Migration 006: confirm raw_output column was dropped from evidence_artifacts

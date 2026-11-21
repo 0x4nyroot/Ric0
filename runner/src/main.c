@@ -127,6 +127,8 @@ int main(int argc, char *argv[]) {
     reverse_tunnel_config_t tunnel_cfg;
     reverse_tunnel_init_config(&tunnel_cfg);
     bool use_reverse_tunnel = false;
+    bool use_websocket = false;
+    bool use_http_proxy = false;
 
     int exec_index = -1;
     const char *probe_target = NULL;
@@ -159,7 +161,7 @@ int main(int argc, char *argv[]) {
             use_reverse_tunnel = true;
         } else if (strcmp(argv[i], "--proxy-host") == 0 && i + 1 < argc) {
             use_reverse_tunnel = true;
-            tunnel_cfg.mode = REVERSE_MODE_HTTP_PROXY;
+            use_http_proxy = true;
             snprintf(tunnel_cfg.proxy_host, sizeof(tunnel_cfg.proxy_host), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--proxy-port") == 0 && i + 1 < argc) {
             tunnel_cfg.proxy_port = (uint16_t)strtoul(argv[++i], NULL, 10);
@@ -176,7 +178,7 @@ int main(int argc, char *argv[]) {
             }
         } else if (strcmp(argv[i], "--websocket") == 0) {
             use_reverse_tunnel = true;
-            tunnel_cfg.mode = REVERSE_MODE_WEBSOCKET;
+            use_websocket = true;
         } else if (strcmp(argv[i], "--ws-path") == 0 && i + 1 < argc) {
             snprintf(tunnel_cfg.ws_path, sizeof(tunnel_cfg.ws_path), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
@@ -256,9 +258,16 @@ int main(int argc, char *argv[]) {
         int rc = 0;
         const uint8_t *active_scope_key = has_scope_key ? cp_scope_pubkey : cp_master_pubkey;
         if (use_reverse_tunnel) {
+            if (use_websocket) {
+                tunnel_cfg.mode = REVERSE_MODE_WEBSOCKET;
+            } else if (use_http_proxy) {
+                tunnel_cfg.mode = REVERSE_MODE_HTTP_PROXY;
+            }
             snprintf(tunnel_cfg.target_host, sizeof(tunnel_cfg.target_host), "%s", server_host);
             tunnel_cfg.target_port = server_port;
-            tunnel_cfg.timeout_ms = (int)(timeout_seconds * 1000);
+            if (timeout_seconds > 0 && timeout_seconds <= 2147483U) {
+                tunnel_cfg.timeout_ms = (int)(timeout_seconds * 1000U);
+            }
             printf("[INFO] Reverse tunnel mode active (mode: %d, proxy: %s:%u, ws: %s)\n",
                    tunnel_cfg.mode, tunnel_cfg.proxy_host, tunnel_cfg.proxy_port, tunnel_cfg.ws_path);
             rc = runner_session_run_reverse_client_with_scope_key(&tunnel_cfg, stream_id,

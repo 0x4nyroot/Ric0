@@ -12,6 +12,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 COMPOSE_FILE="$REPO_ROOT/deployments/docker/docker-compose.lab.yml"
+export PATH="$HOME/.local/bin:/usr/local/go/bin:$PATH"
 
 # Colors for terminal output
 RED='\033[0;31m'

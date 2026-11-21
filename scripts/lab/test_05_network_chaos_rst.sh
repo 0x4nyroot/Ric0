@@ -17,6 +17,7 @@ log_section "PROD-GRADE TEST 05: NETWORK CHAOS, TCP RST & CRASH RESILIENCE"
 
 log_info "1. Running C Runner crash resilience and TCP drop test harness..."
 cd "$REPO_ROOT/runner"
+make bin/test_crash_resilience >/dev/null
 ./bin/test_crash_resilience
 
 log_info "2. Running Go Control Plane PostgreSQL 5099 fault injection suite..."

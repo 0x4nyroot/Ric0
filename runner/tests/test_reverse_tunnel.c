@@ -338,6 +338,222 @@ static void test_websocket_upgrade_handshake(void) {
     printf("    -> WebSocket Upgrade 101 Switching Protocols handshake verified (PASS)\n");
 }
 
+static void test_websocket_rejects_bad_or_missing_accept(void) {
+    printf("  [TEST] Reverse Tunnel: WebSocket fail-closed Sec-WebSocket-Accept validation...\n");
+
+    const char *missing_accept =
+        "HTTP/1.1 101 Switching Protocols\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n\r\n";
+    mock_server_t *srv1 = start_mock_server(missing_accept, false);
+    reverse_tunnel_config_t cfg;
+    reverse_tunnel_init_config(&cfg);
+    cfg.mode = REVERSE_MODE_WEBSOCKET;
+    snprintf(cfg.target_host, sizeof(cfg.target_host), "127.0.0.1");
+    cfg.target_port = (uint16_t)srv1->port;
+    cfg.timeout_ms = 2000;
+    assert(reverse_tunnel_dial(&cfg) == RICO_INVALID_SOCKET);
+    stop_mock_server(srv1);
+
+    const char *wrong_accept =
+        "HTTP/1.1 101 Switching Protocols\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        "Sec-WebSocket-Accept: invalidAcceptHashValue123456==\r\n\r\n";
+    mock_server_t *srv2 = start_mock_server(wrong_accept, false);
+    cfg.target_port = (uint16_t)srv2->port;
+    assert(reverse_tunnel_dial(&cfg) == RICO_INVALID_SOCKET);
+    stop_mock_server(srv2);
+
+    const char *premature_eof =
+        "HTTP/1.1 101 Switching Protocols\r\n"
+        "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n";
+    mock_server_t *srv3 = start_mock_server(premature_eof, false);
+    cfg.target_port = (uint16_t)srv3->port;
+    assert(reverse_tunnel_dial(&cfg) == RICO_INVALID_SOCKET);
+    stop_mock_server(srv3);
+
+    printf("    -> Missing, mismatched, and premature-EOF HTTP 101 rejected fail-closed (PASS)\n");
+}
+
+static void send_unmasked_ws_frame(int fd, uint8_t first_byte, const uint8_t *data, size_t len) {
+    uint8_t hdr[10];
+    size_t hdr_len = 0;
+    hdr[0] = first_byte;
+    if (len < 126U) {
+        hdr[1] = (uint8_t)len;
+        hdr_len = 2U;
+    } else {
+        hdr[1] = 126U;
+        hdr[2] = (uint8_t)((len >> 8) & 0xFFU);
+        hdr[3] = (uint8_t)(len & 0xFFU);
+        hdr_len = 4U;
+    }
+    assert(runner_socket_send_all(fd, hdr, hdr_len, 2000) == RICO_NET_OK);
+    if (len > 0U) {
+        assert(runner_socket_send_all(fd, data, len, 2000) == RICO_NET_OK);
+    }
+}
+
+static void *ws_stream_wire_server_thread(void *arg) {
+    mock_server_t *srv = (mock_server_t *)arg;
+    struct sockaddr_in client_addr;
+    socklen_t addrlen = sizeof(client_addr);
+    int client_fd = accept(srv->listen_fd, (struct sockaddr *)&client_addr, &addrlen);
+    if (client_fd < 0) return NULL;
+
+    char req_buf[2048] = {0};
+    ssize_t n = recv(client_fd, req_buf, sizeof(req_buf) - 1, 0);
+    if (n <= 0 || strstr(req_buf, "Upgrade: websocket") == NULL) {
+        close(client_fd);
+        return NULL;
+    }
+
+    char banner[1600];
+    memset(banner, 'A', sizeof(banner));
+    banner[sizeof(banner) - 1] = '\0';
+
+    char resp_hdr[2200];
+    int rn = snprintf(resp_hdr, sizeof(resp_hdr),
+                      "HTTP/1.1 101 Switching Protocols\r\n"
+                      "X-Oversized-Proxy-Header: %s\r\n"
+                      "sec-websocket-accept:   s3pPLMBiTxaQ9kYGzzhZRbK+xOo=  \r\n\r\n",
+                      banner);
+    assert(rn > 0 && (size_t)rn < sizeof(resp_hdr));
+    assert(runner_socket_send_all(client_fd, (const uint8_t *)resp_hdr, (size_t)rn, 2000) == RICO_NET_OK);
+
+    /* Receive masked Wire v3 frame inside WebSocket binary frame from client */
+    uint8_t raw_wire[1024];
+    size_t raw_len = 0;
+    assert(ws_recv_binary_frame(client_fd, raw_wire, sizeof(raw_wire), &raw_len, 2000) == RICO_NET_OK);
+    assert(raw_len == RICO_HEADER_SIZE + 10U + RICO_AEAD_TAG_SIZE);
+
+    frame_header_t rx_hdr;
+    assert(frame_header_decode(raw_wire, RICO_HEADER_SIZE, &rx_hdr) == RICO_PROTO_OK);
+    assert(rx_hdr.frame_type == FRAME_TASK_ACK);
+    assert((rx_hdr.flags & FLAG_ENCRYPTED) != 0);
+    assert(rx_hdr.payload_length == 10U);
+    assert(memcmp(raw_wire + RICO_HEADER_SIZE, "ws-wire-ok", 10U) == 0);
+    for (size_t i = 0; i < RICO_AEAD_TAG_SIZE; i++) {
+        assert(raw_wire[RICO_HEADER_SIZE + 10U + i] == 0x55);
+    }
+
+    /* Send unsolicited Ping frame, verify client auto-replies with masked Pong, then split Wire v3 reply across 2 WS frames */
+    const uint8_t ping_body[4] = {'p', 'i', 'n', 'g'};
+    send_unmasked_ws_frame(client_fd, 0x89, ping_body, sizeof(ping_body));
+
+    frame_header_t reply_hdr;
+    memset(&reply_hdr, 0, sizeof(reply_hdr));
+    reply_hdr.magic = RICO_PROTO_MAGIC;
+    reply_hdr.version = RICO_PROTO_VERSION;
+    reply_hdr.frame_type = FRAME_EVIDENCE_STREAM;
+    reply_hdr.flags = FLAG_ENCRYPTED;
+    reply_hdr.stream_id = 7;
+    reply_hdr.sequence_number = 42;
+    reply_hdr.payload_length = 260U;
+
+    uint8_t wire_reply[RICO_HEADER_SIZE + 260U + RICO_AEAD_TAG_SIZE];
+    assert(frame_header_encode(&reply_hdr, wire_reply, RICO_HEADER_SIZE) == RICO_PROTO_OK);
+    for (size_t i = 0; i < 260U; i++) {
+        wire_reply[RICO_HEADER_SIZE + i] = (uint8_t)((i ^ 0xA5U) & 0xFFU);
+    }
+    memset(wire_reply + RICO_HEADER_SIZE + 260U, 0x3C, RICO_AEAD_TAG_SIZE);
+
+    size_t split = RICO_HEADER_SIZE + 64U;
+    send_unmasked_ws_frame(client_fd, 0x82, wire_reply, split);
+    send_unmasked_ws_frame(client_fd, 0x82, wire_reply + split, sizeof(wire_reply) - split);
+
+    /* Read client's auto-reply masked Pong cleanly */
+    uint8_t pong_buf[32];
+    uint8_t b1_b2[2];
+    assert(runner_socket_recv_all(client_fd, b1_b2, 2, 2000) == RICO_NET_OK);
+    assert((b1_b2[0] & 0x0FU) == 0x0AU);
+    assert((b1_b2[1] & 0x80U) != 0);
+    assert((b1_b2[1] & 0x7FU) == 4U);
+    uint8_t pmask[4];
+    assert(runner_socket_recv_all(client_fd, pmask, 4, 2000) == RICO_NET_OK);
+    assert(runner_socket_recv_all(client_fd, pong_buf, 4, 2000) == RICO_NET_OK);
+    for (size_t i = 0; i < 4U; i++) pong_buf[i] ^= pmask[i];
+    assert(memcmp(pong_buf, ping_body, 4U) == 0);
+
+    srv->auth_succeeded = true;
+    close(client_fd);
+    return NULL;
+}
+
+static void test_websocket_oversized_header_and_streaming_wire_frames(void) {
+    printf("  [TEST] Reverse Tunnel: Oversized HTTP header + Zero-Alloc Streaming Wire v3 over WS...\n");
+    mock_server_t *srv = (mock_server_t *)calloc(1, sizeof(mock_server_t));
+    srv->listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    int opt = 1;
+    setsockopt(srv->listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sin.sin_port = 0;
+    assert(bind(srv->listen_fd, (struct sockaddr *)&sin, sizeof(sin)) == 0);
+    assert(listen(srv->listen_fd, 5) == 0);
+    socklen_t slen = sizeof(sin);
+    assert(getsockname(srv->listen_fd, (struct sockaddr *)&sin, &slen) == 0);
+    srv->port = ntohs(sin.sin_port);
+    assert(pthread_create(&srv->thread, NULL, ws_stream_wire_server_thread, srv) == 0);
+
+    reverse_tunnel_config_t cfg;
+    reverse_tunnel_init_config(&cfg);
+    cfg.mode = REVERSE_MODE_WEBSOCKET;
+    snprintf(cfg.target_host, sizeof(cfg.target_host), "127.0.0.1");
+    cfg.target_port = (uint16_t)srv->port;
+    cfg.timeout_ms = 2000;
+
+    int fd = reverse_tunnel_dial(&cfg);
+    assert(fd >= 0);
+
+    rico_ws_stream_t ws;
+    ws_stream_init(&ws, fd, true);
+
+    frame_header_t tx_hdr;
+    memset(&tx_hdr, 0, sizeof(tx_hdr));
+    tx_hdr.magic = RICO_PROTO_MAGIC;
+    tx_hdr.version = RICO_PROTO_VERSION;
+    tx_hdr.frame_type = FRAME_TASK_ACK;
+    tx_hdr.flags = FLAG_ENCRYPTED;
+    tx_hdr.stream_id = 7;
+    tx_hdr.sequence_number = 1;
+    tx_hdr.payload_length = 10U;
+
+    uint8_t tag[RICO_AEAD_TAG_SIZE];
+    memset(tag, 0x55, sizeof(tag));
+    assert(ws_stream_send_frame_timeout(&ws, &tx_hdr, (const uint8_t *)"ws-wire-ok", tag, 2000) == RICO_NET_OK);
+
+    uint8_t arena_mem[4096];
+    memory_arena_t arena;
+    arena_init_static(&arena, arena_mem, sizeof(arena_mem));
+
+    frame_t rx_frame;
+    memset(&rx_frame, 0, sizeof(rx_frame));
+    assert(ws_stream_recv_frame_arena(&ws, &rx_frame, &arena, 2000) == RICO_NET_OK);
+    assert(rx_frame.header.frame_type == FRAME_EVIDENCE_STREAM);
+    assert(rx_frame.header.sequence_number == 42U);
+    assert(rx_frame.payload_len == 260U);
+    for (size_t i = 0; i < 260U; i++) {
+        assert(rx_frame.payload[i] == (uint8_t)((i ^ 0xA5U) & 0xFFU));
+    }
+    for (size_t i = 0; i < RICO_AEAD_TAG_SIZE; i++) {
+        assert(rx_frame.tag[i] == 0x3C);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(fd);
+    pthread_join(srv->thread, NULL);
+    close(srv->listen_fd);
+    bool server_verified = srv->auth_succeeded;
+    free(srv);
+    assert(server_verified == true);
+    printf("    -> Oversized header drain + RFC 6455 split-frame Wire v3 stream verified (PASS)\n");
+}
+
 int main(void) {
     printf("=================================================================\n");
     printf("  Rric00 Phase 14 Reverse Tunnel & Egress Mesh Unit Suite\n");
@@ -351,6 +567,8 @@ int main(void) {
     test_http_connect_proxy_fail_closed_407();
     test_websocket_upgrade_handshake();
     test_proxied_websocket_extended_frame_stream();
+    test_websocket_rejects_bad_or_missing_accept();
+    test_websocket_oversized_header_and_streaming_wire_frames();
 
     printf("=================================================================\n");
     printf("  ALL REVERSE TUNNEL AND EGRESS TESTS PASSED (0 ERRORS)\n");

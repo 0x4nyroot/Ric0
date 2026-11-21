@@ -3,16 +3,19 @@ package e2e
 import (
 	"crypto/ed25519"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/rric00/control-plane/internal/orchestrator"
+	"github.com/rric00/control-plane/internal/scope"
 	"github.com/rric00/control-plane/pkg/protocol"
 )
 
@@ -608,4 +611,222 @@ func TestInterop_LiveTCP_CrossLanguage_CRunner(t *testing.T) {
 
 	t.Logf("✓ C Runner output:\n%s", string(outputBuf))
 	t.Logf("✓ Cross-language Go Control Plane <-> C Ephemeral Runner TCP interop 100%% verified.")
+}
+
+// TestInterop_LiveWebSocket_CRunner_EndToEnd validates live cross-language execution of
+// bin/rico-runner --websocket (direct and chained behind an authenticated HTTP CONNECT proxy,
+// in both CLI flag orderings) against Go's ReverseConnectionGateway + WireDispatcher.
+func TestInterop_LiveWebSocket_CRunner_EndToEnd(t *testing.T) {
+	runnerBinPath := filepath.Join("..", "..", "..", "runner", "bin", "rico-runner")
+	if _, err := os.Stat(runnerBinPath); os.IsNotExist(err) {
+		cmd := exec.Command("make", "-C", filepath.Join("..", "..", "..", "runner"), "bin/rico-runner")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("unable to compile C runner binary: %v\nOutput: %s", err, string(out))
+		}
+	}
+
+	subtests := []struct {
+		name           string
+		useProxy       bool
+		wsBeforeProxy  bool
+		streamID       uint32
+		taskID         string
+	}{
+		{
+			name:     "Direct_WebSocket",
+			useProxy: false,
+			streamID: 17,
+			taskID:   "task-ws-direct-01",
+		},
+		{
+			name:          "ProxyFirst_Then_WebSocket",
+			useProxy:      true,
+			wsBeforeProxy: false,
+			streamID:      18,
+			taskID:        "task-ws-proxy-first-02",
+		},
+		{
+			name:          "WebSocketFirst_Then_Proxy",
+			useProxy:      true,
+			wsBeforeProxy: true,
+			streamID:      19,
+			taskID:        "task-ws-flag-order-03",
+		},
+	}
+
+	for _, tc := range subtests {
+		t.Run(tc.name, func(t *testing.T) {
+			masterPub, masterPriv := generateMasterKey(t)
+			masterPubHex := hex.EncodeToString(masterPub)
+
+			signer, err := scope.NewTokenSigner(masterPriv)
+			if err != nil {
+				t.Fatalf("failed to create TokenSigner: %v", err)
+			}
+
+			disp, err := orchestrator.NewWireDispatcher(orchestrator.DispatcherConfig{
+				ListenAddr:       "127.0.0.1:0",
+				MasterPrivKey:    masterPriv,
+				HandshakeTimeout: 5 * time.Second,
+			})
+			if err != nil {
+				t.Fatalf("failed to create dispatcher: %v", err)
+			}
+			sessionEstablished := make(chan *orchestrator.WireSession, 1)
+			disp.SetHooks(func(s *orchestrator.WireSession) {
+				select {
+				case sessionEstablished <- s:
+				default:
+				}
+			}, nil)
+			if err := disp.Start(); err != nil {
+				t.Fatalf("failed to start dispatcher: %v", err)
+			}
+			defer disp.Stop()
+
+			gateway, err := orchestrator.NewReverseConnectionGateway(orchestrator.ReverseGatewayConfig{
+				ListenAddr: "127.0.0.1:0",
+				Mode:       orchestrator.ReverseModeWebSocket,
+				WSPath:     "/wire/v3",
+			}, disp)
+			if err != nil {
+				t.Fatalf("failed to create WebSocket reverse gateway: %v", err)
+			}
+			if err := gateway.Start(); err != nil {
+				t.Fatalf("failed to start WebSocket reverse gateway: %v", err)
+			}
+			defer gateway.Close()
+
+			_, gwPort, err := net.SplitHostPort(gateway.Addr().String())
+			if err != nil {
+				t.Fatalf("invalid gateway addr %s: %v", gateway.Addr().String(), err)
+			}
+
+			args := []string{
+				"--server", "127.0.0.1",
+				"--port", gwPort,
+				"--stream-id", fmt.Sprintf("%d", tc.streamID),
+				"--cp-key", masterPubHex,
+				"--scope-key", masterPubHex,
+				"--ws-path", "/wire/v3",
+				"--timeout", "10",
+			}
+
+			if tc.useProxy {
+				proxy, err := protocol.NewHTTPConnectProxySimulator("127.0.0.1:0", "dmz_runner", "corp_secret")
+				if err != nil {
+					t.Fatalf("failed to start proxy simulator: %v", err)
+				}
+				defer proxy.Close()
+				_, proxyPort, err := net.SplitHostPort(proxy.Addr().String())
+				if err != nil {
+					t.Fatalf("invalid proxy addr: %v", err)
+				}
+				proxyArgs := []string{"--proxy-host", "127.0.0.1", "--proxy-port", proxyPort, "--proxy-auth", "dmz_runner:corp_secret"}
+				if tc.wsBeforeProxy {
+					args = append(args, "--websocket")
+					args = append(args, proxyArgs...)
+				} else {
+					args = append(args, proxyArgs...)
+					args = append(args, "--websocket")
+				}
+			} else {
+				args = append(args, "--websocket")
+			}
+
+			runnerCmd := exec.Command(runnerBinPath, args...)
+			runnerCmd.Env = os.Environ()
+
+			var outputBuf []byte
+			var cmdErr error
+			cmdDone := make(chan struct{})
+			go func() {
+				defer close(cmdDone)
+				outputBuf, cmdErr = runnerCmd.CombinedOutput()
+			}()
+
+			var session *orchestrator.WireSession
+			select {
+			case session = <-sessionEstablished:
+			case <-time.After(5 * time.Second):
+				_ = runnerCmd.Process.Kill()
+				<-cmdDone
+				t.Fatalf("timed out waiting for C runner WebSocket session (mode=%s): %s", tc.name, string(outputBuf))
+			}
+
+			signedToken, _, err := signer.IssueToken(
+				tc.taskID,
+				"scope-ws-e2e",
+				"127.0.0.1",
+				"plugin-mitre-t1082-sysinfo",
+				5*time.Minute,
+			)
+			if err != nil {
+				t.Fatalf("failed to issue scope token: %v", err)
+			}
+			tokenBytes, err := json.Marshal(signedToken)
+			if err != nil {
+				t.Fatalf("failed to marshal scope token: %v", err)
+			}
+
+			task := &protocol.TaskAssignPayload{
+				TaskID:           tc.taskID,
+				ScopeID:          "scope-ws-e2e",
+				PluginID:         "plugin-mitre-t1082-sysinfo",
+				PayloadType:      "native",
+				TimeoutSeconds:   10,
+				SignedScopeToken: tokenBytes,
+			}
+			if err := session.SendTaskAssign(task); err != nil {
+				t.Fatalf("SendTaskAssign over WebSocket failed: %v", err)
+			}
+
+			taskAck, err := session.ReceiveTaskAck()
+			if err != nil {
+				t.Fatalf("ReceiveTaskAck over WebSocket failed: %v", err)
+			}
+			if taskAck.Status != "ACCEPTED" {
+				t.Fatalf("expected ACCEPTED TaskAck, got %s (%s)", taskAck.Status, taskAck.ErrorMessage)
+			}
+
+			chunk, err := session.ReceiveEvidenceChunk()
+			if err != nil {
+				t.Fatalf("ReceiveEvidenceChunk over WebSocket failed: %v", err)
+			}
+			if len(chunk.Data) == 0 || !strings.Contains(string(chunk.Data), "plugin-mitre-t1082-sysinfo") {
+				t.Fatalf("unexpected evidence payload over WebSocket: %q", string(chunk.Data))
+			}
+			if !chunk.IsLastChunk {
+				t.Fatalf("expected IsLastChunk=true")
+			}
+			if !protocol.VerifyEvidenceAttestation(chunk.AttestationPublicKey, chunk.AttestationSignature, chunk.TaskID, chunk.ChunkIndex, chunk.SHA256Checksum) {
+				t.Fatalf("evidence attestation verification failed over WebSocket")
+			}
+
+			if err := session.SendCleanupOrder(); err != nil {
+				t.Fatalf("SendCleanupOrder over WebSocket failed: %v", err)
+			}
+			cleanAck, err := session.ReceiveCleanupAck()
+			if err != nil {
+				t.Fatalf("ReceiveCleanupAck over WebSocket failed: %v", err)
+			}
+			if !cleanAck.Success || !cleanAck.ResidualZero {
+				t.Fatalf("expected zero-residue CleanupAck, got %+v", cleanAck)
+			}
+
+			_ = session.SendTerminate()
+			_ = session.Close()
+
+			select {
+			case <-cmdDone:
+				if cmdErr != nil {
+					t.Fatalf("rico-runner --websocket exited with error: %v\nOutput:\n%s", cmdErr, string(outputBuf))
+				}
+			case <-time.After(5 * time.Second):
+				_ = runnerCmd.Process.Kill()
+				<-cmdDone
+				t.Fatalf("rico-runner --websocket hung after FRAME_TERMINATE\nOutput:\n%s", string(outputBuf))
+			}
+		})
+	}
 }

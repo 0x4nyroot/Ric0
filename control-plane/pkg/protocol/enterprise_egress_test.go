@@ -398,3 +398,77 @@ func TestWebSocketConn_PingPongCloseAndOversizedFrameGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestEnterpriseEgress_HandshakeDeadlineAndH2ALPN_WSS(t *testing.T) {
+	// 1. Silent blackhole proxy must abort CONNECT within DialTimeout
+	blackhole, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen blackhole: %v", err)
+	}
+	defer blackhole.Close()
+
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		if c, err := blackhole.Accept(); err == nil {
+			accepted <- c
+		}
+	}()
+
+	start := time.Now()
+	_, dialErr := protocol.DialEnterpriseEgressTunnel(protocol.EnterpriseEgressDialConfig{
+		EntryAddr:   blackhole.Addr().String(),
+		TargetAddr:  "c2.internal:443",
+		DialTimeout: 120 * time.Millisecond,
+	})
+	elapsed := time.Since(start)
+	if dialErr == nil {
+		t.Fatalf("expected timeout error against blackhole proxy, got nil")
+	}
+	if elapsed > 1*time.Second {
+		t.Fatalf("CONNECT deadline not enforced promptly: took %v", elapsed)
+	}
+	select {
+	case c := <-accepted:
+		_ = c.Close()
+	default:
+	}
+
+	// 2. HTTPS/WSS gateway with TLSNextProto disabled allows hijacking even if client advertises h2
+	gwTLS := generateGatewaySelfSignedTLS(t)
+	connCh := make(chan net.Conn, 1)
+	wsGw, err := protocol.NewWebSocketGatewayListenerWithTLS("127.0.0.1:0", "/wire/v3", gwTLS, func(c net.Conn) {
+		connCh <- c
+	})
+	if err != nil {
+		t.Fatalf("NewWebSocketGatewayListenerWithTLS: %v", err)
+	}
+	defer wsGw.Close()
+
+	clientConn, err := protocol.DialEnterpriseEgressTunnel(protocol.EnterpriseEgressDialConfig{
+		EntryAddr:  wsGw.Addr().String(),
+		TargetAddr: wsGw.Addr().String(),
+		UseTLS:     true,
+		TLSConfig: &tls.Config{
+			InsecureSkipVerify: true, // #nosec G402 - test self-signed cert
+			NextProtos:         []string{"h2", "http/1.1"},
+		},
+		UseWS:       true,
+		WSPath:      "/wire/v3",
+		DialTimeout: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("WSS dial with h2+http/1.1 ALPN failed: %v", err)
+	}
+	defer clientConn.Close()
+
+	srvConn := <-connCh
+	defer srvConn.Close()
+	if _, err := clientConn.Write([]byte("ping-h2-disabled")); err != nil {
+		t.Fatalf("clientConn.Write: %v", err)
+	}
+	buf := make([]byte, 32)
+	n, err := srvConn.Read(buf)
+	if err != nil || string(buf[:n]) != "ping-h2-disabled" {
+		t.Fatalf("srvConn.Read: n=%d err=%v data=%q", n, err, string(buf[:n]))
+	}
+}

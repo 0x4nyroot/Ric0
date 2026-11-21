@@ -398,6 +398,80 @@ static void test_win_ad_kerberos_probes_execution(void) {
     printf("    -> All 10 Active Directory & Kerberos C probes verified in Windows mode (PASS)\n");
 }
 
+static void test_win_registry_and_large_env(void) {
+    printf("  [TEST] Windows HAL: Registry HKU/NUL-termination & >1024B PATH inheritance...\n");
+
+    /* 1. Verify registry NUL-termination on uninitialized stack buffer + HKU / invalid root */
+    char reg_buf[128];
+    memset(reg_buf, 'Z', sizeof(reg_buf));
+    int r_rc = rico_probe_read_reg_str(RICO_REG_HKLM,
+                                       "SYSTEM\\CurrentControlSet\\Services\\NTDS\\Parameters",
+                                       "Root Domain",
+                                       reg_buf,
+                                       sizeof(reg_buf));
+    assert(r_rc == RICO_PROBE_OK);
+    assert(strcmp(reg_buf, "DC=corp,DC=rric00,DC=internal") == 0);
+    assert(rico_probe_read_reg_str(RICO_REG_HKU,
+                                   "SYSTEM\\CurrentControlSet\\Services\\NTDS\\Parameters",
+                                   "Root Domain",
+                                   reg_buf,
+                                   sizeof(reg_buf)) == RICO_PROBE_OK);
+    assert(rico_probe_read_reg_str((rico_reg_root_t)99,
+                                   "SYSTEM\\CurrentControlSet\\Services\\NTDS\\Parameters",
+                                   "Root Domain",
+                                   reg_buf,
+                                   sizeof(reg_buf)) != RICO_PROBE_OK);
+
+#if !defined(_WIN32)
+    /* 2. Verify >1024-byte inherited PATH is preserved without truncation/drop */
+    const char *orig_path = getenv("PATH");
+    char *saved_path = orig_path ? strdup(orig_path) : NULL;
+    char large_path[1800];
+    snprintf(large_path, sizeof(large_path), "%s", orig_path ? orig_path : "/usr/bin");
+    size_t cur = strlen(large_path);
+    while (cur + 64 < sizeof(large_path) - 32) {
+        int added = snprintf(large_path + cur, sizeof(large_path) - cur, ":/tmp/rric00_pad_%zu", cur);
+        if (added <= 0) break;
+        cur += (size_t)added;
+    }
+    snprintf(large_path + cur, sizeof(large_path) - cur, ":/tmp/long_path_sentinel");
+    assert(strlen(large_path) > 1200);
+    assert(setenv("PATH", large_path, 1) == 0);
+
+    char *const envp[] = {
+        "RICO_WIN_HAL_LARGE_ENV=1",
+        NULL
+    };
+    rico_hal_process_params_t params = {
+        .executable = NULL,
+        .command_line = "cmd.exe /c printf '%s' \"$PATH\"",
+        .argv = NULL,
+        .envp = envp,
+        .stdin_data = NULL,
+        .stdin_len = 0,
+        .timeout_seconds = 5,
+        .max_output_bytes = 4096
+    };
+    rico_hal_process_result_t res;
+    int rc = rico_hal_process_spawn_sandboxed(&params, &res);
+
+    if (saved_path) {
+        setenv("PATH", saved_path, 1);
+        free(saved_path);
+    } else {
+        unsetenv("PATH");
+    }
+
+    assert(rc == 0);
+    assert(res.exit_code == 0);
+    assert(res.stdout_buf != NULL);
+    assert(strstr(res.stdout_buf, "long_path_sentinel") != NULL);
+    free(res.stdout_buf);
+    free(res.stderr_buf);
+#endif
+    printf("    -> Registry HKU routing, NUL termination, and >1024B PATH inheritance verified (PASS)\n");
+}
+
 int main(void) {
     printf("=================================================================\n");
     printf("  Rric00 Phase 11 Windows HAL Unit Test Suite (Win32 / POSIX Shim)\n");
@@ -413,6 +487,7 @@ int main(void) {
     test_win_payload_execution();
     test_win_cleanup_residual();
     test_win_ad_kerberos_probes_execution();
+    test_win_registry_and_large_env();
 
     printf("=================================================================\n");
     printf("  ALL PHASE 11 WINDOWS HAL TESTS PASSED (0 ERRORS)\n");

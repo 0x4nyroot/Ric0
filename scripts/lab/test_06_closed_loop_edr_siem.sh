@@ -15,6 +15,8 @@ source "$SCRIPT_DIR/common.sh"
 
 log_section "PROD-GRADE TEST 06: CLOSED-LOOP EDR & SIEM CORRELATION ENGINE"
 
+make -C "$REPO_ROOT/runner" bin/rico-runner bin/test_hal_windows_mock >/dev/null
+
 cd "$REPO_ROOT/control-plane"
 
 log_info "1. Running Detection Engine unit and integration tests..."

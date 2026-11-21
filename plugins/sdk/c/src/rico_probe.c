@@ -3434,8 +3434,8 @@ int rico_probe_read_reg_str(
     if (out_buf && out_cap > 0) out_buf[0] = '\0';
     if (!subkey || !value_name || !out_buf || out_cap == 0) return RICO_PROBE_ERR_INVALID;
 #if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
-    HKEY hroot = (root == RICO_REG_HKCU) ? HKEY_CURRENT_USER :
-                 (root == RICO_REG_HKCR) ? HKEY_CLASSES_ROOT : HKEY_LOCAL_MACHINE;
+    HKEY hroot = rico_map_reg_root(root);
+    if (!hroot) return RICO_PROBE_ERR_FAILED;
     HKEY hkey = NULL;
     if (RegOpenKeyExA(hroot, subkey, 0, KEY_QUERY_VALUE, &hkey) != ERROR_SUCCESS) {
         return RICO_PROBE_ERR_FAILED;
@@ -3448,7 +3448,8 @@ int rico_probe_read_reg_str(
         out_buf[0] = '\0';
         return RICO_PROBE_ERR_FAILED;
     }
-    out_buf[out_cap - 1] = '\0';
+    size_t nul_idx = ((size_t)cb < out_cap) ? (size_t)cb : (out_cap - 1U);
+    out_buf[nul_idx] = '\0';
     return RICO_PROBE_OK;
 #else
     (void)root;

@@ -221,3 +221,76 @@ func TestNewEngineFromEnv_DefenderForIdentity(t *testing.T) {
 	}
 	_ = errors.New("")
 }
+
+func TestDefenderForIdentityProvider_KQLTargetHostFilterWithoutIP(t *testing.T) {
+	var capturedKQL string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/ad-tenant/oauth2/v2.0/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok", "expires_in": 3600})
+		case "/v1.0/security/alerts_v2":
+			_ = json.NewEncoder(w).Encode(map[string]any{"value": []any{}})
+		case "/v1.0/security/runHuntingQuery":
+			b, _ := io.ReadAll(r.Body)
+			capturedKQL = string(b)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"results": []map[string]any{
+					{
+						"ReportId":              "row-dc01",
+						"Timestamp":             time.Now().UTC().Format(time.RFC3339),
+						"ActionType":            "KerberosTgsRequest",
+						"Protocol":              "Kerberos",
+						"FailureReason":         "rejected",
+						"TechniqueId":           "T1558.003",
+						"Severity":              "HIGH",
+						"IPAddress":             "",
+						"DestinationDeviceName": "DC01.corp.rric00.internal",
+					},
+					{
+						"ReportId":              "row-dc02",
+						"Timestamp":             time.Now().UTC().Format(time.RFC3339),
+						"ActionType":            "KerberosTgsRequest",
+						"Protocol":              "Kerberos",
+						"FailureReason":         "rejected",
+						"TechniqueId":           "T1558.003",
+						"Severity":              "HIGH",
+						"IPAddress":             "",
+						"DestinationDeviceName": "DC02.other.rric00.internal",
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	prov, err := detection.NewDefenderForIdentityProvider(detection.DefenderIdentityConfig{
+		TenantID:     "ad-tenant",
+		ClientID:     "c",
+		ClientSecret: "s",
+		BaseURL:      ts.URL,
+	})
+	if err != nil {
+		t.Fatalf("NewDefenderForIdentityProvider: %v", err)
+	}
+
+	now := time.Now()
+	recs, err := prov.QueryDetections(context.Background(), detection.DetectionQuery{
+		RunID:       "run-mdi-host",
+		TargetHost:  "dc01.corp.rric00.internal",
+		TechniqueID: "T1558.003",
+		StartTime:   now.Add(-time.Minute),
+		EndTime:     now,
+	})
+	if err != nil {
+		t.Fatalf("QueryDetections: %v", err)
+	}
+	if !strings.Contains(capturedKQL, "DestinationDeviceName =~ 'dc01.corp.rric00.internal'") {
+		t.Fatalf("expected KQL query to filter by DestinationDeviceName, got: %s", capturedKQL)
+	}
+	if len(recs) != 1 || recs[0].AlertID != "row-dc01" {
+		t.Fatalf("expected only row-dc01 matching TargetHost, got: %+v", recs)
+	}
+}

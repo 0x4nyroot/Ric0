@@ -223,3 +223,73 @@ func TestSplunkProvider_MockFlow(t *testing.T) {
 		t.Errorf("expected MEDIUM severity, got %s", records[0].Severity)
 	}
 }
+
+func TestCrowdStrikeProvider_TechniqueNameAndIDFiltering(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/oauth2/token":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok", "expires_in": 3600})
+		case "/detects/queries/detects/v1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"resources": []string{"det-kerb", "det-unrelated"}})
+		case "/detects/entities/summaries/GET/v1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"resources": []map[string]any{
+					{
+						"detection_id":             "det-kerb",
+						"created_timestamp":        time.Now().UTC().Format(time.RFC3339),
+						"max_severity_displayname": "High",
+						"status":                   "new",
+						"behaviors": []map[string]any{
+							{
+								"technique":           "Kerberoasting",
+								"rule_name":           "Falcon_IOA_SPN_Request",
+								"pattern_disposition": 0,
+							},
+						},
+					},
+					{
+						"detection_id":             "det-unrelated",
+						"created_timestamp":        time.Now().UTC().Format(time.RFC3339),
+						"max_severity_displayname": "Medium",
+						"status":                   "new",
+						"behaviors": []map[string]any{
+							{
+								"technique":           "Signed Binary Proxy Execution",
+								"rule_name":           "Falcon_IOA_Rundll32",
+								"pattern_disposition": 0,
+							},
+						},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	prov, err := detection.NewCrowdStrikeProvider(detection.CrowdStrikeConfig{
+		BaseURL:      ts.URL,
+		ClientID:     "id",
+		ClientSecret: "sec",
+	})
+	if err != nil {
+		t.Fatalf("NewCrowdStrikeProvider: %v", err)
+	}
+
+	now := time.Now()
+	recs, err := prov.QueryDetections(context.Background(), detection.DetectionQuery{
+		RunID:       "run-cs-name",
+		TechniqueID: "T1558.003",
+		StartTime:   now.Add(-time.Minute),
+		EndTime:     now,
+	})
+	if err != nil {
+		t.Fatalf("QueryDetections: %v", err)
+	}
+	if len(recs) != 1 || recs[0].AlertID != "det-kerb" {
+		t.Fatalf("expected only det-kerb for T1558.003, got %+v", recs)
+	}
+}
