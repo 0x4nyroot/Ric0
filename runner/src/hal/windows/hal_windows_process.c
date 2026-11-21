@@ -146,9 +146,44 @@ static wchar_t *hal_windows_utf8_to_wide(const char *utf8_str) {
     return wide_buf;
 }
 
-static wchar_t *hal_windows_build_env_block(char *const *envp) {
+static bool hal_windows_envp_has_key(char *const *envp, const char *key_name) {
+    if (!envp || !key_name) return false;
+    size_t klen = strlen(key_name);
+    for (int i = 0; envp[i] != NULL; i++) {
+        if (strncasecmp(envp[i], key_name, klen) == 0 && envp[i][klen] == '=') {
+            return true;
+        }
+    }
+    return false;
+}
+
+static wchar_t *hal_windows_build_env_block(char *const *envp, size_t *out_wchar_count) {
+    if (out_wchar_count) *out_wchar_count = 0;
     if (!envp || !envp[0]) return NULL;
+
+    /* Preserve essential Windows NT environment variables unless overridden in envp */
+    static const char *const k_essential_keys[] = {
+        "SystemRoot", "WINDIR", "PATH", "COMSPEC", "PATHEXT", "TEMP", "TMP"
+    };
+    char inherited_entries[7][1024];
+    int inherited_count = 0;
+    for (size_t k = 0; k < sizeof(k_essential_keys) / sizeof(k_essential_keys[0]); k++) {
+        const char *kname = k_essential_keys[k];
+        if (hal_windows_envp_has_key(envp, kname)) continue;
+        const char *val = getenv(kname);
+        if (val && val[0] != '\0') {
+            int n = snprintf(inherited_entries[inherited_count], sizeof(inherited_entries[0]), "%s=%s", kname, val);
+            if (n > 0 && (size_t)n < sizeof(inherited_entries[0])) {
+                inherited_count++;
+            }
+        }
+    }
+
     size_t total_wchars = 1; /* trailing second NUL */
+    for (int i = 0; i < inherited_count; i++) {
+        int len = MultiByteToWideChar(CP_UTF8, 0, inherited_entries[i], -1, NULL, 0);
+        if (len > 0) total_wchars += (size_t)len;
+    }
     for (int i = 0; envp[i] != NULL; i++) {
         int len = MultiByteToWideChar(CP_UTF8, 0, envp[i], -1, NULL, 0);
         if (len > 0) {
@@ -158,6 +193,10 @@ static wchar_t *hal_windows_build_env_block(char *const *envp) {
     wchar_t *block = (wchar_t *)calloc(total_wchars + 1, sizeof(wchar_t));
     if (!block) return NULL;
     size_t offset = 0;
+    for (int i = 0; i < inherited_count; i++) {
+        int len = MultiByteToWideChar(CP_UTF8, 0, inherited_entries[i], -1, block + offset, (int)(total_wchars - offset));
+        if (len > 0) offset += (size_t)len;
+    }
     for (int i = 0; envp[i] != NULL; i++) {
         int len = MultiByteToWideChar(CP_UTF8, 0, envp[i], -1, block + offset, (int)(total_wchars - offset));
         if (len > 0) {
@@ -165,6 +204,7 @@ static wchar_t *hal_windows_build_env_block(char *const *envp) {
         }
     }
     block[offset] = L'\0';
+    if (out_wchar_count) *out_wchar_count = total_wchars + 1;
     return block;
 }
 
@@ -252,7 +292,8 @@ int rico_hal_process_spawn_sandboxed(
 
     wchar_t *cmdline_w = hal_windows_utf8_to_wide(cmdline_utf8);
     wchar_t *exe_w = hal_windows_utf8_to_wide(params->executable);
-    wchar_t *env_w = hal_windows_build_env_block(params->envp);
+    size_t env_w_count = 0;
+    wchar_t *env_w = hal_windows_build_env_block(params->envp, &env_w_count);
 
     STARTUPINFOW si;
     memset(&si, 0, sizeof(si));
@@ -290,14 +331,21 @@ int rico_hal_process_spawn_sandboxed(
         CloseHandle(h_stdin_read);
     }
 
-    if (cmdline_w) free(cmdline_w);
+    if (cmdline_w) {
+        rico_hal_secure_zero(cmdline_w, (wcslen(cmdline_w) + 1) * sizeof(wchar_t));
+        free(cmdline_w);
+    }
     if (exe_w) free(exe_w);
-    if (env_w) free(env_w);
+    if (env_w) {
+        rico_hal_secure_zero(env_w, env_w_count * sizeof(wchar_t));
+        free(env_w);
+    }
 
     if (!ok) {
         snprintf(out_result->error_message, sizeof(out_result->error_message),
                  "CreateProcessW failed for '%.128s' (Error: %lu)",
                  params->executable ? params->executable : cmdline_utf8, (unsigned long)GetLastError());
+        rico_hal_secure_zero(cmdline_utf8, sizeof(cmdline_utf8));
         out_result->execution_failed = true;
         CloseHandle(h_stdout_read);
         CloseHandle(h_stderr_read);
@@ -307,6 +355,7 @@ int rico_hal_process_spawn_sandboxed(
         free(out_result->stderr_buf); out_result->stderr_buf = NULL;
         return -1;
     }
+    rico_hal_secure_zero(cmdline_utf8, sizeof(cmdline_utf8));
 
     /* Alt süreç henüz tek bir komut dahi icra etmeden Job Object'e hapsedilir */
     if (!AssignProcessToJobObject(h_job, pi.hProcess)) {

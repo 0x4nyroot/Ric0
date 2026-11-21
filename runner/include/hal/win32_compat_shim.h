@@ -990,4 +990,275 @@ static inline BOOL FindClose(HANDLE h_find) {
     return CloseHandle(h_find);
 }
 
+/* ============================================================================
+ * 5. WIN32 REGISTRY, SID / TOKEN, FILETIME & ANSI FILE API EMULATION
+ *    Emulates hardened Windows Server 2022 Active Directory Domain Controller
+ *    Registry policies (Kdc, Lsa, Kerberos, Netlogon, NTDS, Group Policy)
+ *    for Multi-OS AD/Kerberos C Probe verification under Linux ASan/UBSan.
+ * ============================================================================ */
+
+typedef long LONG;
+typedef unsigned char *LPBYTE;
+typedef void *HKEY;
+typedef void *PSID;
+
+#define HKEY_CLASSES_ROOT  ((HKEY)(uintptr_t)0x80000000UL)
+#define HKEY_CURRENT_USER  ((HKEY)(uintptr_t)0x80000001UL)
+#define HKEY_LOCAL_MACHINE ((HKEY)(uintptr_t)0x80000002UL)
+#define HKEY_USERS         ((HKEY)(uintptr_t)0x80000003UL)
+
+#define ERROR_SUCCESS           0L
+#define ERROR_FILE_NOT_FOUND    2L
+#define ERROR_PATH_NOT_FOUND    3L
+#define ERROR_ACCESS_DENIED     5L
+#define ERROR_WRITE_PROTECT     19L
+#define ERROR_SHARING_VIOLATION 32L
+
+#define KEY_QUERY_VALUE    0x0001UL
+#define KEY_SET_VALUE      0x0002UL
+#define KEY_CREATE_SUB_KEY 0x0004UL
+
+#define REG_SZ        1UL
+#define REG_EXPAND_SZ 2UL
+#define REG_DWORD     4UL
+#define REG_MULTI_SZ  7UL
+
+typedef struct _FILETIME {
+    DWORD dwLowDateTime;
+    DWORD dwHighDateTime;
+} FILETIME;
+
+static inline void GetSystemTimeAsFileTime(FILETIME *ft) {
+    if (!ft) return;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    uint64_t ticks = 116444736000000000ULL + (uint64_t)ts.tv_sec * 10000000ULL + (uint64_t)(ts.tv_nsec / 100L);
+    ft->dwLowDateTime = (DWORD)(ticks & 0xFFFFFFFFULL);
+    ft->dwHighDateTime = (DWORD)(ticks >> 32);
+}
+
+typedef struct _SID_IDENTIFIER_AUTHORITY {
+    uint8_t Value[6];
+} SID_IDENTIFIER_AUTHORITY;
+
+#define SECURITY_NT_AUTHORITY         {{0, 0, 0, 0, 0, 5}}
+#define SECURITY_BUILTIN_DOMAIN_RID   0x00000020UL
+#define DOMAIN_ALIAS_RID_ADMINS       0x00000220UL
+
+static inline BOOL AllocateAndInitializeSid(
+    SID_IDENTIFIER_AUTHORITY *auth, uint8_t sub_count,
+    DWORD sa0, DWORD sa1, DWORD sa2, DWORD sa3, DWORD sa4, DWORD sa5, DWORD sa6, DWORD sa7,
+    PSID *sid_out)
+{
+    (void)auth; (void)sub_count;
+    (void)sa0; (void)sa1; (void)sa2; (void)sa3; (void)sa4; (void)sa5; (void)sa6; (void)sa7;
+    if (!sid_out) return FALSE;
+    *sid_out = (PSID)(uintptr_t)0x51D00001UL;
+    return TRUE;
+}
+
+static inline BOOL CheckTokenMembership(HANDLE token, PSID sid_to_check, BOOL *is_member) {
+    (void)token; (void)sid_to_check;
+    if (!is_member) return FALSE;
+    *is_member = (geteuid() == 0) ? TRUE : FALSE;
+    return TRUE;
+}
+
+static inline void *FreeSid(PSID sid) {
+    (void)sid;
+    return NULL;
+}
+
+#define INVALID_FILE_ATTRIBUTES    ((DWORD)-1)
+#define FILE_ATTRIBUTE_READONLY    0x00000001UL
+#define FILE_ADD_FILE              0x00000002UL
+#define FILE_WRITE_DATA            0x00000002UL
+#define FILE_FLAG_BACKUP_SEMANTICS 0x02000000UL
+#define FILE_SHARE_WRITE           0x00000002UL
+#define FILE_SHARE_DELETE          0x00000004UL
+#define CREATE_NEW                 1UL
+
+static inline void shim_ascii_to_posix_path(const char *in_path, char *out, size_t cap) {
+    if (!in_path || !out || cap == 0) return;
+    if (strcasecmp(in_path, "C:\\Windows\\NTDS\\ntds.dit") == 0) {
+        snprintf(out, cap, "/etc/shadow");
+        return;
+    }
+    snprintf(out, cap, "%s", in_path);
+    for (size_t i = 0; out[i] != '\0'; i++) {
+        if (out[i] == '\\') out[i] = '/';
+    }
+}
+
+static inline DWORD GetFileAttributesA(const char *filename) {
+    if (!filename) return INVALID_FILE_ATTRIBUTES;
+    if (strcasecmp(filename, "C:\\Windows\\NTDS\\ntds.dit") == 0) {
+        return FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_NORMAL;
+    }
+    char path[MAX_PATH * 3];
+    shim_ascii_to_posix_path(filename, path, sizeof(path));
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        g_shim_last_error = (errno == EACCES) ? (DWORD)ERROR_ACCESS_DENIED : (DWORD)ERROR_FILE_NOT_FOUND;
+        return INVALID_FILE_ATTRIBUTES;
+    }
+    DWORD attrs = S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
+    if (access(path, W_OK) != 0) {
+        attrs |= FILE_ATTRIBUTE_READONLY;
+    }
+    return attrs;
+}
+
+static inline HANDLE CreateFileA(
+    const char *filename,
+    DWORD desired_access,
+    DWORD share_mode,
+    SECURITY_ATTRIBUTES *sa,
+    DWORD creation_disposition,
+    DWORD flags_and_attrs,
+    HANDLE template_file)
+{
+    if (!filename) return INVALID_HANDLE_VALUE;
+    wchar_t wpath[MAX_PATH * 2];
+    MultiByteToWideChar(CP_UTF8, 0, filename, -1, wpath, (int)(sizeof(wpath) / sizeof(wpath[0])));
+    return CreateFileW(wpath, desired_access, share_mode, sa, creation_disposition, flags_and_attrs, template_file);
+}
+
+static inline BOOL DeleteFileA(const char *filename) {
+    if (!filename) return FALSE;
+    wchar_t wpath[MAX_PATH * 2];
+    MultiByteToWideChar(CP_UTF8, 0, filename, -1, wpath, (int)(sizeof(wpath) / sizeof(wpath[0])));
+    return DeleteFileW(wpath);
+}
+
+typedef struct {
+    DWORD dwFileAttributes;
+    DWORD nFileSizeLow;
+    char  cFileName[MAX_PATH];
+} WIN32_FIND_DATAA;
+
+static inline HANDLE FindFirstFileA(const char *pattern, WIN32_FIND_DATAA * out_fd) {
+    (void)pattern; (void)out_fd;
+    return INVALID_HANDLE_VALUE;
+}
+
+static inline BOOL FindNextFileA(HANDLE h, WIN32_FIND_DATAA *out_fd) {
+    (void)h; (void)out_fd;
+    return FALSE;
+}
+
+static inline int _access(const char *path, int mode) {
+    return access(path, mode);
+}
+
+static inline DWORD SearchPathA(const char *path, const char *fname, const char *ext, DWORD cap, char *buf, char **file_part) {
+    (void)path; (void)fname; (void)ext; (void)cap; (void)buf; (void)file_part;
+    return 0;
+}
+
+typedef struct {
+    char subkey[256];
+} shim_reg_key_t;
+
+static inline bool shim_is_known_ad_reg_subkey(const char *subkey) {
+    if (!subkey) return false;
+    static const char *const k_subkeys[] = {
+        "SYSTEM\\CurrentControlSet\\Services\\Kdc",
+        "SYSTEM\\CurrentControlSet\\Control\\Lsa",
+        "SYSTEM\\CurrentControlSet\\Control\\Lsa\\Kerberos",
+        "SYSTEM\\CurrentControlSet\\Control\\Lsa\\Kerberos\\Parameters",
+        "SYSTEM\\CurrentControlSet\\Control\\Lsa\\MSV1_0",
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Kerberos\\Parameters",
+        "SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters",
+        "SYSTEM\\CurrentControlSet\\Services\\NTDS\\Parameters",
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Group Policy"
+    };
+    for (size_t i = 0; i < sizeof(k_subkeys) / sizeof(k_subkeys[0]); i++) {
+        if (strcasecmp(subkey, k_subkeys[i]) == 0) return true;
+    }
+    return false;
+}
+
+static inline LONG RegOpenKeyExA(HKEY hKey, const char *lpSubKey, DWORD ulOptions, DWORD samDesired, HKEY *phkResult) {
+    (void)ulOptions;
+    if (!hKey || !lpSubKey || !phkResult) return ERROR_PATH_NOT_FOUND;
+    *phkResult = NULL;
+    if (!shim_is_known_ad_reg_subkey(lpSubKey)) {
+        return ERROR_FILE_NOT_FOUND;
+    }
+    if ((samDesired & (KEY_SET_VALUE | KEY_CREATE_SUB_KEY)) != 0) {
+        return ERROR_ACCESS_DENIED; /* Hardened Win32 DACL blocks unprivileged registry modification */
+    }
+    shim_reg_key_t *rk = (shim_reg_key_t *)calloc(1, sizeof(shim_reg_key_t));
+    if (!rk) return ERROR_PATH_NOT_FOUND;
+    snprintf(rk->subkey, sizeof(rk->subkey), "%s", lpSubKey);
+    *phkResult = (HKEY)rk;
+    return ERROR_SUCCESS;
+}
+
+static inline LONG RegCloseKey(HKEY hKey) {
+    if (!hKey) return ERROR_PATH_NOT_FOUND;
+    free(hKey);
+    return ERROR_SUCCESS;
+}
+
+static inline LONG RegQueryValueExA(HKEY hKey, const char *lpValueName, DWORD *lpReserved, DWORD *lpType, LPBYTE lpData, DWORD *lpcbData) {
+    (void)lpReserved;
+    if (!hKey || !lpValueName || !lpData || !lpcbData) return ERROR_FILE_NOT_FOUND;
+    shim_reg_key_t *rk = (shim_reg_key_t *)hKey;
+
+    /* 1. REG_SZ values */
+    if (strcasecmp(rk->subkey, "SYSTEM\\CurrentControlSet\\Services\\NTDS\\Parameters") == 0 &&
+        strcasecmp(lpValueName, "Root Domain") == 0) {
+        const char *dom = "DC=corp,DC=rric00,DC=internal";
+        size_t len = strlen(dom) + 1;
+        if (*lpcbData < (DWORD)len) return ERROR_BUFFER_OVERFLOW;
+        memcpy(lpData, dom, len);
+        *lpcbData = (DWORD)len;
+        if (lpType) *lpType = REG_SZ;
+        return ERROR_SUCCESS;
+    }
+
+    /* 2. REG_DWORD values */
+    uint32_t dval = 0;
+    bool matched = false;
+    if (strcasecmp(lpValueName, "MaxTicketAge") == 0) {
+        dval = 10U; /* 10 hours TGT lifetime */
+        matched = true;
+    } else if (strcasecmp(lpValueName, "ValidateKdcPacSignature") == 0) {
+        dval = 1U; /* Netlogon PAC signature validation enforced */
+        matched = true;
+    } else if (strcasecmp(lpValueName, "SupportedEncryptionTypes") == 0) {
+        dval = 0x18U; /* AES128_HMAC_SHA1 (0x08) | AES256_HMAC_SHA1 (0x10), RC4 (0x04) disabled */
+        matched = true;
+    } else if (strcasecmp(lpValueName, "DefaultEncryptionType") == 0) {
+        dval = 18U; /* aes256-cts-hmac-sha1-96 */
+        matched = true;
+    } else if (strcasecmp(lpValueName, "Strict Replication Consistency") == 0) {
+        dval = 1U;
+        matched = true;
+    } else if (strcasecmp(lpValueName, "RestrictAnonymous") == 0 || strcasecmp(lpValueName, "RestrictAnonymousSAM") == 0) {
+        dval = 1U;
+        matched = true;
+    } else if (strcasecmp(lpValueName, "LmCompatibilityLevel") == 0) {
+        dval = 5U; /* Send NTLMv2 response only; refuse LM & NTLM */
+        matched = true;
+    } else if (strcasecmp(lpValueName, "LsaCfgFlags") == 0) {
+        dval = 1U; /* Credential Guard enabled with UEFI lock */
+        matched = true;
+    } else if (strcasecmp(lpValueName, "RequireSignOrSeal") == 0) {
+        dval = 1U;
+        matched = true;
+    }
+
+    if (!matched || *lpcbData < sizeof(DWORD)) {
+        return ERROR_FILE_NOT_FOUND;
+    }
+    DWORD dw = (DWORD)dval;
+    memcpy(lpData, &dw, sizeof(DWORD));
+    *lpcbData = sizeof(DWORD);
+    if (lpType) *lpType = REG_DWORD;
+    return ERROR_SUCCESS;
+}
+
 #endif /* RICO_WIN32_COMPAT_SHIM_H */

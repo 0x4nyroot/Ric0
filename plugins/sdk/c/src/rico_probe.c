@@ -29,6 +29,18 @@ static void ensure_winsock_initialized(void) {
         }
     }
 }
+#elif defined(RICO_WIN32_SHIM_TEST)
+#include "hal/win32_compat_shim.h"
+#include <dlfcn.h>
+static void ensure_winsock_initialized(void) {
+    static int s_init = 0;
+    if (!s_init) {
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) {
+            s_init = 1;
+        }
+    }
+}
 #else
 #include <unistd.h>
 #include <fcntl.h>
@@ -467,7 +479,7 @@ void rico_probe_secure_cleanup(rico_probe_ctx_t *ctx) {
  * ============================================================================ */
 
 uint32_t rico_probe_get_current_platform(void) {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     return RICO_PLATFORM_WINDOWS;
 #elif defined(__APPLE__)
     return RICO_PLATFORM_MACOS;
@@ -477,7 +489,7 @@ uint32_t rico_probe_get_current_platform(void) {
 }
 
 bool rico_probe_is_current_user_elevated(void) {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     BOOL is_admin = FALSE;
     PSID admin_group = NULL;
     SID_IDENTIFIER_AUTHORITY nt_authority = SECURITY_NT_AUTHORITY;
@@ -1912,7 +1924,7 @@ rico_probe_path_status_t rico_probe_audit_path(
             if ((rico_probe_param_get_str(s_active_probe_ctx->params_json, "target_file_1", override_buf, sizeof(override_buf), NULL) == RICO_PROBE_OK && override_buf[0] != '\0') ||
                 (rico_probe_param_get_str(s_active_probe_ctx->params_json, "target_path", override_buf, sizeof(override_buf), NULL) == RICO_PROBE_OK && override_buf[0] != '\0'))
             {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
                 if (!rico_probe_is_valid_audit_path_override(override_buf, false)) {
 #else
                 if (!rico_probe_is_valid_audit_path_override(override_buf, true)) {
@@ -1924,7 +1936,7 @@ rico_probe_path_status_t rico_probe_audit_path(
             }
         } else if (call_no == 2) {
             if (rico_probe_param_get_str(s_active_probe_ctx->params_json, "target_file_2", override_buf, sizeof(override_buf), NULL) == RICO_PROBE_OK && override_buf[0] != '\0') {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
                 if (!rico_probe_is_valid_audit_path_override(override_buf, false)) {
 #else
                 if (!rico_probe_is_valid_audit_path_override(override_buf, true)) {
@@ -1941,7 +1953,7 @@ rico_probe_path_status_t rico_probe_audit_path(
         return RICO_PATH_AUDIT_ERROR;
     }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     DWORD attrs = GetFileAttributesA(path);
     if (attrs == INVALID_FILE_ATTRIBUTES) {
         DWORD err = GetLastError();
@@ -2010,7 +2022,7 @@ rico_probe_path_status_t rico_probe_audit_path(
 #endif
 }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
 static HKEY rico_map_reg_root(rico_reg_root_t root) {
     switch (root) {
         case RICO_REG_HKLM: return HKEY_LOCAL_MACHINE;
@@ -2026,7 +2038,7 @@ rico_probe_path_status_t rico_probe_audit_reg_write(rico_reg_root_t root, const 
     if (!subkey || subkey[0] == '\0') {
         return RICO_PATH_AUDIT_ERROR;
     }
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     HKEY hroot = rico_map_reg_root(root);
     if (!hroot) return RICO_PATH_AUDIT_ERROR;
 
@@ -2059,7 +2071,7 @@ int rico_probe_read_reg_dword(
         return RICO_PROBE_ERR_INVALID;
     }
     *out_val = 0;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     HKEY hroot = rico_map_reg_root(root);
     if (!hroot) return RICO_PROBE_ERR_INVALID;
 
@@ -2191,7 +2203,7 @@ int rico_probe_exec_boundary_audit(
 {
     if (!ctx || !technique_id) return RICO_PROBE_ERR_INTERNAL;
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     (void)linux_path1;
     (void)linux_path2;
     char reg_override[256] = {0};
@@ -3115,8 +3127,8 @@ int rico_probe_tcp_exchange(
             connected = true;
             break;
         }
-#if defined(_WIN32)
-        int werr = errno;
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
+        int werr = WSAGetLastError();
         if (werr == WSAEWOULDBLOCK || werr == WSAEINPROGRESS) {
             fd_set wfds, efds;
             FD_ZERO(&wfds);
@@ -3126,9 +3138,9 @@ int rico_probe_tcp_exchange(
             struct timeval tv;
             tv.tv_sec = (long)(timeout_ms / 1000U);
             tv.tv_usec = (long)((timeout_ms % 1000U) * 1000U);
-            if (select(0, NULL, &wfds, &efds, &tv) > 0 && FD_ISSET((SOCKET)sock, &wfds)) {
+            if (select((int)sock + 1, NULL, &wfds, &efds, &tv) > 0 && FD_ISSET((SOCKET)sock, &wfds)) {
                 int so_err = 0;
-                int slen = (int)sizeof(so_err);
+                socklen_t slen = (socklen_t)sizeof(so_err);
                 if (getsockopt((SOCKET)sock, SOL_SOCKET, SO_ERROR, (char *)&so_err, &slen) == 0 && so_err == 0) {
                     connected = true;
                     break;
@@ -3172,17 +3184,17 @@ int rico_probe_tcp_exchange(
                 sent += (size_t)w;
                 continue;
             }
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
             if (WSAGetLastError() == WSAEWOULDBLOCK) {
 #else
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
 #endif
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
                 fd_set wfds;
                 FD_ZERO(&wfds);
                 FD_SET((SOCKET)sock, &wfds);
                 struct timeval tv = { (long)(timeout_ms / 1000U), (long)((timeout_ms % 1000U) * 1000U) };
-                if (select(0, NULL, &wfds, NULL, &tv) <= 0) break;
+                if (select((int)sock + 1, NULL, &wfds, NULL, &tv) <= 0) break;
 #else
                 struct pollfd pfd = { sock, POLLOUT, 0 };
                 if (poll(&pfd, 1, (int)timeout_ms) <= 0) break;
@@ -3195,12 +3207,12 @@ int rico_probe_tcp_exchange(
 
     if (recv_buf && recv_cap > 1) {
         uint32_t wait_ms = (send_len > 0) ? timeout_ms : ((timeout_ms < 250U) ? timeout_ms : 250U);
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
         fd_set rfds;
         FD_ZERO(&rfds);
         FD_SET((SOCKET)sock, &rfds);
         struct timeval tv = { (long)(wait_ms / 1000U), (long)((wait_ms % 1000U) * 1000U) };
-        if (select(0, &rfds, NULL, NULL, &tv) > 0) {
+        if (select((int)sock + 1, &rfds, NULL, NULL, &tv) > 0) {
             ssize_t r = recv(sock, recv_buf, (int)(recv_cap - 1), 0);
             if (r > 0) {
                 recv_buf[(size_t)r] = '\0';
@@ -3421,7 +3433,7 @@ int rico_probe_read_reg_str(
 {
     if (out_buf && out_cap > 0) out_buf[0] = '\0';
     if (!subkey || !value_name || !out_buf || out_cap == 0) return RICO_PROBE_ERR_INVALID;
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     HKEY hroot = (root == RICO_REG_HKCU) ? HKEY_CURRENT_USER :
                  (root == RICO_REG_HKCR) ? HKEY_CLASSES_ROOT : HKEY_LOCAL_MACHINE;
     HKEY hkey = NULL;

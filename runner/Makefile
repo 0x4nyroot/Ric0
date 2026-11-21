@@ -11,6 +11,16 @@ WIN_LDFLAGS ?= -lws2_32 -liphlpapi
 CRYPTO_SRC = src/crypto/monocypher.c src/crypto/monocypher-ed25519.c src/crypto.c
 HAL_LINUX_SRC = src/hal/linux/hal_linux_process.c src/hal/linux/hal_linux_net.c src/hal/linux/hal_linux_memory.c src/hal/linux/hal_linux_time.c src/hal/linux/hal_linux_interface.c
 HAL_WINDOWS_SRC = src/hal/windows/hal_windows_process.c src/hal/windows/hal_windows_net.c src/hal/windows/hal_windows_memory.c src/hal/windows/hal_windows_time.c src/hal/windows/hal_windows_interface.c
+WIN_AD_PROBE_SRC = ../plugins/credential_access/t1558_001_golden_ticket_indicator/probe.c \
+	../plugins/credential_access/t1558_002_silver_ticket_indicator/probe.c \
+	../plugins/credential_access/t1558_003_kerberoasting_canary/probe.c \
+	../plugins/credential_access/t1558_004_asrep_roasting_canary/probe.c \
+	../plugins/credential_access/t1003_006_dcsync_dsgetncchanges/probe.c \
+	../plugins/discovery/t1482_domain_trust_discovery/probe.c \
+	../plugins/discovery/t1087_002_domain_accounts/probe.c \
+	../plugins/discovery/t1069_002_domain_groups/probe.c \
+	../plugins/lateral_movement/t1550_002_pass_the_hash_indicator/probe.c \
+	../plugins/lateral_movement/t1550_003_pass_the_ticket_indicator/probe.c
 
 COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/reverse_tunnel.c src/session.c src/executor.c src/probe_engine.c src/rico_probe.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_LINUX_SRC)
 COMMON_WIN_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/reverse_tunnel.c src/session.c src/executor.c src/probe_engine.c src/rico_probe.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_WINDOWS_SRC)
@@ -145,11 +155,11 @@ ASAN_TEST_BINS = $(patsubst bin/%, bin/asan_%, $(TEST_BINS))
 CLANG_ASAN_TEST_BINS = $(patsubst bin/%, bin/clang_asan_%, $(TEST_BINS))
 CLANG_UBSAN_TEST_BINS = $(patsubst bin/%, bin/clang_ubsan_%, $(TEST_BINS))
 
-bin/test_hal_windows_mock: tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c $(HAL_WINDOWS_SRC) | bin
-	$(CC) $(CFLAGS) -DRICO_WIN32_SHIM_TEST $^ $(LDFLAGS) -lpthread -o $@
+bin/test_hal_windows_mock: tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c src/rico_probe.c $(HAL_WINDOWS_SRC) $(WIN_AD_PROBE_SRC) | bin
+	$(CC) $(CFLAGS) -DRICO_WIN32_SHIM_TEST $^ $(LDFLAGS) -ldl -lpthread -o $@
 
-bin/asan_test_hal_windows_mock: tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c $(HAL_WINDOWS_SRC) | bin
-	$(CC) $(ASAN_CFLAGS) -DRICO_WIN32_SHIM_TEST $^ $(ASAN_LDFLAGS) -lpthread -o $@
+bin/asan_test_hal_windows_mock: tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c src/rico_probe.c $(HAL_WINDOWS_SRC) $(WIN_AD_PROBE_SRC) | bin
+	$(CC) $(ASAN_CFLAGS) -DRICO_WIN32_SHIM_TEST $^ $(ASAN_LDFLAGS) -ldl -lpthread -o $@
 
 bin/asan_%: tests/%.c $(ASAN_OBJS) | bin
 	$(CC) $(ASAN_CFLAGS) $< $(ASAN_OBJS) $(ASAN_LDFLAGS) -o $@

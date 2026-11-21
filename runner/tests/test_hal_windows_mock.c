@@ -10,6 +10,7 @@
 #include "arena.h"
 #include "cleanup.h"
 #include "executor.h"
+#include "rico_probe.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,17 @@
 #include "hal/win32_compat_shim.h"
 #include <pthread.h>
 #endif
+
+extern const rico_probe_def_t g_probe_t1558_001;
+extern const rico_probe_def_t g_probe_t1558_002;
+extern const rico_probe_def_t g_probe_t1558_003;
+extern const rico_probe_def_t g_probe_t1558_004;
+extern const rico_probe_def_t g_probe_t1003_006;
+extern const rico_probe_def_t g_probe_t1482;
+extern const rico_probe_def_t g_probe_t1087_002;
+extern const rico_probe_def_t g_probe_t1069_002;
+extern const rico_probe_def_t g_probe_t1550_002;
+extern const rico_probe_def_t g_probe_t1550_003;
 
 static void test_win_hal_time_monotonic(void) {
     printf("  [TEST] Windows HAL: Monotonic time and sleep...\n");
@@ -268,6 +280,124 @@ static void test_win_cleanup_residual(void) {
     printf("    -> Windows temp directory swept and zero-residue verified (PASS)\n");
 }
 
+#if !defined(_WIN32)
+typedef struct {
+    int listen_fd;
+    uint16_t port;
+    int expected_conns;
+    bool is_kdc;
+} win_ad_wire_srv_t;
+
+static void *win_ad_wire_srv_thread(void *arg) {
+    win_ad_wire_srv_t *srv = (win_ad_wire_srv_t *)arg;
+    for (int i = 0; i < srv->expected_conns; i++) {
+        struct sockaddr_in cli;
+        socklen_t clen = sizeof(cli);
+        int cfd = accept(srv->listen_fd, (struct sockaddr *)&cli, &clen);
+        if (cfd < 0) break;
+        uint8_t buf[256] = {0};
+        ssize_t n = recv(cfd, buf, sizeof(buf), 0);
+        if (n >= 5) {
+            if (srv->is_kdc) {
+                uint8_t err_code = (buf[n - 1] == 0x17) ? 14 : 25; /* 14=ETYPE_NOSUPP(RC4), 25=PREAUTH_REQUIRED */
+                const uint8_t krb_err[] = {
+                    0x00, 0x00, 0x00, 0x13,
+                    0x7E, 0x11, 0x30, 0x0F,
+                    0xA0, 0x03, 0x02, 0x01, 0x05,
+                    0xA1, 0x03, 0x02, 0x01, 0x1E,
+                    0xA6, 0x03, 0x02, 0x01, err_code
+                };
+                send(cfd, krb_err, sizeof(krb_err), 0);
+            } else {
+                const char *ldap_resp = "0\x45\x02\x01\x02" "d>defaultNamingContext=DC=corp,DC=rric00,DC=internal;trustedDomain=ext.rric00.forest";
+                send(cfd, ldap_resp, strlen(ldap_resp), 0);
+            }
+        }
+        close(cfd);
+    }
+    return NULL;
+}
+
+static void start_win_ad_wire_server(win_ad_wire_srv_t *srv, int expected_conns, bool is_kdc, pthread_t *tid) {
+    memset(srv, 0, sizeof(*srv));
+    srv->expected_conns = expected_conns;
+    srv->is_kdc = is_kdc;
+    srv->listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    assert(srv->listen_fd >= 0);
+    int opt = 1;
+    setsockopt(srv->listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in sin;
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    sin.sin_port = 0;
+    assert(bind(srv->listen_fd, (struct sockaddr *)&sin, sizeof(sin)) == 0);
+    assert(listen(srv->listen_fd, 8) == 0);
+    socklen_t slen = sizeof(sin);
+    getsockname(srv->listen_fd, (struct sockaddr *)&sin, &slen);
+    srv->port = ntohs(sin.sin_port);
+    assert(pthread_create(tid, NULL, win_ad_wire_srv_thread, srv) == 0);
+}
+#endif
+
+static void test_win_ad_kerberos_probes_execution(void) {
+    printf("  [TEST] Windows AD/Kerberos C Probes: Win32 Registry + RFC 4120 KDC & RFC 4511 LDAP RootDSE...\n");
+    assert(rico_probe_get_current_platform() == RICO_PLATFORM_WINDOWS);
+
+#if !defined(_WIN32)
+    win_ad_wire_srv_t kdc_srv, ldap_srv;
+    pthread_t kdc_tid, ldap_tid;
+    start_win_ad_wire_server(&kdc_srv, 4, true, &kdc_tid);
+    start_win_ad_wire_server(&ldap_srv, 3, false, &ldap_tid);
+
+    char kdc_params[256], ldap_params[256];
+    snprintf(kdc_params, sizeof(kdc_params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%u,\"kdc_port\":%u,\"forest_domain\":\"corp.rric00.internal\"}",
+             kdc_srv.port, kdc_srv.port);
+    snprintf(ldap_params, sizeof(ldap_params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%u,\"ldap_port\":%u,\"forest_domain\":\"corp.rric00.internal\"}",
+             ldap_srv.port, ldap_srv.port);
+    const char *host_params = "{\"target_host\":\"127.0.0.1\",\"forest_domain\":\"corp.rric00.internal\"}";
+
+    struct {
+        const rico_probe_def_t *def;
+        const char *params;
+        const char *expected_substr1;
+        const char *expected_substr2;
+    } cases[] = {
+        { &g_probe_t1558_001, kdc_params,  "\"target_os\":\"windows\"", "\"kdc_max_ticket_age_hours\":10" },
+        { &g_probe_t1558_002, kdc_params,  "\"target_os\":\"windows\"", "\"validate_kdc_pac_value\":1" },
+        { &g_probe_t1558_003, kdc_params,  "\"target_os\":\"windows\"", "\"verdict\":\"KERBEROS_AES_ONLY_HARDENED\"" },
+        { &g_probe_t1558_004, kdc_params,  "\"target_os\":\"windows\"", "\"kdc_preauth_enforced\":true" },
+        { &g_probe_t1003_006, ldap_params, "\"target_os\":\"windows\"", "\"verdict\":\"AD_DC_REPLICATION_SURFACE_ACTIVE\"" },
+        { &g_probe_t1482,     ldap_params, "\"target_os\":\"windows\"", "\"forest_trust_detected\":true" },
+        { &g_probe_t1087_002, ldap_params, "\"target_os\":\"windows\"", "\"verdict\":\"DOMAIN_FEDERATION_CONFIGURED\"" },
+        { &g_probe_t1069_002, host_params, "\"target_os\":\"windows\"", "\"dacl_write_blocked\":true" },
+        { &g_probe_t1550_002, host_params, "\"target_os\":\"windows\"", "\"verdict\":\"NTLMV2_ONLY_ENFORCED\"" },
+        { &g_probe_t1550_003, host_params, "\"target_os\":\"windows\"", "\"verdict\":\"CREDENTIAL_GUARD_ENABLED\"" },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        rico_probe_ctx_t ctx;
+        assert(rico_probe_init_ctx(&ctx, cases[i].def, cases[i].params, NULL) == RICO_PROBE_OK);
+        assert(rico_probe_execute_lifecycle(&ctx) == RICO_PROBE_OK);
+        assert(strcmp(ctx.status_str, RICO_PROBE_STATUS_SUCCESS) == 0);
+        assert(ctx.cleanup_success == true);
+        assert(ctx.system_residue_detected == false);
+        assert(ctx.evidence_count >= 1);
+        assert(strstr(ctx.telemetry_json, cases[i].expected_substr1) != NULL);
+        assert(strstr(ctx.telemetry_json, cases[i].expected_substr2) != NULL);
+        rico_probe_secure_cleanup(&ctx);
+    }
+
+    pthread_join(kdc_tid, NULL);
+    pthread_join(ldap_tid, NULL);
+    close(kdc_srv.listen_fd);
+    close(ldap_srv.listen_fd);
+#endif
+    printf("    -> All 10 Active Directory & Kerberos C probes verified in Windows mode (PASS)\n");
+}
+
 int main(void) {
     printf("=================================================================\n");
     printf("  Rric00 Phase 11 Windows HAL Unit Test Suite (Win32 / POSIX Shim)\n");
@@ -282,6 +412,7 @@ int main(void) {
     test_win_hal_net_lifecycle();
     test_win_payload_execution();
     test_win_cleanup_residual();
+    test_win_ad_kerberos_probes_execution();
 
     printf("=================================================================\n");
     printf("  ALL PHASE 11 WINDOWS HAL TESTS PASSED (0 ERRORS)\n");
