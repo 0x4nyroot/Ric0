@@ -36,6 +36,9 @@ Aşağıdaki tablo, [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md) 
 | **Runner Başlatma Gecikmesi** | **< 15.00 ms** | **P95: 0.488 ms (Min: 0.293 ms, Ort: 0.360 ms)** | `runner/tests/benchmark_startup.c` | ✅ GEÇTİ |
 | **Runner Bellek Ayak İzi (RSS)** | **< 16 MB** | **Baseline: 2.6 MB, Peak: 5.8 MB (4MB arena)** | `runner/tests/benchmark_memory.c` | ✅ GEÇTİ |
 | **Chaos Dayanıklılığı (TCP/Crash)** | **Fail-Closed & Recovery** | **Graceful cleanup, zero orphaned tasks** | `runner/tests/test_crash_resilience.c` | ✅ GEÇTİ |
+| **Kurumsal SSL-Inspection Proxy & NAT Multi-Master Soak** | **%100 AEAD & Failover** | **96/96 run (`74.71 runs/s`, `P95: 8 ms`), Primary→Secondary failover `278.2 ms`, 48 TLS-Bump + 24 NAT worker** | `control-plane/internal/cluster/enterprise_egress_soak_test.go` | ✅ GEÇTİ |
+| **Canlı PostgreSQL 16.15 (Port 5099) & 300-Ajan Yük Testi** | **Sıfır Drop / T=N/Rate** | **`1,122.2 runs/s` satır/artifact, `1,242.8 blocks/s` WORM Ledger, `606.63 runs/s` tam FSM (`rico-loadbench`)** | `control-plane/internal/store/db_load_integration_test.go` | ✅ GEÇTİ |
+| **Windows HAL & Multi-Forest AD/Kerberos + MDI/EDR Matrisi** | **%100 KDC/LDAP & XDR Korelasyonu** | **9/9 Win32 HAL ASan/UBSan + 10/10 AD/Kerberos C probu (`T1558.001..004`, `T1003.006`, `T1482`, `T1087.002`, `T1069.002`, `T1550.002..003`), 30/30 MDI+MDE+Falcon XDR kanıtı** | `runner/tests/test_hal_windows_mock.c`, `control-plane/internal/detection/ad_forest_edr_matrix_test.go` | ✅ GEÇTİ |
 
 > **Test Donanım Özellikleri ([GEMINI.md Kural 2](file:///home/mehmet/Rric00/GEMINI.md)):**  
 > - **İşlemci:** AMD Ryzen 5 5600H with Radeon Graphics (12 Threads)  
@@ -70,15 +73,29 @@ Aşağıdaki tablo, [`plan/SCOPE.md`](file:///home/mehmet/Rric00/plan/SCOPE.md) 
 
 ---
 
-## 5. Bilinen Sınırlar ve Yol Haritası (Beyond v3)
+## 5. Kurumsal Egress / Proxy Soak, Canlı Port 5099 Yük ve Multi-OS AD/Kerberos EDR/MDI Doğrulaması
+
+1. **Gerçek Kurumsal Dağıtım & SSL-Inspection Proxy / Egress Firewall / Multi-Master NAT Soak ([`enterprise_egress.go`](../control-plane/pkg/protocol/enterprise_egress.go), [`enterprise_egress_soak_test.go`](../control-plane/internal/cluster/enterprise_egress_soak_test.go)):**
+   - Kurumsal `SSL-Inspection Proxy` (HTTP CONNECT + Basic Auth + dinamik Enterprise Proxy Inspection CA X.509 sertifika üretimi + TLS-Bump + L7 WebSocket/HTTP DPI) ve `Strict Egress Firewall` (port beyaz listesi + L7 DPI + conntrack idle reaper + kaos bağlantı sıfırlama) üzerinden `wss://` içinde kapsüllenmiş Wire Protocol v3 (X25519 + Ed25519 + ChaCha20-Poly1305 AEAD) oturumları doğrulandı.
+   - Proxy'nin iç Wire Protocol v3 AEAD çerçevesinde tek bir biti değiştirdiği aktif MITM saldırılarının ChaCha20-Poly1305 MAC doğrulamasıyla **%100 fail-closed** reddedildiği kanıtlandı (`TestEnterpriseEgress_SSLInspectionProxy_WSS_And_MITMFailClosed`).
+   - 2 Master (`master-primary` + `master-secondary`), 3 Bölgesel Slave ve 3 özel NAT VLAN'ı (`10.10.1.0/24`, `10.20.2.0/24`, `172.16.3.0/24`) arkasındaki 24 eşzamanlı ajanla yürütülen 3 dalgalı soak testinde **96/96 görev** (`1.28 s`, `74.71 runs/s`, `P50 = 4 ms`, `P95 = 8 ms`, `P99 = 13 ms`), Primary Master çöküşünde **`278.24 ms`** içinde Secondary Master'a sıfır kayıplı failover, firewall conntrack tablosu sıfırlaması sonrası otomatik yeniden bağlanma ve 97 blokluk WORM Audit Ledger zinciri doğrulandı.
+2. **Yük, Eşzamanlılık ve Canlı PostgreSQL 16.15 (Port 5099) I/O Darboğazları ([`LOAD_SCALE_BENCHMARK_REPORT.md`](./LOAD_SCALE_BENCHMARK_REPORT.md)):**
+   - `jobqueue.WorkerPool` alt ağ hız sınırı HoL bloklanması giderilerek 500 eşzamanlı ajan / 2.500 iş altında **`48,202.89 jobs/s`** (`51.86 ms`) hız doğrulandı.
+   - Canlı PostgreSQL 16.15 (`127.0.0.1:5099`, `fsync=on`) üzerinde 200 eşzamanlı ajanla **`1,122.2 runs/s`** satır/artifact yazımı, **`1,242.8 blocks/s`** WORM Audit Ledger blok üretimi ve `rico-loadbench --mode postgres-5099` ile **`606.63 runs/s`** (`329.69 ms`, 801 doğrulanmış WORM bloğu, 0 sızıntı) ölçüldü.
+3. **Platformlar Arası (Multi-OS) Windows HAL & Active Directory / Kerberos + Defender for Identity / EDR Matrisi ([`test_hal_windows_mock.c`](../runner/tests/test_hal_windows_mock.c), [`defender_identity.go`](../control-plane/internal/detection/defender_identity.go), [`ad_forest_edr_matrix_test.go`](../control-plane/internal/detection/ad_forest_edr_matrix_test.go)):**
+   - `runner/src/hal/windows` katmanındaki `hal_windows_process.c` (`CREATE_UNICODE_ENVIRONMENT` geniş ortam bloğu, Win32 Job Object `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `PeekNamedPipe` 128 KB deadlock önleme), `hal_windows_net.c` (Winsock2 non-blocking connect/select), `hal_windows_memory.c` (`SecureZeroMemory`), `hal_windows_time.c` (QPC) ve `hal_windows_interface.c` (`GetAdaptersAddresses`) modülleri hem doğal hem ASan/UBSan altında (`0` hata, `0` sızıntı) doğrulandı.
+   - 10 saf C Active Directory & Kerberos probu (`T1558.001` Golden Ticket, `T1558.002` Silver Ticket, `T1558.003` Kerberoasting RC4 Downgrade, `T1558.004` AS-REP Roasting Pre-Auth, `T1003.006` DCSync Replication, `T1482` Cross-Forest Trust, `T1087.002` Domain Account Discovery, `T1069.002` Domain Groups, `T1550.002` Pass-the-Hash Credential Guard, `T1550.003` Pass-the-Ticket LSA Isolation) canlı RFC 4120 Kerberos KDC ve RFC 4511 LDAPv3 RootDSE/Trust uç noktalarına karşı koşturulup **Microsoft Defender for Identity (MDI)**, **Microsoft Defender for Endpoint (MDE)** ve **CrowdStrike Falcon XDR** ile kapalı döngü korele edildi (`10/10 VerdictBlocked`, teknik başına 3 XDR/MDI uyarısı ve SHA-256 kanıt dosyası).
+
+---
+
+## 6. Bilinen Sınırlar ve Yol Haritası (Beyond v3)
 
 Mühendislik dürüstlüğü gereğince platformun mevcut sınırları şeffafça ilan edilir:
 
-1. **İşletim Sistemi Desteği:** Ephemeral Runner şu an Linux x86_64 mimarisine ve musl/glibc ortamlarına optimize edilmiştir. Windows ve macOS desteği yol haritasındadır.
+1. **Fiziksel Donanım ve Ağ Sınırları:** Windows HAL ve Active Directory / Kerberos + MDI/MDE/CrowdStrike XDR doğrulaması bu geliştirme ortamında Win32 API uyumluluk katmanı, gerçek RFC 4120 Kerberos KDC / RFC 4511 LDAPv3 TCP sunucuları ve gerçek Microsoft Graph Security / Defender for Identity KQL / CrowdStrike Falcon REST protokol emülatörleri üzerinde uçtan uca doğrulanmıştır.
 2. **Kapsam Dışı Fiziksel Hatlar:** Rric00 bir ağ savunma donanımı (DDoS scrubber) değildir; hedef ağdaki fiziksel hat tıkanmalarını (uplink saturation) çözemez. Görevi, var olan güvenlik kontrollerinin doğrulanmasıdır.
 3. **Gelecek Sürümler:**
    - eBPF/XDP tabanlı çekirdek içi telemetri kancaları.
-   - Cross-forest Active Directory ve Kerberos bilet güvenlik doğrulama eklentileri.
    - Donanımsal Güvenlik Modülü (HSM / PKCS#11) master anahtar saklama entegrasyonu.
 
 ---

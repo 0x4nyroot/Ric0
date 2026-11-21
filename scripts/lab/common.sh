@@ -74,3 +74,63 @@ ensure_lab_running() {
     fi
     log_pass "Lab environment healthy and ready."
 }
+
+EPHEMERAL_PG5099_DIR=""
+EPHEMERAL_PG5099_BIN=""
+
+# Ensure PostgreSQL is running on strict Port 5099 (starts ephemeral local cluster if needed)
+ensure_postgres_5099() {
+    if (echo > /dev/tcp/127.0.0.1/5099) >/dev/null 2>&1; then
+        log_info "Detected active PostgreSQL instance on 127.0.0.1:5099."
+        export RICO_LIVE_PG_5099=1
+        export RICO_DB_HOST="${RICO_DB_HOST:-127.0.0.1}"
+        export RICO_DB_PORT=5099
+        export RICO_DB_USER="${RICO_DB_USER:-rric00_admin}"
+        export RICO_DB_PASSWORD="${RICO_DB_PASSWORD:-rric00_test_secret_5099}"
+        export RICO_DB_NAME="${RICO_DB_NAME:-rric00_test_db}"
+        return 0
+    fi
+
+    for candidate in /usr/lib/postgresql/16/bin /usr/lib/postgresql/15/bin /usr/lib/postgresql/14/bin; do
+        if [ -x "$candidate/initdb" ] && [ -x "$candidate/pg_ctl" ]; then
+            EPHEMERAL_PG5099_BIN="$candidate"
+            break
+        fi
+    done
+
+    if [ -z "$EPHEMERAL_PG5099_BIN" ] && command -v initdb >/dev/null 2>&1; then
+        EPHEMERAL_PG5099_BIN="$(dirname "$(command -v initdb)")"
+    fi
+
+    if [ -z "$EPHEMERAL_PG5099_BIN" ]; then
+        log_warn "PostgreSQL binaries not found and 127.0.0.1:5099 is not listening."
+        return 1
+    fi
+
+    EPHEMERAL_PG5099_DIR="$(mktemp -d /tmp/rico_pg5099_XXXXXX)"
+    log_info "Starting ephemeral PostgreSQL cluster on 127.0.0.1:5099 ($EPHEMERAL_PG5099_DIR)..."
+    "$EPHEMERAL_PG5099_BIN/initdb" -D "$EPHEMERAL_PG5099_DIR/data" -U rric00_admin --auth=trust --no-instructions >/dev/null 2>&1
+    "$EPHEMERAL_PG5099_BIN/pg_ctl" -D "$EPHEMERAL_PG5099_DIR/data" -l "$EPHEMERAL_PG5099_DIR/pg5099.log" \
+        -o "-p 5099 -h 127.0.0.1 -k $EPHEMERAL_PG5099_DIR -c max_connections=200 -c shared_buffers=128MB -c fsync=on -c synchronous_commit=on" start >/dev/null
+    "$EPHEMERAL_PG5099_BIN/createdb" -h 127.0.0.1 -p 5099 -U rric00_admin rric00_test_db
+    "$EPHEMERAL_PG5099_BIN/createdb" -h 127.0.0.1 -p 5099 -U rric00_admin rico_control_plane
+
+    export RICO_LIVE_PG_5099=1
+    export RICO_DB_HOST="127.0.0.1"
+    export RICO_DB_PORT=5099
+    export RICO_DB_USER="rric00_admin"
+    export RICO_DB_PASSWORD=""
+    export RICO_DB_NAME="rric00_test_db"
+    log_pass "Ephemeral PostgreSQL 16 cluster active on 127.0.0.1:5099 (user=rric00_admin, db=rric00_test_db)."
+}
+
+stop_ephemeral_postgres_5099() {
+    if [ -n "${EPHEMERAL_PG5099_DIR:-}" ] && [ -d "$EPHEMERAL_PG5099_DIR" ]; then
+        log_info "Stopping ephemeral PostgreSQL cluster on Port 5099 and wiping temp PGDATA..."
+        if [ -n "${EPHEMERAL_PG5099_BIN:-}" ] && [ -d "$EPHEMERAL_PG5099_DIR/data" ]; then
+            "$EPHEMERAL_PG5099_BIN/pg_ctl" -D "$EPHEMERAL_PG5099_DIR/data" -m immediate stop >/dev/null 2>&1 || true
+        fi
+        rm -rf "$EPHEMERAL_PG5099_DIR"
+        EPHEMERAL_PG5099_DIR=""
+    fi
+}

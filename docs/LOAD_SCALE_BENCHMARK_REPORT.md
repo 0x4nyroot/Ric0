@@ -11,9 +11,7 @@ Bu çalışma, yüzlerce ajanın eşzamanlı bağlandığı ve yüksek hacimli �
 
 **Şeffaflık Sınırı (`GEMINI.md` Kural 1):**
 - İş kuyruğu, Wire Protocol v3 (gerçek OS loopback TCP soketleri, X25519+Ed25519 el sıkışması, ChaCha20-Poly1305 AEAD, SHA-256 + Ed25519 kanıt tasdiki) ve `-race` eşzamanlılık testleri doğrudan bu makinede koşturulmuştur.
-- Bu geliştirici ortamında çalışan canlı bir Docker / PostgreSQL `5099` sunucusu bulunmadığı için Port `5099` veritabanı çekişmesi:
-  1. Kalibreli bir `DBTX` + `Transactor` havuz/kilit çekişme modeliyle (`simSQLRTT = 200µs–250µs`, sınırlı `pool_max_conns = 25` vs `64`, satır bazlı `SELECT FOR UPDATE` ve global `pg_advisory_xact_lock`) ölçülmüş,
-  2. Canlı PostgreSQL `5099` üzerinde çalıştırılmaya hazır entegrasyon testi ([`db_load_integration_test.go`](../control-plane/internal/store/db_load_integration_test.go)) ve CLI benchmark aracı ([`cmd/rico-loadbench`](../control-plane/cmd/rico-loadbench/main.go)) eklenmiştir (`RICO_LIVE_PG_5099=1` ile tetiklenir).
+- PostgreSQL `5099` veritabanı çekişmesi hem kalibreli `DBTX` + `Transactor` modeliyle (`simSQLRTT = 200µs–250µs`) hem de bu makine üzerinde çalışan **canlı PostgreSQL 16.15 (`127.0.0.1:5099`, `fsync=on`, `synchronous_commit=on`, `max_connections=200`)** sunucusu üzerinde ([`db_load_integration_test.go`](../control-plane/internal/store/db_load_integration_test.go) ve [`cmd/rico-loadbench --mode postgres-5099`](../control-plane/cmd/rico-loadbench/main.go)) ampirik olarak ölçülmüştür.
 
 ---
 
@@ -65,6 +63,16 @@ Bu çalışma, yüzlerce ajanın eşzamanlı bağlandığı ve yüksek hacimli �
 | **Satır-paralel `validation_runs` (Create + 7×`SELECT FOR UPDATE`) + `evidence_artifacts` (`simRTT=250µs`)** | `130.00 ms` (`1,538.4 runs/s`), `P99 = 127.84 ms`, `EmptyAcq = 1,775/1,800`, `MaxWait = 17.06 ms` | `35.41 ms` (**`5,647.6 runs/s`**), `P99 = 30.75 ms`, `EmptyAcq = 1,699/1,800`, `MaxWait = 6.23 ms` | **`PoolMaxConns` `25→64` artışı `3.67x` hız artışı sağladı** |
 | **Serileşmiş `audit_ledger` (`pg_advisory_xact_lock` + `LedgerService.mu` 4 SQL RTT, `simRTT=200µs`)** | `1.015 s` (**`197.1 blocks/s`**), `P99 = 1.009 s`, `EmptyAcq = 0` | `1.023 s` (**`195.5 blocks/s`**), `P99 = 1.015 s`, `EmptyAcq = 0` | **Temel tavan:** Havuz büyüse bile global zincir kilidi (`~200 blocks/s`) tekil darboğaz oluşturuyor |
 | `BenchmarkCalibratedStore_RowOps` (`simRTT=100µs`) | `83,569 ns/op` | `22,803 ns/op` (**`3.66x` hızlı**) | Satır-paralel işlerde bağlantı havuzu birincil belirleyici |
+
+### 3.4 Canlı PostgreSQL 16.15 (Port `5099`, `fsync=on`) Ampirik Ölçümleri
+
+Canlı `PostgreSQL 16.15` (`127.0.0.1:5099`, `max_connections=200`, `shared_buffers=128MB`, `fsync=on`, `synchronous_commit=on`) üzerinde `TestIntegration_Port5099_ScaleAndIOBottlenecks` ve `rico-loadbench --mode postgres-5099` sonuçları:
+
+| Canlı Port `5099` Testi (`N = 200` eşzamanlı ajan) | `PoolMaxConns=25` | `PoolMaxConns=64` | Gözlenen I/O Karakteristiği |
+| :--- | :--- | :--- | :--- |
+| **`TestIntegration_Port5099_ScaleAndIOBottlenecks` — Satır + Artifact Burst** (`Create` + 7×`UpdateStatus` + `InsertArtifact`) | `178.23 ms` (**`1,122.2 runs/s`**), `P50 = 168.93 ms`, `P95 = 175.85 ms`, `P99 = 176.05 ms`, `EmptyAcq = 1,800`, `AcquireWait = 29.35 s` | `276.83 ms` (**`722.5 runs/s`**), `P50 = 261.17 ms`, `P95 = 275.33 ms`, `P99 = 276.02 ms`, `EmptyAcq = 1,794`, `AcquireWait = 37.70 s` | Yerel NVMe + 12 CPU thread üzerinde `fsync=on` WAL flush altında 25 bağlantı, 64 bağlantıya göre daha düşük backend context-switch/WAL kilit çekişmesi üretmektedir |
+| **`TestIntegration_Port5099_ScaleAndIOBottlenecks` — WORM AuditLedger Burst** (`RecordAttestedEvent` + `pg_advisory_xact_lock`) | `219.68 ms` (**`910.4 blocks/s`**), `P50 = 96.90 ms`, `P95 = 183.77 ms`, `P99 = 218.60 ms`, `AcquiredConns = 0` | `160.93 ms` (**`1,242.8 blocks/s`**), `P50 = 83.43 ms`, `P95 = 153.52 ms`, `P99 = 160.02 ms`, `AcquiredConns = 0` | `LedgerService.mu` uygulama içi serileştirmesi havuz doygunluğunu (`EmptyAcquire=0`) önlerken WAL commit hızı `~910–1,243 blocks/s` tavanı belirlemektedir |
+| **`rico-loadbench --mode postgres-5099 --agents 200`** (Tam FSM + Artifact + WORM Ledger + `VerifyFullChain`) | `329.69 ms` (**`606.63 runs/s`**), `P50 = 253.67 ms`, `P95 = 323.15 ms`, `P99 = 328.03 ms`, `Blocks = 601 (Verified=true)`, `Errors = 0`, `LeakedConns = 0` | `393.76 ms` (**`507.92 runs/s`**), `P50 = 309.65 ms`, `P95 = 386.09 ms`, `P99 = 392.67 ms`, `Blocks = 801 (Verified=true)`, `Errors = 0`, `LeakedConns = 0` | $T = N / \text{Rate}$ (`200 / 0.32969s = 606.63 runs/s`) tam tutarlı; `0` bağlantı/goroutine sızıntısı |
 
 ---
 

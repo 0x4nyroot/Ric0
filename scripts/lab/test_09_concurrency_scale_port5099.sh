@@ -34,13 +34,16 @@ go run ./cmd/rico-loadbench --mode wire-memory --agents 300 --workers 64 --chunk
 go run ./cmd/rico-loadbench --mode wire-memory --agents 300 --workers 64 --chunks 2 --chunk-bytes 4096 --telemetry 3 --sim-db-rtt 200us --pool-max-conns 25
 go run ./cmd/rico-loadbench --mode wire-memory --agents 300 --workers 64 --chunks 2 --chunk-bytes 4096 --telemetry 3 --sim-db-rtt 200us --pool-max-conns 64
 
+ensure_postgres_5099 || true
+trap stop_ephemeral_postgres_5099 EXIT
+
 if [ "${RICO_LIVE_PG_5099:-0}" = "1" ]; then
     log_info "5. Running LIVE PostgreSQL Port 5099 scale integration test..."
     go test -v -tags=integration -run "TestIntegration_Port5099_ScaleAndIOBottlenecks" ./internal/store/ -count=1
-    go run ./cmd/rico-loadbench --mode postgres-5099 --agents 200 --pool-max-conns 25
-    go run ./cmd/rico-loadbench --mode postgres-5099 --agents 200 --pool-max-conns 64
+    go run ./cmd/rico-loadbench --mode postgres-5099 --agents 200 --pool-max-conns 25 --db-user "${RICO_DB_USER:-rric00_admin}" --db-pass "${RICO_DB_PASSWORD:-}" --db-name "${RICO_DB_NAME:-rric00_test_db}"
+    go run ./cmd/rico-loadbench --mode postgres-5099 --agents 200 --pool-max-conns 64 --db-user "${RICO_DB_USER:-rric00_admin}" --db-pass "${RICO_DB_PASSWORD:-}" --db-name "${RICO_DB_NAME:-rric00_test_db}"
 else
-    log_warn "5. Live PostgreSQL Port 5099 test skipped (set RICO_LIVE_PG_5099=1 when PostgreSQL :5099 is active)."
+    log_warn "5. Live PostgreSQL Port 5099 test skipped (PostgreSQL not installed and Port 5099 not active)."
 fi
 
 log_pass "Multi-hundred-agent concurrency, Wire v3 scale, and Port 5099 I/O bottleneck suite passed!"

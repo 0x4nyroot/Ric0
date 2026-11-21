@@ -751,7 +751,13 @@ func runPostgresLoadBench(cfg BenchConfig) (*BenchmarkReport, error) {
 	if err := pool.Ping(ctx); err != nil {
 		return nil, fmt.Errorf("ping Port 5099 PostgreSQL: %w", err)
 	}
-	migrator := store.NewMigrator(pool, cfg.Migrations)
+	migrationsDir := cfg.Migrations
+	if _, statErr := os.Stat(migrationsDir); statErr != nil && migrationsDir == "deployments/migrations" {
+		if _, parentErr := os.Stat("../deployments/migrations"); parentErr == nil {
+			migrationsDir = "../deployments/migrations"
+		}
+	}
+	migrator := store.NewMigrator(pool, migrationsDir)
 	if _, err := migrator.Up(); err != nil {
 		return nil, fmt.Errorf("migrate up: %w", err)
 	}
