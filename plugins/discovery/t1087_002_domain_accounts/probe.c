@@ -67,7 +67,7 @@ static int probe_t1087_002_execute(rico_probe_ctx_t *ctx) {
         }
     }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     uint32_t restrict_anon = 0, restrict_sam = 0;
     bool has_anon = (rico_probe_read_reg_dword(
         RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\Lsa",

@@ -51,15 +51,15 @@ static int probe_t1558_001_execute(rico_probe_ctx_t *ctx) {
             kdc_probed = true;
             /* RFC 4120 TCP length-prefixed ASN.1 DER KRB_AS_REQ probing TGT MaxTicketAge / AES256 policy */
             static const uint8_t krb_as_req_tgt[] = {
-                0x00, 0x00, 0x00, 0x36,
-                0x6A, 0x34, 0x30, 0x32,
+                0x00, 0x00, 0x00, 0x3A,
+                0x6A, 0x38, 0x30, 0x36,
                 0xA1, 0x03, 0x02, 0x01, 0x05,
                 0xA2, 0x03, 0x02, 0x01, 0x0A,
-                0xA4, 0x26, 0x30, 0x24,
+                0xA4, 0x2A, 0x30, 0x28,
                 0xA0, 0x07, 0x03, 0x05, 0x00, 0x40, 0x81, 0x00, 0x10,
-                0xA2, 0x0E, 0x1B, 0x0C, 'C','O','R','P','.','R','R','I','C','0','0',
+                0xA2, 0x0E, 0x1B, 0x0C, 'R','R','I','C','0','0','.','L','O','C','A','L',
                 0xA3, 0x06, 0x1B, 0x04, 'T','1','5','1',
-                0xA8, 0x03, 0x02, 0x01, 0x12 /* etype = 18 (aes256-cts-hmac-sha1-96) */
+                0xA8, 0x05, 0x30, 0x03, 0x02, 0x01, 0x12 /* etype = 18 (aes256-cts-hmac-sha1-96) */
             };
             char rx_buf[256] = {0};
             size_t rx_len = 0;
@@ -73,7 +73,7 @@ static int probe_t1558_001_execute(rico_probe_ctx_t *ctx) {
         }
     }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     uint32_t max_tkt_age = 0;
     bool has_max_tkt = (rico_probe_read_reg_dword(
         RICO_REG_HKLM,

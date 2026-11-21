@@ -35,7 +35,52 @@ static int probe_t1003_006_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1003_006_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-#if defined(_WIN32)
+    if (ctx->params_json &&
+        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
+         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
+         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
+        return rico_probe_exec_boundary_audit(
+            ctx, "T1003.006", RICO_REG_HKLM,
+            "SYSTEM\\CurrentControlSet\\Services\\NTDS\\Parameters",
+            "/etc/samba/smb.conf", "/etc/krb5.conf");
+    }
+
+    char target_host[256] = {0};
+    int ldap_port = 389;
+    bool port_explicit = false;
+    rico_probe_resolve_target_params(ctx, target_host, sizeof(target_host),
+                                     &ldap_port, &port_explicit, 389);
+    if (ctx->params_json) {
+        int64_t custom_ldap = rico_probe_param_get_int(ctx->params_json, "ldap_port", 0);
+        if (custom_ldap > 0 && custom_ldap <= 65535) {
+            ldap_port = (int)custom_ldap;
+            port_explicit = true;
+        }
+    }
+
+    bool ldap_probed = false;
+    bool ldap_reachable = false;
+    size_t ldap_rx_len = 0;
+    if (port_explicit ||
+        (ctx->params_json && (strstr(ctx->params_json, "\"target_host\"") != NULL ||
+                              strstr(ctx->params_json, "\"forest_domain\"") != NULL))) {
+        ldap_probed = true;
+        /* Anonymous LDAP RootDSE Bind/Search probe (RFC 4511) when DC host/port specified */
+        const uint8_t rootdse_search[] = {
+            0x30U, 0x25U, 0x02U, 0x01U, 0x01U, 0x63U, 0x20U,
+            0x04U, 0x00U, 0x0AU, 0x01U, 0x00U, 0x0AU, 0x01U, 0x00U,
+            0x02U, 0x01U, 0x00U, 0x02U, 0x01U, 0x00U, 0x01U, 0x01U, 0x00U,
+            0x87U, 0x0BU, 'o', 'b', 'j', 'e', 'c', 't', 'C', 'l', 'a', 's', 's',
+            0x30U, 0x00U
+        };
+        char rx_buf[128] = {0};
+        (void)rico_probe_tcp_exchange(
+            target_host, ldap_port, 1200,
+            rootdse_search, sizeof(rootdse_search),
+            &ldap_reachable, rx_buf, sizeof(rx_buf), &ldap_rx_len);
+    }
+
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     char raw_root_dom[256] = {0};
     (void)rico_probe_read_reg_str(
         RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Services\\NTDS\\Parameters",
@@ -56,7 +101,7 @@ static int probe_t1003_006_execute(rico_probe_ctx_t *ctx) {
     const char *verdict;
     if (dit_exists && !dit_blocked) {
         verdict = "NTDS_DIT_WRITABLE_ON_DC";
-    } else if (raw_root_dom[0] != '\0' || dit_exists) {
+    } else if (raw_root_dom[0] != '\0' || dit_exists || ldap_reachable) {
         verdict = "AD_DC_REPLICATION_SURFACE_ACTIVE";
     } else {
         verdict = "NON_DC_HOST_OR_REPLICATION_ABSENT";
@@ -70,25 +115,18 @@ static int probe_t1003_006_execute(rico_probe_ctx_t *ctx) {
              "{\"target_os\":\"windows\",\"technique_id\":\"T1003.006\","
              "\"root_domain\":\"%s\",\"strict_replication_consistency\":%u,"
              "\"restrict_anonymous\":%u,\"ntds_dit_status\":\"%s\","
-             "\"ntds_dit_exists\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "\"ntds_dit_exists\":%s,\"ldap_port\":%d,\"ldap_probed\":%s,\"ldap_reachable\":%s,\"ldap_rx_bytes\":%zu,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              safe_dom, (unsigned)(has_strict ? strict_repl : 0U),
              (unsigned)(has_anon ? restrict_anon : 0U),
              rico_probe_path_status_str(st_dit),
-             dit_exists ? "true" : "false", verdict);
+             dit_exists ? "true" : "false",
+             ldap_port, ldap_probed ? "true" : "false", ldap_reachable ? "true" : "false", ldap_rx_len,
+             verdict);
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "T1003.006 AD DC replication audit: %s", verdict);
     return RICO_PROBE_OK;
 #else
-    if (ctx->params_json &&
-        (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
-         strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
-         strstr(ctx->params_json, "\"target_path\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx, "T1003.006", RICO_REG_HKLM,
-            "SYSTEM\\CurrentControlSet\\Services\\NTDS\\Parameters",
-            "/etc/samba/smb.conf", "/etc/krb5.conf");
-    }
-
     bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/samba/smb.conf", &p1_exists, &p1_blocked);
 
@@ -107,31 +145,6 @@ static int probe_t1003_006_execute(rico_probe_ctx_t *ctx) {
     char matched_tok[64] = {0};
     (void)rico_probe_scan_file_tokens("/etc/samba/smb.conf", dc_tokens, 3,
                                       &dc_matched, &smb_bytes, matched_tok, sizeof(matched_tok));
-
-    char target_host[256] = {0};
-    int ldap_port = 389;
-    bool port_explicit = false;
-    rico_probe_resolve_target_params(ctx, target_host, sizeof(target_host),
-                                     &ldap_port, &port_explicit, 389);
-
-    bool ldap_reachable = false;
-    size_t ldap_rx_len = 0;
-    if (port_explicit ||
-        (ctx->params_json && strstr(ctx->params_json, "\"target_host\"") != NULL)) {
-        /* Anonymous LDAP RootDSE Bind/Search probe (RFC 4511) when DC host/port specified */
-        const uint8_t rootdse_search[] = {
-            0x30U, 0x25U, 0x02U, 0x01U, 0x01U, 0x63U, 0x20U,
-            0x04U, 0x00U, 0x0AU, 0x01U, 0x00U, 0x0AU, 0x01U, 0x00U,
-            0x02U, 0x01U, 0x00U, 0x02U, 0x01U, 0x00U, 0x01U, 0x01U, 0x00U,
-            0x87U, 0x0BU, 'o', 'b', 'j', 'e', 'c', 't', 'C', 'l', 'a', 's', 's',
-            0x30U, 0x00U
-        };
-        char rx_buf[128] = {0};
-        (void)rico_probe_tcp_exchange(
-            target_host, ldap_port, 1200,
-            rootdse_search, sizeof(rootdse_search),
-            &ldap_reachable, rx_buf, sizeof(rx_buf), &ldap_rx_len);
-    }
 
     const char *verdict;
     if (sam_exists && sam_readable && geteuid() != 0) {
@@ -154,9 +167,7 @@ static int probe_t1003_006_execute(rico_probe_ctx_t *ctx) {
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
              dc_matched ? "true" : "false", smb_bytes,
              sam_exists ? "true" : "false", sam_readable ? "true" : "false",
-             ldap_port,
-             (port_explicit || (ctx->params_json && strstr(ctx->params_json, "\"target_host\"") != NULL))
-                 ? "true" : "false",
+             ldap_port, ldap_probed ? "true" : "false",
              ldap_reachable ? "true" : "false", ldap_rx_len, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);

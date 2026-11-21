@@ -194,8 +194,12 @@ func (p *CrowdStrikeProvider) QueryDetections(ctx context.Context, query Detecti
 		verdict := VerdictDetected
 		ruleName := ""
 		title := "CrowdStrike Falcon Detection"
+		var techList []string
 
 		for _, b := range res.Behaviors {
+			if b.Technique != "" {
+				techList = append(techList, b.Technique)
+			}
 			if b.RuleName != "" {
 				ruleName = b.RuleName
 				title = b.RuleName
@@ -204,6 +208,9 @@ func (p *CrowdStrikeProvider) QueryDetections(ctx context.Context, query Detecti
 			if (b.PatternDisposition & 0x07) != 0 {
 				verdict = VerdictBlocked
 			}
+		}
+		if query.TechniqueID != "" && len(techList) > 0 && !techniqueMatchesList(query.TechniqueID, techList) {
+			continue
 		}
 
 		detectedAt := res.CreatedTimestamp

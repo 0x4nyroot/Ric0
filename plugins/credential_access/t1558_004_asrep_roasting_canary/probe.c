@@ -57,15 +57,15 @@ static int probe_t1558_004_execute(rico_probe_ctx_t *ctx) {
             kdc_probed = true;
             /* RFC 4120 TCP length-prefixed ASN.1 DER KRB_AS_REQ omitting PA-ENC-TIMESTAMP pre-auth */
             static const uint8_t krb_as_req_nopreauth[] = {
-                0x00, 0x00, 0x00, 0x36,
-                0x6A, 0x34, 0x30, 0x32,
+                0x00, 0x00, 0x00, 0x3A,
+                0x6A, 0x38, 0x30, 0x36,
                 0xA1, 0x03, 0x02, 0x01, 0x05,
                 0xA2, 0x03, 0x02, 0x01, 0x0A,
-                0xA4, 0x26, 0x30, 0x24,
+                0xA4, 0x2A, 0x30, 0x28,
                 0xA0, 0x07, 0x03, 0x05, 0x00, 0x40, 0x81, 0x00, 0x10,
-                0xA2, 0x0E, 0x1B, 0x0C, 'C','O','R','P','.','R','R','I','C','0','0',
+                0xA2, 0x0E, 0x1B, 0x0C, 'R','R','I','C','0','0','.','L','O','C','A','L',
                 0xA3, 0x06, 0x1B, 0x04, 'T','1','5','4',
-                0xA8, 0x03, 0x02, 0x01, 0x12
+                0xA8, 0x05, 0x30, 0x03, 0x02, 0x01, 0x12
             };
             char rx_buf[256] = {0};
             size_t rx_len = 0;
@@ -85,12 +85,36 @@ static int probe_t1558_004_execute(rico_probe_ctx_t *ctx) {
         }
     }
 
-#if defined(_WIN32)
-    (void)kdc_probed; (void)kdc_reachable; (void)preauth_enforced; (void)kdc_err_code;
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1558.004", RICO_REG_HKLM,
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
+    uint32_t def_etype = 0;
+    bool has_def = (rico_probe_read_reg_dword(
+        RICO_REG_HKLM,
         "SYSTEM\\CurrentControlSet\\Control\\Lsa\\Kerberos\\Parameters",
-        "/etc/krb5.conf", "/etc/krb5kdc/kdc.conf");
+        "DefaultEncryptionType",
+        &def_etype) == 0);
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM,
+        "SYSTEM\\CurrentControlSet\\Control\\Lsa\\Kerberos\\Parameters");
+    bool weak_crypto = (has_def && def_etype == 23U);
+    const char *verdict = weak_crypto ? "WEAK_KRB_CRYPTO_ENABLED" : rico_probe_reg_verdict(reg_st);
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1558.004\","
+             "\"kerberos_reg_status\":\"%s\",\"default_encryption_type\":%u,\"allow_weak_crypto\":%s,"
+             "\"kdc_probed\":%s,\"kdc_reachable\":%s,\"kdc_preauth_enforced\":%s,\"kdc_error_code\":%d,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(reg_st),
+             (unsigned int)(has_def ? def_etype : 0U),
+             weak_crypto ? "true" : "false",
+             kdc_probed ? "true" : "false",
+             kdc_reachable ? "true" : "false",
+             preauth_enforced ? "true" : "false",
+             kdc_err_code,
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1558.004 Windows AS-REP Roasting pre-auth/crypto audit: %s", verdict);
+    return RICO_PROBE_OK;
 #else
     bool p1_exists = false;
     bool p1_blocked = true;

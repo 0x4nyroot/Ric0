@@ -35,33 +35,6 @@ static int probe_t1482_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1482_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-#if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1482", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters",
-        "/etc/krb5.conf", "/etc/samba/smb.conf");
-#else
-    bool p1_exists = false;
-    bool p1_blocked = true;
-    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/krb5.conf", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
-    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/samba/smb.conf", &p2_exists, &p2_blocked);
-
-    bool krb5_readable = false;
-    bool default_realm_set = false;
-    char krb_buf[4096];
-    size_t krb_len = 0;
-    if (rico_probe_read_text_bounded("/etc/krb5.conf", krb_buf, sizeof(krb_buf), &krb_len) == 0 && krb_len > 0) {
-        krb5_readable = true;
-        char realm_tok[64];
-        memset(realm_tok, 0, sizeof(realm_tok));
-        default_realm_set = rico_probe_extract_kv_token(krb_buf, "default_realm", realm_tok, sizeof(realm_tok));
-        rico_probe_secure_zero(realm_tok, sizeof(realm_tok));
-    }
-    rico_probe_secure_zero(krb_buf, sizeof(krb_buf));
-
     bool ldap_probed = false, ldap_reachable = false, forest_trust_detected = false;
     size_t ldap_rx_len = 0;
     if (ctx->params_json) {
@@ -99,6 +72,56 @@ static int probe_t1482_execute(rico_probe_ctx_t *ctx) {
             }
         }
     }
+
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
+    uint32_t req_sign = 0;
+    bool has_sign = (rico_probe_read_reg_dword(
+        RICO_REG_HKLM,
+        "SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters",
+        "RequireSignOrSeal",
+        &req_sign) == 0);
+    rico_probe_path_status_t reg_st = rico_probe_audit_reg_write(
+        RICO_REG_HKLM,
+        "SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters");
+    const char *verdict = rico_probe_reg_verdict(reg_st);
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"windows\",\"technique_id\":\"T1482\","
+             "\"netlogon_reg_status\":\"%s\",\"require_sign_or_seal\":%u,"
+             "\"ldap_probed\":%s,\"ldap_reachable\":%s,\"forest_trust_detected\":%s,\"ldap_rx_bytes\":%zu,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             rico_probe_path_status_str(reg_st),
+             (unsigned int)(has_sign ? req_sign : 0U),
+             ldap_probed ? "true" : "false",
+             ldap_reachable ? "true" : "false",
+             forest_trust_detected ? "true" : "false",
+             ldap_rx_len,
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1482 Windows domain trust/Netlogon audit: %s", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false;
+    bool p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/krb5.conf", &p1_exists, &p1_blocked);
+
+    bool p2_exists = false;
+    bool p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/samba/smb.conf", &p2_exists, &p2_blocked);
+
+    bool krb5_readable = false;
+    bool default_realm_set = false;
+    char krb_buf[4096];
+    size_t krb_len = 0;
+    if (rico_probe_read_text_bounded("/etc/krb5.conf", krb_buf, sizeof(krb_buf), &krb_len) == 0 && krb_len > 0) {
+        krb5_readable = true;
+        char realm_tok[64];
+        memset(realm_tok, 0, sizeof(realm_tok));
+        default_realm_set = rico_probe_extract_kv_token(krb_buf, "default_realm", realm_tok, sizeof(realm_tok));
+        rico_probe_secure_zero(realm_tok, sizeof(realm_tok));
+    }
+    rico_probe_secure_zero(krb_buf, sizeof(krb_buf));
 
     const char *verdict = rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];

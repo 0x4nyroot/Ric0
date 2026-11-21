@@ -51,15 +51,15 @@ static int probe_t1558_002_execute(rico_probe_ctx_t *ctx) {
             kdc_probed = true;
             /* RFC 4120 TCP length-prefixed ASN.1 DER KRB_TGS_REQ (tag 0x6C) probing PAC validation */
             static const uint8_t krb_tgs_req_pac[] = {
-                0x00, 0x00, 0x00, 0x36,
-                0x6C, 0x34, 0x30, 0x32,
+                0x00, 0x00, 0x00, 0x3A,
+                0x6C, 0x38, 0x30, 0x36,
                 0xA1, 0x03, 0x02, 0x01, 0x05,
                 0xA2, 0x03, 0x02, 0x01, 0x0C, /* msg-type = KRB_TGS_REQ (12) */
-                0xA4, 0x26, 0x30, 0x24,
+                0xA4, 0x2A, 0x30, 0x28,
                 0xA0, 0x07, 0x03, 0x05, 0x00, 0x40, 0x81, 0x00, 0x10,
-                0xA2, 0x0E, 0x1B, 0x0C, 'C','O','R','P','.','R','R','I','C','0','0',
+                0xA2, 0x0E, 0x1B, 0x0C, 'R','R','I','C','0','0','.','L','O','C','A','L',
                 0xA3, 0x06, 0x1B, 0x04, 'T','1','5','2',
-                0xA8, 0x03, 0x02, 0x01, 0x12
+                0xA8, 0x05, 0x30, 0x03, 0x02, 0x01, 0x12
             };
             char rx_buf[256] = {0};
             size_t rx_len = 0;
@@ -73,7 +73,7 @@ static int probe_t1558_002_execute(rico_probe_ctx_t *ctx) {
         }
     }
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     uint32_t pac_val = 0;
     bool has_pac = (rico_probe_read_reg_dword(
         RICO_REG_HKLM,

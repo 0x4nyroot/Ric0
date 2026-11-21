@@ -35,7 +35,7 @@ static int probe_t1550_002_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1550_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     uint32_t lm_level = 0;
     bool has_lm = (rico_probe_read_reg_dword(
         RICO_REG_HKLM,

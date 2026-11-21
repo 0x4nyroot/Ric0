@@ -97,9 +97,9 @@ func startSimulatedADForestEnvironment(t *testing.T) *simulatedADForestEnvironme
 
 		var alerts []map[string]any
 		for idx, ev := range snapshot {
-			svcSource := "microsoftDefenderForIdentity"
-			if !onlyMDI && idx%2 == 1 {
-				svcSource = "microsoftDefenderForEndpoint"
+			svcSource := "microsoftDefenderForEndpoint"
+			if onlyMDI {
+				svcSource = "microsoftDefenderForIdentity"
 			}
 			alerts = append(alerts, map[string]any{
 				"id":               fmt.Sprintf("ad-alert-%d-%s", idx+1, ev.TechniqueID),
@@ -174,8 +174,8 @@ func startSimulatedADForestEnvironment(t *testing.T) *simulatedADForestEnvironme
 		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
 	})
 
-	// CrowdStrike Falcon XDR Alerts v1 (/alerts/queries/alerts/v1 and /alerts/entities/alerts/v2)
-	mux.HandleFunc("/alerts/queries/alerts/v1", func(w http.ResponseWriter, r *http.Request) {
+	// CrowdStrike Falcon XDR Detections API (/detects/queries/detects/v1 and /detects/entities/summaries/GET/v1)
+	mux.HandleFunc("/detects/queries/detects/v1", func(w http.ResponseWriter, r *http.Request) {
 		env.mu.RLock()
 		snapshot := append([]adForestSensorEvent(nil), env.events...)
 		env.mu.RUnlock()
@@ -187,7 +187,7 @@ func startSimulatedADForestEnvironment(t *testing.T) *simulatedADForestEnvironme
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"resources": ids})
 	})
-	mux.HandleFunc("/alerts/entities/alerts/v2", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/detects/entities/summaries/GET/v1", func(w http.ResponseWriter, r *http.Request) {
 		env.mu.RLock()
 		snapshot := append([]adForestSensorEvent(nil), env.events...)
 		env.mu.RUnlock()
@@ -195,17 +195,19 @@ func startSimulatedADForestEnvironment(t *testing.T) *simulatedADForestEnvironme
 		var resources []map[string]any
 		for idx, ev := range snapshot {
 			resources = append(resources, map[string]any{
-				"composite_id":        fmt.Sprintf("cs-xdr-%d-%s", idx+1, ev.TechniqueID),
-				"name":                fmt.Sprintf("Falcon XDR Identity Protection: %s (%s)", ev.TechniqueID, ev.Protocol),
-				"description":         fmt.Sprintf("Cross-forest AD sensor on %s observed %s", ev.DomainController, ev.TechniqueID),
-				"severity_name":       "Critical",
-				"technique_id":        ev.TechniqueID,
-				"tactic":              "Credential Access",
-				"status":              "closed",
-				"created_timestamp":   ev.ObservedAt.UTC().Format(time.RFC3339),
-				"local_ip":            "127.0.0.1",
-				"hostname":            ev.DomainController,
-				"pattern_disposition": 2048, // Process/ticket blocked by Falcon Identity Protection
+				"detection_id":             fmt.Sprintf("cs-xdr-%d-%s", idx+1, ev.TechniqueID),
+				"max_severity_displayname": "Critical",
+				"status":                   "closed",
+				"created_timestamp":        ev.ObservedAt.UTC().Format(time.RFC3339),
+				"behaviors": []map[string]any{
+					{
+						"tactic":              "Credential Access",
+						"technique":           ev.TechniqueID,
+						"rule_name":           fmt.Sprintf("Falcon XDR Identity Protection: %s (%s)", ev.TechniqueID, ev.Protocol),
+						"description":         fmt.Sprintf("Cross-forest AD sensor on %s observed %s", ev.DomainController, ev.TechniqueID),
+						"pattern_disposition": 3, // Bit 1 (block) | Bit 2 (kill_process) -> VerdictBlocked
+					},
+				},
 			})
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -487,7 +489,7 @@ func TestMultiOS_WindowsHAL_And_ActiveDirectoryKerberos_EDR_DefenderForIdentity_
 	engine.RegisterProvider(mdeProv)
 	engine.RegisterProvider(csProv)
 
-	// 4. Execute Pure C Runner across the 9 Active Directory & Kerberos MITRE ATT&CK Probes against the AD Forest
+	// 4. Execute Pure C Runner across the 10 Active Directory & Kerberos MITRE ATT&CK Probes against the AD Forest
 	runnerBin := filepath.Join(runnerDir, "bin", "rico-runner")
 	kdcPort := adForest.KDCPort()
 	ldapPort := adForest.LDAPPort()
@@ -635,9 +637,28 @@ func TestMultiOS_WindowsHAL_And_ActiveDirectoryKerberos_EDR_DefenderForIdentity_
 			t.Fatalf("expected VerdictBlocked for %s across MDI/MDE/CrowdStrike XDR, got %s (alerts=%d)",
 				tc.techniqueID, summary.Verdict, summary.TotalAlerts)
 		}
-		// Expect at least 2 distinct records (MDI alerts_v2 + MDI KQL hunting + CrowdStrike Falcon XDR)
-		if summary.TotalAlerts < 2 || summary.DossierHash == "" {
-			t.Fatalf("expected >= 2 correlated XDR/MDI records and non-empty DossierHash for %s, got alerts=%d hash=%q",
+		// Verify all 3 providers (MDI alerts_v2 + MDI KQL hunting + MDE + CrowdStrike Falcon) correlated records
+		var hasMDIAlert, hasMDIHunt, hasMDE, hasCrowdStrike bool
+		for _, rec := range summary.Records {
+			switch rec.Source {
+			case detection.SourceDefenderIdentity:
+				if strings.HasPrefix(rec.ID, "mdi-hunt-") {
+					hasMDIHunt = true
+				} else if strings.HasPrefix(rec.ID, "mdi-") {
+					hasMDIAlert = true
+				}
+			case detection.SourceDefender:
+				hasMDE = true
+			case detection.SourceCrowdStrike:
+				hasCrowdStrike = true
+			}
+		}
+		if !hasMDIAlert || !hasMDIHunt || !hasMDE || !hasCrowdStrike {
+			t.Fatalf("expected records from MDI alert (%v), MDI KQL hunt (%v), MDE (%v), and CrowdStrike (%v) for %s (total=%d)",
+				hasMDIAlert, hasMDIHunt, hasMDE, hasCrowdStrike, tc.techniqueID, summary.TotalAlerts)
+		}
+		if summary.TotalAlerts < 4 || summary.DossierHash == "" {
+			t.Fatalf("expected >= 4 correlated XDR/MDI records and non-empty DossierHash for %s, got alerts=%d hash=%q",
 				tc.techniqueID, summary.TotalAlerts, summary.DossierHash)
 		}
 

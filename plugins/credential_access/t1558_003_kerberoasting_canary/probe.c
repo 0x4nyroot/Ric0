@@ -65,15 +65,15 @@ static void probe_t1558_003_query_kdc_rc4(
     *kdc_probed_out = true;
     /* RFC 4120 TCP length-prefixed ASN.1 DER KRB_AS_REQ (tag 0x6A) probing etype=23 (rc4-hmac) for SPN */
     static const uint8_t krb_as_req_rc4[] = {
-        0x00, 0x00, 0x00, 0x36, /* 4-byte TCP record length = 54 */
-        0x6A, 0x34, 0x30, 0x32,
+        0x00, 0x00, 0x00, 0x3A, /* 4-byte TCP record length = 58 */
+        0x6A, 0x38, 0x30, 0x36,
         0xA1, 0x03, 0x02, 0x01, 0x05, /* pvno = 5 */
         0xA2, 0x03, 0x02, 0x01, 0x0A, /* msg-type = KRB_AS_REQ (10) */
-        0xA4, 0x26, 0x30, 0x24,
+        0xA4, 0x2A, 0x30, 0x28,
         0xA0, 0x07, 0x03, 0x05, 0x00, 0x40, 0x81, 0x00, 0x10, /* kdc-options */
-        0xA2, 0x0E, 0x1B, 0x0C, 'C','O','R','P','.','R','R','I','C','0','0',
+        0xA2, 0x0E, 0x1B, 0x0C, 'R','R','I','C','0','0','.','L','O','C','A','L',
         0xA3, 0x06, 0x1B, 0x04, 'T','1','5','5',
-        0xA8, 0x03, 0x02, 0x01, 0x17  /* etype = 23 (rc4-hmac downgrade probe) */
+        0xA8, 0x05, 0x30, 0x03, 0x02, 0x01, 0x17  /* etype = 23 (rc4-hmac downgrade probe) */
     };
     char rx_buf[256] = {0};
     size_t rx_len = 0;
@@ -101,7 +101,7 @@ static int probe_t1558_003_execute(rico_probe_ctx_t *ctx) {
     int kdc_err_code = 0;
     probe_t1558_003_query_kdc_rc4(ctx, &kdc_probed, &kdc_reachable, &kdc_rc4_rejected, &kdc_err_code);
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     uint32_t supp_etypes = 0;
     uint32_t def_etype = 0;
     bool has_supp = (rico_probe_read_reg_dword(

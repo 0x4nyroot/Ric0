@@ -21,8 +21,10 @@ func techniqueMatchesList(queriedTech string, list []string) bool {
 		return true
 	}
 	qBase := q
+	qHasSub := false
 	if dot := strings.IndexByte(q, '.'); dot > 0 {
 		qBase = q[:dot]
+		qHasSub = true
 	}
 	for _, raw := range list {
 		item := strings.ToUpper(strings.TrimSpace(raw))
@@ -30,6 +32,9 @@ func techniqueMatchesList(queriedTech string, list []string) bool {
 			continue
 		}
 		if item == q || item == qBase {
+			return true
+		}
+		if !qHasSub && strings.HasPrefix(item, q+".") {
 			return true
 		}
 	}
@@ -307,6 +312,20 @@ func (p *DefenderForIdentityProvider) QueryDetections(ctx context.Context, query
 	return records, nil
 }
 
+func sanitizeKQLLiteral(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range strings.TrimSpace(raw) {
+		switch r {
+		case '\'', '"', '\\', ';', '|', '\r', '\n', '\x00':
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 func (p *DefenderForIdentityProvider) queryIdentityAdvancedHunting(
 	ctx context.Context,
 	token string,
@@ -318,11 +337,15 @@ func (p *DefenderForIdentityProvider) queryIdentityAdvancedHunting(
 		query.WindowStart().UTC().Format(time.RFC3339),
 		query.WindowEnd().UTC().Format(time.RFC3339),
 	)
-	if query.TechniqueID != "" {
-		kql += fmt.Sprintf(" | where TechniqueId == '%s'", query.TechniqueID)
+	if tech := sanitizeKQLLiteral(query.TechniqueID); tech != "" {
+		if strings.Contains(tech, ".") {
+			kql += fmt.Sprintf(" | where TechniqueId == '%s'", tech)
+		} else {
+			kql += fmt.Sprintf(" | where (TechniqueId == '%s' or TechniqueId startswith '%s.')", tech, tech)
+		}
 	}
-	if query.TargetIP != "" {
-		kql += fmt.Sprintf(" | where IPAddress == '%s'", query.TargetIP)
+	if ip := sanitizeKQLLiteral(query.TargetIP); ip != "" {
+		kql += fmt.Sprintf(" | where IPAddress == '%s'", ip)
 	}
 
 	bodyBytes, err := json.Marshal(map[string]string{"Query": kql})
