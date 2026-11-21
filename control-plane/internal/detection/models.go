@@ -13,12 +13,13 @@ import (
 type SourceType string
 
 const (
-	SourceCrowdStrike SourceType = "crowdstrike"
-	SourceDefender    SourceType = "defender"
-	SourceSplunk      SourceType = "splunk"
-	SourceSentinel    SourceType = "sentinel"
-	SourceWazuh       SourceType = "wazuh"
-	SourceSimulated   SourceType = "simulated"
+	SourceCrowdStrike      SourceType = "crowdstrike"
+	SourceDefender         SourceType = "defender"
+	SourceDefenderIdentity SourceType = "defender_identity"
+	SourceSplunk           SourceType = "splunk"
+	SourceSentinel         SourceType = "sentinel"
+	SourceWazuh            SourceType = "wazuh"
+	SourceSimulated        SourceType = "simulated"
 )
 
 // ValidationVerdict represents the closed-loop empirical security control verdict.

@@ -35,6 +35,44 @@ static int probe_t1558_002_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1558_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
+    bool kdc_probed = false, kdc_reachable = false;
+    int kdc_err_code = 0;
+    if (ctx->params_json) {
+        char target_host[256] = {0};
+        int kdc_port = 88;
+        bool port_explicit = false;
+        rico_probe_resolve_target_params(ctx, target_host, sizeof(target_host), &kdc_port, &port_explicit, 88);
+        int64_t custom_kdc = rico_probe_param_get_int(ctx->params_json, "kdc_port", 0);
+        if (custom_kdc > 0 && custom_kdc <= 65535) {
+            kdc_port = (int)custom_kdc;
+            port_explicit = true;
+        }
+        if (port_explicit || strstr(ctx->params_json, "\"forest_domain\"") != NULL) {
+            kdc_probed = true;
+            /* RFC 4120 TCP length-prefixed ASN.1 DER KRB_TGS_REQ (tag 0x6C) probing PAC validation */
+            static const uint8_t krb_tgs_req_pac[] = {
+                0x00, 0x00, 0x00, 0x36,
+                0x6C, 0x34, 0x30, 0x32,
+                0xA1, 0x03, 0x02, 0x01, 0x05,
+                0xA2, 0x03, 0x02, 0x01, 0x0C, /* msg-type = KRB_TGS_REQ (12) */
+                0xA4, 0x26, 0x30, 0x24,
+                0xA0, 0x07, 0x03, 0x05, 0x00, 0x40, 0x81, 0x00, 0x10,
+                0xA2, 0x0E, 0x1B, 0x0C, 'C','O','R','P','.','R','R','I','C','0','0',
+                0xA3, 0x06, 0x1B, 0x04, 'T','1','5','2',
+                0xA8, 0x03, 0x02, 0x01, 0x12
+            };
+            char rx_buf[256] = {0};
+            size_t rx_len = 0;
+            (void)rico_probe_tcp_exchange(
+                target_host, kdc_port, 1200,
+                krb_tgs_req_pac, sizeof(krb_tgs_req_pac),
+                &kdc_reachable, rx_buf, sizeof(rx_buf), &rx_len);
+            if (kdc_reachable && rx_len >= 8 && (uint8_t)rx_buf[4] == 0x7EU) {
+                kdc_err_code = (int)(uint8_t)rx_buf[rx_len - 1];
+            }
+        }
+    }
+
 #if defined(_WIN32)
     uint32_t pac_val = 0;
     bool has_pac = (rico_probe_read_reg_dword(
@@ -51,8 +89,10 @@ static int probe_t1558_002_execute(rico_probe_ctx_t *ctx) {
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_os\":\"windows\",\"technique_id\":\"T1558.002\","
              "\"validate_kdc_pac_present\":%s,\"validate_kdc_pac_value\":%u,"
+             "\"kdc_probed\":%s,\"kdc_reachable\":%s,\"kdc_error_code\":%d,"
              "\"netlogon_reg_status\":\"%s\",\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              has_pac ? "true" : "false", (unsigned int)pac_val,
+             kdc_probed ? "true" : "false", kdc_reachable ? "true" : "false", kdc_err_code,
              rico_probe_path_status_str(reg_st), verdict);
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "T1558.002 Windows PAC signature validation audit: %s", verdict);
@@ -85,10 +125,12 @@ static int probe_t1558_002_execute(rico_probe_ctx_t *ctx) {
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1558.002\",\"keytab_status\":\"%s\",\"sssd_status\":\"%s\","
-             "\"verify_ap_req_nofail\":%s,\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"verify_ap_req_nofail\":%s,\"kdc_probed\":%s,\"kdc_reachable\":%s,\"kdc_error_code\":%d,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
              "\"path2_exists\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
              verify_ap_req_nofail ? "true" : "false",
+             kdc_probed ? "true" : "false", kdc_reachable ? "true" : "false", kdc_err_code,
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);

@@ -41,7 +41,52 @@ static int probe_t1558_004_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1558_004_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
+    bool kdc_probed = false, kdc_reachable = false, preauth_enforced = false;
+    int kdc_err_code = 0;
+    if (ctx->params_json) {
+        char target_host[256] = {0};
+        int kdc_port = 88;
+        bool port_explicit = false;
+        rico_probe_resolve_target_params(ctx, target_host, sizeof(target_host), &kdc_port, &port_explicit, 88);
+        int64_t custom_kdc = rico_probe_param_get_int(ctx->params_json, "kdc_port", 0);
+        if (custom_kdc > 0 && custom_kdc <= 65535) {
+            kdc_port = (int)custom_kdc;
+            port_explicit = true;
+        }
+        if (port_explicit || strstr(ctx->params_json, "\"forest_domain\"") != NULL) {
+            kdc_probed = true;
+            /* RFC 4120 TCP length-prefixed ASN.1 DER KRB_AS_REQ omitting PA-ENC-TIMESTAMP pre-auth */
+            static const uint8_t krb_as_req_nopreauth[] = {
+                0x00, 0x00, 0x00, 0x36,
+                0x6A, 0x34, 0x30, 0x32,
+                0xA1, 0x03, 0x02, 0x01, 0x05,
+                0xA2, 0x03, 0x02, 0x01, 0x0A,
+                0xA4, 0x26, 0x30, 0x24,
+                0xA0, 0x07, 0x03, 0x05, 0x00, 0x40, 0x81, 0x00, 0x10,
+                0xA2, 0x0E, 0x1B, 0x0C, 'C','O','R','P','.','R','R','I','C','0','0',
+                0xA3, 0x06, 0x1B, 0x04, 'T','1','5','4',
+                0xA8, 0x03, 0x02, 0x01, 0x12
+            };
+            char rx_buf[256] = {0};
+            size_t rx_len = 0;
+            (void)rico_probe_tcp_exchange(
+                target_host, kdc_port, 1200,
+                krb_as_req_nopreauth, sizeof(krb_as_req_nopreauth),
+                &kdc_reachable, rx_buf, sizeof(rx_buf), &rx_len);
+            if (kdc_reachable && rx_len >= 8) {
+                uint8_t tag = (uint8_t)rx_buf[4];
+                if (tag == 0x7EU) {
+                    kdc_err_code = (int)(uint8_t)rx_buf[rx_len - 1];
+                    if (kdc_err_code == 25) { /* KDC_ERR_PREAUTH_REQUIRED */
+                        preauth_enforced = true;
+                    }
+                }
+            }
+        }
+    }
+
 #if defined(_WIN32)
+    (void)kdc_probed; (void)kdc_reachable; (void)preauth_enforced; (void)kdc_err_code;
     return rico_probe_exec_boundary_audit(
         ctx, "T1558.004", RICO_REG_HKLM,
         "SYSTEM\\CurrentControlSet\\Control\\Lsa\\Kerberos\\Parameters",
@@ -70,20 +115,22 @@ static int probe_t1558_004_execute(rico_probe_ctx_t *ctx) {
     }
     rico_probe_secure_zero(krb_buf, sizeof(krb_buf));
 
-    bool kdc_port88_listening = false;
-    int sock = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock >= 0) {
-        int fl = fcntl(sock, F_GETFL, 0);
-        if (fl >= 0) (void)fcntl(sock, F_SETFL, fl | O_NONBLOCK);
-        struct sockaddr_in sa;
-        memset(&sa, 0, sizeof(sa));
-        sa.sin_family = AF_INET;
-        sa.sin_port = htons(88);
-        sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        if (connect(sock, (struct sockaddr *)&sa, sizeof(sa)) == 0) {
-            kdc_port88_listening = true;
+    bool kdc_port88_listening = kdc_reachable;
+    if (!kdc_port88_listening) {
+        int sock = socket(AF_INET, SOCK_STREAM, 0);
+        if (sock >= 0) {
+            int fl = fcntl(sock, F_GETFL, 0);
+            if (fl >= 0) (void)fcntl(sock, F_SETFL, fl | O_NONBLOCK);
+            struct sockaddr_in sa;
+            memset(&sa, 0, sizeof(sa));
+            sa.sin_family = AF_INET;
+            sa.sin_port = htons(88);
+            sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (connect(sock, (struct sockaddr *)&sa, sizeof(sa)) == 0) {
+                kdc_port88_listening = true;
+            }
+            close(sock);
         }
-        close(sock);
     }
 
     const char *verdict = weak_crypto_enabled ? "WEAK_KRB_CRYPTO_ENABLED" : rico_probe_boundary_verdict(st1, st2);
@@ -91,10 +138,13 @@ static int probe_t1558_004_execute(rico_probe_ctx_t *ctx) {
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1558.004\",\"krb5_conf_status\":\"%s\",\"kdc_conf_status\":\"%s\","
              "\"allow_weak_crypto\":%s,\"local_kdc_port88_open\":%s,"
+             "\"kdc_probed\":%s,\"kdc_reachable\":%s,\"kdc_preauth_enforced\":%s,\"kdc_error_code\":%d,"
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
              weak_crypto_enabled ? "true" : "false", kdc_port88_listening ? "true" : "false",
+             kdc_probed ? "true" : "false", kdc_reachable ? "true" : "false",
+             preauth_enforced ? "true" : "false", kdc_err_code,
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);

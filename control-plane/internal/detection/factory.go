@@ -58,6 +58,12 @@ func NewEngineFromEnv(explicitSources ...string) (*Engine, []error) {
 			errs = append(errs, err)
 		}
 	}
+	if envTrim("RICO_DEFENDER_IDENTITY_URL") != "" ||
+		(envTrim("RICO_DEFENDER_IDENTITY_TENANT_ID") != "" && envTrim("RICO_DEFENDER_IDENTITY_CLIENT_ID") != "" && envTrim("RICO_DEFENDER_IDENTITY_CLIENT_SECRET") != "") {
+		if err := registerDefenderIdentityFromEnv(engine); err != nil {
+			errs = append(errs, err)
+		}
+	}
 	if envTrim("RICO_SPLUNK_URL") != "" &&
 		(envTrim("RICO_SPLUNK_TOKEN") != "" || envTrim("RICO_SPLUNK_USER") != "") {
 		if err := registerSplunkFromEnv(engine); err != nil {
@@ -89,6 +95,8 @@ func registerNamedProviderFromEnv(engine *Engine, name string) error {
 		return registerCrowdStrikeFromEnv(engine)
 	case string(SourceDefender):
 		return registerDefenderFromEnv(engine)
+	case string(SourceDefenderIdentity), "mdi":
+		return registerDefenderIdentityFromEnv(engine)
 	case string(SourceSplunk):
 		return registerSplunkFromEnv(engine)
 	case string(SourceSimulated):
@@ -154,6 +162,29 @@ func registerDefenderFromEnv(engine *Engine) error {
 	})
 	if err != nil {
 		return fmt.Errorf("defender provider init failed: %w", err)
+	}
+	engine.RegisterProvider(prov)
+	return nil
+}
+
+func registerDefenderIdentityFromEnv(engine *Engine) error {
+	baseURL := envTrim("RICO_DEFENDER_IDENTITY_URL")
+	tenantID := envTrim("RICO_DEFENDER_IDENTITY_TENANT_ID")
+	clientID := envTrim("RICO_DEFENDER_IDENTITY_CLIENT_ID")
+	secret := envTrim("RICO_DEFENDER_IDENTITY_CLIENT_SECRET")
+	forest := envTrim("RICO_DEFENDER_IDENTITY_FOREST")
+	if baseURL == "" && (tenantID == "" || clientID == "" || secret == "") {
+		return fmt.Errorf("defender_identity provider requested but RICO_DEFENDER_IDENTITY_URL / tenant credentials are unset")
+	}
+	prov, err := NewDefenderForIdentityProvider(DefenderIdentityConfig{
+		BaseURL:      baseURL,
+		TenantID:     tenantID,
+		ClientID:     clientID,
+		ClientSecret: secret,
+		ForestName:   forest,
+	})
+	if err != nil {
+		return fmt.Errorf("defender_identity provider init failed: %w", err)
 	}
 	engine.RegisterProvider(prov)
 	return nil

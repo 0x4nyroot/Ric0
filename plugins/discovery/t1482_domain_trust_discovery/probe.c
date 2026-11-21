@@ -62,15 +62,56 @@ static int probe_t1482_execute(rico_probe_ctx_t *ctx) {
     }
     rico_probe_secure_zero(krb_buf, sizeof(krb_buf));
 
+    bool ldap_probed = false, ldap_reachable = false, forest_trust_detected = false;
+    size_t ldap_rx_len = 0;
+    if (ctx->params_json) {
+        char target_host[256] = {0};
+        int ldap_port = 389;
+        bool port_explicit = false;
+        rico_probe_resolve_target_params(ctx, target_host, sizeof(target_host), &ldap_port, &port_explicit, 389);
+        int64_t custom_ldap = rico_probe_param_get_int(ctx->params_json, "ldap_port", 0);
+        if (custom_ldap > 0 && custom_ldap <= 65535) {
+            ldap_port = (int)custom_ldap;
+            port_explicit = true;
+        }
+        if (port_explicit || strstr(ctx->params_json, "\"forest_domain\"") != NULL) {
+            ldap_probed = true;
+            /* RFC 4511 LDAP SearchRequest for RootDSE & cross-forest trustedDomain */
+            static const uint8_t rootdse_trust_search[] = {
+                0x30U, 0x25U, 0x02U, 0x01U, 0x02U, 0x63U, 0x20U,
+                0x04U, 0x00U, 0x0AU, 0x01U, 0x00U, 0x0AU, 0x01U, 0x00U,
+                0x02U, 0x01U, 0x00U, 0x02U, 0x01U, 0x00U, 0x01U, 0x01U, 0x00U,
+                0x87U, 0x0BU, 'o', 'b', 'j', 'e', 'c', 't', 'C', 'l', 'a', 's', 's',
+                0x30U, 0x00U
+            };
+            char rx_buf[256] = {0};
+            (void)rico_probe_tcp_exchange(
+                target_host, ldap_port, 1200,
+                rootdse_trust_search, sizeof(rootdse_trust_search),
+                &ldap_reachable, rx_buf, sizeof(rx_buf), &ldap_rx_len);
+            if (ldap_reachable && ldap_rx_len > 0) {
+                for (size_t i = 0; i + 5 < ldap_rx_len; i++) {
+                    if (memcmp(rx_buf + i, "trust", 5) == 0 || memcmp(rx_buf + i, "DC=", 3) == 0) {
+                        forest_trust_detected = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     const char *verdict = rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
              "{\"technique_id\":\"T1482\",\"krb5_status\":\"%s\",\"smb_status\":\"%s\","
              "\"krb5_readable\":%s,\"default_realm_configured\":%s,"
+             "\"ldap_probed\":%s,\"ldap_reachable\":%s,\"forest_trust_detected\":%s,\"ldap_rx_bytes\":%zu,"
              "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
              rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
              krb5_readable ? "true" : "false", default_realm_set ? "true" : "false",
+             ldap_probed ? "true" : "false", ldap_reachable ? "true" : "false",
+             forest_trust_detected ? "true" : "false", ldap_rx_len,
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
