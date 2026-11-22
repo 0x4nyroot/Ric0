@@ -293,3 +293,87 @@ func TestCrowdStrikeProvider_TechniqueNameAndIDFiltering(t *testing.T) {
 		t.Fatalf("expected only det-kerb for T1558.003, got %+v", recs)
 	}
 }
+
+func TestCrowdStrikeProvider_EmbeddedTechniqueIDsAndConflictingIDs(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth2/token":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok", "expires_in": 3600})
+		case "/detects/queries/detects/v1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"resources": []string{"det-embedded-paren", "det-embedded-dash", "det-multi-id", "det-conflict-golden"}})
+		case "/detects/entities/summaries/GET/v1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"resources": []map[string]any{
+					{
+						"detection_id":             "det-embedded-paren",
+						"created_timestamp":        time.Now().UTC().Format(time.RFC3339),
+						"max_severity_displayname": "High",
+						"status":                   "new",
+						"behaviors": []map[string]any{
+							{"technique": "Kerberoasting (T1558.003)", "pattern_disposition": 0},
+						},
+					},
+					{
+						"detection_id":             "det-embedded-dash",
+						"created_timestamp":        time.Now().UTC().Format(time.RFC3339),
+						"max_severity_displayname": "High",
+						"status":                   "new",
+						"behaviors": []map[string]any{
+							{"technique": "T1558.003 - Kerberoasting", "pattern_disposition": 0},
+						},
+					},
+					{
+						"detection_id":             "det-multi-id",
+						"created_timestamp":        time.Now().UTC().Format(time.RFC3339),
+						"max_severity_displayname": "High",
+						"status":                   "new",
+						"behaviors": []map[string]any{
+							{"technique_id": "T1558.001, T1558.003", "pattern_disposition": 0},
+						},
+					},
+					{
+						"detection_id":             "det-conflict-golden",
+						"created_timestamp":        time.Now().UTC().Format(time.RFC3339),
+						"max_severity_displayname": "High",
+						"status":                   "new",
+						"behaviors": []map[string]any{
+							{"technique": "Golden Ticket (T1558.001)", "pattern_disposition": 0},
+						},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	prov, err := detection.NewCrowdStrikeProvider(detection.CrowdStrikeConfig{
+		BaseURL:      ts.URL,
+		ClientID:     "id",
+		ClientSecret: "sec",
+	})
+	if err != nil {
+		t.Fatalf("NewCrowdStrikeProvider: %v", err)
+	}
+
+	now := time.Now()
+	recs, err := prov.QueryDetections(context.Background(), detection.DetectionQuery{
+		RunID:       "run-cs-embedded",
+		TechniqueID: "T1558.003",
+		StartTime:   now.Add(-time.Minute),
+		EndTime:     now,
+	})
+	if err != nil {
+		t.Fatalf("QueryDetections: %v", err)
+	}
+	if len(recs) != 3 {
+		t.Fatalf("expected 3 matching detections for T1558.003 (excluding det-conflict-golden), got %d: %+v", len(recs), recs)
+	}
+	for _, r := range recs {
+		if r.AlertID == "det-conflict-golden" {
+			t.Fatalf("unexpected false positive match for det-conflict-golden: %+v", r)
+		}
+	}
+}

@@ -319,16 +319,20 @@ func crowdstrikeBehaviorsMatchTechnique(queryTech string, behaviors []crowdStrik
 
 	hasExplicitTechniqueField := false
 	for _, b := range behaviors {
-		if strings.TrimSpace(b.TechniqueID) != "" {
+		if techID := strings.TrimSpace(b.TechniqueID); techID != "" {
 			hasExplicitTechniqueField = true
-			if techniqueMatchesList(q, []string{b.TechniqueID}) {
+			if ids := mitreIDTokenRe.FindAllString(techID, -1); len(ids) > 0 {
+				if techniqueMatchesList(q, ids) {
+					return true
+				}
+			} else if techniqueMatchesList(q, []string{techID}) {
 				return true
 			}
 		}
 		if tech := strings.TrimSpace(b.Technique); tech != "" {
 			hasExplicitTechniqueField = true
-			if mitreIDTokenRe.MatchString(tech) {
-				if techniqueMatchesList(q, []string{tech}) {
+			if ids := mitreIDTokenRe.FindAllString(tech, -1); len(ids) > 0 {
+				if techniqueMatchesList(q, ids) {
 					return true
 				}
 			} else if crowdstrikeNameMatchesTechnique(q, tech) {
