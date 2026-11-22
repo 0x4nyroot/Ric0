@@ -568,15 +568,23 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 		return nil, status.Errorf(codes.Internal, "fsm queue transition failed: %v", err)
 	}
 
+	abortPreDispatch := func(errMsg string) {
+		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer persistCancel()
+		_ = m.repos.ValidationRuns.SetError(persistCtx, runID, errMsg)
+		_ = m.repos.ValidationRuns.SetFinished(persistCtx, runID, time.Now(), 0)
+		_ = pfsm.TransitionTo(persistCtx, statemachine.StateAborted)
+	}
+
 	// 4. Sign Ed25519 Scope Token exclusively on Master (bound to runnerIP so runner NIC verification passes)
 	signedToken, _, err := m.tokenSigner.IssueToken(runID, req.GetScopeId(), runnerIP, req.GetPluginId(), timeout+5*time.Minute)
 	if err != nil {
-		_ = m.repos.ValidationRuns.SetError(ctx, runID, err.Error())
-		_ = pfsm.TransitionTo(ctx, statemachine.StateAborted)
+		abortPreDispatch(err.Error())
 		return nil, status.Errorf(codes.Internal, "failed signing scope token: %v", err)
 	}
 	tokenBytes, err := json.Marshal(signedToken)
 	if err != nil {
+		abortPreDispatch(err.Error())
 		return nil, status.Errorf(codes.Internal, "failed marshaling scope token: %v", err)
 	}
 
@@ -590,9 +598,11 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 			if st == "RUNNING" {
 				statusMu.Lock()
 				if !movedToRunning && pfsm.CurrentState() == statemachine.StateDispatched {
-					if pfsm.TransitionTo(context.Background(), statemachine.StateRunning) == nil {
+					runCtx, runCancel := context.WithTimeout(context.Background(), 3*time.Second)
+					if pfsm.TransitionTo(runCtx, statemachine.StateRunning) == nil {
 						movedToRunning = true
 					}
+					runCancel()
 				}
 				statusMu.Unlock()
 			}
@@ -609,6 +619,7 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 	}()
 
 	if err := pfsm.TransitionTo(ctx, statemachine.StateDispatched); err != nil {
+		abortPreDispatch(err.Error())
 		return nil, status.Errorf(codes.Internal, "fsm dispatch transition failed: %v", err)
 	}
 
@@ -823,20 +834,25 @@ func (m *MasterServer) RunRemoteCampaign(ctx context.Context, req *ricov3.Remote
 			completed++
 		} else {
 			failed++
-			if strings.Contains(r.GetErrorMessage(), "SCOPE_VIOLATION") || r.GetState() == string(statemachine.StateAborted) {
+			if strings.Contains(r.GetErrorMessage(), "SCOPE_VIOLATION") {
 				scopeViolations++
 			}
 		}
 	}
 
+	finalStatus := store.CampaignStatusCompleted
+	if ctx.Err() != nil {
+		finalStatus = store.CampaignStatusAborted
+	}
+
 	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer persistCancel()
 	_ = m.repos.Campaigns.SetFinished(persistCtx, campaignID, time.Now())
-	_ = m.repos.Campaigns.UpdateStatus(persistCtx, campaignID, store.CampaignStatusCompleted)
+	_ = m.repos.Campaigns.UpdateStatus(persistCtx, campaignID, finalStatus)
 
 	return &ricov3.RemoteCampaignResponse{
 		CampaignId:        campaignID,
-		Status:            string(store.CampaignStatusCompleted),
+		Status:            string(finalStatus),
 		TotalRuns:         int32(len(results)),
 		CompletedRuns:     completed,
 		FailedRuns:        failed,
@@ -1420,8 +1436,14 @@ func advanceRunToTerminal(ctx context.Context, pfsm *statemachine.PersistentFSM,
 	}
 	cur := pfsm.CurrentState()
 	if cur == statemachine.StateDispatched {
-		if err := pfsm.TransitionTo(ctx, statemachine.StateRunning); err != nil {
-			return err
+		if success {
+			if err := pfsm.TransitionTo(ctx, statemachine.StateRunning); err != nil {
+				return err
+			}
+		} else {
+			if err := pfsm.TransitionTo(ctx, statemachine.StateError); err != nil {
+				return err
+			}
 		}
 		cur = pfsm.CurrentState()
 	}

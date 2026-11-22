@@ -1287,4 +1287,151 @@ func TestCluster_ExecuteRemoteTask_CancelPersistsTerminalState(t *testing.T) {
 	if persistedRun.ErrorMessage == nil || *persistedRun.ErrorMessage == "" {
 		t.Fatalf("expected non-empty persisted ErrorMessage after cancel, got %+v", persistedRun.ErrorMessage)
 	}
+	if persistedRun.FinishedAt == nil {
+		t.Fatalf("expected persisted FinishedAt timestamp after cancel, got nil")
+	}
+}
+
+type ctxStrictCampaignRepo struct {
+	store.CampaignRepository
+}
+
+func (r *ctxStrictCampaignRepo) UpdateStatus(ctx context.Context, id string, st store.CampaignStatus) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.CampaignRepository.UpdateStatus(ctx, id, st)
+}
+
+func (r *ctxStrictCampaignRepo) SetFinished(ctx context.Context, id string, finishedAt time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.CampaignRepository.SetFinished(ctx, id, finishedAt)
+}
+
+func TestCluster_RunRemoteCampaign_CancelPersistsAbortedAndZeroScopeViolations(t *testing.T) {
+	repos := store.NewMemoryRepositories()
+	repos.ValidationRuns = &ctxStrictValidationRunRepo{ValidationRunRepository: repos.ValidationRuns}
+	repos.Campaigns = &ctxStrictCampaignRepo{CampaignRepository: repos.Campaigns}
+
+	pki, err := GenerateClusterPKI(nil)
+	if err != nil {
+		t.Fatalf("GenerateClusterPKI failed: %v", err)
+	}
+	master, err := NewMasterServer(MasterConfig{
+		MasterID:   "master-camp-cancel",
+		ListenAddr: "127.0.0.1:0",
+		TLS:        pki.MasterTLSConfig(),
+		Repos:      repos,
+	})
+	if err != nil {
+		t.Fatalf("NewMasterServer failed: %v", err)
+	}
+	if err := master.Start(); err != nil {
+		t.Fatalf("Master Start failed: %v", err)
+	}
+	defer master.Stop()
+
+	scopeID := seedScopeRepo(t, repos, master.TokenSigner(), []string{"127.0.0.0/8"})
+	slave, err := NewSlaveNode(SlaveConfig{
+		SlaveID:        "slave-camp-cancel",
+		Zone:           "dmz-a",
+		MasterAddr:     master.Addr(),
+		TLS:            pki.SlaveTLSConfig(),
+		WireListenAddr: "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode failed: %v", err)
+	}
+	if err := slave.Start(); err != nil {
+		t.Fatalf("Slave Start failed: %v", err)
+	}
+	defer func() { _ = slave.Stop() }()
+
+	bg := context.Background()
+	waitCtx, waitCancel := context.WithTimeout(bg, 10*time.Second)
+	defer waitCancel()
+	if err := slave.WaitConnected(waitCtx); err != nil {
+		t.Fatalf("WaitConnected failed: %v", err)
+	}
+
+	stopRunner := startSimulatedRunner(t, slave.WireListenAddr(), slave.WirePubKeyHex(), master.TokenSigner().PublicKey(), simRunnerBehavior{
+		blockUntilRevoke: true,
+	})
+	defer stopRunner()
+
+	for {
+		st, _ := master.GetClusterStatus(waitCtx, &ricov3.ClusterStatusRequest{})
+		if st.GetTotalRunners() == 1 {
+			break
+		}
+		if waitCtx.Err() != nil {
+			t.Fatal("timeout waiting for runner registration")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	campCtx, campCancel := context.WithCancel(bg)
+	defer campCancel()
+	type campOut struct {
+		resp *ricov3.RemoteCampaignResponse
+		err  error
+	}
+	outCh := make(chan campOut, 1)
+	go func() {
+		resp, execErr := master.RunRemoteCampaign(campCtx, &ricov3.RemoteCampaignRequest{
+			Name:           "cancel-mid-flight",
+			ScopeId:        scopeID,
+			Tactic:         "discovery",
+			PluginIds:      []string{"T1082_sysinfo", "appsec_026", "appsec_027"},
+			MaxConcurrency: 1,
+			TimeoutSeconds: 20,
+			Targets: []*ricov3.CampaignTargetSpec{
+				{TargetId: "t1", TargetHost: "127.0.0.1", Zone: "dmz-a"},
+			},
+		})
+		outCh <- campOut{resp: resp, err: execErr}
+	}()
+
+	// Wait until the first task is actively dispatched while the remaining 2 wait on the semaphore.
+	for {
+		st, _ := master.GetClusterStatus(waitCtx, &ricov3.ClusterStatusRequest{})
+		if len(st.GetSlaves()) == 1 && st.GetSlaves()[0].GetActiveTasks() == 1 {
+			break
+		}
+		if waitCtx.Err() != nil {
+			t.Fatal("timeout waiting for active campaign task")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	campCancel()
+
+	var out campOut
+	select {
+	case out = <-outCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunRemoteCampaign did not unblock after cancellation")
+	}
+	if out.err != nil {
+		t.Fatalf("RunRemoteCampaign returned unexpected error: %v", out.err)
+	}
+	if out.resp.GetStatus() != string(store.CampaignStatusAborted) {
+		t.Fatalf("expected canceled campaign status ABORTED, got %s", out.resp.GetStatus())
+	}
+	if out.resp.GetScopeViolations() != 0 {
+		t.Fatalf("expected 0 scope violations for canceled in-scope campaign, got %d", out.resp.GetScopeViolations())
+	}
+
+	persistedCamp, err := repos.Campaigns.GetByID(bg, out.resp.GetCampaignId())
+	if err != nil {
+		t.Fatalf("GetByID campaign failed: %v", err)
+	}
+	if persistedCamp.Status != store.CampaignStatusAborted {
+		t.Fatalf("expected persisted campaign status ABORTED, got %s", persistedCamp.Status)
+	}
+	if persistedCamp.FinishedAt == nil {
+		t.Fatal("expected persisted campaign FinishedAt timestamp after cancel")
+	}
 }
