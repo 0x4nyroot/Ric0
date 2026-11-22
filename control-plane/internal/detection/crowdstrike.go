@@ -244,11 +244,41 @@ type crowdStrikeDetectionResource struct {
 	Behaviors        []crowdStrikeBehavior `json:"behaviors"`
 }
 
-var mitreIDTokenRe = regexp.MustCompile(`(?i)\bT\d{4}(?:\.\d{3})?\b`)
+var mitreIDTokenRe = regexp.MustCompile(`(?i)T\d{4}(?:\.\d{3})?`)
+
+func isASCIIAlnum(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
+
+// extractMITREIDTokens extracts MITRE ATT&CK technique/sub-technique IDs bounded by
+// non-alphanumeric characters (handling underscores like "Falcon_IOA_T1558.003" as well
+// as parentheses, dashes, and comma-separated lists without matching substrings like "AT1558").
+func extractMITREIDTokens(text string) []string {
+	matches := mitreIDTokenRe.FindAllStringIndex(text, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	var out []string
+	for _, m := range matches {
+		start, end := m[0], m[1]
+		if start > 0 && isASCIIAlnum(text[start-1]) {
+			continue
+		}
+		if end < len(text) && isASCIIAlnum(text[end]) {
+			continue
+		}
+		if end+1 < len(text) && text[end] == '.' && text[end+1] >= '0' && text[end+1] <= '9' {
+			continue
+		}
+		out = append(out, strings.ToUpper(text[start:end]))
+	}
+	return out
+}
 
 var mitreTechniqueKeywords = map[string][]string{
-	"T1003":     {"os credential dumping", "credential dumping", "credentialdumping", "lsass", "ntds", "dcsync"},
-	"T1003.001": {"lsass memory", "lsass", "credential dumping", "credentialdumping"},
+	"T1003":     {"os credential dumping", "credential dumping", "credentialdumping"},
+	"T1003.001": {"lsass memory", "lsass"},
+	"T1003.003": {"ntds", "ntds.dit"},
 	"T1003.006": {"dcsync", "drsuapi", "dsgetncchanges", "replication"},
 	"T1059":     {"command and scripting interpreter"},
 	"T1059.001": {"powershell"},
@@ -263,7 +293,7 @@ var mitreTechniqueKeywords = map[string][]string{
 	"T1550":     {"use alternate authentication material"},
 	"T1550.002": {"pass the hash", "passthehash", "overpass the hash"},
 	"T1550.003": {"pass the ticket", "passtheticket"},
-	"T1558":     {"steal or forge kerberos tickets", "kerberos ticket", "kerberoasting", "golden ticket", "silver ticket", "as-rep", "asrep"},
+	"T1558":     {"steal or forge kerberos tickets", "kerberos ticket"},
 	"T1558.001": {"golden ticket", "krbtgt"},
 	"T1558.002": {"silver ticket"},
 	"T1558.003": {"kerberoasting", "spn"},
@@ -277,7 +307,7 @@ func crowdstrikeNameMatchesTechnique(queryTech, text string) bool {
 	}
 	low := strings.ToLower(text)
 	// Extract any explicit MITRE IDs embedded inside text (e.g. "Falcon_IOA_T1558.003")
-	if ids := mitreIDTokenRe.FindAllString(text, -1); len(ids) > 0 {
+	if ids := extractMITREIDTokens(text); len(ids) > 0 {
 		if techniqueMatchesList(q, ids) {
 			return true
 		}
@@ -321,7 +351,7 @@ func crowdstrikeBehaviorsMatchTechnique(queryTech string, behaviors []crowdStrik
 	for _, b := range behaviors {
 		if techID := strings.TrimSpace(b.TechniqueID); techID != "" {
 			hasExplicitTechniqueField = true
-			if ids := mitreIDTokenRe.FindAllString(techID, -1); len(ids) > 0 {
+			if ids := extractMITREIDTokens(techID); len(ids) > 0 {
 				if techniqueMatchesList(q, ids) {
 					return true
 				}
@@ -331,7 +361,7 @@ func crowdstrikeBehaviorsMatchTechnique(queryTech string, behaviors []crowdStrik
 		}
 		if tech := strings.TrimSpace(b.Technique); tech != "" {
 			hasExplicitTechniqueField = true
-			if ids := mitreIDTokenRe.FindAllString(tech, -1); len(ids) > 0 {
+			if ids := extractMITREIDTokens(tech); len(ids) > 0 {
 				if techniqueMatchesList(q, ids) {
 					return true
 				}
@@ -352,7 +382,7 @@ func crowdstrikeBehaviorsMatchTechnique(queryTech string, behaviors []crowdStrik
 		txt := b.RuleName + " " + b.Description
 		combinedText.WriteString(txt)
 		combinedText.WriteByte(' ')
-		embeddedIDs = append(embeddedIDs, mitreIDTokenRe.FindAllString(txt, -1)...)
+		embeddedIDs = append(embeddedIDs, extractMITREIDTokens(txt)...)
 	}
 	if len(embeddedIDs) > 0 {
 		return techniqueMatchesList(q, embeddedIDs)

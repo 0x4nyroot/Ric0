@@ -377,3 +377,156 @@ func TestCrowdStrikeProvider_EmbeddedTechniqueIDsAndConflictingIDs(t *testing.T)
 		}
 	}
 }
+
+func TestCrowdStrikeProvider_UnderscoreTokensAndSiblingSubtechniqueIsolation(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth2/token":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok", "expires_in": 3600})
+		case "/detects/queries/detects/v1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"resources": []string{
+					"det-underscore-tech",
+					"det-underscore-multi",
+					"det-legacy-underscore-conflict",
+					"det-sibling-name-golden",
+					"det-parent-name-kerb",
+					"det-bad-boundary-prefix",
+					"det-bad-boundary-suffix",
+				},
+			})
+		case "/detects/entities/summaries/GET/v1":
+			nowStr := time.Now().UTC().Format(time.RFC3339)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"resources": []map[string]any{
+					{
+						"detection_id":             "det-underscore-tech",
+						"created_timestamp":        nowStr,
+						"max_severity_displayname": "High",
+						"status":                   "new",
+						"behaviors": []map[string]any{
+							{"technique": "Falcon_IOA_T1558.003", "pattern_disposition": 0},
+						},
+					},
+					{
+						"detection_id":             "det-underscore-multi",
+						"created_timestamp":        nowStr,
+						"max_severity_displayname": "High",
+						"status":                   "new",
+						"behaviors": []map[string]any{
+							{"technique_id": "T1558.001_T1558.003", "pattern_disposition": 0},
+						},
+					},
+					{
+						"detection_id":             "det-legacy-underscore-conflict",
+						"created_timestamp":        nowStr,
+						"max_severity_displayname": "High",
+						"status":                   "new",
+						"behaviors": []map[string]any{
+							{"rule_name": "Falcon_IOA_T1558.001", "pattern_disposition": 0},
+						},
+					},
+					{
+						"detection_id":             "det-sibling-name-golden",
+						"created_timestamp":        nowStr,
+						"max_severity_displayname": "High",
+						"status":                   "new",
+						"behaviors": []map[string]any{
+							{"technique": "Golden Ticket", "pattern_disposition": 0},
+						},
+					},
+					{
+						"detection_id":             "det-parent-name-kerb",
+						"created_timestamp":        nowStr,
+						"max_severity_displayname": "High",
+						"status":                   "new",
+						"behaviors": []map[string]any{
+							{"technique": "Steal or Forge Kerberos Tickets", "pattern_disposition": 0},
+						},
+					},
+					{
+						"detection_id":             "det-bad-boundary-prefix",
+						"created_timestamp":        nowStr,
+						"max_severity_displayname": "Low",
+						"status":                   "new",
+						"behaviors": []map[string]any{
+							{"technique": "AT1558.003", "pattern_disposition": 0},
+						},
+					},
+					{
+						"detection_id":             "det-bad-boundary-suffix",
+						"created_timestamp":        nowStr,
+						"max_severity_displayname": "Low",
+						"status":                   "new",
+						"behaviors": []map[string]any{
+							{"technique": "T1558.0031", "pattern_disposition": 0},
+						},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	prov, err := detection.NewCrowdStrikeProvider(detection.CrowdStrikeConfig{
+		BaseURL:      ts.URL,
+		ClientID:     "id",
+		ClientSecret: "sec",
+	})
+	if err != nil {
+		t.Fatalf("NewCrowdStrikeProvider: %v", err)
+	}
+
+	now := time.Now()
+	recs, err := prov.QueryDetections(context.Background(), detection.DetectionQuery{
+		RunID:       "run-cs-underscore",
+		TechniqueID: "T1558.003",
+		StartTime:   now.Add(-time.Minute),
+		EndTime:     now,
+	})
+	if err != nil {
+		t.Fatalf("QueryDetections(T1558.003): %v", err)
+	}
+
+	gotIDs := make(map[string]bool, len(recs))
+	for _, r := range recs {
+		gotIDs[r.AlertID] = true
+	}
+	wantIDs := map[string]bool{
+		"det-underscore-tech":  true,
+		"det-underscore-multi": true,
+		"det-parent-name-kerb": true,
+	}
+	if len(gotIDs) != len(wantIDs) {
+		t.Fatalf("expected %v for T1558.003, got %v", wantIDs, gotIDs)
+	}
+	for id := range wantIDs {
+		if !gotIDs[id] {
+			t.Fatalf("missing expected match %s in %v", id, gotIDs)
+		}
+	}
+
+	// Base technique query "T1558" must still match Golden Ticket + underscore T1558.001/T1558.003
+	baseRecs, err := prov.QueryDetections(context.Background(), detection.DetectionQuery{
+		RunID:       "run-cs-base",
+		TechniqueID: "T1558",
+		StartTime:   now.Add(-time.Minute),
+		EndTime:     now,
+	})
+	if err != nil {
+		t.Fatalf("QueryDetections(T1558): %v", err)
+	}
+	baseGot := make(map[string]bool, len(baseRecs))
+	for _, r := range baseRecs {
+		baseGot[r.AlertID] = true
+	}
+	if !baseGot["det-sibling-name-golden"] || !baseGot["det-underscore-tech"] || !baseGot["det-legacy-underscore-conflict"] {
+		t.Fatalf("expected base T1558 query to match Golden Ticket and underscore T1558.* alerts, got %v", baseGot)
+	}
+	if baseGot["det-bad-boundary-prefix"] || baseGot["det-bad-boundary-suffix"] {
+		t.Fatalf("base T1558 query must reject invalid alphanumeric-bounded IDs, got %v", baseGot)
+	}
+}
