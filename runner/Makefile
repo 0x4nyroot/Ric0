@@ -6,7 +6,7 @@ CLANG_BIN ?= clang
 MUSL_CC ?= musl-gcc
 WIN_CC ?= x86_64-w64-mingw32-gcc
 WIN_CFLAGS ?= -Wall -Wextra -Werror -std=c11 -O2 -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
-WIN_LDFLAGS ?= -lws2_32 -liphlpapi
+WIN_LDFLAGS ?= -lws2_32 -liphlpapi -lsecur32 -ladvapi32
 
 CRYPTO_SRC = src/crypto/monocypher.c src/crypto/monocypher-ed25519.c src/crypto.c
 HAL_LINUX_SRC = src/hal/linux/hal_linux_process.c src/hal/linux/hal_linux_net.c src/hal/linux/hal_linux_memory.c src/hal/linux/hal_linux_time.c src/hal/linux/hal_linux_interface.c
@@ -94,7 +94,7 @@ windows: check_windows_cc $(WIN_BIN) $(WIN_TEST_BIN)
 $(WIN_BIN): src/main.c $(COMMON_WIN_SRC) | bin
 	$(WIN_CC) $(WIN_CFLAGS) $^ $(WIN_LDFLAGS) -o $@
 
-$(WIN_TEST_BIN): tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c $(HAL_WINDOWS_SRC) | bin
+$(WIN_TEST_BIN): tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c src/rico_probe.c $(HAL_WINDOWS_SRC) $(WIN_AD_PROBE_SRC) | bin
 	$(WIN_CC) $(WIN_CFLAGS) $^ $(WIN_LDFLAGS) -o $@
 
 test_windows: $(WIN_TEST_BIN)
