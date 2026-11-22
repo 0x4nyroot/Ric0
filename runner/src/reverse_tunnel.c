@@ -442,8 +442,17 @@ static int establish_websocket_handshake(rico_socket_t sock, const reverse_tunne
         return RICO_NET_ERR_INVALID_ARG;
     }
 
-    /* Deterministic RFC 6455 challenge key paired with dynamic SHA-1 verification */
-    const char *ws_key = "dGhlIHNhbXBsZSBub25jZQ==";
+    uint8_t ws_nonce[16];
+    if (crypto_random_bytes(ws_nonce, sizeof(ws_nonce)) != 0) {
+        return RICO_NET_ERR_CONNECT;
+    }
+    char ws_key[32];
+    base64_encode(ws_nonce, sizeof(ws_nonce), ws_key, sizeof(ws_key));
+    rico_hal_secure_zero(ws_nonce, sizeof(ws_nonce));
+    if (strlen(ws_key) != 24U) {
+        rico_hal_secure_zero(ws_key, sizeof(ws_key));
+        return RICO_NET_ERR_INVALID_ARG;
+    }
     char expected_accept[64];
     compute_websocket_accept(ws_key, expected_accept, sizeof(expected_accept));
 
@@ -457,6 +466,7 @@ static int establish_websocket_handshake(rico_socket_t sock, const reverse_tunne
                      "Sec-WebSocket-Version: 13\r\n"
                      "Origin: https://%s\r\n\r\n",
                      path, host_hdr, cfg->target_port, ws_key, host_hdr);
+    rico_hal_secure_zero(ws_key, sizeof(ws_key));
 
     if (n < 0 || (size_t)n >= sizeof(req)) {
         rico_hal_secure_zero(req, sizeof(req));
@@ -508,7 +518,10 @@ rico_socket_t reverse_tunnel_dial(const reverse_tunnel_config_t *cfg) {
             break;
 
         case REVERSE_MODE_WEBSOCKET:
-            if (cfg->proxy_host[0] != '\0' && cfg->proxy_port > 0) {
+            if (cfg->proxy_host[0] != '\0') {
+                if (cfg->proxy_port == 0) {
+                    return RICO_INVALID_SOCKET;
+                }
                 /* WebSocket over HTTP CONNECT proxy */
                 sock = runner_socket_connect(cfg->proxy_host, cfg->proxy_port, io_timeout);
                 if (sock != RICO_INVALID_SOCKET) {
@@ -641,10 +654,14 @@ int ws_recv_binary_frame(rico_socket_t sock, uint8_t *out_buf, size_t max_len, s
     if (sock == RICO_INVALID_SOCKET || !out_buf || !out_len) return RICO_NET_ERR_INVALID_ARG;
 
     int io_timeout = effective_timeout_ms(timeout_ms);
+    uint64_t deadline_ms = rico_hal_get_monotonic_ms() + (uint64_t)io_timeout;
 
     for (;;) {
+        int rem_ms = compute_rem_ms(deadline_ms);
+        if (rem_ms <= 0) return RICO_NET_ERR_TIMEOUT;
+
         uint8_t b1_b2[2];
-        int rc = runner_socket_recv_all(sock, b1_b2, 2, io_timeout);
+        int rc = runner_socket_recv_all(sock, b1_b2, 2, rem_ms);
         if (rc != RICO_NET_OK) return rc;
 
         uint8_t opcode = b1_b2[0] & 0x0FU;
@@ -652,13 +669,17 @@ int ws_recv_binary_frame(rico_socket_t sock, uint8_t *out_buf, size_t max_len, s
         uint64_t payload_len = b1_b2[1] & 0x7FU;
 
         if (payload_len == 126ULL) {
+            rem_ms = compute_rem_ms(deadline_ms);
+            if (rem_ms <= 0) return RICO_NET_ERR_TIMEOUT;
             uint8_t ext[2];
-            rc = runner_socket_recv_all(sock, ext, 2, io_timeout);
+            rc = runner_socket_recv_all(sock, ext, 2, rem_ms);
             if (rc != RICO_NET_OK) return rc;
             payload_len = ((uint64_t)ext[0] << 8) | (uint64_t)ext[1];
         } else if (payload_len == 127ULL) {
+            rem_ms = compute_rem_ms(deadline_ms);
+            if (rem_ms <= 0) return RICO_NET_ERR_TIMEOUT;
             uint8_t ext[8];
-            rc = runner_socket_recv_all(sock, ext, 8, io_timeout);
+            rc = runner_socket_recv_all(sock, ext, 8, rem_ms);
             if (rc != RICO_NET_OK) return rc;
             if ((ext[0] & 0x80U) != 0) return RICO_NET_ERR_FRAME_BAD;
             payload_len = 0;
@@ -667,18 +688,66 @@ int ws_recv_binary_frame(rico_socket_t sock, uint8_t *out_buf, size_t max_len, s
             }
         }
 
+        uint8_t mask_key[4] = {0};
+        if (is_masked) {
+            rem_ms = compute_rem_ms(deadline_ms);
+            if (rem_ms <= 0) return RICO_NET_ERR_TIMEOUT;
+            rc = runner_socket_recv_all(sock, mask_key, 4, rem_ms);
+            if (rc != RICO_NET_OK) return rc;
+        }
+
+        if (opcode == 0x08U) { /* RFC 6455 Close frame */
+            if (payload_len > 125ULL) {
+                return RICO_NET_ERR_FRAME_BAD;
+            }
+            if (payload_len > 0ULL) {
+                uint8_t close_ctrl[125] = {0};
+                rem_ms = compute_rem_ms(deadline_ms);
+                if (rem_ms > 0) {
+                    (void)runner_socket_recv_all(sock, close_ctrl, (size_t)payload_len, rem_ms);
+                }
+                rico_hal_secure_zero(close_ctrl, sizeof(close_ctrl));
+            }
+            *out_len = 0;
+            return RICO_NET_ERR_CLOSED;
+        }
+        if (opcode == 0x09U || opcode == 0x0AU) { /* RFC 6455 Ping/Pong control frames */
+            if (payload_len > 125ULL) {
+                return RICO_NET_ERR_FRAME_BAD;
+            }
+            uint8_t ctrl[125] = {0};
+            if (payload_len > 0ULL) {
+                rem_ms = compute_rem_ms(deadline_ms);
+                if (rem_ms <= 0) return RICO_NET_ERR_TIMEOUT;
+                rc = runner_socket_recv_all(sock, ctrl, (size_t)payload_len, rem_ms);
+                if (rc != RICO_NET_OK) return rc;
+                if (is_masked) {
+                    for (size_t i = 0; i < (size_t)payload_len; i++) {
+                        ctrl[i] ^= mask_key[i & 3U];
+                    }
+                }
+            }
+            if (opcode == 0x09U) {
+                rem_ms = compute_rem_ms(deadline_ms);
+                if (rem_ms <= 0) rem_ms = 1;
+                (void)ws_send_masked_pong(sock, ctrl, (size_t)payload_len, rem_ms);
+            }
+            rico_hal_secure_zero(ctrl, sizeof(ctrl));
+            continue;
+        }
+
+        if (opcode != 0x02U && opcode != 0x00U && opcode != 0x01U) {
+            return RICO_NET_ERR_FRAME_BAD;
+        }
+
         if (payload_len > max_len) {
             return RICO_NET_ERR_BUFFER_OOM;
         }
 
-        uint8_t mask_key[4] = {0};
-        if (is_masked) {
-            rc = runner_socket_recv_all(sock, mask_key, 4, io_timeout);
-            if (rc != RICO_NET_OK) return rc;
-        }
-
         if (payload_len > 0ULL) {
-            rc = runner_socket_recv_all(sock, out_buf, (size_t)payload_len, io_timeout);
+            rem_ms = compute_rem_ms(deadline_ms);
+            if (rem_ms <= 0) return RICO_NET_ERR_TIMEOUT;
+            rc = runner_socket_recv_all(sock, out_buf, (size_t)payload_len, rem_ms);
             if (rc != RICO_NET_OK) return rc;
 
             if (is_masked) {
@@ -686,18 +755,6 @@ int ws_recv_binary_frame(rico_socket_t sock, uint8_t *out_buf, size_t max_len, s
                     out_buf[i] ^= mask_key[i & 3U];
                 }
             }
-        }
-
-        if (opcode == 0x08U) { /* RFC 6455 Close frame */
-            *out_len = 0;
-            return RICO_NET_ERR_CLOSED;
-        }
-        if (opcode == 0x09U) { /* RFC 6455 Ping -> reply Pong and continue */
-            (void)ws_send_masked_pong(sock, out_buf, (size_t)payload_len, io_timeout);
-            continue;
-        }
-        if (opcode == 0x0AU) { /* RFC 6455 Pong -> ignore and continue */
-            continue;
         }
 
         *out_len = (size_t)payload_len;
@@ -877,24 +934,47 @@ int ws_stream_send_frame_timeout(rico_ws_stream_t *stream, const frame_header_t 
         return RICO_NET_ERR_SEND;
     }
 
+    uint64_t deadline_ms = rico_hal_get_monotonic_ms() + (uint64_t)io_timeout;
+    int rem_ms = compute_rem_ms(deadline_ms);
+    if (rem_ms <= 0) {
+        rico_hal_secure_zero(wire_hdr, sizeof(wire_hdr));
+        rico_hal_secure_zero(mask_key, sizeof(mask_key));
+        return RICO_NET_ERR_TIMEOUT;
+    }
+
     uint8_t ws_hdr[14];
     size_t ws_hdr_len = ws_encode_client_header(0x82, (uint64_t)total_len, mask_key, ws_hdr);
-    rc = runner_socket_send_all(stream->sock, ws_hdr, ws_hdr_len, io_timeout);
+    rc = runner_socket_send_all(stream->sock, ws_hdr, ws_hdr_len, rem_ms);
 
     size_t mask_pos = 0;
     if (rc == RICO_NET_OK) {
-        rc = ws_send_masked_segment(stream->sock, wire_hdr, RICO_HEADER_SIZE,
-                                    mask_key, &mask_pos, io_timeout);
+        rem_ms = compute_rem_ms(deadline_ms);
+        if (rem_ms <= 0) {
+            rc = RICO_NET_ERR_TIMEOUT;
+        } else {
+            rc = ws_send_masked_segment(stream->sock, wire_hdr, RICO_HEADER_SIZE,
+                                        mask_key, &mask_pos, rem_ms);
+        }
     }
     if (rc == RICO_NET_OK && hdr->payload_length > 0U) {
-        rc = ws_send_masked_segment(stream->sock, payload, (size_t)hdr->payload_length,
-                                    mask_key, &mask_pos, io_timeout);
+        rem_ms = compute_rem_ms(deadline_ms);
+        if (rem_ms <= 0) {
+            rc = RICO_NET_ERR_TIMEOUT;
+        } else {
+            rc = ws_send_masked_segment(stream->sock, payload, (size_t)hdr->payload_length,
+                                        mask_key, &mask_pos, rem_ms);
+        }
     }
     if (rc == RICO_NET_OK && has_tag) {
         uint8_t zero_tag[RICO_AEAD_TAG_SIZE] = {0};
         const uint8_t *tag_to_send = tag ? tag : zero_tag;
-        rc = ws_send_masked_segment(stream->sock, tag_to_send, RICO_AEAD_TAG_SIZE,
-                                    mask_key, &mask_pos, io_timeout);
+        rem_ms = compute_rem_ms(deadline_ms);
+        if (rem_ms <= 0) {
+            rc = RICO_NET_ERR_TIMEOUT;
+        } else {
+            rc = ws_send_masked_segment(stream->sock, tag_to_send, RICO_AEAD_TAG_SIZE,
+                                        mask_key, &mask_pos, rem_ms);
+        }
     }
 
     rico_hal_secure_zero(wire_hdr, sizeof(wire_hdr));

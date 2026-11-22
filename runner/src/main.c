@@ -168,14 +168,24 @@ int main(int argc, char *argv[]) {
         } else if (strcmp(argv[i], "--proxy-auth") == 0 && i + 1 < argc) {
             const char *auth_arg = argv[++i];
             const char *colon = strchr(auth_arg, ':');
-            if (colon) {
-                size_t ulen = (size_t)(colon - auth_arg);
-                if (ulen < sizeof(tunnel_cfg.proxy_auth_user)) {
-                    strncpy(tunnel_cfg.proxy_auth_user, auth_arg, ulen);
-                    tunnel_cfg.proxy_auth_user[ulen] = '\0';
-                }
-                snprintf(tunnel_cfg.proxy_auth_pass, sizeof(tunnel_cfg.proxy_auth_pass), "%s", colon + 1);
+            if (!colon) {
+                fprintf(stderr, "[ERROR] Invalid --proxy-auth format; expected user:pass\n");
+                arena_destroy_and_wipe(&arena);
+                rico_hal_net_cleanup();
+                return 1;
             }
+            size_t ulen = (size_t)(colon - auth_arg);
+            size_t plen = strlen(colon + 1);
+            if (ulen >= sizeof(tunnel_cfg.proxy_auth_user) ||
+                plen >= sizeof(tunnel_cfg.proxy_auth_pass)) {
+                fprintf(stderr, "[ERROR] --proxy-auth credentials exceed maximum length\n");
+                arena_destroy_and_wipe(&arena);
+                rico_hal_net_cleanup();
+                return 1;
+            }
+            memcpy(tunnel_cfg.proxy_auth_user, auth_arg, ulen);
+            tunnel_cfg.proxy_auth_user[ulen] = '\0';
+            memcpy(tunnel_cfg.proxy_auth_pass, colon + 1, plen + 1U);
         } else if (strcmp(argv[i], "--websocket") == 0) {
             use_reverse_tunnel = true;
             use_websocket = true;

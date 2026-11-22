@@ -5,12 +5,128 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <assert.h>
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+
+static void test_b64_encode(const uint8_t *src, size_t len, char *out, size_t out_max) {
+    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t i = 0, j = 0;
+    while (i < len && j + 4 < out_max) {
+        size_t rem = len - i;
+        uint32_t a = src[i++];
+        uint32_t b = (rem > 1U) ? src[i++] : 0U;
+        uint32_t c = (rem > 2U) ? src[i++] : 0U;
+        uint32_t triple = (a << 16) | (b << 8) | c;
+        out[j++] = tbl[(triple >> 18) & 0x3FU];
+        out[j++] = tbl[(triple >> 12) & 0x3FU];
+        out[j++] = (rem > 1U) ? tbl[(triple >> 6) & 0x3FU] : '=';
+        out[j++] = (rem > 2U) ? tbl[triple & 0x3FU] : '=';
+    }
+    out[j] = '\0';
+}
+
+#define TEST_ROTL32(v, b) (uint32_t)(((uint32_t)(v) << (b)) | ((uint32_t)(v) >> (32U - (b))))
+
+static void test_sha1(const uint8_t *msg, size_t len, uint8_t digest[20]) {
+    uint32_t h[5] = {0x67452301U, 0xEFCDAB89U, 0x98BADCFEU, 0x10325476U, 0xC3D2E1F0U};
+    size_t padded_len = ((len + 8U) / 64U + 1U) * 64U;
+    uint8_t *buf = (uint8_t *)calloc(1, padded_len);
+    assert(buf != NULL);
+    if (len > 0U) memcpy(buf, msg, len);
+    buf[len] = 0x80U;
+    uint64_t bit_len = (uint64_t)len * 8ULL;
+    for (int i = 0; i < 8; i++) {
+        buf[padded_len - 1U - (size_t)i] = (uint8_t)((bit_len >> (i * 8)) & 0xFFU);
+    }
+
+    for (size_t off = 0; off < padded_len; off += 64U) {
+        uint32_t w[80];
+        for (size_t t = 0; t < 16U; t++) {
+            size_t k = off + t * 4U;
+            w[t] = ((uint32_t)buf[k] << 24) | ((uint32_t)buf[k + 1U] << 16) |
+                   ((uint32_t)buf[k + 2U] << 8) | (uint32_t)buf[k + 3U];
+        }
+        for (size_t t = 16U; t < 80U; t++) {
+            w[t] = TEST_ROTL32(w[t - 3U] ^ w[t - 8U] ^ w[t - 14U] ^ w[t - 16U], 1);
+        }
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+        for (size_t t = 0; t < 80U; t++) {
+            uint32_t f, k;
+            if (t < 20U) {
+                f = (b & c) | ((~b) & d);
+                k = 0x5A827999U;
+            } else if (t < 40U) {
+                f = b ^ c ^ d;
+                k = 0x6ED9EBA1U;
+            } else if (t < 60U) {
+                f = (b & c) | (b & d) | (c & d);
+                k = 0x8F1BBCDCU;
+            } else {
+                f = b ^ c ^ d;
+                k = 0xCA62C1D6U;
+            }
+            uint32_t temp = TEST_ROTL32(a, 5) + f + e + k + w[t];
+            e = d;
+            d = c;
+            c = TEST_ROTL32(b, 30);
+            b = a;
+            a = temp;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+    }
+    free(buf);
+    for (size_t i = 0; i < 5U; i++) {
+        digest[i * 4U] = (uint8_t)((h[i] >> 24) & 0xFFU);
+        digest[i * 4U + 1U] = (uint8_t)((h[i] >> 16) & 0xFFU);
+        digest[i * 4U + 2U] = (uint8_t)((h[i] >> 8) & 0xFFU);
+        digest[i * 4U + 3U] = (uint8_t)(h[i] & 0xFFU);
+    }
+}
+
+static bool extract_ws_accept_from_request(const char *req_buf, char *out_accept, size_t out_max) {
+    const char *needle = "Sec-WebSocket-Key:";
+    size_t nlen = strlen(needle);
+    for (const char *p = req_buf; *p != '\0'; p++) {
+        if ((p == req_buf || p[-1] == '\n') && strncmp(p, needle, nlen) == 0) {
+            const char *v = p + nlen;
+            while (*v == ' ' || *v == '\t') v++;
+            char key[128] = {0};
+            size_t ki = 0;
+            while (*v != '\0' && *v != '\r' && *v != '\n' && ki + 1U < sizeof(key)) {
+                key[ki++] = *v++;
+            }
+            while (ki > 0U && (key[ki - 1U] == ' ' || key[ki - 1U] == '\t')) {
+                key[--ki] = '\0';
+            }
+            static const char guid[] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+            char combined[192];
+            int cn = snprintf(combined, sizeof(combined), "%s%s", key, guid);
+            if (cn <= 0 || (size_t)cn >= sizeof(combined)) return false;
+            uint8_t digest[20];
+            test_sha1((const uint8_t *)combined, (size_t)cn, digest);
+            test_b64_encode(digest, sizeof(digest), out_accept, out_max);
+            return strlen(out_accept) > 0U;
+        }
+    }
+    return false;
+}
+
+static ssize_t recv_http_request_headers(int fd, char *buf, size_t cap) {
+    size_t total = 0;
+    while (total + 1U < cap) {
+        ssize_t n = recv(fd, buf + total, cap - 1U - total, 0);
+        if (n <= 0) break;
+        total += (size_t)n;
+        buf[total] = '\0';
+        if (strstr(buf, "\r\n\r\n") != NULL) break;
+    }
+    return (ssize_t)total;
+}
 
 /* Mock server context */
 typedef struct {
@@ -20,6 +136,8 @@ typedef struct {
     const char *response_headers;
     bool require_auth;
     bool auth_succeeded;
+    bool dynamic_ws_accept;
+    bool corrupt_ws_accept;
 } mock_server_t;
 
 static void *mock_server_thread(void *arg) {
@@ -30,10 +148,9 @@ static void *mock_server_thread(void *arg) {
     int client_fd = accept(srv->listen_fd, (struct sockaddr *)&client_addr, &addrlen);
     if (client_fd < 0) return NULL;
 
-    char req_buf[2048] = {0};
-    ssize_t n = recv(client_fd, req_buf, sizeof(req_buf) - 1, 0);
+    char req_buf[4096] = {0};
+    ssize_t n = recv_http_request_headers(client_fd, req_buf, sizeof(req_buf));
     if (n > 0) {
-        req_buf[n] = '\0';
         if (srv->require_auth) {
             if (strstr(req_buf, "Proxy-Authorization: Basic cmljbzpjMmNyZWQ=") != NULL) {
                 srv->auth_succeeded = true;
@@ -42,6 +159,23 @@ static void *mock_server_thread(void *arg) {
             } else {
                 const char *unauth = "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"Rric00\"\r\n\r\n";
                 send(client_fd, unauth, strlen(unauth), 0);
+            }
+        } else if (srv->dynamic_ws_accept) {
+            char ws_accept[64] = {0};
+            if (extract_ws_accept_from_request(req_buf, ws_accept, sizeof(ws_accept))) {
+                if (srv->corrupt_ws_accept) {
+                    ws_accept[0] = (ws_accept[0] == 'X') ? 'Y' : 'X';
+                }
+                char resp[512];
+                int rn = snprintf(resp, sizeof(resp),
+                                  "HTTP/1.1 101 Switching Protocols\r\n"
+                                  "Upgrade: websocket\r\n"
+                                  "Connection: Upgrade\r\n"
+                                  "Sec-WebSocket-Accept: %s\r\n\r\n",
+                                  ws_accept);
+                if (rn > 0 && (size_t)rn < sizeof(resp)) {
+                    send(client_fd, resp, (size_t)rn, 0);
+                }
             }
         } else if (srv->response_headers) {
             send(client_fd, srv->response_headers, strlen(srv->response_headers), 0);
@@ -52,10 +186,13 @@ static void *mock_server_thread(void *arg) {
     return NULL;
 }
 
-static mock_server_t *start_mock_server(const char *response_headers, bool require_auth) {
+static mock_server_t *start_mock_server_opts(const char *response_headers, bool require_auth,
+                                             bool dynamic_ws_accept, bool corrupt_ws_accept) {
     mock_server_t *srv = (mock_server_t *)calloc(1, sizeof(mock_server_t));
     srv->response_headers = response_headers;
     srv->require_auth = require_auth;
+    srv->dynamic_ws_accept = dynamic_ws_accept;
+    srv->corrupt_ws_accept = corrupt_ws_accept;
 
     srv->listen_fd = socket(AF_INET, SOCK_STREAM, 0);
     int opt = 1;
@@ -76,6 +213,10 @@ static mock_server_t *start_mock_server(const char *response_headers, bool requi
 
     pthread_create(&srv->thread, NULL, mock_server_thread, srv);
     return srv;
+}
+
+static mock_server_t *start_mock_server(const char *response_headers, bool require_auth) {
+    return start_mock_server_opts(response_headers, require_auth, false, false);
 }
 
 static void stop_mock_server(mock_server_t *srv) {
@@ -237,20 +378,27 @@ static void *proxied_ws_server_thread(void *arg) {
     if (client_fd < 0) return NULL;
 
     char req_buf[2048] = {0};
-    ssize_t n = recv(client_fd, req_buf, sizeof(req_buf) - 1, 0);
+    ssize_t n = recv_http_request_headers(client_fd, req_buf, sizeof(req_buf));
     if (n > 0 && strstr(req_buf, "CONNECT ") != NULL && strstr(req_buf, "Proxy-Authorization: Basic ") != NULL) {
         const char *ok = "HTTP/1.1 200 Connection established\r\nProxy-Agent: Rric00-SSLBump\r\n\r\n";
         send(client_fd, ok, strlen(ok), 0);
 
         memset(req_buf, 0, sizeof(req_buf));
-        n = recv(client_fd, req_buf, sizeof(req_buf) - 1, 0);
-        if (n > 0 && strstr(req_buf, "Upgrade: websocket") != NULL) {
+        n = recv_http_request_headers(client_fd, req_buf, sizeof(req_buf));
+        char ws_accept[64] = {0};
+        if (n > 0 && strstr(req_buf, "Upgrade: websocket") != NULL &&
+            extract_ws_accept_from_request(req_buf, ws_accept, sizeof(ws_accept))) {
             srv->auth_succeeded = true;
-            const char *ws_ok = "HTTP/1.1 101 Switching Protocols\r\n"
-                                "Upgrade: websocket\r\n"
-                                "Connection: Upgrade\r\n"
-                                "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
-            send(client_fd, ws_ok, strlen(ws_ok), 0);
+            char ws_ok[512];
+            int wn = snprintf(ws_ok, sizeof(ws_ok),
+                              "HTTP/1.1 101 Switching Protocols\r\n"
+                              "Upgrade: websocket\r\n"
+                              "Connection: Upgrade\r\n"
+                              "Sec-WebSocket-Accept: %s\r\n\r\n",
+                              ws_accept);
+            if (wn > 0 && (size_t)wn < sizeof(ws_ok)) {
+                send(client_fd, ws_ok, (size_t)wn, 0);
+            }
 
             /* Echo one 16-bit extended (>126 bytes) WebSocket binary frame */
             uint8_t frame_buf[1024];
@@ -317,11 +465,7 @@ static void test_proxied_websocket_extended_frame_stream(void) {
 
 static void test_websocket_upgrade_handshake(void) {
     printf("  [TEST] Reverse Tunnel: Direct WebSocket Upgrade (RFC 6455 101 Switching Protocols)...\n");
-    const char *resp = "HTTP/1.1 101 Switching Protocols\r\n"
-                       "Upgrade: websocket\r\n"
-                       "Connection: Upgrade\r\n"
-                       "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
-    mock_server_t *srv = start_mock_server(resp, false);
+    mock_server_t *srv = start_mock_server_opts(NULL, false, true, false);
 
     reverse_tunnel_config_t cfg;
     reverse_tunnel_init_config(&cfg);
@@ -383,15 +527,22 @@ static void send_unmasked_ws_frame(int fd, uint8_t first_byte, const uint8_t *da
     if (len < 126U) {
         hdr[1] = (uint8_t)len;
         hdr_len = 2U;
-    } else {
+    } else if (len <= 65535U) {
         hdr[1] = 126U;
         hdr[2] = (uint8_t)((len >> 8) & 0xFFU);
         hdr[3] = (uint8_t)(len & 0xFFU);
         hdr_len = 4U;
+    } else {
+        uint64_t ulen = (uint64_t)len;
+        hdr[1] = 127U;
+        for (int i = 0; i < 8; i++) {
+            hdr[2 + i] = (uint8_t)((ulen >> ((7 - i) * 8)) & 0xFFU);
+        }
+        hdr_len = 10U;
     }
-    assert(runner_socket_send_all(fd, hdr, hdr_len, 2000) == RICO_NET_OK);
+    assert(runner_socket_send_all(fd, hdr, hdr_len, 5000) == RICO_NET_OK);
     if (len > 0U) {
-        assert(runner_socket_send_all(fd, data, len, 2000) == RICO_NET_OK);
+        assert(runner_socket_send_all(fd, data, len, 5000) == RICO_NET_OK);
     }
 }
 
@@ -403,8 +554,10 @@ static void *ws_stream_wire_server_thread(void *arg) {
     if (client_fd < 0) return NULL;
 
     char req_buf[2048] = {0};
-    ssize_t n = recv(client_fd, req_buf, sizeof(req_buf) - 1, 0);
-    if (n <= 0 || strstr(req_buf, "Upgrade: websocket") == NULL) {
+    ssize_t n = recv_http_request_headers(client_fd, req_buf, sizeof(req_buf));
+    char ws_accept[64] = {0};
+    if (n <= 0 || strstr(req_buf, "Upgrade: websocket") == NULL ||
+        !extract_ws_accept_from_request(req_buf, ws_accept, sizeof(ws_accept))) {
         close(client_fd);
         return NULL;
     }
@@ -417,8 +570,8 @@ static void *ws_stream_wire_server_thread(void *arg) {
     int rn = snprintf(resp_hdr, sizeof(resp_hdr),
                       "HTTP/1.1 101 Switching Protocols\r\n"
                       "X-Oversized-Proxy-Header: %s\r\n"
-                      "sec-websocket-accept:   s3pPLMBiTxaQ9kYGzzhZRbK+xOo=  \r\n\r\n",
-                      banner);
+                      "sec-websocket-accept:   %s  \r\n\r\n",
+                      banner, ws_accept);
     assert(rn > 0 && (size_t)rn < sizeof(resp_hdr));
     assert(runner_socket_send_all(client_fd, (const uint8_t *)resp_hdr, (size_t)rn, 2000) == RICO_NET_OK);
 
@@ -554,6 +707,177 @@ static void test_websocket_oversized_header_and_streaming_wire_frames(void) {
     printf("    -> Oversized header drain + RFC 6455 split-frame Wire v3 stream verified (PASS)\n");
 }
 
+static void test_ws_proxy_port_zero_fail_closed(void) {
+    printf("  [TEST] Reverse Tunnel: WS mode with proxy_host set & proxy_port=0 fails closed...\n");
+    mock_server_t *target_srv = start_mock_server_opts(NULL, false, true, false);
+
+    reverse_tunnel_config_t cfg;
+    reverse_tunnel_init_config(&cfg);
+    cfg.mode = REVERSE_MODE_WEBSOCKET;
+    snprintf(cfg.proxy_host, sizeof(cfg.proxy_host), "127.0.0.1");
+    cfg.proxy_port = 0;
+    snprintf(cfg.target_host, sizeof(cfg.target_host), "127.0.0.1");
+    cfg.target_port = (uint16_t)target_srv->port;
+    cfg.timeout_ms = 500;
+
+    assert(reverse_tunnel_dial(&cfg) == RICO_INVALID_SOCKET);
+
+    /* Ensure target mock thread doesn't hang waiting on accept if dial failed closed cleanly */
+    int wake_fd = runner_socket_connect("127.0.0.1", (uint16_t)target_srv->port, 500);
+    if (wake_fd >= 0) close(wake_fd);
+    stop_mock_server(target_srv);
+    printf("    -> WS proxy_port=0 rejected fail-closed without proxy bypass (PASS)\n");
+}
+
+static void test_ws_recv_binary_frame_control_frames_small_buffer(void) {
+    printf("  [TEST] Reverse Tunnel: ws_recv_binary_frame control frames when max_len < control payload...\n");
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+
+    uint8_t ping_payload[20];
+    for (size_t i = 0; i < sizeof(ping_payload); i++) {
+        ping_payload[i] = (uint8_t)('A' + i);
+    }
+    send_unmasked_ws_frame(sv[0], 0x89, ping_payload, sizeof(ping_payload));
+    const uint8_t close_payload[16] = {0x03, 0xE8, 'b', 'y', 'e', '!', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    send_unmasked_ws_frame(sv[0], 0x88, close_payload, sizeof(close_payload));
+
+    uint8_t small_buf[8];
+    size_t rx_len = 999;
+    int rc = ws_recv_binary_frame(sv[1], small_buf, sizeof(small_buf), &rx_len, 1000);
+    assert(rc == RICO_NET_ERR_CLOSED);
+    assert(rx_len == 0U);
+
+    /* Verify auto-replied masked Pong carried all 20 bytes despite small_buf=8 */
+    uint8_t b1_b2[2];
+    assert(runner_socket_recv_all(sv[0], b1_b2, 2, 1000) == RICO_NET_OK);
+    assert(b1_b2[0] == 0x8A);
+    assert(b1_b2[1] == (0x80U | 20U));
+    uint8_t mask[4];
+    assert(runner_socket_recv_all(sv[0], mask, 4, 1000) == RICO_NET_OK);
+    uint8_t pong_body[20];
+    assert(runner_socket_recv_all(sv[0], pong_body, 20, 1000) == RICO_NET_OK);
+    for (size_t i = 0; i < 20U; i++) pong_body[i] ^= mask[i & 3U];
+    assert(memcmp(pong_body, ping_payload, 20U) == 0);
+
+    /* Oversized Ping (>125 bytes per RFC 6455 §5.5) must return RICO_NET_ERR_FRAME_BAD */
+    uint8_t bad_ctrl[126];
+    memset(bad_ctrl, 'P', sizeof(bad_ctrl));
+    send_unmasked_ws_frame(sv[0], 0x89, bad_ctrl, sizeof(bad_ctrl));
+    assert(ws_recv_binary_frame(sv[1], small_buf, sizeof(small_buf), &rx_len, 1000) == RICO_NET_ERR_FRAME_BAD);
+
+    close(sv[0]);
+    close(sv[1]);
+    printf("    -> Small-buffer Ping/Close control handling & RFC 6455 125B limit enforced (PASS)\n");
+}
+
+static void test_ws_corrupted_accept_key_and_crlf_headers(void) {
+    printf("  [TEST] Reverse Tunnel: Corrupted dynamic Sec-WebSocket-Accept & CRLF injection rejected...\n");
+    mock_server_t *srv = start_mock_server_opts(NULL, false, true, true);
+
+    reverse_tunnel_config_t cfg;
+    reverse_tunnel_init_config(&cfg);
+    cfg.mode = REVERSE_MODE_WEBSOCKET;
+    snprintf(cfg.target_host, sizeof(cfg.target_host), "127.0.0.1");
+    cfg.target_port = (uint16_t)srv->port;
+    cfg.timeout_ms = 1000;
+    assert(reverse_tunnel_dial(&cfg) == RICO_INVALID_SOCKET);
+    stop_mock_server(srv);
+
+    /* CRLF in ws_path and ws_host must fail closed before connecting */
+    mock_server_t *srv_valid = start_mock_server_opts(NULL, false, true, false);
+    cfg.target_port = (uint16_t)srv_valid->port;
+    snprintf(cfg.ws_path, sizeof(cfg.ws_path), "/wire/v3\r\nX-Inject: 1");
+    assert(reverse_tunnel_dial(&cfg) == RICO_INVALID_SOCKET);
+    int wake_fd = runner_socket_connect("127.0.0.1", (uint16_t)srv_valid->port, 500);
+    if (wake_fd >= 0) close(wake_fd);
+    stop_mock_server(srv_valid);
+    printf("    -> Corrupted Sec-WebSocket-Accept and CRLF injection rejected fail-closed (PASS)\n");
+}
+
+typedef struct {
+    int fd;
+    const uint8_t *payload;
+    size_t total_len;
+    bool pong_verified;
+} multimb_ws_writer_ctx_t;
+
+static void *multimb_ws_writer_thread(void *arg) {
+    multimb_ws_writer_ctx_t *ctx = (multimb_ws_writer_ctx_t *)arg;
+    const size_t c1 = 262144U;
+    const size_t c2 = 524288U;
+    const size_t c3 = ctx->total_len - c1 - c2;
+
+    const uint8_t ping1[12] = {'p', 'i', 'n', 'g', '-', 'o', 'n', 'e', '-', '1', '2', '3'};
+    const uint8_t ping2[4] = {'p', 'g', '2', '!'};
+
+    /* Initial binary frame (FIN=0, Opcode=0x02) > 64KB using 64-bit extended header (len==127) */
+    send_unmasked_ws_frame(ctx->fd, 0x02, ctx->payload, c1);
+    /* Interleaved Ping #1 */
+    send_unmasked_ws_frame(ctx->fd, 0x89, ping1, sizeof(ping1));
+    /* Continuation fragment #1 (FIN=0, Opcode=0x00) */
+    send_unmasked_ws_frame(ctx->fd, 0x00, ctx->payload + c1, c2);
+    /* Interleaved empty + 4-byte Ping #2 */
+    send_unmasked_ws_frame(ctx->fd, 0x89, NULL, 0U);
+    send_unmasked_ws_frame(ctx->fd, 0x89, ping2, sizeof(ping2));
+    /* Final continuation fragment (FIN=1, Opcode=0x00) */
+    send_unmasked_ws_frame(ctx->fd, 0x80, ctx->payload + c1 + c2, c3);
+
+    /* Verify all 3 client-masked Pong frames arrive intact */
+    size_t expected_lens[3] = {12U, 0U, 4U};
+    const uint8_t *expected_bodies[3] = {ping1, NULL, ping2};
+    for (int p = 0; p < 3; p++) {
+        uint8_t b1_b2[2];
+        assert(runner_socket_recv_all(ctx->fd, b1_b2, 2, 5000) == RICO_NET_OK);
+        assert(b1_b2[0] == 0x8A);
+        assert((b1_b2[1] & 0x80U) != 0);
+        assert((b1_b2[1] & 0x7FU) == expected_lens[p]);
+        uint8_t mask[4];
+        assert(runner_socket_recv_all(ctx->fd, mask, 4, 5000) == RICO_NET_OK);
+        if (expected_lens[p] > 0U) {
+            uint8_t body[16];
+            assert(runner_socket_recv_all(ctx->fd, body, expected_lens[p], 5000) == RICO_NET_OK);
+            for (size_t i = 0; i < expected_lens[p]; i++) body[i] ^= mask[i & 3U];
+            assert(memcmp(body, expected_bodies[p], expected_lens[p]) == 0);
+        }
+    }
+    ctx->pong_verified = true;
+    return NULL;
+}
+
+static void test_ws_stream_multimb_fragmented_continuation_with_pings(void) {
+    printf("  [TEST] Reverse Tunnel: >1.5MiB fragmented WS continuations (0x02/0x00) + interleaved Pings...\n");
+    const size_t total_len = 1572864U; /* 1.5 MiB */
+    uint8_t *tx_buf = (uint8_t *)malloc(total_len);
+    uint8_t *rx_buf = (uint8_t *)calloc(1, total_len);
+    assert(tx_buf != NULL && rx_buf != NULL);
+
+    for (size_t i = 0; i < total_len; i++) {
+        tx_buf[i] = (uint8_t)((i * 73U + (i >> 8) + 19U) & 0xFFU);
+    }
+
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+
+    multimb_ws_writer_ctx_t wctx = {sv[0], tx_buf, total_len, false};
+    pthread_t th;
+    assert(pthread_create(&th, NULL, multimb_ws_writer_thread, &wctx) == 0);
+
+    rico_ws_stream_t ws;
+    ws_stream_init(&ws, sv[1], true);
+    assert(ws_stream_recv_all(&ws, rx_buf, total_len, 10000) == RICO_NET_OK);
+
+    pthread_join(th, NULL);
+    assert(wctx.pong_verified == true);
+    assert(memcmp(tx_buf, rx_buf, total_len) == 0);
+
+    free(tx_buf);
+    free(rx_buf);
+    close(sv[0]);
+    close(sv[1]);
+    printf("    -> 1.5 MiB fragmented WS 64-bit/continuation stream & Pings verified bit-for-bit (PASS)\n");
+}
+
 int main(void) {
     printf("=================================================================\n");
     printf("  Rric00 Phase 14 Reverse Tunnel & Egress Mesh Unit Suite\n");
@@ -569,6 +893,10 @@ int main(void) {
     test_proxied_websocket_extended_frame_stream();
     test_websocket_rejects_bad_or_missing_accept();
     test_websocket_oversized_header_and_streaming_wire_frames();
+    test_ws_proxy_port_zero_fail_closed();
+    test_ws_recv_binary_frame_control_frames_small_buffer();
+    test_ws_corrupted_accept_key_and_crlf_headers();
+    test_ws_stream_multimb_fragmented_continuation_with_pings();
 
     printf("=================================================================\n");
     printf("  ALL REVERSE TUNNEL AND EGRESS TESTS PASSED (0 ERRORS)\n");

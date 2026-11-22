@@ -843,7 +843,12 @@ func DialEnterpriseEgressTunnel(cfg EnterpriseEgressDialConfig) (net.Conn, error
 		if hostHdr == "" {
 			hostHdr = cfg.EntryAddr
 		}
-		wsKey := "dGhlIHNhbXBsZSBub25jZQ=="
+		var wsNonce [16]byte
+		if _, err := rand.Read(wsNonce[:]); err != nil {
+			_ = transportConn.Close()
+			return nil, fmt.Errorf("enterprise-dial: generate WebSocket nonce failed: %w", err)
+		}
+		wsKey := base64.StdEncoding.EncodeToString(wsNonce[:])
 		upgradeReq := fmt.Sprintf(
 			"GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nOrigin: https://%s\r\n\r\n",
 			wsPath, hostHdr, wsKey, hostHdr,

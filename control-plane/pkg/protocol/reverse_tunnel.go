@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"bufio"
+	"crypto/rand"
 	"crypto/sha1" // #nosec G401 - RFC 6455 explicitly mandates SHA-1 for WebSocket handshake verification
 	"crypto/tls"
 	"encoding/base64"
@@ -291,7 +292,10 @@ func (ws *WebSocketConn) writeControlFrame(opcode byte, payload []byte) error {
 	}
 	b1 := byte(0x80) | (opcode & 0x0F)
 	if ws.isClient {
-		maskKey := [4]byte{0x1A, 0x2B, 0x3C, 0x4D}
+		var maskKey [4]byte
+		if _, err := rand.Read(maskKey[:]); err != nil {
+			return err
+		}
 		hdr := []byte{b1, byte(0x80 | len(payload)), maskKey[0], maskKey[1], maskKey[2], maskKey[3]}
 		if _, err := ws.Conn.Write(hdr); err != nil {
 			return err
@@ -344,8 +348,11 @@ func (ws *WebSocketConn) Write(p []byte) (int, error) {
 		}
 	}
 
-	maskKey := [4]byte{0x1A, 0x2B, 0x3C, 0x4D}
+	var maskKey [4]byte
 	if ws.isClient {
+		if _, err := rand.Read(maskKey[:]); err != nil {
+			return 0, err
+		}
 		hdr = append(hdr, maskKey[:]...)
 	}
 
