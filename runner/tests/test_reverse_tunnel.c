@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "reverse_tunnel.h"
+#include "hal/rico_hal_time.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -878,6 +879,160 @@ static void test_ws_stream_multimb_fragmented_continuation_with_pings(void) {
     printf("    -> 1.5 MiB fragmented WS 64-bit/continuation stream & Pings verified bit-for-bit (PASS)\n");
 }
 
+typedef struct {
+    int fd;
+    pthread_mutex_t mu;
+    bool stop;
+} trickle_peer_ctx_t;
+
+static bool trickle_should_stop(trickle_peer_ctx_t *ctx) {
+    pthread_mutex_lock(&ctx->mu);
+    bool s = ctx->stop;
+    pthread_mutex_unlock(&ctx->mu);
+    return s;
+}
+
+static void *ping_trickle_thread(void *arg) {
+    trickle_peer_ctx_t *ctx = (trickle_peer_ctx_t *)arg;
+    const uint8_t ping_frame[] = {0x89, 0x02, 'p', 'g'};
+    uint8_t drain[64];
+    for (int i = 0; i < 40 && !trickle_should_stop(ctx); i++) {
+        if (send(ctx->fd, ping_frame, sizeof(ping_frame), MSG_NOSIGNAL) <= 0) break;
+        /* Drain any Pong replies so sender never stalls on peer buffer */
+        (void)recv(ctx->fd, drain, sizeof(drain), MSG_DONTWAIT);
+        rico_hal_sleep_ms(35);
+    }
+    return NULL;
+}
+
+static void *slow_drain_reader_thread(void *arg) {
+    trickle_peer_ctx_t *ctx = (trickle_peer_ctx_t *)arg;
+    uint8_t sink[4096];
+    for (int i = 0; i < 60 && !trickle_should_stop(ctx); i++) {
+        rico_hal_sleep_ms(70);
+        if (trickle_should_stop(ctx)) break;
+        ssize_t n = recv(ctx->fd, sink, sizeof(sink), MSG_DONTWAIT);
+        if (n == 0) break;
+    }
+    return NULL;
+}
+
+static void test_ws_deadline_under_slow_ping_drip_and_fragmented_control(void) {
+    printf("  [TEST] Reverse Tunnel: Slow Ping drip deadline + RFC 6455 fragmented/oversized control rejection...\n");
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+
+    trickle_peer_ctx_t pctx;
+    pctx.fd = sv[0];
+    pctx.stop = false;
+    assert(pthread_mutex_init(&pctx.mu, NULL) == 0);
+
+    pthread_t th;
+    assert(pthread_create(&th, NULL, ping_trickle_thread, &pctx) == 0);
+
+    uint8_t rx_buf[64];
+    size_t rx_len = 0;
+    uint64_t t0 = rico_hal_get_monotonic_ms();
+    int rc = ws_recv_binary_frame(sv[1], rx_buf, sizeof(rx_buf), &rx_len, 200);
+    uint64_t elapsed = rico_hal_get_monotonic_ms() - t0;
+
+    pthread_mutex_lock(&pctx.mu);
+    pctx.stop = true;
+    pthread_mutex_unlock(&pctx.mu);
+    close(sv[1]);
+    pthread_join(th, NULL);
+    close(sv[0]);
+    pthread_mutex_destroy(&pctx.mu);
+
+    assert(rc == RICO_NET_ERR_TIMEOUT);
+    assert(elapsed >= 150ULL && elapsed < 700ULL);
+
+    /* Fragmented control frames (FIN=0) and >125B Close frames must fail closed with RICO_NET_ERR_FRAME_BAD */
+    const uint8_t frag_ping[] = {0x09, 0x02, 'p', 'i'};
+    const uint8_t frag_close[] = {0x08, 0x02, 0x03, 0xE8};
+    uint8_t oversized_close[130];
+    oversized_close[0] = 0x88;
+    oversized_close[1] = 126;
+    oversized_close[2] = 0x00;
+    oversized_close[3] = 126;
+    memset(oversized_close + 4, 'C', 126);
+
+    const uint8_t *bad_frames[3] = {frag_ping, frag_close, oversized_close};
+    const size_t bad_lens[3] = {sizeof(frag_ping), sizeof(frag_close), sizeof(oversized_close)};
+    for (size_t i = 0; i < 3U; i++) {
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+        assert(runner_socket_send_all(sv[0], bad_frames[i], bad_lens[i], 1000) == RICO_NET_OK);
+        assert(ws_recv_binary_frame(sv[1], rx_buf, sizeof(rx_buf), &rx_len, 500) == RICO_NET_ERR_FRAME_BAD);
+        close(sv[0]);
+        close(sv[1]);
+
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+        assert(runner_socket_send_all(sv[0], bad_frames[i], bad_lens[i], 1000) == RICO_NET_OK);
+        rico_ws_stream_t ws;
+        ws_stream_init(&ws, sv[1], true);
+        assert(ws_stream_recv_all(&ws, rx_buf, 4, 500) == RICO_NET_ERR_FRAME_BAD);
+        close(sv[0]);
+        close(sv[1]);
+    }
+
+    /* Orphan proxy password with empty username must fail closed without omitting Proxy-Authorization */
+    mock_server_t *srv = start_mock_server("HTTP/1.1 200 Connection established\r\n\r\n", false);
+    reverse_tunnel_config_t cfg;
+    reverse_tunnel_init_config(&cfg);
+    cfg.mode = REVERSE_MODE_HTTP_PROXY;
+    snprintf(cfg.proxy_host, sizeof(cfg.proxy_host), "127.0.0.1");
+    cfg.proxy_port = (uint16_t)srv->port;
+    snprintf(cfg.target_host, sizeof(cfg.target_host), "c2.rric00.internal");
+    cfg.target_port = 8443;
+    cfg.proxy_auth_user[0] = '\0';
+    snprintf(cfg.proxy_auth_pass, sizeof(cfg.proxy_auth_pass), "orphan-secret");
+    cfg.timeout_ms = 500;
+    assert(reverse_tunnel_dial(&cfg) == RICO_INVALID_SOCKET);
+    stop_mock_server(srv);
+    printf("    -> Slow Ping drip timed out cleanly in %llu ms; malformed controls & orphan proxy pass rejected (PASS)\n",
+           (unsigned long long)elapsed);
+}
+
+static void test_ws_multichunk_send_deadline_enforced(void) {
+    printf("  [TEST] Reverse Tunnel: Multi-chunk ws_send_binary_frame monotonic deadline under slow peer drain...\n");
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    int small_buf = 4096;
+    (void)setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &small_buf, sizeof(small_buf));
+    (void)setsockopt(sv[1], SOL_SOCKET, SO_RCVBUF, &small_buf, sizeof(small_buf));
+
+    trickle_peer_ctx_t pctx;
+    pctx.fd = sv[1];
+    pctx.stop = false;
+    assert(pthread_mutex_init(&pctx.mu, NULL) == 0);
+
+    pthread_t th;
+    assert(pthread_create(&th, NULL, slow_drain_reader_thread, &pctx) == 0);
+
+    const size_t payload_len = 262144U; /* 256 KiB = 64 x 4096B chunks */
+    uint8_t *big_payload = (uint8_t *)malloc(payload_len);
+    assert(big_payload != NULL);
+    memset(big_payload, 0x5A, payload_len);
+
+    uint64_t t0 = rico_hal_get_monotonic_ms();
+    int rc = ws_send_binary_frame(sv[0], big_payload, payload_len, 180);
+    uint64_t elapsed = rico_hal_get_monotonic_ms() - t0;
+
+    pthread_mutex_lock(&pctx.mu);
+    pctx.stop = true;
+    pthread_mutex_unlock(&pctx.mu);
+    close(sv[0]);
+    pthread_join(th, NULL);
+    close(sv[1]);
+    pthread_mutex_destroy(&pctx.mu);
+    free(big_payload);
+
+    assert(rc == RICO_NET_ERR_TIMEOUT);
+    assert(elapsed >= 130ULL && elapsed < 700ULL);
+    printf("    -> 256 KiB slow-drained send aborted cleanly at %llu ms (PASS)\n",
+           (unsigned long long)elapsed);
+}
+
 int main(void) {
     printf("=================================================================\n");
     printf("  Rric00 Phase 14 Reverse Tunnel & Egress Mesh Unit Suite\n");
@@ -897,6 +1052,8 @@ int main(void) {
     test_ws_recv_binary_frame_control_frames_small_buffer();
     test_ws_corrupted_accept_key_and_crlf_headers();
     test_ws_stream_multimb_fragmented_continuation_with_pings();
+    test_ws_deadline_under_slow_ping_drip_and_fragmented_control();
+    test_ws_multichunk_send_deadline_enforced();
 
     printf("=================================================================\n");
     printf("  ALL REVERSE TUNNEL AND EGRESS TESTS PASSED (0 ERRORS)\n");

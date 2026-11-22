@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include <errno.h>
 
 #if defined(__linux__) || !defined(_WIN32)
 #include <unistd.h>
@@ -48,6 +49,28 @@ static int parse_hex_key(const char *hex, uint8_t out[32]) {
         out[i] = (uint8_t)((hi << 4) | lo);
     }
     return 0;
+}
+
+static bool parse_u16_port(const char *arg, uint16_t *out) {
+    if (!arg || !out || arg[0] < '0' || arg[0] > '9') return false;
+    errno = 0;
+    char *endptr = NULL;
+    unsigned long val = strtoul(arg, &endptr, 10);
+    if (errno != 0 || endptr == arg || *endptr != '\0' || val == 0UL || val > 65535UL) {
+        return false;
+    }
+    *out = (uint16_t)val;
+    return true;
+}
+
+static void runner_cleanup_and_wipe(memory_arena_t *arena, reverse_tunnel_config_t *tunnel_cfg) {
+    if (tunnel_cfg) {
+        rico_hal_secure_zero(tunnel_cfg, sizeof(*tunnel_cfg));
+    }
+    if (arena) {
+        arena_destroy_and_wipe(arena);
+    }
+    rico_hal_net_cleanup();
 }
 
 /**
@@ -138,40 +161,67 @@ int main(int argc, char *argv[]) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
             server_host = argv[++i];
-        } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
-            server_port = (uint16_t)strtoul(argv[++i], NULL, 10);
-        } else if (strcmp(argv[i], "--stream-id") == 0 && i + 1 < argc) {
-            stream_id = (uint32_t)strtoul(argv[++i], NULL, 10);
-        } else if (strcmp(argv[i], "--cp-key") == 0 && i + 1 < argc) {
-            if (parse_hex_key(argv[++i], cp_master_pubkey) != 0) {
-                fprintf(stderr, "[ERROR] Invalid 64-hex char Ed25519 key provided\n");
-                arena_destroy_and_wipe(&arena);
-                rico_hal_net_cleanup();
+        } else if (strcmp(argv[i], "--port") == 0) {
+            if (i + 1 >= argc || !parse_u16_port(argv[++i], &server_port)) {
+                fprintf(stderr, "[ERROR] Invalid --port value; expected integer 1..65535\n");
+                runner_cleanup_and_wipe(&arena, &tunnel_cfg);
                 return 1;
             }
-        } else if (strcmp(argv[i], "--scope-key") == 0 && i + 1 < argc) {
-            if (parse_hex_key(argv[++i], cp_scope_pubkey) != 0) {
+        } else if (strcmp(argv[i], "--stream-id") == 0 && i + 1 < argc) {
+            stream_id = (uint32_t)strtoul(argv[++i], NULL, 10);
+        } else if (strcmp(argv[i], "--cp-key") == 0) {
+            if (i + 1 >= argc || parse_hex_key(argv[++i], cp_master_pubkey) != 0) {
+                fprintf(stderr, "[ERROR] Invalid 64-hex char Ed25519 key provided\n");
+                runner_cleanup_and_wipe(&arena, &tunnel_cfg);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--scope-key") == 0) {
+            if (i + 1 >= argc || parse_hex_key(argv[++i], cp_scope_pubkey) != 0) {
                 fprintf(stderr, "[ERROR] Invalid 64-hex char Ed25519 scope key provided\n");
-                arena_destroy_and_wipe(&arena);
-                rico_hal_net_cleanup();
+                runner_cleanup_and_wipe(&arena, &tunnel_cfg);
                 return 1;
             }
             has_scope_key = true;
         } else if (strcmp(argv[i], "--reverse") == 0) {
             use_reverse_tunnel = true;
-        } else if (strcmp(argv[i], "--proxy-host") == 0 && i + 1 < argc) {
+        } else if (strcmp(argv[i], "--proxy-host") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "[ERROR] Missing value for --proxy-host\n");
+                runner_cleanup_and_wipe(&arena, &tunnel_cfg);
+                return 1;
+            }
+            const char *ph = argv[++i];
+            size_t phlen = strlen(ph);
+            if (phlen == 0U || phlen >= sizeof(tunnel_cfg.proxy_host) || strpbrk(ph, "\r\n") != NULL) {
+                fprintf(stderr, "[ERROR] Invalid --proxy-host value\n");
+                runner_cleanup_and_wipe(&arena, &tunnel_cfg);
+                return 1;
+            }
             use_reverse_tunnel = true;
             use_http_proxy = true;
-            snprintf(tunnel_cfg.proxy_host, sizeof(tunnel_cfg.proxy_host), "%s", argv[++i]);
-        } else if (strcmp(argv[i], "--proxy-port") == 0 && i + 1 < argc) {
-            tunnel_cfg.proxy_port = (uint16_t)strtoul(argv[++i], NULL, 10);
-        } else if (strcmp(argv[i], "--proxy-auth") == 0 && i + 1 < argc) {
+            memcpy(tunnel_cfg.proxy_host, ph, phlen + 1U);
+        } else if (strcmp(argv[i], "--proxy-port") == 0) {
+            if (i + 1 >= argc || !parse_u16_port(argv[++i], &tunnel_cfg.proxy_port)) {
+                fprintf(stderr, "[ERROR] Invalid --proxy-port value; expected integer 1..65535\n");
+                runner_cleanup_and_wipe(&arena, &tunnel_cfg);
+                return 1;
+            }
+        } else if (strcmp(argv[i], "--proxy-auth") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "[ERROR] Missing value for --proxy-auth; expected user:pass\n");
+                runner_cleanup_and_wipe(&arena, &tunnel_cfg);
+                return 1;
+            }
             const char *auth_arg = argv[++i];
+            if (strpbrk(auth_arg, "\r\n") != NULL) {
+                fprintf(stderr, "[ERROR] Invalid control characters in --proxy-auth\n");
+                runner_cleanup_and_wipe(&arena, &tunnel_cfg);
+                return 1;
+            }
             const char *colon = strchr(auth_arg, ':');
-            if (!colon) {
-                fprintf(stderr, "[ERROR] Invalid --proxy-auth format; expected user:pass\n");
-                arena_destroy_and_wipe(&arena);
-                rico_hal_net_cleanup();
+            if (!colon || colon == auth_arg) {
+                fprintf(stderr, "[ERROR] Invalid --proxy-auth format; expected non-empty user:pass\n");
+                runner_cleanup_and_wipe(&arena, &tunnel_cfg);
                 return 1;
             }
             size_t ulen = (size_t)(colon - auth_arg);
@@ -179,8 +229,7 @@ int main(int argc, char *argv[]) {
             if (ulen >= sizeof(tunnel_cfg.proxy_auth_user) ||
                 plen >= sizeof(tunnel_cfg.proxy_auth_pass)) {
                 fprintf(stderr, "[ERROR] --proxy-auth credentials exceed maximum length\n");
-                arena_destroy_and_wipe(&arena);
-                rico_hal_net_cleanup();
+                runner_cleanup_and_wipe(&arena, &tunnel_cfg);
                 return 1;
             }
             memcpy(tunnel_cfg.proxy_auth_user, auth_arg, ulen);
@@ -189,8 +238,20 @@ int main(int argc, char *argv[]) {
         } else if (strcmp(argv[i], "--websocket") == 0) {
             use_reverse_tunnel = true;
             use_websocket = true;
-        } else if (strcmp(argv[i], "--ws-path") == 0 && i + 1 < argc) {
-            snprintf(tunnel_cfg.ws_path, sizeof(tunnel_cfg.ws_path), "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--ws-path") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "[ERROR] Missing value for --ws-path\n");
+                runner_cleanup_and_wipe(&arena, &tunnel_cfg);
+                return 1;
+            }
+            const char *wsp = argv[++i];
+            size_t wsplen = strlen(wsp);
+            if (wsplen == 0U || wsp[0] != '/' || wsplen >= sizeof(tunnel_cfg.ws_path) || strpbrk(wsp, "\r\n") != NULL) {
+                fprintf(stderr, "[ERROR] Invalid --ws-path value\n");
+                runner_cleanup_and_wipe(&arena, &tunnel_cfg);
+                return 1;
+            }
+            memcpy(tunnel_cfg.ws_path, wsp, wsplen + 1U);
         } else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
             timeout_seconds = (unsigned int)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--task-id") == 0 && i + 1 < argc) {
@@ -200,13 +261,11 @@ int main(int argc, char *argv[]) {
             const void *p = arena_alloc(&arena, 128);
             if (!p) {
                 fprintf(stderr, "[ERROR] Self-test failed: arena allocation\n");
-                arena_destroy_and_wipe(&arena);
-                rico_hal_net_cleanup();
+                runner_cleanup_and_wipe(&arena, &tunnel_cfg);
                 return 1;
             }
             printf("[INFO] Self-test passed. Wiping arena and exiting cleanly.\n");
-            arena_destroy_and_wipe(&arena);
-            rico_hal_net_cleanup();
+            runner_cleanup_and_wipe(&arena, &tunnel_cfg);
             return 0;
         } else if (strcmp(argv[i], "--probe") == 0 && i + 1 < argc) {
             probe_target = argv[++i];
@@ -234,8 +293,7 @@ int main(int argc, char *argv[]) {
         } else {
             fprintf(stderr, "[ERROR] Failed to export probe catalog (rc=%d)\n", rc);
         }
-        arena_destroy_and_wipe(&arena);
-        rico_hal_net_cleanup();
+        runner_cleanup_and_wipe(&arena, &tunnel_cfg);
         return (rc == 0) ? 0 : 1;
     }
 
@@ -255,8 +313,7 @@ int main(int argc, char *argv[]) {
 #if defined(__linux__) || !defined(_WIN32)
         alarm(0);
 #endif
-        arena_destroy_and_wipe(&arena);
-        rico_hal_net_cleanup();
+        runner_cleanup_and_wipe(&arena, &tunnel_cfg);
         return (rc == 0) ? 0 : 1;
     }
 
@@ -291,8 +348,7 @@ int main(int argc, char *argv[]) {
 #if defined(__linux__) || !defined(_WIN32)
         alarm(0);
 #endif
-        arena_destroy_and_wipe(&arena);
-        rico_hal_net_cleanup();
+        runner_cleanup_and_wipe(&arena, &tunnel_cfg);
         if (rc == RICO_SCOPE_ERR_REVOKED) {
             printf("[INFO] Ephemeral runner session terminated due to in-band scope revocation (zero residue confirmed).\n");
         }
@@ -326,8 +382,7 @@ int main(int argc, char *argv[]) {
 #if defined(__linux__) || !defined(_WIN32)
             alarm(0);
 #endif
-            arena_destroy_and_wipe(&arena);
-            rico_hal_net_cleanup();
+            runner_cleanup_and_wipe(&arena, &tunnel_cfg);
             return 1;
         }
 
@@ -344,8 +399,7 @@ int main(int argc, char *argv[]) {
 #if defined(__linux__) || !defined(_WIN32)
         alarm(0);
 #endif
-        arena_destroy_and_wipe(&arena);
-        rico_hal_net_cleanup();
+        runner_cleanup_and_wipe(&arena, &tunnel_cfg);
         return exit_code;
     }
 
@@ -353,7 +407,6 @@ int main(int argc, char *argv[]) {
 #if defined(__linux__) || !defined(_WIN32)
     alarm(0);
 #endif
-    arena_destroy_and_wipe(&arena);
-    rico_hal_net_cleanup();
+    runner_cleanup_and_wipe(&arena, &tunnel_cfg);
     return 0;
 }

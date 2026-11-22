@@ -19,6 +19,9 @@ import (
 // RFC 6455 constant UUID for WebSocket handshake key derivation
 const wsUUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
+// ErrInvalidWebSocketFrame is returned when a peer sends a malformed or disallowed RFC 6455 frame.
+var ErrInvalidWebSocketFrame = errors.New("protocol: invalid RFC 6455 WebSocket frame")
+
 /* ============================================================================
  * HTTP CONNECT PROXY SIMULATOR (KURUMSAL PROXY SİMÜLATÖRÜ)
  * ============================================================================ */
@@ -224,6 +227,7 @@ func (ws *WebSocketConn) readBinaryFrame() ([]byte, error) {
 			return nil, err
 		}
 
+		fin := (b1 & 0x80) != 0
 		opcode := b1 & 0x0F
 		isMasked := (b2 & 0x80) != 0
 		lenCode := int(b2 & 0x7F)
@@ -245,6 +249,16 @@ func (ws *WebSocketConn) readBinaryFrame() ([]byte, error) {
 			for i := 0; i < 8; i++ {
 				payloadLen64 = (payloadLen64 << 8) | uint64(ext[i])
 			}
+		}
+
+		// RFC 6455 §5.2 & §5.5 validation: control frames must be unfragmented, known, and <=125 bytes;
+		// data opcodes must be continuation (0x0), text (0x1), or binary (0x2).
+		if opcode >= 0x08 {
+			if (opcode != 0x08 && opcode != 0x09 && opcode != 0x0A) || !fin || payloadLen64 > 125 {
+				return nil, ErrInvalidWebSocketFrame
+			}
+		} else if opcode != 0x00 && opcode != 0x01 && opcode != 0x02 {
+			return nil, ErrInvalidWebSocketFrame
 		}
 
 		if payloadLen64 > uint64(MaxPayloadLength)+1024 {

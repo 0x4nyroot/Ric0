@@ -764,6 +764,18 @@ func DialEnterpriseEgressTunnel(cfg EnterpriseEgressDialConfig) (net.Conn, error
 	if entry == "" {
 		return nil, errors.New("enterprise-dial: EntryAddr or TargetAddr required")
 	}
+	if strings.ContainsAny(cfg.TargetAddr, "\r\n") ||
+		strings.ContainsAny(cfg.WSPath, "\r\n") ||
+		strings.ContainsAny(cfg.ProxyUser, "\r\n") ||
+		strings.ContainsAny(cfg.ProxyPass, "\r\n") {
+		return nil, errors.New("enterprise-dial: control characters (CR/LF) forbidden in HTTP tunnel headers")
+	}
+	if cfg.ProxyUser == "" && cfg.ProxyPass != "" {
+		return nil, errors.New("enterprise-dial: ProxyPass requires non-empty ProxyUser")
+	}
+	if cfg.UseWS && cfg.WSPath != "" && !strings.HasPrefix(cfg.WSPath, "/") {
+		return nil, errors.New("enterprise-dial: WSPath must start with '/'")
+	}
 
 	rawConn, err := net.DialTimeout("tcp", entry, timeout)
 	if err != nil {
