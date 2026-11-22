@@ -114,6 +114,7 @@ ensure_postgres_5099() {
     "$EPHEMERAL_PG5099_BIN/pg_ctl" -D "$EPHEMERAL_PG5099_DIR/data" -l "$EPHEMERAL_PG5099_DIR/pg5099.log" \
         -o "-p 5099 -h 127.0.0.1 -k $EPHEMERAL_PG5099_DIR -c max_connections=200 -c shared_buffers=128MB -c fsync=on -c synchronous_commit=on" start >/dev/null
     "$EPHEMERAL_PG5099_BIN/createdb" -h 127.0.0.1 -p 5099 -U rric00_admin rric00_test_db
+    "$EPHEMERAL_PG5099_BIN/createdb" -h 127.0.0.1 -p 5099 -U rric00_admin rric00_evidence_db
     "$EPHEMERAL_PG5099_BIN/createdb" -h 127.0.0.1 -p 5099 -U rric00_admin rico_control_plane
 
     export RICO_LIVE_PG_5099=1

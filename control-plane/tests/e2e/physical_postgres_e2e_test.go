@@ -38,11 +38,7 @@ func findMigrationsDir() string {
 	return "../../deployments/migrations"
 }
 
-func TestPhysicalPostgres_EndToEndLifecycle_Port5099(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	// 1. Strict GEMINI.md Port 5099 Configuration
+func resolveE2EPostgresConfig(ctx context.Context) store.Config {
 	cfg, err := store.LoadConfigFromEnv()
 	if err != nil {
 		cfg = store.Config{
@@ -54,6 +50,32 @@ func TestPhysicalPostgres_EndToEndLifecycle_Port5099(t *testing.T) {
 			SSLMode:  "disable",
 		}
 	}
+	if explicit := os.Getenv("RICO_E2E_DB_NAME"); explicit != "" {
+		cfg.Database = explicit
+		return cfg
+	}
+	// Isolate tests/e2e from internal/store's SetupTestDB (DROP SCHEMA public CASCADE)
+	// when both packages run concurrently under go test without -p 1.
+	if cfg.Database == "rric00_test_db" {
+		candidate := cfg
+		candidate.Database = "rric00_evidence_db"
+		if p, perr := store.NewPostgresPool(ctx, candidate); perr == nil {
+			pingErr := p.Ping(ctx)
+			p.Close()
+			if pingErr == nil {
+				return candidate
+			}
+		}
+	}
+	return cfg
+}
+
+func TestPhysicalPostgres_EndToEndLifecycle_Port5099(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// 1. Strict GEMINI.md Port 5099 Configuration
+	cfg := resolveE2EPostgresConfig(ctx)
 
 	if err := store.ValidateConfig(cfg); err != nil {
 		t.Fatalf("config validation failed: %v", err)

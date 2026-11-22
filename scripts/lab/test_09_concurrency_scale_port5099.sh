@@ -38,8 +38,8 @@ ensure_postgres_5099 || true
 trap stop_ephemeral_postgres_5099 EXIT
 
 if [ "${RICO_LIVE_PG_5099:-0}" = "1" ]; then
-    log_info "5. Running LIVE PostgreSQL Port 5099 scale integration test..."
-    go test -v -tags=integration -run "TestIntegration_Port5099_ScaleAndIOBottlenecks" ./internal/store/ -count=1
+    log_info "5. Running LIVE PostgreSQL Port 5099 store CRUD, scale & E2E WORM integration suites (-race)..."
+    go test -v -race -tags=integration ./internal/store/... ./tests/e2e/... -count=1
     go run ./cmd/rico-loadbench --mode postgres-5099 --agents 200 --pool-max-conns 25 --db-user "${RICO_DB_USER:-rric00_admin}" --db-pass "${RICO_DB_PASSWORD:-}" --db-name "${RICO_DB_NAME:-rric00_test_db}"
     go run ./cmd/rico-loadbench --mode postgres-5099 --agents 200 --pool-max-conns 64 --db-user "${RICO_DB_USER:-rric00_admin}" --db-pass "${RICO_DB_PASSWORD:-}" --db-name "${RICO_DB_NAME:-rric00_test_db}"
 else
