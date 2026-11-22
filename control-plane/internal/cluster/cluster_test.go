@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/rric00/control-plane/internal/scope"
+	"github.com/rric00/control-plane/internal/statemachine"
 	"github.com/rric00/control-plane/internal/store"
 	"github.com/rric00/control-plane/pkg/protocol"
 	ricov3 "github.com/rric00/control-plane/pkg/proto/v3"
@@ -1134,5 +1135,156 @@ func TestCluster_DuplicateContainerIPWorkersBehindSingleNATSlave(t *testing.T) {
 	}
 	if len(seenSessions) != 2 {
 		t.Fatalf("expected concurrent dispatch across BOTH duplicate-IP runner sessions (len=2), got %+v", seenSessions)
+	}
+}
+
+type ctxStrictValidationRunRepo struct {
+	store.ValidationRunRepository
+}
+
+func (r *ctxStrictValidationRunRepo) UpdateState(ctx context.Context, id string, expectedState, newState statemachine.State) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.ValidationRunRepository.UpdateState(ctx, id, expectedState, newState)
+}
+
+func (r *ctxStrictValidationRunRepo) SetCleanupVerified(ctx context.Context, id string, verified bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.ValidationRunRepository.SetCleanupVerified(ctx, id, verified)
+}
+
+func (r *ctxStrictValidationRunRepo) SetError(ctx context.Context, id string, errMsg string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.ValidationRunRepository.SetError(ctx, id, errMsg)
+}
+
+func (r *ctxStrictValidationRunRepo) SetFinished(ctx context.Context, id string, finishedAt time.Time, durationMs int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.ValidationRunRepository.SetFinished(ctx, id, finishedAt, durationMs)
+}
+
+func TestCluster_ExecuteRemoteTask_CancelPersistsTerminalState(t *testing.T) {
+	repos := store.NewMemoryRepositories()
+	repos.ValidationRuns = &ctxStrictValidationRunRepo{ValidationRunRepository: repos.ValidationRuns}
+
+	pki, err := GenerateClusterPKI(nil)
+	if err != nil {
+		t.Fatalf("GenerateClusterPKI failed: %v", err)
+	}
+	master, err := NewMasterServer(MasterConfig{
+		MasterID:   "master-cancel-persist",
+		ListenAddr: "127.0.0.1:0",
+		TLS:        pki.MasterTLSConfig(),
+		Repos:      repos,
+	})
+	if err != nil {
+		t.Fatalf("NewMasterServer failed: %v", err)
+	}
+	if err := master.Start(); err != nil {
+		t.Fatalf("Master Start failed: %v", err)
+	}
+	defer master.Stop()
+
+	scopeID := seedScopeRepo(t, repos, master.TokenSigner(), []string{"127.0.0.0/8"})
+	slave, err := NewSlaveNode(SlaveConfig{
+		SlaveID:        "slave-cancel-persist",
+		Zone:           "dmz-a",
+		MasterAddr:     master.Addr(),
+		TLS:            pki.SlaveTLSConfig(),
+		WireListenAddr: "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode failed: %v", err)
+	}
+	if err := slave.Start(); err != nil {
+		t.Fatalf("Slave Start failed: %v", err)
+	}
+	defer func() { _ = slave.Stop() }()
+
+	bg := context.Background()
+	waitCtx, waitCancel := context.WithTimeout(bg, 10*time.Second)
+	defer waitCancel()
+	if err := slave.WaitConnected(waitCtx); err != nil {
+		t.Fatalf("WaitConnected failed: %v", err)
+	}
+
+	stopRunner := startSimulatedRunner(t, slave.WireListenAddr(), slave.WirePubKeyHex(), master.TokenSigner().PublicKey(), simRunnerBehavior{
+		blockUntilRevoke: true,
+	})
+	defer stopRunner()
+
+	for {
+		st, _ := master.GetClusterStatus(waitCtx, &ricov3.ClusterStatusRequest{})
+		if st.GetTotalRunners() == 1 {
+			break
+		}
+		if waitCtx.Err() != nil {
+			t.Fatal("timeout waiting for runner registration")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	taskCtx, taskCancel := context.WithCancel(bg)
+	defer taskCancel()
+	taskErrCh := make(chan error, 1)
+	go func() {
+		_, execErr := master.ExecuteRemoteTask(taskCtx, &ricov3.RemoteTaskRequest{
+			ScopeId:        scopeID,
+			PluginId:       "T1082_sysinfo",
+			TargetHost:     "127.0.0.1",
+			Zone:           "dmz-a",
+			TimeoutSeconds: 20,
+		})
+		taskErrCh <- execErr
+	}()
+
+	var runID string
+	for {
+		st, _ := master.GetClusterStatus(waitCtx, &ricov3.ClusterStatusRequest{})
+		if len(st.GetSlaves()) == 1 && st.GetSlaves()[0].GetActiveTasks() == 1 {
+			ws, _ := repos.Workspaces.List(bg)
+			camps, _ := repos.Campaigns.GetByWorkspaceID(bg, ws[0].ID)
+			if len(camps) > 0 {
+				runs, _ := repos.ValidationRuns.GetByCampaignID(bg, camps[0].ID)
+				if len(runs) > 0 {
+					runID = runs[0].ID
+					break
+				}
+			}
+		}
+		if waitCtx.Err() != nil {
+			t.Fatal("timeout waiting for active dispatched run")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// Cancel caller context abruptly while task is active on Slave.
+	taskCancel()
+
+	select {
+	case execErr := <-taskErrCh:
+		if execErr == nil {
+			t.Fatal("expected canceled ExecuteRemoteTask to return context error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ExecuteRemoteTask did not unblock after caller context cancellation")
+	}
+
+	persistedRun, err := repos.ValidationRuns.GetByID(bg, runID)
+	if err != nil {
+		t.Fatalf("GetByID failed: %v", err)
+	}
+	if persistedRun.CurrentState != statemachine.StateFailed {
+		t.Fatalf("expected persisted run to reach terminal STATE_FAILED on cancel, got %s", persistedRun.CurrentState)
+	}
+	if persistedRun.ErrorMessage == nil || *persistedRun.ErrorMessage == "" {
+		t.Fatalf("expected non-empty persisted ErrorMessage after cancel, got %+v", persistedRun.ErrorMessage)
 	}
 }

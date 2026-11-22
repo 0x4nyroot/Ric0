@@ -633,11 +633,11 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 	}
 
 	if err := cs.send(order); err != nil {
+		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer persistCancel()
 		statusMu.Lock()
-		_ = m.repos.ValidationRuns.SetError(ctx, runID, err.Error())
-		_ = pfsm.TransitionTo(ctx, statemachine.StateError)
-		_ = pfsm.TransitionTo(ctx, statemachine.StateCleanupOrdered)
-		_ = pfsm.TransitionTo(ctx, statemachine.StateFailed)
+		_ = m.repos.ValidationRuns.SetError(persistCtx, runID, err.Error())
+		_ = advanceRunToTerminal(persistCtx, pfsm, m.repos.ValidationRuns, false, false, 0, err.Error())
 		statusMu.Unlock()
 		return nil, status.Errorf(codes.Unavailable, "failed sending ExecuteTaskOrder to slave '%s': %v", cs.hello.GetSlaveId(), err)
 	}
@@ -650,22 +650,28 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 	case taskRes = <-pt.ch:
 	case <-waitTimer.C:
 		_ = cs.send(buildRevokeEnvelope(runID, req.GetScopeId(), "master timeout", m.tokenSigner))
+		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer persistCancel()
 		statusMu.Lock()
-		_ = m.repos.ValidationRuns.SetError(ctx, runID, "timeout awaiting remote runner evidence")
-		_ = advanceRunToTerminal(ctx, pfsm, m.repos.ValidationRuns, false, false, 0, "timeout awaiting remote runner evidence")
+		_ = m.repos.ValidationRuns.SetError(persistCtx, runID, "timeout awaiting remote runner evidence")
+		_ = advanceRunToTerminal(persistCtx, pfsm, m.repos.ValidationRuns, false, false, 0, "timeout awaiting remote runner evidence")
 		statusMu.Unlock()
 		return nil, status.Errorf(codes.DeadlineExceeded, "task %s timed out waiting for slave '%s'", runID, cs.hello.GetSlaveId())
 	case <-ctx.Done():
 		_ = cs.send(buildRevokeEnvelope(runID, req.GetScopeId(), "caller context canceled", m.tokenSigner))
+		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer persistCancel()
 		statusMu.Lock()
-		_ = m.repos.ValidationRuns.SetError(ctx, runID, ctx.Err().Error())
-		_ = advanceRunToTerminal(ctx, pfsm, m.repos.ValidationRuns, false, false, 0, ctx.Err().Error())
+		_ = m.repos.ValidationRuns.SetError(persistCtx, runID, ctx.Err().Error())
+		_ = advanceRunToTerminal(persistCtx, pfsm, m.repos.ValidationRuns, false, false, 0, ctx.Err().Error())
 		statusMu.Unlock()
 		return nil, status.FromContextError(ctx.Err()).Err()
 	}
 
 	// 6. Verify SHA-256 + Ed25519 Ephemeral Attestation & ingest to Port 5099 + WORM Ledger
-	attestOK, shaHex, ledgerHash, dbPersisted, ingestErr := m.verifyAndPersistEvidence(ctx, runID, req.GetPluginId(), taskRes)
+	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer persistCancel()
+	attestOK, shaHex, ledgerHash, dbPersisted, ingestErr := m.verifyAndPersistEvidence(persistCtx, runID, req.GetPluginId(), taskRes)
 	finalSuccess := taskRes.GetSuccess() && ingestErr == nil
 	finalErr := taskRes.GetErrorMessage()
 	if ingestErr != nil {
@@ -676,7 +682,7 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 	}
 
 	statusMu.Lock()
-	_ = advanceRunToTerminal(ctx, pfsm, m.repos.ValidationRuns, finalSuccess, taskRes.GetCleanupSuccessful() && taskRes.GetResidualZero(), int(taskRes.GetDurationMs()), finalErr)
+	_ = advanceRunToTerminal(persistCtx, pfsm, m.repos.ValidationRuns, finalSuccess, taskRes.GetCleanupSuccessful() && taskRes.GetResidualZero(), int(taskRes.GetDurationMs()), finalErr)
 	statusMu.Unlock()
 
 	return &ricov3.RemoteTaskResponse{
@@ -823,8 +829,10 @@ func (m *MasterServer) RunRemoteCampaign(ctx context.Context, req *ricov3.Remote
 		}
 	}
 
-	_ = m.repos.Campaigns.SetFinished(ctx, campaignID, time.Now())
-	_ = m.repos.Campaigns.UpdateStatus(ctx, campaignID, store.CampaignStatusCompleted)
+	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer persistCancel()
+	_ = m.repos.Campaigns.SetFinished(persistCtx, campaignID, time.Now())
+	_ = m.repos.Campaigns.UpdateStatus(persistCtx, campaignID, store.CampaignStatusCompleted)
 
 	return &ricov3.RemoteCampaignResponse{
 		CampaignId:        campaignID,
