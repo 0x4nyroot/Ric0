@@ -168,7 +168,10 @@ func TestE2E_WORM_StreamingAndPostgres5099Decoupled(t *testing.T) {
 	defer cancel()
 
 	// 1. Connect to PostgreSQL (Strict GEMINI.md compliance: Port 5099)
-	pgCfg := resolveE2EPostgresConfig(ctx)
+	pgCfg, err := resolveE2EPostgresConfig(ctx)
+	if err != nil {
+		t.Fatalf("resolveE2EPostgresConfig failed: %v", err)
+	}
 	if err := store.ValidateConfig(pgCfg); err != nil {
 		t.Fatalf("config validation failed: %v", err)
 	}

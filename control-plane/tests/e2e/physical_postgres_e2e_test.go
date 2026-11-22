@@ -38,21 +38,14 @@ func findMigrationsDir() string {
 	return "../../deployments/migrations"
 }
 
-func resolveE2EPostgresConfig(ctx context.Context) store.Config {
+func resolveE2EPostgresConfig(ctx context.Context) (store.Config, error) {
 	cfg, err := store.LoadConfigFromEnv()
 	if err != nil {
-		cfg = store.Config{
-			Host:     "127.0.0.1",
-			Port:     5099, // Strict policy compliance
-			Database: "rric00_evidence_db",
-			User:     "rric00_admin",
-			Password: "rric00_secure_pass",
-			SSLMode:  "disable",
-		}
+		return store.Config{}, err
 	}
 	if explicit := os.Getenv("RICO_E2E_DB_NAME"); explicit != "" {
 		cfg.Database = explicit
-		return cfg
+		return cfg, nil
 	}
 	// Isolate tests/e2e from internal/store's SetupTestDB (DROP SCHEMA public CASCADE)
 	// when both packages run concurrently under go test without -p 1.
@@ -63,11 +56,33 @@ func resolveE2EPostgresConfig(ctx context.Context) store.Config {
 			pingErr := p.Ping(ctx)
 			p.Close()
 			if pingErr == nil {
-				return candidate
+				return candidate, nil
 			}
 		}
 	}
-	return cfg
+	return cfg, nil
+}
+
+func TestResolveE2EPostgresConfig_FailClosedPort5432AndOverride(t *testing.T) {
+	t.Run("rejects_port_5432_fail_closed", func(t *testing.T) {
+		t.Setenv("RICO_DB_PORT", "5432")
+		if _, err := resolveE2EPostgresConfig(context.Background()); err == nil {
+			t.Fatal("expected resolveE2EPostgresConfig to fail closed when RICO_DB_PORT=5432")
+		}
+	})
+
+	t.Run("respects_explicit_e2e_db_override_on_port_5099", func(t *testing.T) {
+		t.Setenv("RICO_DB_PORT", "5099")
+		t.Setenv("RICO_DB_NAME", "rric00_test_db")
+		t.Setenv("RICO_E2E_DB_NAME", "rric00_custom_e2e_db")
+		cfg, err := resolveE2EPostgresConfig(context.Background())
+		if err != nil {
+			t.Fatalf("resolveE2EPostgresConfig failed: %v", err)
+		}
+		if cfg.Port != 5099 || cfg.Database != "rric00_custom_e2e_db" {
+			t.Fatalf("expected port 5099 and db rric00_custom_e2e_db, got port=%d db=%s", cfg.Port, cfg.Database)
+		}
+	})
 }
 
 func TestPhysicalPostgres_EndToEndLifecycle_Port5099(t *testing.T) {
@@ -75,7 +90,10 @@ func TestPhysicalPostgres_EndToEndLifecycle_Port5099(t *testing.T) {
 	defer cancel()
 
 	// 1. Strict GEMINI.md Port 5099 Configuration
-	cfg := resolveE2EPostgresConfig(ctx)
+	cfg, err := resolveE2EPostgresConfig(ctx)
+	if err != nil {
+		t.Fatalf("resolveE2EPostgresConfig failed: %v", err)
+	}
 
 	if err := store.ValidateConfig(cfg); err != nil {
 		t.Fatalf("config validation failed: %v", err)
