@@ -312,20 +312,282 @@ func TestCluster_SlaveHTTPDiscoveryAndWorkflow_OverMTLS(t *testing.T) {
 		t.Fatalf("fail-closed scope rejections must not send any traffic through Slave (hits before=%d after=%d)", hitsBefore, slaveDialHits.Load())
 	}
 
-	// 4. Direct Slave-side scope token verification rejects forged/mismatched tokens fail-closed
+	// 4. Direct Slave-side scope token verification rejects forged/mismatched/replayed tokens fail-closed
 	rogueSigner, err := scope.GenerateTokenSigner()
 	if err != nil {
 		t.Fatalf("GenerateTokenSigner failed: %v", err)
 	}
-	rogueTok, _, _ := rogueSigner.IssueToken("task-forged", scopeID, "10.240.0.10", PluginIDDiscoverEndpoints, time.Minute)
+	rogueTok, _, _ := rogueSigner.IssueTokenWithBundle("task-forged", scopeID, "10.240.0.10", PluginIDDiscoverEndpoints, computeSlaveWebTargetBinding("10.240.0.10", 8080), time.Minute)
 	rogueBytes, _ := json.Marshal(rogueTok)
 	if err := slaveDMZ.verifyMasterScopeTokenForOrder(&ricov3.ExecuteTaskOrder{
 		TaskId:           "task-forged",
 		ScopeId:          scopeID,
 		PluginId:         PluginIDDiscoverEndpoints,
 		TargetHost:       "10.240.0.10",
+		RunnerTargetIp:   "10.240.0.10",
 		SignedScopeToken: rogueBytes,
-	}); err == nil {
+	}, "10.240.0.10", 8080); err == nil {
 		t.Fatal("expected Slave to reject scope token signed by untrusted key")
+	}
+
+	// Genuine Master token signed for 10.240.0.10:8080 must NOT be accepted for another host or port
+	validTok, _, err := master.TokenSigner().IssueTokenWithBundle(
+		"task-bound-1", scopeID, "10.240.0.10", PluginIDDiscoverEndpoints,
+		computeSlaveWebTargetBinding("10.240.0.10", 8080), time.Minute,
+	)
+	if err != nil {
+		t.Fatalf("IssueTokenWithBundle failed: %v", err)
+	}
+	validTokBytes, _ := json.Marshal(validTok)
+	validOrder := &ricov3.ExecuteTaskOrder{
+		TaskId:           "task-bound-1",
+		ScopeId:          scopeID,
+		PluginId:         PluginIDDiscoverEndpoints,
+		TargetHost:       "10.240.0.10",
+		RunnerTargetIp:   "10.240.0.10",
+		SignedScopeToken: validTokBytes,
+	}
+	if err := slaveDMZ.verifyMasterScopeTokenForOrder(validOrder, "10.240.0.10", 8080); err != nil {
+		t.Fatalf("expected valid host:port-bound token to pass, got: %v", err)
+	}
+	if err := slaveDMZ.verifyMasterScopeTokenForOrder(validOrder, "10.240.0.10", 9090); err == nil {
+		t.Fatal("expected Slave to reject Master token replayed on different target_port 9090")
+	}
+	if err := slaveDMZ.verifyMasterScopeTokenForOrder(validOrder, "10.240.0.99", 8080); err == nil {
+		t.Fatal("expected Slave to reject Master token replayed on different target_host 10.240.0.99")
+	}
+	// Legacy unbound token (missing BundleSHA256) must also fail closed on Slave web tasks
+	unboundTok, _, _ := master.TokenSigner().IssueToken("task-unbound", scopeID, "10.240.0.10", PluginIDDiscoverEndpoints, time.Minute)
+	unboundBytes, _ := json.Marshal(unboundTok)
+	if err := slaveDMZ.verifyMasterScopeTokenForOrder(&ricov3.ExecuteTaskOrder{
+		TaskId:           "task-unbound",
+		ScopeId:          scopeID,
+		PluginId:         PluginIDDiscoverEndpoints,
+		TargetHost:       "10.240.0.10",
+		RunnerTargetIp:   "10.240.0.10",
+		SignedScopeToken: unboundBytes,
+	}, "10.240.0.10", 8080); err == nil {
+		t.Fatal("expected Slave to reject unbound scope token missing target host:port digest")
+	}
+
+	// 5. SSRF host-smuggling & port-mismatch attacks fail closed BEFORE touching Slave
+	hitsBeforeAttack := slaveDialHits.Load()
+	for _, badHost := range []string{"10.240.0.10@169.254.169.254", "http://10.240.0.10:8080", "10.240.0.10:8080"} {
+		_, hErr := client.ExecuteRemoteTask(context.Background(), &ricov3.RemoteTaskRequest{
+			ScopeId:    scopeID,
+			PluginId:   PluginIDDiscoverEndpoints,
+			TargetHost: badHost,
+			Zone:       "dmz-isolated",
+		})
+		if status.Code(hErr) != codes.PermissionDenied {
+			t.Errorf("expected PermissionDenied for SSRF/malformed target_host %q, got: %v", badHost, hErr)
+		}
+	}
+
+	// Conflicting JSON target_port vs top-level target_port must fail closed
+	conflictJSON, _ := json.Marshal(webprobe.DiscoveryOptions{TargetHost: "10.240.0.10", TargetPort: actualPort})
+	_, conflictErr := client.ExecuteRemoteTask(context.Background(), &ricov3.RemoteTaskRequest{
+		ScopeId:    scopeID,
+		PluginId:   PluginIDDiscoverEndpoints,
+		TargetHost: "10.240.0.10",
+		Zone:       "dmz-isolated",
+		Parameters: map[string]string{
+			ParamDiscoveryOptionsJSON: string(conflictJSON),
+			"target_port":             "9999",
+		},
+	})
+	if status.Code(conflictErr) != codes.PermissionDenied || !strings.Contains(conflictErr.Error(), "mismatch") {
+		t.Fatalf("expected PermissionDenied on conflicting target_port between JSON and params, got: %v", conflictErr)
+	}
+	if slaveDialHits.Load() != hitsBeforeAttack {
+		t.Fatalf("expected zero Slave dial hits on SSRF/port-mismatch rejections, got delta=%d", slaveDialHits.Load()-hitsBeforeAttack)
+	}
+
+	// JSON target_port=0 with params["target_port"]=actualPort must resolve to actualPort on BOTH Master and Slave (not port 80!)
+	zeroPortJSON, _ := json.Marshal(webprobe.DiscoveryOptions{TargetHost: "10.240.0.10", TargetPort: 0, TimeoutSec: 5})
+	decodedOpts, decErr := decodeDiscoveryOptionsForOrder(&ricov3.ExecuteTaskOrder{
+		TargetHost: "10.240.0.10",
+		Parameters: map[string]string{
+			ParamDiscoveryOptionsJSON: string(zeroPortJSON),
+			"target_port":             strconv.Itoa(actualPort),
+		},
+	})
+	if decErr != nil || decodedOpts.TargetPort != actualPort {
+		t.Fatalf("expected Slave decodeDiscoveryOptionsForOrder to honor params[target_port]=%d when JSON target_port=0, got port=%d err=%v", actualPort, decodedOpts.TargetPort, decErr)
+	}
+}
+
+func TestCluster_SlaveWebTask_EmergencyRevocationAndCapabilityGuard(t *testing.T) {
+	repos := store.NewMemoryRepositories()
+	pki, err := GenerateClusterPKI(nil)
+	if err != nil {
+		t.Fatalf("GenerateClusterPKI failed: %v", err)
+	}
+
+	master, err := NewMasterServer(MasterConfig{
+		MasterID:          "master-web-revoke",
+		ListenAddr:        "127.0.0.1:0",
+		TLS:               pki.MasterTLSConfig(),
+		Repos:             repos,
+		DBPort:            store.DefaultDBPort,
+		HeartbeatInterval: 200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewMasterServer failed: %v", err)
+	}
+	if err := master.Start(); err != nil {
+		t.Fatalf("Master Start failed: %v", err)
+	}
+	defer master.Stop()
+
+	scopeID := seedScopeRepo(t, repos, master.TokenSigner(), []string{"10.241.0.0/24"})
+
+	// 1. A Slave that does NOT advertise "slave-http-relay" capability must NOT be chosen for web tasks
+	legacySlave, err := NewSlaveNode(SlaveConfig{
+		SlaveID:           "slave-legacy-no-relay",
+		Zone:              "legacy-zone",
+		Capabilities:      []string{"wire-v3", "native-c-probes"},
+		MasterAddr:        master.Addr(),
+		WireListenAddr:    "127.0.0.1:0",
+		HeartbeatInterval: 200 * time.Millisecond,
+		TLS:               pki.SlaveTLSConfig(),
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode(legacy) failed: %v", err)
+	}
+	if err := legacySlave.Start(); err != nil {
+		t.Fatalf("legacySlave Start failed: %v", err)
+	}
+	defer func() { _ = legacySlave.Stop() }()
+
+	wCtx, wCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer wCancel()
+	if err := legacySlave.WaitConnected(wCtx); err != nil {
+		t.Fatalf("legacySlave WaitConnected failed: %v", err)
+	}
+
+	clientCreds, err := LoadClientTLSCredentials(pki.MCPClientTLSConfig())
+	if err != nil {
+		t.Fatalf("LoadClientTLSCredentials failed: %v", err)
+	}
+	conn, err := grpc.NewClient(master.Addr(), grpc.WithTransportCredentials(clientCreds))
+	if err != nil {
+		t.Fatalf("grpc.NewClient failed: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	client := ricov3.NewMasterClusterServiceClient(conn)
+
+	_, capErr := client.ExecuteRemoteTask(context.Background(), &ricov3.RemoteTaskRequest{
+		ScopeId:    scopeID,
+		PluginId:   PluginIDDiscoverEndpoints,
+		TargetHost: "10.241.0.10",
+		Zone:       "legacy-zone",
+	})
+	if status.Code(capErr) != codes.FailedPrecondition || !strings.Contains(capErr.Error(), CapabilitySlaveHTTPRelay) {
+		t.Fatalf("expected FailedPrecondition mentioning %q for legacy slave, got: %v", CapabilitySlaveHTTPRelay, capErr)
+	}
+
+	// 2. Emergency RevokeRemoteScope must immediately cancel an in-flight slow Slave web task
+	inFlightStarted := make(chan struct{}, 1)
+	slowTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case inFlightStarted <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer slowTarget.Close()
+	su, _ := url.Parse(slowTarget.URL)
+	slowAddr := su.Host
+	slowPort, _ := strconv.Atoi(su.Port())
+
+	capableSlave, err := NewSlaveNode(SlaveConfig{
+		SlaveID:           "slave-dmz-revoke",
+		Zone:              "dmz-revoke",
+		MasterAddr:        master.Addr(),
+		WireListenAddr:    "127.0.0.1:0",
+		HeartbeatInterval: 200 * time.Millisecond,
+		HTTPDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if strings.HasPrefix(addr, "10.241.0.20:") {
+				return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, slowAddr)
+			}
+			return nil, net.UnknownNetworkError("blocked")
+		},
+		TLS: pki.SlaveTLSConfig(),
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode(capable) failed: %v", err)
+	}
+	if err := capableSlave.Start(); err != nil {
+		t.Fatalf("capableSlave Start failed: %v", err)
+	}
+	defer func() { _ = capableSlave.Stop() }()
+	if err := capableSlave.WaitConnected(wCtx); err != nil {
+		t.Fatalf("capableSlave WaitConnected failed: %v", err)
+	}
+
+	wfSlowJSON, _ := json.Marshal(webprobe.WorkflowOptions{
+		TargetHost: "10.241.0.20",
+		TargetPort: slowPort,
+		TimeoutSec: 15,
+		Steps:      []webprobe.WorkflowStepSpec{{Name: "hang", Method: "GET", Path: "/slow"}},
+	})
+
+	type execOut struct {
+		resp *ricov3.RemoteTaskResponse
+		err  error
+	}
+	doneCh := make(chan execOut, 1)
+	t0 := time.Now()
+	go func() {
+		r, e := client.ExecuteRemoteTask(context.Background(), &ricov3.RemoteTaskRequest{
+			ScopeId:        scopeID,
+			PluginId:       PluginIDWorkflowRun,
+			TargetHost:     "10.241.0.20",
+			Zone:           "dmz-revoke",
+			TimeoutSeconds: 20,
+			Parameters:     map[string]string{ParamWorkflowOptionsJSON: string(wfSlowJSON)},
+		})
+		doneCh <- execOut{resp: r, err: e}
+	}()
+
+	select {
+	case <-inFlightStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for slow Slave HTTP workflow to reach target")
+	}
+
+	// Trigger wildcard emergency killswitch across all active Slave tasks
+	revResp, revErr := client.RevokeRemoteScope(context.Background(), &ricov3.RemoteRevokeRequest{
+		TaskId:    "*",
+		ScopeId:   scopeID,
+		Reason:    "emergency stop active slave web task",
+		RevokedBy: "security-ops",
+	})
+	if revErr != nil {
+		t.Fatalf("RevokeRemoteScope failed: %v", revErr)
+	}
+	if revResp.GetSessionsRevoked() < 1 {
+		t.Fatalf("expected RevokeRemoteScope to cancel active Slave web task (SessionsRevoked >= 1), got %+v", revResp)
+	}
+
+	select {
+	case out := <-doneCh:
+		elapsed := time.Since(t0)
+		if elapsed > 4*time.Second {
+			t.Fatalf("expected revoked Slave web task to abort immediately, took %v", elapsed)
+		}
+		if out.err == nil && out.resp.GetSuccess() {
+			t.Fatalf("expected revoked Slave web task to fail, got success: %+v", out.resp)
+		}
+		if out.err == nil && !strings.Contains(out.resp.GetErrorMessage(), "SCOPE_VIOLATION") {
+			t.Fatalf("expected SCOPE_VIOLATION revocation error, got: %q", out.resp.GetErrorMessage())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Slave web task failed to abort after emergency RevokeRemoteScope")
 	}
 }

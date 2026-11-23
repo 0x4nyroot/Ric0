@@ -506,6 +506,8 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 	var (
 		scopeTargetStr string
 		targetIPForDB  string
+		slaveWebHost   string
+		slaveWebPort   int
 		cs             *connectedSlave
 		runnerInfo     *ricov3.RunnerInfo
 		releaseRunner  func()
@@ -515,7 +517,7 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 
 	if slaveLocal {
 		var valErr error
-		scopeTargetStr, targetIPForDB, valErr = validateSlaveWebTaskTarget(req.GetPluginId(), targetHost, req.GetParameters())
+		slaveWebHost, slaveWebPort, scopeTargetStr, targetIPForDB, valErr = validateSlaveWebTaskTarget(req.GetPluginId(), targetHost, req.GetParameters())
 		if valErr != nil {
 			return nil, status.Errorf(codes.PermissionDenied, "%v", valErr)
 		}
@@ -533,6 +535,7 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 		if targetIPForDB == "" {
 			targetIPForDB = "127.0.0.1"
 		}
+		targetHost = slaveWebHost
 	} else {
 		scopeTargetStr, targetIPForDB = normalizeScopeTarget(targetHost, req.GetParameters())
 		var pickErr error
@@ -611,8 +614,14 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 		_ = pfsm.TransitionTo(persistCtx, statemachine.StateAborted)
 	}
 
-	// 4. Sign Ed25519 Scope Token exclusively on Master (bound to runnerIP so runner NIC verification passes)
-	signedToken, _, err := m.tokenSigner.IssueToken(runID, req.GetScopeId(), runnerIP, req.GetPluginId(), timeout+5*time.Minute)
+	// 4. Sign Ed25519 Scope Token exclusively on Master (bound to runnerIP, plus exact host:port binding for Slave-local HTTP tasks)
+	var signedToken *scope.SignedScopeToken
+	if slaveLocal {
+		targetBinding := computeSlaveWebTargetBinding(slaveWebHost, slaveWebPort)
+		signedToken, _, err = m.tokenSigner.IssueTokenWithBundle(runID, req.GetScopeId(), runnerIP, req.GetPluginId(), targetBinding, timeout+5*time.Minute)
+	} else {
+		signedToken, _, err = m.tokenSigner.IssueToken(runID, req.GetScopeId(), runnerIP, req.GetPluginId(), timeout+5*time.Minute)
+	}
 	if err != nil {
 		abortPreDispatch(err.Error())
 		return nil, status.Errorf(codes.Internal, "failed signing scope token: %v", err)
@@ -659,6 +668,9 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 	}
 
 	params := copyParamsWithTarget(req.GetParameters(), targetHost)
+	if slaveLocal && slaveWebPort > 0 {
+		params["target_port"] = strconv.Itoa(slaveWebPort)
+	}
 	if runnerInfo != nil && runnerInfo.GetSessionId() != "" {
 		params["__rico_runner_session_id"] = runnerInfo.GetSessionId()
 	}
@@ -1228,8 +1240,17 @@ func (m *MasterServer) pickEligibleSlave(zone, slaveID, runnerTargetIP, preferre
 	return chosen.cs, chosen.runner, releaseFn, false, nil
 }
 
+func hasSlaveCapability(caps []string, want string) bool {
+	for _, c := range caps {
+		if strings.EqualFold(strings.TrimSpace(c), want) {
+			return true
+		}
+	}
+	return false
+}
+
 // pickEligibleSlaveForSlaveTask selects the least-loaded healthy Slave Control Plane matching
-// zone/slave_id without requiring an idle C Runner (used for Slave-side HTTP discovery & workflows).
+// zone/slave_id and advertising "slave-http-relay" capability without requiring an idle C Runner.
 func (m *MasterServer) pickEligibleSlaveForSlaveTask(zone, slaveID string) (*connectedSlave, error) {
 	now := time.Now()
 	zone = strings.TrimSpace(zone)
@@ -1248,11 +1269,13 @@ func (m *MasterServer) pickEligibleSlaveForSlaveTask(zone, slaveID string) (*con
 		active int32
 	}
 	var eligible []candidate
+	var sawLackingCap bool
 	for _, cs := range m.slaves {
 		cs.mu.RLock()
 		healthy := now.Sub(cs.lastHeartbeat) <= m.cfg.StaleSlaveTimeout
 		sid := cs.hello.GetSlaveId()
 		z := cs.hello.GetZone()
+		caps := cs.hello.GetCapabilities()
 		active := cs.activeTasks
 		cs.mu.RUnlock()
 
@@ -1265,10 +1288,17 @@ func (m *MasterServer) pickEligibleSlaveForSlaveTask(zone, slaveID string) (*con
 		if zone != "" && !strings.EqualFold(z, zone) {
 			continue
 		}
+		if !hasSlaveCapability(caps, CapabilitySlaveHTTPRelay) {
+			sawLackingCap = true
+			continue
+		}
 		eligible = append(eligible, candidate{cs: cs, sid: sid, active: active})
 	}
 
 	if len(eligible) == 0 {
+		if sawLackingCap {
+			return nil, fmt.Errorf("healthy Slave matched (zone=%q slave_id=%q) but does not advertise %q capability", zone, slaveID, CapabilitySlaveHTTPRelay)
+		}
 		return nil, fmt.Errorf("no healthy Slave matched filter (zone=%q slave_id=%q)", zone, slaveID)
 	}
 

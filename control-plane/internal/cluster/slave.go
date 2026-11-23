@@ -76,7 +76,8 @@ type SlaveNode struct {
 	activeMasterAddr string
 	activeMasterID   string
 	masterScopePub   []byte
-	taskSessions     map[string]string // taskID -> sessionID
+	taskSessions     map[string]string             // taskID -> sessionID
+	slaveTaskCancels map[string]context.CancelFunc // taskID -> cancel handle for in-flight Slave-local web tasks
 	revokedTasks     map[string]time.Time
 	notifyTopologyCh chan struct{}
 }
@@ -126,7 +127,7 @@ func NewSlaveNode(cfg SlaveConfig) (*SlaveNode, error) {
 		cfg.ReconnectBackoff = defaultSlaveReconnectDelay
 	}
 	if len(cfg.Capabilities) == 0 {
-		cfg.Capabilities = []string{"wire-v3", "native-c-probes", "slave-http-relay"}
+		cfg.Capabilities = []string{"wire-v3", "native-c-probes", CapabilitySlaveHTTPRelay}
 		if cfg.EnableWebSocketGateway {
 			cfg.Capabilities = append(cfg.Capabilities, "ws-reverse-tunnel")
 		}
@@ -196,6 +197,7 @@ func NewSlaveNode(cfg SlaveConfig) (*SlaveNode, error) {
 		ctx:              ctx,
 		cancel:           cancel,
 		taskSessions:     make(map[string]string),
+		slaveTaskCancels: make(map[string]context.CancelFunc),
 		revokedTasks:     make(map[string]time.Time),
 		notifyTopologyCh: make(chan struct{}, 8),
 	}
@@ -554,23 +556,39 @@ func (s *SlaveNode) handleRevokeOrder(rev *ricov3.RevokeTaskOrder) *ricov3.Scope
 		return &ricov3.ScopeRevokeAckMsg{SlaveId: s.cfg.SlaveID, TimestampUnix: time.Now().Unix()}
 	}
 	now := time.Now()
+	taskID := rev.GetTaskId()
+
+	var cancelsToInvoke []context.CancelFunc
 	s.mu.Lock()
-	s.revokedTasks[rev.GetTaskId()] = now
-	targetSessionID := s.taskSessions[rev.GetTaskId()]
+	s.revokedTasks[taskID] = now
+	targetSessionID := s.taskSessions[taskID]
+	if taskID == "*" {
+		for id, fn := range s.slaveTaskCancels {
+			s.revokedTasks[id] = now
+			cancelsToInvoke = append(cancelsToInvoke, fn)
+		}
+	} else if fn, ok := s.slaveTaskCancels[taskID]; ok && fn != nil {
+		cancelsToInvoke = append(cancelsToInvoke, fn)
+	}
 	s.mu.Unlock()
 
+	var revokedCount int32
+	for _, fn := range cancelsToInvoke {
+		fn()
+		revokedCount++
+	}
+
 	payload := &protocol.ScopeRevokePayload{
-		TaskID:    rev.GetTaskId(),
+		TaskID:    taskID,
 		ScopeID:   rev.GetScopeId(),
 		Reason:    rev.GetReason(),
 		RevokedAt: rev.GetRevokedAtUnixMicro(),
 		Signature: rev.GetSignature(),
 	}
 
-	var revokedCount int32
-	if rev.GetTaskId() == "*" || targetSessionID == "" {
+	if taskID == "*" || targetSessionID == "" {
 		for _, sess := range s.dispatcher.ListSessions() {
-			if targetSessionID == "" && !sess.IsBusy() && rev.GetTaskId() != "*" {
+			if targetSessionID == "" && !sess.IsBusy() && taskID != "*" {
 				continue
 			}
 			if err := sess.SendScopeRevoke(payload); err == nil {
@@ -584,7 +602,7 @@ func (s *SlaveNode) handleRevokeOrder(rev *ricov3.RevokeTaskOrder) *ricov3.Scope
 	}
 
 	return &ricov3.ScopeRevokeAckMsg{
-		TaskId:          rev.GetTaskId(),
+		TaskId:          taskID,
 		SlaveId:         s.cfg.SlaveID,
 		RevokedSessions: revokedCount,
 		ResidualZero:    true,
