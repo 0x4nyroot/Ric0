@@ -359,6 +359,46 @@
 #include "../../plugins/initial_access/appsec_358_blind_sqli_statistical_time/probe.c"
 #include "../../plugins/discovery/appsec_359_websocket_cswsh_frame_audit/probe.c"
 #include "../../plugins/discovery/appsec_360_http2_grpc_alpn_frame_audit/probe.c"
+#include "../../plugins/initial_access/appsec_361_diff_boolean_sqli_tristate_audit/probe.c"
+#include "../../plugins/initial_access/appsec_362_diff_nosql_json_boolean_oracle/probe.c"
+#include "../../plugins/discovery/appsec_363_diff_graphql_alias_authz_oracle/probe.c"
+#include "../../plugins/defense_evasion/appsec_364_jwt_live_token_sig_corrupt_audit/probe.c"
+#include "../../plugins/defense_evasion/appsec_365_jwt_live_token_alg_none_downgrade/probe.c"
+#include "../../plugins/privilege_escalation/appsec_366_jwt_live_claim_privilege_escalation/probe.c"
+#include "../../plugins/defense_evasion/appsec_367_http_keepalive_cl0_connection_desync/probe.c"
+#include "../../plugins/defense_evasion/appsec_368_diff_cache_poison_unkeyed_header_verify/probe.c"
+#include "../../plugins/defense_evasion/appsec_369_nextjs_middleware_subrequest_bypass/probe.c"
+#include "../../plugins/initial_access/appsec_370_nextjs_server_action_csrf_origin_audit/probe.c"
+#include "../../plugins/initial_access/appsec_371_nextjs_image_optimizer_ssrf_domains/probe.c"
+#include "../../plugins/discovery/appsec_372_spring_cloud_gateway_actuator_routes/probe.c"
+#include "../../plugins/discovery/appsec_373_envoy_admin_interface_exposure/probe.c"
+#include "../../plugins/discovery/appsec_374_kong_traefik_admin_api_routing_leak/probe.c"
+#include "../../plugins/discovery/appsec_375_fastapi_pydantic_v2_validation_leak/probe.c"
+#include "../../plugins/initial_access/appsec_376_nodejs_prototype_pollution_query_matrix/probe.c"
+#include "../../plugins/credential_access/appsec_377_llm_api_system_prompt_extraction_canary/probe.c"
+#include "../../plugins/initial_access/appsec_378_llm_tool_call_ssrf_function_injection/probe.c"
+#include "../../plugins/discovery/appsec_379_llm_openai_proxy_unauth_models_key_leak/probe.c"
+#include "../../plugins/discovery/appsec_380_vectordb_qdrant_collections_unauth_audit/probe.c"
+#include "../../plugins/discovery/appsec_381_vectordb_chromadb_weaviate_tenant_leak/probe.c"
+#include "../../plugins/impact/appsec_382_llm_sse_token_stream_max_tokens_dos/probe.c"
+#include "../../plugins/initial_access/appsec_383_rag_document_metadata_filter_bypass/probe.c"
+#include "../../plugins/discovery/appsec_384_mcp_sse_jsonrpc_unauth_tool_invocation/probe.c"
+#include "../../plugins/credential_access/appsec_385_memcached_ascii_stats_cachedump_audit/probe.c"
+#include "../../plugins/discovery/appsec_386_elasticsearch_cluster_cat_indices_unauth/probe.c"
+#include "../../plugins/credential_access/appsec_387_etcd_v3_kv_range_unauth_secret_audit/probe.c"
+#include "../../plugins/discovery/appsec_388_consul_agent_kv_service_catalog_leak/probe.c"
+#include "../../plugins/discovery/appsec_389_rabbitmq_management_api_definitions_leak/probe.c"
+#include "../../plugins/discovery/appsec_390_kafka_schema_registry_connect_unauth/probe.c"
+#include "../../plugins/credential_access/appsec_391_postgres_wire_startup_ssl_auth_audit/probe.c"
+#include "../../plugins/discovery/appsec_392_temporal_airflow_celery_flower_ui_unauth/probe.c"
+#include "../../plugins/impact/appsec_393_http2_continuation_frame_flood_guard/probe.c"
+#include "../../plugins/defense_evasion/appsec_394_http2_pseudo_header_scheme_path_inject/probe.c"
+#include "../../plugins/defense_evasion/appsec_395_oauth2_par_dpop_replay_binding_audit/probe.c"
+#include "../../plugins/defense_evasion/appsec_396_oauth2_jwt_client_assertion_aud_spoof/probe.c"
+#include "../../plugins/initial_access/appsec_397_api_batch_race_coupon_double_spend/probe.c"
+#include "../../plugins/initial_access/appsec_398_api_graphql_multipart_upload_path_trav/probe.c"
+#include "../../plugins/initial_access/appsec_399_api_webhook_ssrf_dns_rebind_time_window/probe.c"
+#include "../../plugins/defense_evasion/appsec_400_sec_header_client_hints_sec_fetch_csrf/probe.c"
 
 /* Registration block */
 static void register_appsec_probes(void) {
@@ -722,4 +762,44 @@ static void register_appsec_probes(void) {
     probe_engine_register(&g_probe_appsec_358_blind_sqli_statistical_time);
     probe_engine_register(&g_probe_appsec_359_websocket_cswsh_frame_audit);
     probe_engine_register(&g_probe_appsec_360_http2_grpc_alpn_frame_audit);
+    probe_engine_register(&g_probe_appsec_361_diff_boolean_sqli_tristate_audit);
+    probe_engine_register(&g_probe_appsec_362_diff_nosql_json_boolean_oracle);
+    probe_engine_register(&g_probe_appsec_363_diff_graphql_alias_authz_oracle);
+    probe_engine_register(&g_probe_appsec_364_jwt_live_token_sig_corrupt_audit);
+    probe_engine_register(&g_probe_appsec_365_jwt_live_token_alg_none_downgrade);
+    probe_engine_register(&g_probe_appsec_366_jwt_live_claim_privilege_escalation);
+    probe_engine_register(&g_probe_appsec_367_http_keepalive_cl0_connection_desync);
+    probe_engine_register(&g_probe_appsec_368_diff_cache_poison_unkeyed_header_verify);
+    probe_engine_register(&g_probe_appsec_369_nextjs_middleware_subrequest_bypass);
+    probe_engine_register(&g_probe_appsec_370_nextjs_server_action_csrf_origin_audit);
+    probe_engine_register(&g_probe_appsec_371_nextjs_image_optimizer_ssrf_domains);
+    probe_engine_register(&g_probe_appsec_372_spring_cloud_gateway_actuator_routes);
+    probe_engine_register(&g_probe_appsec_373_envoy_admin_interface_exposure);
+    probe_engine_register(&g_probe_appsec_374_kong_traefik_admin_api_routing_leak);
+    probe_engine_register(&g_probe_appsec_375_fastapi_pydantic_v2_validation_leak);
+    probe_engine_register(&g_probe_appsec_376_nodejs_prototype_pollution_query_matrix);
+    probe_engine_register(&g_probe_appsec_377_llm_api_system_prompt_extraction_canary);
+    probe_engine_register(&g_probe_appsec_378_llm_tool_call_ssrf_function_injection);
+    probe_engine_register(&g_probe_appsec_379_llm_openai_proxy_unauth_models_key_leak);
+    probe_engine_register(&g_probe_appsec_380_vectordb_qdrant_collections_unauth_audit);
+    probe_engine_register(&g_probe_appsec_381_vectordb_chromadb_weaviate_tenant_leak);
+    probe_engine_register(&g_probe_appsec_382_llm_sse_token_stream_max_tokens_dos);
+    probe_engine_register(&g_probe_appsec_383_rag_document_metadata_filter_bypass);
+    probe_engine_register(&g_probe_appsec_384_mcp_sse_jsonrpc_unauth_tool_invocation);
+    probe_engine_register(&g_probe_appsec_385_memcached_ascii_stats_cachedump_audit);
+    probe_engine_register(&g_probe_appsec_386_elasticsearch_cluster_cat_indices_unauth);
+    probe_engine_register(&g_probe_appsec_387_etcd_v3_kv_range_unauth_secret_audit);
+    probe_engine_register(&g_probe_appsec_388_consul_agent_kv_service_catalog_leak);
+    probe_engine_register(&g_probe_appsec_389_rabbitmq_management_api_definitions_leak);
+    probe_engine_register(&g_probe_appsec_390_kafka_schema_registry_connect_unauth);
+    probe_engine_register(&g_probe_appsec_391_postgres_wire_startup_ssl_auth_audit);
+    probe_engine_register(&g_probe_appsec_392_temporal_airflow_celery_flower_ui_unauth);
+    probe_engine_register(&g_probe_appsec_393_http2_continuation_frame_flood_guard);
+    probe_engine_register(&g_probe_appsec_394_http2_pseudo_header_scheme_path_inject);
+    probe_engine_register(&g_probe_appsec_395_oauth2_par_dpop_replay_binding_audit);
+    probe_engine_register(&g_probe_appsec_396_oauth2_jwt_client_assertion_aud_spoof);
+    probe_engine_register(&g_probe_appsec_397_api_batch_race_coupon_double_spend);
+    probe_engine_register(&g_probe_appsec_398_api_graphql_multipart_upload_path_trav);
+    probe_engine_register(&g_probe_appsec_399_api_webhook_ssrf_dns_rebind_time_window);
+    probe_engine_register(&g_probe_appsec_400_sec_header_client_hints_sec_fetch_csrf);
 }

@@ -1361,8 +1361,8 @@ func assertCatalogCountsInSync(t *testing.T, catText string) {
 		t.Fatalf("failed decoding rico_plugin_catalog JSON: %v (raw=%s)", err, catText)
 	}
 	expectedTotal, expectedNative := catalogCounts(manifest.GetUnifiedCatalog())
-	if expectedNative < 730 {
-		t.Fatalf("expected authoritative native C probe floor >= 730, got %d", expectedNative)
+	if expectedNative < 770 {
+		t.Fatalf("expected authoritative native C probe floor >= 770, got %d", expectedNative)
 	}
 	gotNative, _ := parsed["native_c_count"].(float64)
 	gotTotal, _ := parsed["total_catalog"].(float64)
@@ -1870,6 +1870,16 @@ func TestMCP_AppSec201To350_CatalogAndInfo(t *testing.T) {
 		"plugin-appsec-358-blind_sqli_statistical_time",
 		"plugin-appsec-359-websocket_cswsh_frame_audit",
 		"plugin-appsec-360-http2_grpc_alpn_frame_audit",
+		"plugin-appsec-361-diff_boolean_sqli_tristate_audit",
+		"plugin-appsec-364-jwt_live_token_sig_corrupt_audit",
+		"plugin-appsec-367-http_keepalive_cl0_connection_desync",
+		"plugin-appsec-369-nextjs_middleware_subrequest_bypass",
+		"plugin-appsec-377-llm_api_system_prompt_extraction_canary",
+		"plugin-appsec-384-mcp_sse_jsonrpc_unauth_tool_invocation",
+		"plugin-appsec-385-memcached_ascii_stats_cachedump_audit",
+		"plugin-appsec-391-postgres_wire_startup_ssl_auth_audit",
+		"plugin-appsec-393-http2_continuation_frame_flood_guard",
+		"plugin-appsec-400-sec_header_client_hints_sec_fetch_csrf",
 	} {
 		infoReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"%s"}}}`, 3810+idx, pid)
 		infoBytes, err := s.HandleMessage(ctx, []byte(infoReq))

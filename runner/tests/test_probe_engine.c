@@ -100,7 +100,7 @@ static void test_engine_init_and_catalog_count(void) {
     assert(probe_engine_register(&s_mock_probe) == 0);
     size_t count = probe_engine_count();
     printf("    -> Found %zu registered probes in engine catalog\n", count);
-    assert(count >= 575);
+    assert(count >= 770);
     printf("    ✓ Engine loaded successfully.\n");
 }
 
@@ -1732,6 +1732,177 @@ static void test_mitre_http_calibration_and_enriched_probes(void) {
     printf("    ✓ Verified MITRE HTTP 404/429/CRLF calibration and 20 enriched/hardened probes.\n");
 }
 
+static void test_appsec_361_to_400_engines_and_wire_probes(void) {
+    printf("  [TEST] AppSec 361..400: Differential Oracle, Live JWT Mutation, Keep-Alive Pipeline & Wire Probes...\n");
+
+    /* 1. Direct unit test of rico_probe_mutate_live_jwt across all 3 modes */
+    const char *sample_jwt =
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+        "eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJ1c2VyIn0."
+        "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+    char mutated[1024];
+    bool used_live = false;
+
+    assert(rico_probe_mutate_live_jwt("{\"auth_token\":\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJ1c2VyIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c\"}",
+                                      RICO_JWT_MUTATE_SIG_CORRUPT, mutated, sizeof(mutated), &used_live) == RICO_PROBE_OK);
+    assert(used_live == true);
+    assert(strcmp(mutated, sample_jwt) != 0);
+    assert(strncmp(mutated, "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJ1c2VyIn0.", 81) == 0);
+
+    assert(rico_probe_mutate_live_jwt("{\"auth_token\":\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJ1c2VyIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c\"}",
+                                      RICO_JWT_MUTATE_ALG_NONE, mutated, sizeof(mutated), &used_live) == RICO_PROBE_OK);
+    assert(used_live == true);
+    assert(mutated[strlen(mutated) - 1] == '.');
+
+    assert(rico_probe_mutate_live_jwt("{\"auth_token\":\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJ1c2VyIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c\"}",
+                                      RICO_JWT_MUTATE_CLAIM_ADMIN, mutated, sizeof(mutated), &used_live) == RICO_PROBE_OK);
+    assert(used_live == true);
+    assert(strstr(mutated, ".SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c") != NULL);
+
+    /* 2. Fail-closed Port 5432 rejection in appsec_391_postgres_wire_startup_ssl_auth_audit */
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+    assert(probe_engine_execute("plugin-appsec-391-postgres_wire_startup_ssl_auth_audit",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "SCOPE_VIOLATION") != NULL);
+    assert(strstr(out_json, "FORBIDDEN_STANDARD_PG_PORT_5432") != NULL);
+
+    /* 3. Ephemeral multi-protocol server for Differential Oracle (361), Live JWT (364), Keep-Alive (367), Memcached (385), Postgres 5099 wire (391) */
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    saddr.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    assert(listen(listen_sock, 32) == 0);
+    socklen_t slen = sizeof(saddr);
+    assert(getsockname(listen_sock, (struct sockaddr *)&saddr, &slen) == 0);
+    int port = (int)ntohs(saddr.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        for (;;) {
+            int cfd = accept(listen_sock, NULL, NULL);
+            if (cfd < 0) break;
+            char req[4096];
+            memset(req, 0, sizeof(req));
+            ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
+            if (n <= 0) { close(cfd); continue; }
+            if (strstr(req, "/__shutdown") != NULL) { close(cfd); break; }
+
+            /* Binary PostgreSQL SSLRequest (8 bytes: 00 00 00 08 04 d2 16 2f) */
+            if (n == 8 && (unsigned char)req[3] == 0x08 && (unsigned char)req[4] == 0x04 && (unsigned char)req[5] == 0xd2) {
+                /* Reply 'S' (SSL supported/required) and close */
+                (void)send(cfd, "S", 1, 0);
+                close(cfd);
+                continue;
+            }
+            /* Memcached ASCII stats */
+            if (strncmp(req, "stats\r\n", 7) == 0) {
+                static const char k_mc[] = "STAT pid 1234\r\nSTAT version 1.6.22\r\nSTAT curr_items 42\r\nEND\r\n";
+                (void)send(cfd, k_mc, sizeof(k_mc) - 1, 0);
+                close(cfd);
+                continue;
+            }
+            /* Keep-alive pipelined requests on same socket (appsec_367) */
+            if (strstr(req, "__rric00_cl0_desync_404") != NULL) {
+                static const char k_pipe[] =
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nOK"
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+                (void)send(cfd, k_pipe, sizeof(k_pipe) - 1, 0);
+                close(cfd);
+                continue;
+            }
+            /* Differential boolean SQLi oracle (appsec_361): base & 1=1 -> items list; 1=2 -> empty */
+            if (strstr(req, "/api/v1/items") != NULL) {
+                if (strstr(req, "%3D'2") != NULL) {
+                    static const char k_false[] =
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{\"items\":[]}";
+                    (void)send(cfd, k_false, sizeof(k_false) - 1, 0);
+                } else {
+                    static const char k_true[] =
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 105\r\nConnection: close\r\n\r\n"
+                        "{\"items\":[{\"id\":1,\"name\":\"alpha\"},{\"id\":2,\"name\":\"beta\"},{\"id\":3,\"name\":\"gamma\"}],\"total_records\":3}";
+                    (void)send(cfd, k_true, sizeof(k_true) - 1, 0);
+                }
+                close(cfd);
+                continue;
+            }
+            /* Live JWT signature corruption test (appsec_364): reject corrupted sig with 401 */
+            if (strstr(req, "/api/v1/auth/me") != NULL) {
+                static const char k_401[] = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
+                (void)send(cfd, k_401, sizeof(k_401) - 1, 0);
+                close(cfd);
+                continue;
+            }
+            static const char k_200[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+            (void)send(cfd, k_200, sizeof(k_200) - 1, 0);
+            close(cfd);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    char params[512];
+
+    /* 361 Differential Boolean SQLi Oracle Confirmed */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", port);
+    assert(probe_engine_execute("plugin-appsec-361-diff_boolean_sqli_tristate_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"DIFFERENTIAL_BOOLEAN_ORACLE_CONFIRMED\"") != NULL);
+    assert(strstr(out_json, "\"differential_confirmed\":true") != NULL);
+
+    /* 364 Live JWT signature corruption with real auth_token */
+    arena.offset = 0;
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"auth_token\":\"%s\"}",
+             port, sample_jwt);
+    assert(probe_engine_execute("plugin-appsec-364-jwt_live_token_sig_corrupt_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"used_live_token\":true") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"MUTATED_JWT_REJECTED_SAFE\"") != NULL);
+
+    /* 367 Keep-alive CL.0 pipeline audit */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", port);
+    assert(probe_engine_execute("plugin-appsec-367-http_keepalive_cl0_connection_desync", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"second_status\":200") != NULL);
+    assert(strstr(out_json, "\"socket_reused\":true") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"KEEPALIVE_FRAMING_ISOLATED_SAFE\"") != NULL);
+
+    /* 385 Memcached ASCII stats exposure */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-appsec-385-memcached_ascii_stats_cachedump_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"MEMCACHED_UNAUTH_STATS_EXPOSED_CRITICAL\"") != NULL);
+
+    /* 391 PostgreSQL wire SSLRequest audit */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-appsec-391-postgres_wire_startup_ssl_auth_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"ssl_supported\":true") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"POSTGRES_HBA_OR_AUTH_ENFORCED_SAFE\"") != NULL);
+
+    int qsock = socket(AF_INET, SOCK_STREAM, 0);
+    if (qsock >= 0) {
+        if (connect(qsock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0) {
+            static const char k_quit[] = "GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)send(qsock, k_quit, sizeof(k_quit) - 1, 0);
+        }
+        close(qsock);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified AppSec 361..400 Differential Oracle, Live JWT Mutation, Keep-Alive Pipeline & Wire Probes.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -1747,6 +1918,7 @@ int main(void) {
     test_redis_resp_and_caddy_admin_probes();
     test_dast_binding_race_blind_ws_h2();
     test_mitre_http_calibration_and_enriched_probes();
+    test_appsec_361_to_400_engines_and_wire_probes();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();

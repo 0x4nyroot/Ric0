@@ -521,6 +521,71 @@ int rico_probe_h2_grpc_exchange(
     rico_probe_h2_response_t *out_resp
 );
 
+typedef struct {
+    int base_status;
+    int true_status;
+    int false_status;
+    size_t base_body_len;
+    size_t true_body_len;
+    size_t false_body_len;
+    uint64_t base_hash;
+    uint64_t true_hash;
+    uint64_t false_hash;
+    bool true_matches_base;
+    bool false_diverges;
+    bool differential_confirmed;
+    char verdict[64];
+} rico_probe_diff_result_t;
+
+int rico_probe_differential_http_audit(
+    const char *target_host,
+    int target_port,
+    const char *base_req,
+    size_t base_len,
+    const char *true_req,
+    size_t true_len,
+    const char *false_req,
+    size_t false_len,
+    uint32_t timeout_sec,
+    rico_probe_diff_result_t *out_res
+);
+
+typedef enum {
+    RICO_JWT_MUTATE_SIG_CORRUPT = 1,
+    RICO_JWT_MUTATE_ALG_NONE    = 2,
+    RICO_JWT_MUTATE_CLAIM_ADMIN = 3
+} rico_jwt_mutation_mode_t;
+
+int rico_probe_mutate_live_jwt(
+    const char *params_json,
+    rico_jwt_mutation_mode_t mode,
+    char *out_jwt,
+    size_t out_cap,
+    bool *used_live_token_out
+);
+
+typedef struct {
+    int first_status;
+    int second_status;
+    size_t first_len;
+    size_t second_len;
+    bool socket_reused;
+    bool second_poisoned;
+    bool timeout_or_reset;
+    char verdict[64];
+} rico_probe_pipeline_result_t;
+
+int rico_probe_keepalive_pipeline_audit(
+    const char *target_host,
+    int target_port,
+    const char *first_req,
+    size_t first_len,
+    const char *second_req,
+    size_t second_len,
+    uint32_t timeout_sec,
+    rico_probe_pipeline_result_t *out_res
+);
+
 /* ============================================================================
  * FILESYSTEM, REGISTRY & ZERO-RESIDUE AUDIT HELPERS
  * ============================================================================ */

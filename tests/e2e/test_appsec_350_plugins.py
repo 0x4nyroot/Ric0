@@ -156,8 +156,8 @@ def _run_mcp_session(requests: List[Dict[str, Any]], timeout_sec: int = 120) -> 
     return responses
 
 
-MIN_APPSEC_PROBES_BASELINE = 360
-MIN_NATIVE_C_PROBES_BASELINE = 730
+MIN_APPSEC_PROBES_BASELINE = 400
+MIN_NATIVE_C_PROBES_BASELINE = 770
 
 
 def _catalog_appsec_ids() -> Set[str]:

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const minAppSecProbesBaseline = 360
+const minAppSecProbesBaseline = 400
 
 func TestAppSecCatalog_CountAndIntegrity(t *testing.T) {
 	catalog := GetAppSecCatalog()

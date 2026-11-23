@@ -1,0 +1,66 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-appsec-373-envoy_admin_interface_exposure"
+  name: "Envoy Proxy Admin Interface (/clusters & /config_dump) Exposure Audit"
+  version: "1.0.0"
+  author: "Rric00 Security Lab"
+  description: "Audits whether Envoy Proxy's internal administration endpoints (/clusters, /server_info, /config_dump) are reachable through the ingress listener."
+  category: "WAF & Proxy"
+mitre_attack:
+  tactic: "TA0007 - Discovery"
+  technique_id: "T1592"
+  matrix: "Enterprise"
+requirements:
+  target_os:
+    - "linux"
+    - "darwin"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+parameters:
+  target_host:
+    type: "string"
+    description: "Target web backend host or IP"
+    default: "127.0.0.1"
+    required: false
+  target_port:
+    type: "integer"
+    description: "Target web HTTP/TLS or service port"
+    default: 8081
+    min: 1
+    max: 65535
+    required: false
+  target_path:
+    type: "string"
+    description: "Optional endpoint path override"
+    default: "/server_info"
+    required: false
+  api_prefix:
+    type: "string"
+    description: "Optional API prefix rewrite"
+    default: ""
+    required: false
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Closes all transient sockets and wipes scratch buffers with zero residue."
+evidence_contract:
+  expected_keys:
+    - "target_host"
+    - "target_port"
+    - "target_path"
+    - "http_status"
+    - "verdict"
+    - "probe_id"
+  sha256_hashing: true
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_appsec_373_envoy_admin_interface_exposure"
+  source: "probe.c"

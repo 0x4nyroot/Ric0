@@ -79,9 +79,9 @@ plugins/
 
 ---
 
-## 4. Web, Backend & Application Security Suite (360 Native C Probes)
+## 4. Web, Backend & Application Security Suite (400 Native C Probes)
 
-In addition to **375 OS, Host, Cloud, and Network MITRE ATT&CK techniques**, Rric00 integrates a dedicated suite of **360 pure C in-memory validation probes** (`appsec_001..360`) targeting modern web applications, reverse proxies, microservices, and APIs (735 plugin directories total under `plugins/`):
+In addition to **375 OS, Host, Cloud, and Network MITRE ATT&CK techniques**, Rric00 integrates a dedicated suite of **400 pure C in-memory validation probes** (`appsec_001..400`) targeting modern web applications, reverse proxies, microservices, AI/LLM gateways, vector databases, and APIs (775 plugin directories total under `plugins/`):
 
 1. **Domain 1: WAF & Reverse Proxy Verification (Probes 001 - 025)**
    - HTTP Request Smuggling & Desynchronization (CL.TE, TE.CL, TE.TE)

@@ -257,16 +257,35 @@ func ClassifyAndRecommendProbes(route string) (string, []string) {
 	case strings.Contains(lower, "graphql") || strings.Contains(lower, "graphiql"):
 		return "graphql", []string{
 			"plugin-appsec-076-graphql_introspection",
+			"plugin-appsec-363-diff_graphql_alias_authz_oracle",
+			"plugin-appsec-398-api_graphql_multipart_upload_path_trav",
 			"plugin-appsec-258-authz_graphql_field_duplication_dos",
 			"plugin-appsec-291-graphql_fragment_cycle_dos",
 			"plugin-appsec-292-graphql_mutation_over_get_csrf",
-			"plugin-appsec-295-graphql_field_suggestion_schema_oracle",
 		}
 	case strings.Contains(lower, "grpc"):
 		return "grpc", []string{
 			"plugin-appsec-360-http2_grpc_alpn_frame_audit",
+			"plugin-appsec-393-http2_continuation_frame_flood_guard",
 			"plugin-appsec-296-grpc_h2c_cleartext_upgrade",
 			"plugin-appsec-297-grpc_status_message_trace_leak",
+		}
+	case strings.Contains(lower, "chat") || strings.Contains(lower, "completion") || strings.Contains(lower, "llm") || strings.Contains(lower, "rag") || strings.Contains(lower, "embedding") || strings.Contains(lower, "collections") || strings.Contains(lower, "mcp"):
+		return "ai_llm_rag", []string{
+			"plugin-appsec-377-llm_api_system_prompt_extraction_canary",
+			"plugin-appsec-378-llm_tool_call_ssrf_function_injection",
+			"plugin-appsec-379-llm_openai_proxy_unauth_models_key_leak",
+			"plugin-appsec-380-vectordb_qdrant_collections_unauth_audit",
+			"plugin-appsec-382-llm_sse_token_stream_max_tokens_dos",
+			"plugin-appsec-383-rag_document_metadata_filter_bypass",
+			"plugin-appsec-384-mcp_sse_jsonrpc_unauth_tool_invocation",
+		}
+	case strings.Contains(lower, "/_next") || strings.Contains(lower, "nextjs") || strings.Contains(lower, "actuator/gateway"):
+		return "framework_bff_gateway", []string{
+			"plugin-appsec-369-nextjs_middleware_subrequest_bypass",
+			"plugin-appsec-370-nextjs_server_action_csrf_origin_audit",
+			"plugin-appsec-371-nextjs_image_optimizer_ssrf_domains",
+			"plugin-appsec-372-spring_cloud_gateway_actuator_routes",
 		}
 	case strings.Contains(lower, "/ws") || strings.Contains(lower, "websocket") || strings.Contains(lower, "socket"):
 		return "websocket", []string{
@@ -277,58 +296,62 @@ func ClassifyAndRecommendProbes(route string) (string, []string) {
 	case strings.Contains(lower, "login") || strings.Contains(lower, "auth") || strings.Contains(lower, "token") || strings.Contains(lower, "oauth") || strings.Contains(lower, "sso"):
 		return "auth", []string{
 			"plugin-appsec-026-jwt_none_alg",
+			"plugin-appsec-364-jwt_live_token_sig_corrupt_audit",
+			"plugin-appsec-365-jwt_live_token_alg_none_downgrade",
+			"plugin-appsec-395-oauth2_par_dpop_replay_binding_audit",
+			"plugin-appsec-396-oauth2_jwt_client_assertion_aud_spoof",
 			"plugin-appsec-234-jwt_alg_hs384_hs512_confusion",
-			"plugin-appsec-244-session_concurrent_token_rotation",
 			"plugin-appsec-261-sqli_unicode_escape_json_waf_bypass",
-			"plugin-appsec-267-nosql_mongodb_expr_operator",
 		}
 	case strings.Contains(lower, "redeem") || strings.Contains(lower, "coupon") || strings.Contains(lower, "checkout") || strings.Contains(lower, "transfer") || strings.Contains(lower, "claim"):
 		return "transactional_race", []string{
 			"plugin-appsec-356-concurrent_idempotency_race",
+			"plugin-appsec-397-api_batch_race_coupon_double_spend",
 			"plugin-appsec-253-authz_negative_quantity_price_logic",
 			"plugin-appsec-355-api_mass_assignment_nested_owner",
 			"plugin-appsec-250-authz_json_patch_rfc6902_privesc",
 		}
 	case strings.Contains(lower, "admin") || strings.Contains(lower, "user") || strings.Contains(lower, "profile") || strings.Contains(lower, "account") || strings.Contains(lower, "order") || strings.Contains(lower, "payment") || strings.Contains(lower, "fatura"):
 		return "authz_resource", []string{
+			"plugin-appsec-366-jwt_live_claim_privilege_escalation",
+			"plugin-appsec-369-nextjs_middleware_subrequest_bypass",
 			"plugin-appsec-246-authz_x_impersonate_user_header",
-			"plugin-appsec-248-authz_case_trailing_slash_acl_bypass",
 			"plugin-appsec-250-authz_json_patch_rfc6902_privesc",
 			"plugin-appsec-355-api_mass_assignment_nested_owner",
-			"plugin-appsec-257-authz_uuidv1_timestamp_predictable",
+			"plugin-appsec-400-sec_header_client_hints_sec_fetch_csrf",
 		}
 	case strings.Contains(lower, "upload") || strings.Contains(lower, "import") || strings.Contains(lower, "file") || strings.Contains(lower, "export") || strings.Contains(lower, "pdf"):
 		return "file_upload", []string{
 			"plugin-appsec-306-multipart_content_disposition_crlf",
 			"plugin-appsec-309-upload_html_polyglot_content_sniff",
 			"plugin-appsec-310-upload_htaccess_webconfig_overwrite",
-			"plugin-appsec-283-xxe_xinclude_namespace_probe",
+			"plugin-appsec-398-api_graphql_multipart_upload_path_trav",
 			"plugin-appsec-315-ssrf_pdf_html_renderer_iframe",
 		}
 	case strings.Contains(lower, "search") || strings.Contains(lower, "query") || strings.Contains(lower, "filter") || strings.Contains(lower, "item") || strings.Contains(lower, "preview"):
 		return "injection_search", []string{
+			"plugin-appsec-361-diff_boolean_sqli_tristate_audit",
+			"plugin-appsec-362-diff_nosql_json_boolean_oracle",
+			"plugin-appsec-358-blind_sqli_statistical_time",
+			"plugin-appsec-376-nodejs_prototype_pollution_query_matrix",
 			"plugin-appsec-262-sqli_mysql_version_comment_bypass",
 			"plugin-appsec-263-sqli_postgres_dollar_quote_bypass",
-			"plugin-appsec-358-blind_sqli_statistical_time",
-			"plugin-appsec-269-nosql_elasticsearch_script_query",
-			"plugin-appsec-273-orm_typeorm_find_relations_leak",
-			"plugin-appsec-279-ssti_mako_python_block",
 		}
 	case strings.Contains(lower, "webhook") || strings.Contains(lower, "fetch") || strings.Contains(lower, "proxy") || strings.Contains(lower, "callback"):
 		return "ssrf_webhook", []string{
 			"plugin-appsec-357-blind_ssrf_callback_time_audit",
+			"plugin-appsec-399-api_webhook_ssrf_dns_rebind_time_window",
 			"plugin-appsec-259-authz_webhook_event_type_spoof",
 			"plugin-appsec-311-ssrf_ipv6_ula_fc00_bypass",
-			"plugin-appsec-312-ssrf_dns_nipio_wildcard_bypass",
 			"plugin-appsec-313-ssrf_url_userinfo_at_confusion",
 		}
 	default:
 		return "api_general", []string{
+			"plugin-appsec-367-http_keepalive_cl0_connection_desync",
+			"plugin-appsec-368-diff_cache_poison_unkeyed_header_verify",
 			"plugin-appsec-218-cache_poison_vary_origin_reflection",
-			"plugin-appsec-224-cache_x_original_method_override",
 			"plugin-appsec-336-sec_header_coop_coep_corp_audit",
 			"plugin-appsec-341-ratelimit_x_real_ip_spoof_bypass",
-			"plugin-appsec-349-error_500_verbose_sql_db_banner",
 		}
 	}
 }

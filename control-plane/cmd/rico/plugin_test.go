@@ -80,14 +80,14 @@ func TestPluginCommand_UnifiedCatalogStats(t *testing.T) {
 	expectedAppSec := len(manifest.GetAppSecCatalog())
 	expectedNative := manifest.CountNativeCProbes()
 
-	if expectedNative < 730 {
-		t.Errorf("expected authoritative native C catalog floor >= 730, got %d", expectedNative)
+	if expectedNative < 770 {
+		t.Errorf("expected authoritative native C catalog floor >= 770, got %d", expectedNative)
 	}
 	if stats.Total < expectedNative {
 		t.Errorf("expected at least %d plugins on disk matching native C catalog, got %d", expectedNative, stats.Total)
 	}
-	if expectedAppSec < 360 {
-		t.Errorf("expected authoritative AppSec catalog floor >= 360, got %d", expectedAppSec)
+	if expectedAppSec < 400 {
+		t.Errorf("expected authoritative AppSec catalog floor >= 400, got %d", expectedAppSec)
 	}
 	if stats.AppSec != expectedAppSec {
 		t.Errorf("expected %d AppSec plugins on disk matching GetAppSecCatalog(), got %d", expectedAppSec, stats.AppSec)
