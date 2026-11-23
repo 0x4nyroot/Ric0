@@ -608,6 +608,19 @@ int rico_probe_param_get_str(const char *json,
                 case 'n': out_buf[copied++] = '\n'; break;
                 case 'r': out_buf[copied++] = '\r'; break;
                 case 't': out_buf[copied++] = '\t'; break;
+                case 'u':
+                    if (isxdigit((unsigned char)val[1]) && isxdigit((unsigned char)val[2]) &&
+                        isxdigit((unsigned char)val[3]) && isxdigit((unsigned char)val[4])) {
+                        char hex4[5] = { val[1], val[2], val[3], val[4], '\0' };
+                        unsigned long cp = strtoul(hex4, NULL, 16);
+                        if (cp >= 0x01UL && cp <= 0x7FUL) {
+                            out_buf[copied++] = (char)cp;
+                        }
+                        val += 4;
+                    } else {
+                        out_buf[copied++] = 'u';
+                    }
+                    break;
                 default: out_buf[copied++] = *val; break;
             }
             val++;

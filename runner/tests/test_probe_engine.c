@@ -1420,9 +1420,9 @@ static void test_dast_binding_race_blind_ws_h2(void) {
     assert(strstr(bound, "Content-Type: application/json") != NULL);
     assert(strstr(bound, "{\"email\":\"1' OR 1=1\"}") != NULL);
 
-    /* Multi-field application/x-www-form-urlencoded body_template must preserve sibling required fields & URL-encode payload */
+    /* Multi-field application/x-www-form-urlencoded body_template (including Go JSON \u0026 escaped ampersand) */
     assert(rico_probe_bind_http_request(
-               "{\"http_method\":\"POST\",\"content_type\":\"application/x-www-form-urlencoded\",\"body_template\":\"csrf_token={{PAYLOAD}}&username=canary\"}",
+               "{\"http_method\":\"POST\",\"content_type\":\"application/x-www-form-urlencoded\",\"body_template\":\"csrf_token={{PAYLOAD}}\\u0026username=canary\"}",
                orig_req, strlen(orig_req), bound, sizeof(bound), &blen) == RICO_PROBE_OK);
     assert(strstr(bound, "POST /api/v1/items HTTP/1.1") != NULL);
     assert(strstr(bound, "Content-Type: application/x-www-form-urlencoded") != NULL);

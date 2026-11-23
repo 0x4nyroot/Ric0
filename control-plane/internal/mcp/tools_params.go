@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,16 @@ import (
 
 	"github.com/rric00/control-plane/internal/webprobe"
 )
+
+func marshalJSONNoEscapeHTML(v any) (string, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), nil
+}
 
 func validateProbeID(rawID string) (string, error) {
 	cleanID := strings.TrimSpace(rawID)
@@ -136,11 +147,11 @@ func parseProbeParams(raw any) (string, error) {
 	if len(m) == 0 {
 		return "", nil
 	}
-	b, err := json.Marshal(m)
+	encoded, err := marshalJSONNoEscapeHTML(m)
 	if err != nil {
 		return "", fmt.Errorf("failed encoding parameters object: %w", err)
 	}
-	return string(b), nil
+	return encoded, nil
 }
 
 func parseTimeoutArg(raw any, defaultSec int) int {
@@ -402,9 +413,9 @@ func mergeProbeRuntimeParams(args map[string]any, targetHost string) (string, ma
 	if len(merged) == 0 {
 		return "", nil, nil
 	}
-	b, err := json.Marshal(merged)
+	encoded, err := marshalJSONNoEscapeHTML(merged)
 	if err != nil {
 		return "", nil, fmt.Errorf("failed encoding runtime parameters: %w", err)
 	}
-	return string(b), merged, nil
+	return encoded, merged, nil
 }
