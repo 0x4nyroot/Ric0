@@ -118,47 +118,6 @@ func parseDiscoveryOptions(args map[string]any) (discoveryOptions, error) {
 	return opts, nil
 }
 
-func parseStringArrayArg(raw any) ([]string, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	switch v := raw.(type) {
-	case []string:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			trimmed := strings.TrimSpace(item)
-			if trimmed != "" {
-				out = append(out, trimmed)
-			}
-		}
-		return out, nil
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			s, ok := item.(string)
-			if !ok {
-				return nil, fmt.Errorf("array elements must be strings")
-			}
-			trimmed := strings.TrimSpace(s)
-			if trimmed != "" {
-				out = append(out, trimmed)
-			}
-		}
-		return out, nil
-	default:
-		return nil, fmt.Errorf("expected array of strings")
-	}
-}
-
-func hasCRLFOrCtrl(s string) bool {
-	for _, r := range s {
-		if r == '\r' || r == '\n' || r == 0x7f || (r < 0x20 && r != '\t') {
-			return true
-		}
-	}
-	return false
-}
-
 func newDiscoveryHTTPClient(opts discoveryOptions) *http.Client {
 	tr := &http.Transport{
 		DialContext: (&net.Dialer{
