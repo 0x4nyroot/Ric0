@@ -10,11 +10,12 @@ exercises the compiled ./bin/rico-mcp binary end-to-end against active Docker la
 import glob
 import json
 import os
+import re
 import socket
 import subprocess
 import tempfile
 import threading
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Set
 
 import pytest
 import yaml
@@ -155,10 +156,36 @@ def _run_mcp_session(requests: List[Dict[str, Any]], timeout_sec: int = 120) -> 
     return responses
 
 
+MIN_APPSEC_PROBES_BASELINE = 360
+MIN_NATIVE_C_PROBES_BASELINE = 730
+
+
+def _catalog_appsec_ids() -> Set[str]:
+    catalog_path = os.path.join(
+        WORKSPACE_ROOT, "control-plane", "internal", "manifest", "appsec_catalog.go"
+    )
+    with open(catalog_path, "r", encoding="utf-8") as f:
+        src = f.read()
+    return set(re.findall(r'^\s*"(plugin-appsec-[^"]+)":\s*\{', src, flags=re.MULTILINE))
+
+
 def test_appsec_201_to_350_inventory_count():
     assert len(NEW_PLUGINS) == 150
     all_manifests = glob.glob(os.path.join(WORKSPACE_ROOT, "plugins", "*", "appsec_*", "plugin.yaml"))
-    assert len(all_manifests) == 360
+    assert len(all_manifests) >= MIN_APPSEC_PROBES_BASELINE
+
+    disk_ids: Set[str] = set()
+    for mpath in all_manifests:
+        with open(mpath, "r", encoding="utf-8") as f:
+            doc = yaml.safe_load(f)
+        disk_ids.add(doc["metadata"]["id"])
+
+    catalog_ids = _catalog_appsec_ids()
+    assert len(catalog_ids) >= MIN_APPSEC_PROBES_BASELINE
+    assert disk_ids == catalog_ids, (
+        f"AppSec disk manifests drifted from Go AppSecCatalog: "
+        f"only_on_disk={sorted(disk_ids - catalog_ids)}, only_in_catalog={sorted(catalog_ids - disk_ids)}"
+    )
 
 
 @pytest.mark.parametrize("plugin", NEW_PLUGINS, ids=[p["id"] for p in NEW_PLUGINS])
@@ -188,7 +215,7 @@ def test_appsec_201_to_350_tier1_to_tier4(plugin: Dict[str, Any]):
 def test_appsec_201_to_350_mcp_catalog_info_execute_and_campaign():
     """
     Exercise ./bin/rico-mcp end-to-end across ALL 150 new plugins (201..350) against Docker labs:
-      1. initialize + rico_plugin_catalog (verifying native_c_count == 720 and Phase AppSec350)
+      1. initialize + rico_plugin_catalog (verifying dynamic native_c_count parity and Phase AppSec350)
       2. rico_recommend_probes (web backend discovery / initial_access / defense_evasion)
       3. rico_plugin_info + rico_execute_probe for every single plugin appsec_201..350
       4. rico_campaign_run across mixed AppSec350 probes
@@ -197,6 +224,7 @@ def test_appsec_201_to_350_mcp_catalog_info_execute_and_campaign():
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "e2e-350", "version": "1.0"}}},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "rico_plugin_catalog", "arguments": {"search": "appsec-3", "limit": 100}}},
         {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "rico_recommend_probes", "arguments": {"target_os": "linux", "privilege": "unprivileged", "tactic": "defense_evasion", "limit": 20}}},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "rico_plugin_catalog", "arguments": {"limit": 5000}}},
     ]
 
     req_id = 100
@@ -261,11 +289,17 @@ def test_appsec_201_to_350_mcp_catalog_info_execute_and_campaign():
 
     resps = _run_mcp_session(reqs, timeout_sec=180)
     by_id = {r["id"]: r for r in resps if "id" in r}
-    assert 2 in by_id and 3 in by_id and 9999 in by_id
+    assert 2 in by_id and 3 in by_id and 4 in by_id and 9999 in by_id
 
     cat_text = by_id[2]["result"]["content"][0]["text"]
     cat_json = json.loads(cat_text)
-    assert cat_json["native_c_count"] == 730
+    full_cat = json.loads(by_id[4]["result"]["content"][0]["text"])
+    actual_native = sum(1 for p in full_cat.get("plugins", []) if p.get("pure_c_probe") is True)
+    actual_appsec = sum(1 for p in full_cat.get("plugins", []) if str(p.get("plugin_id", "")).startswith("plugin-appsec-"))
+    assert full_cat["native_c_count"] >= MIN_NATIVE_C_PROBES_BASELINE
+    assert full_cat["native_c_count"] == actual_native
+    assert cat_json["native_c_count"] == full_cat["native_c_count"]
+    assert actual_appsec == len(_catalog_appsec_ids())
     assert any(p.get("phase") == "AppSec350" for p in cat_json.get("plugins", []))
 
     rec_res = by_id[3]["result"]
