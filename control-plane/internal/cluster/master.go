@@ -501,40 +501,75 @@ func (m *MasterServer) ExecuteRemoteTask(ctx context.Context, req *ricov3.Remote
 		return nil, err
 	}
 
-	// 1. Pre-normalize target and select eligible healthy Slave and Runner (with atomic in-flight reservation)
-	scopeTargetStr, targetIPForDB := normalizeScopeTarget(targetHost, req.GetParameters())
-	cs, runnerInfo, releaseRunner, err := m.waitForEligibleSlave(ctx, req.GetZone(), req.GetSlaveId(), runnerTargetIP, targetIPForDB, 2*time.Second)
-	if err != nil {
-		return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
-	}
-	defer releaseRunner()
-
-	runnerPeerIP := ""
-	var runnerLocalIPs []string
-	if runnerInfo != nil {
-		runnerPeerIP = strings.TrimSpace(runnerInfo.GetRunnerIp())
-		runnerLocalIPs = runnerInfo.GetLocalIps()
-	}
-	if runnerPeerIP == "" && len(runnerLocalIPs) == 0 {
-		runnerPeerIP = "127.0.0.1"
-	}
-
-	// 2. Fail-closed Global Scope Evaluation on both target_host and executing runner (SNAT/NAT-aware local NIC binding)
+	// 1. Pre-normalize target and select eligible healthy Slave (and Runner for C probes)
+	slaveLocal := IsSlaveLocalTaskPlugin(req.GetPluginId())
+	var (
+		scopeTargetStr string
+		targetIPForDB  string
+		cs             *connectedSlave
+		runnerInfo     *ricov3.RunnerInfo
+		releaseRunner  func()
+		runnerIP       string
+	)
 	now := time.Now()
-	if scopeTargetStr != "" {
+
+	if slaveLocal {
+		var valErr error
+		scopeTargetStr, targetIPForDB, valErr = validateSlaveWebTaskTarget(req.GetPluginId(), targetHost, req.GetParameters())
+		if valErr != nil {
+			return nil, status.Errorf(codes.PermissionDenied, "%v", valErr)
+		}
+		// 2. Fail-closed Global Scope Evaluation BEFORE selecting or dispatching to Slave
 		if err := m.scopeSvc.EvaluateTarget(ctx, req.GetScopeId(), scopeTargetStr, now); err != nil {
 			return nil, status.Errorf(codes.PermissionDenied, "%v", err)
 		}
-	}
-	runnerBindIP, _, err := m.scopeSvc.EvaluateRunnerHost(ctx, req.GetScopeId(), runnerPeerIP, runnerLocalIPs, firstNonEmpty(runnerTargetIP, targetIPForDB), now)
-	if err != nil {
-		return nil, status.Errorf(codes.PermissionDenied, "%v", err)
-	}
-	runnerIP := firstNonEmpty(runnerBindIP, runnerPeerIP)
+		var pickErr error
+		cs, pickErr = m.pickEligibleSlaveForSlaveTask(req.GetZone(), req.GetSlaveId())
+		if pickErr != nil {
+			return nil, status.Errorf(codes.FailedPrecondition, "%v", pickErr)
+		}
+		releaseRunner = func() {}
+		runnerIP = firstNonEmpty(targetIPForDB, "0.0.0.0")
+		if targetIPForDB == "" {
+			targetIPForDB = "127.0.0.1"
+		}
+	} else {
+		scopeTargetStr, targetIPForDB = normalizeScopeTarget(targetHost, req.GetParameters())
+		var pickErr error
+		cs, runnerInfo, releaseRunner, pickErr = m.waitForEligibleSlave(ctx, req.GetZone(), req.GetSlaveId(), runnerTargetIP, targetIPForDB, 2*time.Second)
+		if pickErr != nil {
+			return nil, status.Errorf(codes.FailedPrecondition, "%v", pickErr)
+		}
 
-	if targetIPForDB == "" {
-		targetIPForDB = runnerIP
+		runnerPeerIP := ""
+		var runnerLocalIPs []string
+		if runnerInfo != nil {
+			runnerPeerIP = strings.TrimSpace(runnerInfo.GetRunnerIp())
+			runnerLocalIPs = runnerInfo.GetLocalIps()
+		}
+		if runnerPeerIP == "" && len(runnerLocalIPs) == 0 {
+			runnerPeerIP = "127.0.0.1"
+		}
+
+		// 2. Fail-closed Global Scope Evaluation on both target_host and executing runner (SNAT/NAT-aware local NIC binding)
+		if scopeTargetStr != "" {
+			if err := m.scopeSvc.EvaluateTarget(ctx, req.GetScopeId(), scopeTargetStr, now); err != nil {
+				releaseRunner()
+				return nil, status.Errorf(codes.PermissionDenied, "%v", err)
+			}
+		}
+		runnerBindIP, _, evalErr := m.scopeSvc.EvaluateRunnerHost(ctx, req.GetScopeId(), runnerPeerIP, runnerLocalIPs, firstNonEmpty(runnerTargetIP, targetIPForDB), now)
+		if evalErr != nil {
+			releaseRunner()
+			return nil, status.Errorf(codes.PermissionDenied, "%v", evalErr)
+		}
+		runnerIP = firstNonEmpty(runnerBindIP, runnerPeerIP)
+
+		if targetIPForDB == "" {
+			targetIPForDB = runnerIP
+		}
 	}
+	defer releaseRunner()
 
 	// 3. Persist ValidationRun in Store (Port 5099 PostgreSQL or memory store) + initialize PersistentFSM
 	targetOS := "linux"
@@ -1191,6 +1226,59 @@ func (m *MasterServer) pickEligibleSlave(zone, slaveID, runnerTargetIP, preferre
 	}
 
 	return chosen.cs, chosen.runner, releaseFn, false, nil
+}
+
+// pickEligibleSlaveForSlaveTask selects the least-loaded healthy Slave Control Plane matching
+// zone/slave_id without requiring an idle C Runner (used for Slave-side HTTP discovery & workflows).
+func (m *MasterServer) pickEligibleSlaveForSlaveTask(zone, slaveID string) (*connectedSlave, error) {
+	now := time.Now()
+	zone = strings.TrimSpace(zone)
+	slaveID = strings.TrimSpace(slaveID)
+
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	if len(m.slaves) == 0 {
+		return nil, errors.New("no Slave Control Planes connected to Master")
+	}
+
+	type candidate struct {
+		cs     *connectedSlave
+		sid    string
+		active int32
+	}
+	var eligible []candidate
+	for _, cs := range m.slaves {
+		cs.mu.RLock()
+		healthy := now.Sub(cs.lastHeartbeat) <= m.cfg.StaleSlaveTimeout
+		sid := cs.hello.GetSlaveId()
+		z := cs.hello.GetZone()
+		active := cs.activeTasks
+		cs.mu.RUnlock()
+
+		if !healthy {
+			continue
+		}
+		if slaveID != "" && sid != slaveID {
+			continue
+		}
+		if zone != "" && !strings.EqualFold(z, zone) {
+			continue
+		}
+		eligible = append(eligible, candidate{cs: cs, sid: sid, active: active})
+	}
+
+	if len(eligible) == 0 {
+		return nil, fmt.Errorf("no healthy Slave matched filter (zone=%q slave_id=%q)", zone, slaveID)
+	}
+
+	sort.Slice(eligible, func(i, j int) bool {
+		if eligible[i].active != eligible[j].active {
+			return eligible[i].active < eligible[j].active
+		}
+		return eligible[i].sid < eligible[j].sid
+	})
+	return eligible[0].cs, nil
 }
 
 func (m *MasterServer) verifyAndPersistEvidence(ctx context.Context, runID, pluginID string, res *ricov3.TaskEvidenceResult) (attestOK bool, shaHex string, ledgerHash string, dbPersisted bool, err error) {

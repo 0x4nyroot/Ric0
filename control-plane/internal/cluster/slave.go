@@ -49,6 +49,7 @@ type SlaveConfig struct {
 	WebSocketPath          string
 	GatewayTLSConfig       *tls.Config                                     // Optional TLS/WSS config for reverse gateway
 	ContextDialer          func(context.Context, string) (net.Conn, error) // Optional custom proxy/firewall dialer for Master gRPC
+	HTTPDialContext        SlaveHTTPDialer                                 // Optional custom HTTP dialer for Slave-side discovery/workflow egress
 	HeartbeatInterval      time.Duration
 	ReconnectBackoff       time.Duration
 }
@@ -60,6 +61,7 @@ type SlaveNode struct {
 	masterAddrs []string
 	dispatcher  *orchestrator.WireDispatcher
 	gateway     *orchestrator.ReverseConnectionGateway
+	wirePriv    ed25519.PrivateKey
 	wirePubKey  []byte
 
 	ctx    context.Context
@@ -124,7 +126,7 @@ func NewSlaveNode(cfg SlaveConfig) (*SlaveNode, error) {
 		cfg.ReconnectBackoff = defaultSlaveReconnectDelay
 	}
 	if len(cfg.Capabilities) == 0 {
-		cfg.Capabilities = []string{"wire-v3", "native-c-probes"}
+		cfg.Capabilities = []string{"wire-v3", "native-c-probes", "slave-http-relay"}
 		if cfg.EnableWebSocketGateway {
 			cfg.Capabilities = append(cfg.Capabilities, "ws-reverse-tunnel")
 		}
@@ -149,6 +151,8 @@ func NewSlaveNode(cfg SlaveConfig) (*SlaveNode, error) {
 		dCfg = *cfg.WireDispatcherConfig
 		if len(dCfg.MasterPrivKey) == 0 {
 			dCfg.MasterPrivKey = wirePriv
+		} else {
+			wirePriv = dCfg.MasterPrivKey
 		}
 		if dCfg.ListenAddr == "" {
 			dCfg.ListenAddr = cfg.WireListenAddr
@@ -187,6 +191,7 @@ func NewSlaveNode(cfg SlaveConfig) (*SlaveNode, error) {
 		masterAddrs:      masterAddrs,
 		dispatcher:       dispatcher,
 		gateway:          gw,
+		wirePriv:         append(ed25519.PrivateKey(nil), wirePriv...),
 		wirePubKey:       dispatcher.MasterPubKey(),
 		ctx:              ctx,
 		cancel:           cancel,
@@ -588,6 +593,11 @@ func (s *SlaveNode) handleRevokeOrder(rev *ricov3.RevokeTaskOrder) *ricov3.Scope
 }
 
 func (s *SlaveNode) executeTaskOrder(ctx context.Context, sendEnv func(*ricov3.SlaveEnvelope) error, order *ricov3.ExecuteTaskOrder) {
+	if IsSlaveLocalTaskPlugin(order.GetPluginId()) {
+		s.executeSlaveWebTask(ctx, sendEnv, order)
+		return
+	}
+
 	start := time.Now()
 	taskID := order.GetTaskId()
 	result := &ricov3.TaskEvidenceResult{
