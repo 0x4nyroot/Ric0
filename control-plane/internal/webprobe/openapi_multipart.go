@@ -1,0 +1,178 @@
+package webprobe
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+func extractMultipartFields(doc map[string]any, mediaObj map[string]any, schema map[string]any) ([]MultipartFieldSpec, []string, []string, string, string) {
+	resolved, _, visited, cyclic := resolveOpenAPIRef(doc, schema, nil, 0)
+	if cyclic || resolved == nil {
+		return nil, nil, nil, "", ""
+	}
+
+	// Merge properties and required sets across schema + allOf
+	props := make(map[string]any)
+	reqSet := extractRequiredSet(resolved)
+	if directProps, ok := resolved["properties"].(map[string]any); ok {
+		for k, v := range directProps {
+			props[k] = v
+		}
+	}
+	if allOf, ok := resolved["allOf"].([]any); ok {
+		for _, sub := range allOf {
+			if subMap, ok := sub.(map[string]any); ok {
+				subRes, _, _, subCyc := resolveOpenAPIRef(doc, subMap, visited, 1)
+				if subCyc || subRes == nil {
+					continue
+				}
+				for rk := range extractRequiredSet(subRes) {
+					reqSet[rk] = true
+				}
+				if sp, ok := subRes["properties"].(map[string]any); ok {
+					for k, v := range sp {
+						props[k] = v
+					}
+				}
+			}
+		}
+	}
+
+	encodingMap, _ := mediaObj["encoding"].(map[string]any)
+
+	var fields []MultipartFieldSpec
+	var bodyFields []string
+	var requiredFields []string
+
+	for _, name := range sortedMapKeys(props) {
+		bodyFields = appendUniqueString(bodyFields, name)
+		isReq := reqSet[name]
+		if isReq {
+			requiredFields = appendUniqueString(requiredFields, name)
+		}
+
+		var propRes map[string]any
+		if pm, ok := props[name].(map[string]any); ok {
+			propRes, _, _, _ = resolveOpenAPIRef(doc, pm, visited, 1)
+		}
+		pType := schemaPrimaryType(propRes)
+		if pType == "" {
+			pType = "string"
+		}
+		pFormat, _ := propRes["format"].(string)
+		pFormat = strings.ToLower(strings.TrimSpace(pFormat))
+
+		isFile := pType == "file" || pFormat == "binary" || pFormat == "byte"
+		if !isFile && propRes != nil {
+			if _, hasCMT := propRes["contentMediaType"]; hasCMT {
+				isFile = true
+			}
+			if pType == "array" {
+				if itemsMap, ok := propRes["items"].(map[string]any); ok {
+					itemRes, _, _, _ := resolveOpenAPIRef(doc, itemsMap, visited, 2)
+					if itemRes != nil {
+						if f, _ := itemRes["format"].(string); strings.EqualFold(f, "binary") || strings.EqualFold(f, "byte") {
+							isFile = true
+						}
+					}
+				}
+			}
+		}
+
+		partCT := ""
+		if encodingMap != nil {
+			if encObj, ok := encodingMap[name].(map[string]any); ok {
+				if ct, ok := encObj["contentType"].(string); ok {
+					partCT = strings.TrimSpace(ct)
+				}
+			}
+		}
+
+		var sampleVal string
+		var filename string
+		switch {
+		case isFile:
+			filename = name + ".txt"
+			if strings.Contains(strings.ToLower(partCT), "pdf") || strings.Contains(strings.ToLower(name), "pdf") {
+				filename = name + ".pdf"
+			} else if strings.Contains(strings.ToLower(partCT), "png") {
+				filename = name + ".png"
+			} else if strings.Contains(strings.ToLower(partCT), "jpeg") || strings.Contains(strings.ToLower(partCT), "jpg") {
+				filename = name + ".jpg"
+			}
+			if partCT == "" {
+				partCT = "application/octet-stream"
+			}
+			sampleVal = "rric00-canary-upload-payload"
+		case pType == "object" || pType == "array":
+			if partCT == "" {
+				partCT = "application/json"
+			}
+			objSample := synthesizeSchemaSample(doc, propRes, visited, 1)
+			if raw, err := json.Marshal(objSample); err == nil {
+				sampleVal = string(raw)
+			} else {
+				sampleVal = "{}"
+			}
+		default:
+			if partCT == "" {
+				partCT = "text/plain"
+			}
+			sampleVal = fmt.Sprintf("%v", synthesizeScalarSample(propRes, pType))
+		}
+
+		fields = append(fields, MultipartFieldSpec{
+			Name:        name,
+			Type:        pType,
+			Format:      pFormat,
+			Required:    isReq,
+			IsFile:      isFile,
+			Filename:    filename,
+			ContentType: partCT,
+			SampleValue: sampleVal,
+		})
+	}
+
+	boundary := defaultMultipartBound
+	sampleBody := buildMultipartSampleBody(fields, boundary)
+	return fields, bodyFields, requiredFields, boundary, sampleBody
+}
+
+func buildMultipartSampleBody(fields []MultipartFieldSpec, boundary string) string {
+	if len(fields) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, f := range fields {
+		b.WriteString("--")
+		b.WriteString(boundary)
+		b.WriteString("\r\n")
+		if f.IsFile {
+			fn := f.Filename
+			if fn == "" {
+				fn = f.Name + ".bin"
+			}
+			b.WriteString(fmt.Sprintf("Content-Disposition: form-data; name=%q; filename=%q\r\n", f.Name, fn))
+			ct := f.ContentType
+			if ct == "" {
+				ct = "application/octet-stream"
+			}
+			b.WriteString(fmt.Sprintf("Content-Type: %s\r\n\r\n", ct))
+			b.WriteString(f.SampleValue)
+			b.WriteString("\r\n")
+		} else {
+			b.WriteString(fmt.Sprintf("Content-Disposition: form-data; name=%q\r\n", f.Name))
+			if f.ContentType != "" && f.ContentType != "text/plain" {
+				b.WriteString(fmt.Sprintf("Content-Type: %s\r\n", f.ContentType))
+			}
+			b.WriteString("\r\n")
+			b.WriteString(f.SampleValue)
+			b.WriteString("\r\n")
+		}
+	}
+	b.WriteString("--")
+	b.WriteString(boundary)
+	b.WriteString("--\r\n")
+	return b.String()
+}
