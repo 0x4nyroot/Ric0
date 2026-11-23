@@ -408,3 +408,118 @@ func TestMCP_HTTPTransport_BadAuthFileFailClosed(t *testing.T) {
 		t.Fatalf("expected HTTP 503 fail-closed when auth config failed loading, got %d", code)
 	}
 }
+
+func TestMCP_RBAC_AllBuiltinToolsRegistered(t *testing.T) {
+	builtins := BuiltinTools()
+	seen := make(map[string]struct{}, len(builtins))
+	for _, rt := range builtins {
+		name := rt.Tool.Name
+		seen[name] = struct{}{}
+		role, ok := toolRequiredRole[name]
+		if !ok {
+			t.Errorf("builtin MCP tool %q is missing from toolRequiredRole RBAC map (would silently fail-closed to RoleAdmin)", name)
+			continue
+		}
+		if _, err := NormalizeRole(role); err != nil {
+			t.Errorf("builtin MCP tool %q has invalid RBAC role %q: %v", name, role, err)
+		}
+	}
+	for name := range toolRequiredRole {
+		if _, ok := seen[name]; !ok {
+			t.Errorf("orphan tool %q present in toolRequiredRole but not in BuiltinTools()", name)
+		}
+	}
+
+	// Explicit regression check for rico_discover_endpoints across all 3 RBAC tiers
+	viewer := &AuthPrincipal{ID: "v1", Role: RoleViewer}
+	operator := &AuthPrincipal{ID: "o1", Role: RoleOperator}
+	admin := &AuthPrincipal{ID: "a1", Role: RoleAdmin}
+	for _, p := range []*AuthPrincipal{viewer, operator, admin} {
+		if err := p.AllowsTool("rico_discover_endpoints"); err != nil {
+			t.Errorf("expected role=%s to be permitted for rico_discover_endpoints, got: %v", p.Role, err)
+		}
+	}
+	// Viewer must remain denied active operator tools like rico_workflow_run
+	if err := viewer.AllowsTool("rico_workflow_run"); err == nil {
+		t.Errorf("expected viewer to be denied rico_workflow_run")
+	}
+	if err := operator.AllowsTool("rico_workflow_run"); err != nil {
+		t.Errorf("expected operator to be permitted for rico_workflow_run, got: %v", err)
+	}
+}
+
+func TestMCP_RBAC_DiscoverEndpointsOverHTTP(t *testing.T) {
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/robots.txt":
+			_, _ = w.Write([]byte("User-agent: *\nDisallow: /internal/health\n"))
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte(`<html><body><a href="/api/ping">Ping</a></body></html>`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer targetSrv.Close()
+
+	// Extract ephemeral port from httptest server
+	parts := strings.Split(strings.TrimPrefix(targetSrv.URL, "http://"), ":")
+	if len(parts) != 2 {
+		t.Fatalf("unexpected target server URL: %s", targetSrv.URL)
+	}
+	var targetPort int
+	if err := json.Unmarshal([]byte(parts[1]), &targetPort); err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+
+	const (
+		tokViewer   = "rric-disc-viewer-tok"
+		tokOperator = "rric-disc-operator-tok"
+	)
+	srv := NewServer(ServerOptions{ProjectRoot: findProjectRoot()})
+	defer srv.Close()
+
+	ht := NewHTTPTransport(srv, HTTPTransportOptions{
+		Principals: []AuthPrincipal{
+			{ID: "disc-viewer", Role: RoleViewer, Token: tokViewer},
+			{ID: "disc-operator", Role: RoleOperator, Token: tokOperator},
+		},
+	})
+	defer ht.Close()
+	ts := httptest.NewServer(ht)
+	defer ts.Close()
+
+	for _, tc := range []struct {
+		name  string
+		token string
+	}{
+		{"viewer", tokViewer},
+		{"operator", tokOperator},
+	} {
+		code, res, _ := callHTTPMCPTool(t, ts.URL, tc.token, "", "rico_discover_endpoints", map[string]any{
+			"target_host": "127.0.0.1",
+			"target_port": targetPort,
+		})
+		if code != http.StatusOK || res["error"] != nil {
+			t.Fatalf("%s rico_discover_endpoints failed: code=%d res=%v", tc.name, code, res)
+		}
+		resMap := res["result"].(map[string]any)
+		if isErr, _ := resMap["isError"].(bool); isErr {
+			t.Fatalf("%s rico_discover_endpoints returned tool error: %v", tc.name, resMap)
+		}
+		txt := resMap["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !strings.Contains(txt, "/internal/health") || !strings.Contains(txt, "/api/ping") {
+			t.Errorf("%s expected discovered routes in output, got: %s", tc.name, txt)
+		}
+	}
+
+	// Viewer must still be denied rico_workflow_run over HTTP RBAC
+	code, res, _ := callHTTPMCPTool(t, ts.URL, tokViewer, "", "rico_workflow_run", map[string]any{
+		"target_host": "127.0.0.1",
+		"target_port": targetPort,
+		"steps":       []any{map[string]any{"name": "s1", "method": "GET", "path": "/"}},
+	})
+	if code != http.StatusOK || res["error"] == nil || !strings.Contains(res["error"].(map[string]any)["message"].(string), "RBAC_DENIED") {
+		t.Fatalf("expected viewer rico_workflow_run to return RBAC_DENIED, got code=%d res=%v", code, res)
+	}
+}

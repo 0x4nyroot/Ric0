@@ -39,7 +39,7 @@ type RegisteredTool struct {
 	Handler ToolHandler
 }
 
-// BuiltinTools returns all 19 native Rico MCP tools.
+// BuiltinTools returns all 21 native Rico MCP tools.
 func BuiltinTools() []RegisteredTool {
 	return []RegisteredTool{
 		{

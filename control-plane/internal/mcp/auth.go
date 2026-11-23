@@ -54,6 +54,7 @@ var toolRequiredRole = map[string]string{
 	"rico_scope_validate":      RoleViewer,
 	"rico_scope_inspect":       RoleViewer,
 	"rico_target_discover":     RoleViewer,
+	"rico_discover_endpoints":  RoleViewer,
 	"rico_recommend_probes":    RoleViewer,
 	"rico_plugin_catalog":      RoleViewer,
 	"rico_plugin_info":         RoleViewer,
