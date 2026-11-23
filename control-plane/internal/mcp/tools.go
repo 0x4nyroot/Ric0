@@ -156,6 +156,26 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "integer",
 							Description: "HTTP discovery timeout in seconds (default: 10)",
 						},
+						"zone": {
+							Type:        "string",
+							Description: "Target regional Slave zone (e.g. dmz-a, corp-b) to run discovery inside an isolated network via Master/Slave mTLS gRPC",
+						},
+						"slave_id": {
+							Type:        "string",
+							Description: "Explicit regional Slave Control Plane ID for remote endpoint discovery",
+						},
+						"scope_id": {
+							Type:        "string",
+							Description: "Global Scope Policy UUID enforced fail-closed by Master Control Plane in cluster mode",
+						},
+						"workspace_id": {
+							Type:        "string",
+							Description: "Optional tenant workspace UUID for multi-tenant cluster isolation",
+						},
+						"execution_mode": {
+							Type:        "string",
+							Description: "Execution routing: 'auto' (remote via Slave if Master configured, else local), 'local', or 'remote' (fail-closed)",
+						},
 					},
 				},
 			},
@@ -647,6 +667,26 @@ func BuiltinTools() []RegisteredTool {
 						"timeout_seconds": {
 							Type:        "integer",
 							Description: "HTTP request timeout in seconds (1-60, default: 15)",
+						},
+						"zone": {
+							Type:        "string",
+							Description: "Target regional Slave zone (e.g. dmz-a, corp-b) to run workflow inside an isolated network via Master/Slave mTLS gRPC",
+						},
+						"slave_id": {
+							Type:        "string",
+							Description: "Explicit regional Slave Control Plane ID for remote workflow execution",
+						},
+						"scope_id": {
+							Type:        "string",
+							Description: "Global Scope Policy UUID enforced fail-closed by Master Control Plane in cluster mode",
+						},
+						"workspace_id": {
+							Type:        "string",
+							Description: "Optional tenant workspace UUID for multi-tenant cluster isolation",
+						},
+						"execution_mode": {
+							Type:        "string",
+							Description: "Execution routing: 'auto' (remote via Slave if Master configured, else local), 'local', or 'remote' (fail-closed)",
 						},
 					},
 					Required: []string{"steps"},

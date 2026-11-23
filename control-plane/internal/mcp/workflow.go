@@ -87,20 +87,49 @@ func parseWorkflowOptions(args map[string]any) (webprobe.WorkflowOptions, error)
 }
 
 func handleWorkflowRun(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
+	useCluster, modeErr := shouldRouteToCluster(s, args)
+	if modeErr != nil {
+		return errorResult(fmt.Sprintf("workflow_run: %v", modeErr)), nil
+	}
+	if p := PrincipalFromContext(ctx); p != nil {
+		if _, wsErr := p.ValidateWorkspace(strArg(args, "workspace_id")); wsErr != nil {
+			return errorResult(wsErr.Error()), nil
+		}
+		if _, zErr := p.ResolveExecutionZone(strArg(args, "zone")); zErr != nil {
+			return errorResult(zErr.Error()), nil
+		}
+		if sid := strArg(args, "scope_id"); sid != "" {
+			if _, sErr := p.ValidateScope(sid); sErr != nil {
+				return errorResult(sErr.Error()), nil
+			}
+		}
+	}
+
 	opts, err := parseWorkflowOptions(args)
 	if err != nil {
 		return errorResult(err.Error()), nil
 	}
 
 	tokenStr := strArg(args, "scope_token")
-	if err := verifyScopeAuthorization(s, opts.TargetHost, tokenStr); err != nil {
-		return errorResult(err.Error()), nil
+	if !useCluster || tokenStr != "" {
+		if err := verifyScopeAuthorization(s, opts.TargetHost, tokenStr); err != nil {
+			return errorResult(err.Error()), nil
+		}
+	}
+
+	if useCluster {
+		wfResult, cErr := s.runWorkflowViaCluster(ctx, opts, args)
+		if cErr != nil {
+			return errorResult(fmt.Sprintf("workflow_run: %v", cErr)), nil
+		}
+		return jsonResult(wfResult), nil
 	}
 
 	workflowResult, runErr := webprobe.ExecuteWorkflow(ctx, opts)
 	if runErr != nil {
 		return errorResult(runErr.Error()), nil
 	}
+	workflowResult["execution_mode"] = "local"
 
 	persistRunToDB(ctx, s, workflowResult, opts.TargetHost, "mcp-workflow-run", args)
 	return jsonResult(workflowResult), nil

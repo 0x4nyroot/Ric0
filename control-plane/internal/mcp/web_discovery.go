@@ -89,19 +89,48 @@ func discoverTargetEndpoints(ctx context.Context, opts discoveryOptions) (map[st
 }
 
 func handleDiscoverEndpoints(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
+	useCluster, modeErr := shouldRouteToCluster(s, args)
+	if modeErr != nil {
+		return errorResult(fmt.Sprintf("discover_endpoints: %v", modeErr)), nil
+	}
+	if p := PrincipalFromContext(ctx); p != nil {
+		if _, wsErr := p.ValidateWorkspace(strArg(args, "workspace_id")); wsErr != nil {
+			return errorResult(wsErr.Error()), nil
+		}
+		if _, zErr := p.ResolveExecutionZone(strArg(args, "zone")); zErr != nil {
+			return errorResult(zErr.Error()), nil
+		}
+		if sid := strArg(args, "scope_id"); sid != "" {
+			if _, sErr := p.ValidateScope(sid); sErr != nil {
+				return errorResult(sErr.Error()), nil
+			}
+		}
+	}
+
 	opts, err := parseDiscoveryOptions(args)
 	if err != nil {
 		return errorResult(fmt.Sprintf("discover_endpoints: %v", err)), nil
 	}
 
 	tokenStr := strArg(args, "scope_token")
-	if err := verifyScopeAuthorization(s, opts.TargetHost, tokenStr); err != nil {
-		return errorResult(err.Error()), nil
+	if !useCluster || tokenStr != "" {
+		if err := verifyScopeAuthorization(s, opts.TargetHost, tokenStr); err != nil {
+			return errorResult(err.Error()), nil
+		}
+	}
+
+	if useCluster {
+		summary, _, cErr := s.discoverEndpointsViaCluster(ctx, opts, args)
+		if cErr != nil {
+			return errorResult(fmt.Sprintf("discover_endpoints: %v", cErr)), nil
+		}
+		return jsonResult(summary), nil
 	}
 
 	summary, _, dErr := discoverTargetEndpoints(ctx, opts)
 	if dErr != nil {
 		return errorResult(fmt.Sprintf("discover_endpoints: %v", dErr)), nil
 	}
+	summary["execution_mode"] = "local"
 	return jsonResult(summary), nil
 }

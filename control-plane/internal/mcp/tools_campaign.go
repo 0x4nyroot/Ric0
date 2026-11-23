@@ -216,7 +216,11 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 			return errorResult(fmt.Sprintf("campaign_run: %v", dOptErr)), nil
 		}
 		var dErr error
-		discoverySummary, discovered, dErr = discoverTargetEndpoints(ctx, dOpts)
+		if useCluster {
+			discoverySummary, discovered, dErr = s.discoverEndpointsViaCluster(ctx, dOpts, args)
+		} else {
+			discoverySummary, discovered, dErr = discoverTargetEndpoints(ctx, dOpts)
+		}
 		if dErr != nil {
 			return errorResult(fmt.Sprintf("campaign_run: auto_discover failed: %v", dErr)), nil
 		}
@@ -318,6 +322,9 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		clusterRes, cErr := s.runCampaignViaCluster(ctx, campaignID, pluginIDs, targetHost, args, mergedParams, timeoutSec)
 		if cErr != nil {
 			return errorResult(cErr.Error()), nil
+		}
+		if discoverySummary != nil {
+			clusterRes["discovery"] = discoverySummary
 		}
 		return jsonResult(clusterRes), nil
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/rric00/control-plane/internal/cluster"
 	"github.com/rric00/control-plane/internal/scope"
+	"github.com/rric00/control-plane/internal/webprobe"
 	ricov3 "github.com/rric00/control-plane/pkg/proto/v3"
 	"google.golang.org/grpc"
 )
@@ -205,6 +206,183 @@ func (s *Server) executeProbeViaCluster(
 	}
 
 	return formatRemoteTaskResponse(pluginID, targetHost, resp), nil
+}
+
+func attachClusterProvenance(out map[string]any, resp *ricov3.RemoteTaskResponse) {
+	out["execution_mode"] = "remote_cluster"
+	out["run_id"] = resp.GetRunId()
+	out["task_id"] = resp.GetTaskId()
+	out["slave_id"] = resp.GetSlaveId()
+	out["zone"] = resp.GetZone()
+	out["attestation_verified"] = resp.GetAttestationVerified()
+	out["sha256_checksum"] = resp.GetSha256Checksum()
+	out["ledger_block_hash"] = resp.GetLedgerBlockHash()
+	out["db_persisted"] = resp.GetDbPersisted()
+	out["cluster_duration_ms"] = resp.GetDurationMs()
+}
+
+func (s *Server) discoverEndpointsViaCluster(
+	ctx context.Context,
+	opts webprobe.DiscoveryOptions,
+	args map[string]any,
+) (map[string]any, []discoveredEndpoint, error) {
+	client, err := s.getClusterClient()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	p := PrincipalFromContext(ctx)
+	workspaceID, wsErr := p.ValidateWorkspace(strArg(args, "workspace_id"))
+	if wsErr != nil {
+		return nil, nil, wsErr
+	}
+	zone, zoneErr := p.ResolveExecutionZone(strArg(args, "zone"))
+	if zoneErr != nil {
+		return nil, nil, zoneErr
+	}
+
+	tokenStr := strArg(args, "scope_token")
+	scopeID, err := s.resolveClusterScopeID(ctx, args, tokenStr)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	optsBytes, err := json.Marshal(opts)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed encoding discovery options for cluster dispatch: %w", err)
+	}
+
+	timeoutSec := opts.TimeoutSec
+	if timeoutSec <= 0 {
+		timeoutSec = 10
+	}
+	rpcTimeout := int64(timeoutSec*3 + 15)
+	if rpcTimeout < 30 {
+		rpcTimeout = 30
+	}
+
+	req := &ricov3.RemoteTaskRequest{
+		CampaignId:       strArg(args, "campaign_id"),
+		ScopeId:          scopeID,
+		WorkspaceId:      workspaceID,
+		PluginId:         cluster.PluginIDDiscoverEndpoints,
+		TargetHost:       opts.TargetHost,
+		SlaveId:          strArg(args, "slave_id"),
+		Zone:             zone,
+		TimeoutSeconds:   rpcTimeout,
+		SignedScopeToken: tokenStr,
+		Parameters: map[string]string{
+			cluster.ParamDiscoveryOptionsJSON: string(optsBytes),
+			"target_port":                     strconv.Itoa(opts.TargetPort),
+			"use_tls":                         strconv.FormatBool(opts.UseTLS),
+		},
+	}
+
+	resp, err := client.ExecuteRemoteTask(ctx, req)
+	if err != nil {
+		return nil, nil, fmt.Errorf("cluster ExecuteRemoteTask(%s) failed: %w", cluster.PluginIDDiscoverEndpoints, err)
+	}
+	if !resp.GetSuccess() || len(resp.GetEvidenceJson()) == 0 {
+		msg := strings.TrimSpace(resp.GetErrorMessage())
+		if msg == "" {
+			msg = "remote Slave endpoint discovery failed with empty evidence"
+		}
+		return nil, nil, errors.New(msg)
+	}
+
+	var summary map[string]any
+	if err := json.Unmarshal(resp.GetEvidenceJson(), &summary); err != nil {
+		return nil, nil, fmt.Errorf("failed decoding remote Slave discovery JSON: %w", err)
+	}
+	attachClusterProvenance(summary, resp)
+
+	var endpoints []discoveredEndpoint
+	if rawEps, ok := summary["discovered_endpoints"]; ok && rawEps != nil {
+		if epBytes, mErr := json.Marshal(rawEps); mErr == nil {
+			_ = json.Unmarshal(epBytes, &endpoints)
+		}
+	}
+	return summary, endpoints, nil
+}
+
+func (s *Server) runWorkflowViaCluster(
+	ctx context.Context,
+	opts webprobe.WorkflowOptions,
+	args map[string]any,
+) (map[string]any, error) {
+	client, err := s.getClusterClient()
+	if err != nil {
+		return nil, err
+	}
+
+	p := PrincipalFromContext(ctx)
+	workspaceID, wsErr := p.ValidateWorkspace(strArg(args, "workspace_id"))
+	if wsErr != nil {
+		return nil, wsErr
+	}
+	zone, zoneErr := p.ResolveExecutionZone(strArg(args, "zone"))
+	if zoneErr != nil {
+		return nil, zoneErr
+	}
+
+	tokenStr := strArg(args, "scope_token")
+	scopeID, err := s.resolveClusterScopeID(ctx, args, tokenStr)
+	if err != nil {
+		return nil, err
+	}
+
+	optsBytes, err := json.Marshal(opts)
+	if err != nil {
+		return nil, fmt.Errorf("failed encoding workflow options for cluster dispatch: %w", err)
+	}
+
+	timeoutSec := opts.TimeoutSec
+	if timeoutSec <= 0 {
+		timeoutSec = 15
+	}
+	rpcTimeout := int64(timeoutSec*len(opts.Steps) + 15)
+	if rpcTimeout < 30 {
+		rpcTimeout = 30
+	}
+	if rpcTimeout > 300 {
+		rpcTimeout = 300
+	}
+
+	req := &ricov3.RemoteTaskRequest{
+		CampaignId:       strArg(args, "campaign_id"),
+		ScopeId:          scopeID,
+		WorkspaceId:      workspaceID,
+		PluginId:         cluster.PluginIDWorkflowRun,
+		TargetHost:       opts.TargetHost,
+		SlaveId:          strArg(args, "slave_id"),
+		Zone:             zone,
+		TimeoutSeconds:   rpcTimeout,
+		SignedScopeToken: tokenStr,
+		Parameters: map[string]string{
+			cluster.ParamWorkflowOptionsJSON: string(optsBytes),
+			"target_port":                    strconv.Itoa(opts.TargetPort),
+			"use_tls":                        strconv.FormatBool(opts.UseTLS),
+		},
+	}
+
+	resp, err := client.ExecuteRemoteTask(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("cluster ExecuteRemoteTask(%s) failed: %w", cluster.PluginIDWorkflowRun, err)
+	}
+	if len(resp.GetEvidenceJson()) == 0 {
+		msg := strings.TrimSpace(resp.GetErrorMessage())
+		if msg == "" {
+			msg = "remote Slave workflow execution failed with empty evidence"
+		}
+		return nil, errors.New(msg)
+	}
+
+	var wfResult map[string]any
+	if err := json.Unmarshal(resp.GetEvidenceJson(), &wfResult); err != nil {
+		return nil, fmt.Errorf("failed decoding remote Slave workflow JSON: %w", err)
+	}
+	attachClusterProvenance(wfResult, resp)
+	return wfResult, nil
 }
 
 func (s *Server) runCampaignViaCluster(
