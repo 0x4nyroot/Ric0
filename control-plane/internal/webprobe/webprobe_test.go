@@ -741,3 +741,180 @@ func TestTargetHostValidation_SSRFIPv6Port5432AndRedirectNoFollow(t *testing.T) 
 		t.Fatalf("expected zero hits to out-of-scope redirect target, got %d", externalHits.Load())
 	}
 }
+
+func TestOpenAPI_YAML_ConstEnumPriority_FastAPINullable_DeepPoly_And_MultipartSanitization(t *testing.T) {
+	// 1. YAML OpenAPI 3.1 discovery over HTTP (/openapi.yaml)
+	yamlSpec := `openapi: "3.1.0"
+paths:
+  /api/v1/users:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, username]
+              properties:
+                action:
+                  type: string
+                  enum: ["create", "update"]
+                nickname:
+                  anyOf:
+                    - type: string
+                    - type: "null"
+                username:
+                  type: string
+                  examples: ["alice"]
+  /api/v1/checkout:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              allOf:
+                - type: object
+                  required: [order]
+                  properties:
+                    order:
+                      type: object
+                      required: [payment]
+                      properties:
+                        payment:
+                          oneOf:
+                            - type: object
+                              required: [kind, card_last4]
+                              properties:
+                                kind:
+                                  type: string
+                                  const: "card"
+                                card_last4:
+                                  type: string
+                            - type: object
+                              required: [kind, iban]
+                              properties:
+                                kind:
+                                  type: string
+                                  const: "sepa"
+                                iban:
+                                  type: string
+  /api/v1/assets:
+    patch:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title:
+                  type: string
+    post:
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              oneOf:
+                - type: object
+                  required: [file]
+                  properties:
+                    file:
+                      type: string
+                      contentEncoding: binary
+                - type: object
+                  required: [source_url]
+                  properties:
+                    source_url:
+                      type: string
+                      format: uri
+            encoding:
+              file:
+                contentType: "application/pdf\r\nX-Injected: evil"
+`
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/openapi.yaml":
+			w.Header().Set("Content-Type", "application/yaml")
+			_, _ = w.Write([]byte(yamlSpec))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+	u, _ := url.Parse(ts.URL)
+	port, _ := strconv.Atoi(u.Port())
+
+	summary, endpoints, err := DiscoverTargetEndpoints(context.Background(), DiscoveryOptions{
+		TargetHost: "127.0.0.1",
+		TargetPort: port,
+		TimeoutSec: 5,
+	})
+	if err != nil {
+		t.Fatalf("DiscoverTargetEndpoints YAML failed: %v", err)
+	}
+	if summary["openapi_detected"] != "/openapi.yaml" {
+		t.Fatalf("expected openapi_detected=/openapi.yaml, got %v", summary["openapi_detected"])
+	}
+
+	byPath := make(map[string]DiscoveredEndpoint, len(endpoints))
+	for _, ep := range endpoints {
+		byPath[ep.Path] = ep
+	}
+
+	// 2. FastAPI Optional[str] (anyOf: [string, null]) must NOT set HasNestedBody or emit bogus PolymorphicVariants;
+	//    and enum field "action" must NOT be overwritten by {{PAYLOAD}} when free-form required "username" exists!
+	usersEP, ok := byPath["/api/v1/users"]
+	if !ok {
+		t.Fatalf("missing /api/v1/users endpoint in YAML discovery: %+v", byPath)
+	}
+	if usersEP.HasNestedBody {
+		t.Errorf("FastAPI Optional[str] anyOf:[string,null] should NOT mark HasNestedBody=true")
+	}
+	if len(usersEP.PolymorphicVariants) != 0 {
+		t.Errorf("FastAPI Optional[str] anyOf:[string,null] should NOT emit PolymorphicVariants, got %+v", usersEP.PolymorphicVariants)
+	}
+	if !strings.Contains(usersEP.BodyTemplate, `"action":"create"`) || !strings.Contains(usersEP.BodyTemplate, `"username":"{{PAYLOAD}}"`) {
+		t.Errorf("expected enum action='create' preserved and free-form username='{{PAYLOAD}}', got %s", usersEP.BodyTemplate)
+	}
+
+	// 3. 2-level nested allOf-wrapped order.payment oneOf with OpenAPI 3.1 const must synthesize 2 variants preserving const values
+	chkEP, ok := byPath["/api/v1/checkout"]
+	if !ok {
+		t.Fatalf("missing /api/v1/checkout endpoint")
+	}
+	if len(chkEP.PolymorphicVariants) != 2 {
+		t.Fatalf("expected 2 deep nested oneOf variants under order.payment, got %d (%+v)", len(chkEP.PolymorphicVariants), chkEP.PolymorphicVariants)
+	}
+	if !strings.Contains(chkEP.PolymorphicVariants[0].BodyTemplate, `"kind":"card"`) ||
+		!strings.Contains(chkEP.PolymorphicVariants[0].BodyTemplate, `"card_last4":"{{PAYLOAD}}"`) {
+		t.Errorf("expected card variant preserving const kind=card and injecting card_last4, got %s", chkEP.PolymorphicVariants[0].BodyTemplate)
+	}
+	if !strings.Contains(chkEP.PolymorphicVariants[1].BodyTemplate, `"kind":"sepa"`) ||
+		!strings.Contains(chkEP.PolymorphicVariants[1].BodyTemplate, `"iban":"{{PAYLOAD}}"`) {
+		t.Errorf("expected sepa variant preserving const kind=sepa and injecting iban, got %s", chkEP.PolymorphicVariants[1].BodyTemplate)
+	}
+
+	// 4. Multi-method PATCH(JSON) + POST(multipart/form-data with oneOf & CRLF header injection attempt)
+	assetsEP, ok := byPath["/api/v1/assets"]
+	if !ok {
+		t.Fatalf("missing /api/v1/assets endpoint")
+	}
+	if assetsEP.ContentType != "application/json" || !strings.Contains(assetsEP.BodyTemplate, `"title":"{{PAYLOAD}}"`) {
+		t.Errorf("expected PATCH JSON ContentType and BodyTemplate to stay mutually consistent, got ct=%q tmpl=%q", assetsEP.ContentType, assetsEP.BodyTemplate)
+	}
+	if len(assetsEP.MultipartFields) != 2 {
+		t.Fatalf("expected 2 multipart fields merged from oneOf (file + source_url), got %+v", assetsEP.MultipartFields)
+	}
+	if strings.Contains(assetsEP.MultipartSample, "X-Injected") {
+		t.Errorf("expected CRLF-injected multipart encoding contentType to be sanitized, got:\n%s", assetsEP.MultipartSample)
+	}
+	var sawFile bool
+	for _, mf := range assetsEP.MultipartFields {
+		if mf.Name == "file" && mf.IsFile {
+			sawFile = true
+		}
+	}
+	if !sawFile {
+		t.Errorf("expected contentEncoding: binary to mark multipart field 'file' as IsFile=true, got %+v", assetsEP.MultipartFields)
+	}
+}

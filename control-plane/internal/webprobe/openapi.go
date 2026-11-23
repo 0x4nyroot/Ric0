@@ -8,6 +8,7 @@ import (
 
 const (
 	maxSchemaDepth              = 8
+	maxPolymorphicVariants      = 16
 	defaultMultipartBound       = "Rric00Boundary7MA4YWxkTrZu0gW"
 	MaxSynthesizedTemplateBytes = 1800
 )
@@ -187,6 +188,31 @@ func isNullSchema(doc map[string]any, schema map[string]any, visited map[string]
 	return false
 }
 
+func nonNullCombinatorBranches(doc map[string]any, branches []any, visited map[string]bool, depth int) []map[string]any {
+	out := make([]map[string]any, 0, len(branches))
+	for _, raw := range branches {
+		subMap, ok := raw.(map[string]any)
+		if !ok || isNullSchema(doc, subMap, visited, depth+1) {
+			continue
+		}
+		out = append(out, subMap)
+	}
+	return out
+}
+
+func isConstrainedScalarSchema(schema map[string]any) bool {
+	if schema == nil {
+		return false
+	}
+	if _, hasConst := schema["const"]; hasConst {
+		return true
+	}
+	if enumList, ok := schema["enum"].([]any); ok && len(enumList) > 0 {
+		return true
+	}
+	return false
+}
+
 func extractRequiredSet(schema map[string]any) map[string]bool {
 	reqSet := make(map[string]bool)
 	if schema == nil {
@@ -212,9 +238,10 @@ func sortedMapKeys(m map[string]any) []string {
 }
 
 type fieldAccumulator struct {
-	fields    []string
-	required  []string
-	hasNested bool
+	fields      []string
+	required    []string
+	constrained []string
+	hasNested   bool
 }
 
 func collectSchemaFields(doc map[string]any, schema map[string]any, prefix string, parentRequired bool, visited map[string]bool, depth int, acc *fieldAccumulator) {
@@ -238,14 +265,8 @@ func collectSchemaFields(doc map[string]any, schema map[string]any, prefix strin
 
 	for _, comb := range []string{"oneOf", "anyOf"} {
 		if branches, ok := resolved[comb].([]any); ok {
-			for _, sub := range branches {
-				if subMap, ok := sub.(map[string]any); ok {
-					if isNullSchema(doc, subMap, nextVisited, depth+1) {
-						continue
-					}
-					// Only propagate parentRequired if all branches are optional; polymorphic branches mark their own required fields.
-					collectSchemaFields(doc, subMap, prefix, parentRequired, nextVisited, depth+1, acc)
-				}
+			for _, subMap := range nonNullCombinatorBranches(doc, branches, nextVisited, depth) {
+				collectSchemaFields(doc, subMap, prefix, parentRequired, nextVisited, depth+1, acc)
 			}
 		}
 	}
@@ -275,18 +296,39 @@ func collectSchemaFields(doc map[string]any, schema map[string]any, prefix strin
 				continue
 			}
 
-			pType := schemaPrimaryType(propResolved)
-			_, hasSubProps := propResolved["properties"].(map[string]any)
-			_, hasAllOf := propResolved["allOf"].([]any)
-			_, hasOneOf := propResolved["oneOf"].([]any)
-			_, hasAnyOf := propResolved["anyOf"].([]any)
+			// Unwrap single-branch nullable wrappers (e.g., FastAPI/Pydantic Optional[T]: anyOf: [{type: T}, {type: null}])
+			// so simple optional scalar fields are not misclassified as nested/polymorphic bodies.
+			unwrapped := propResolved
+			for _, comb := range []string{"anyOf", "oneOf"} {
+				if rawBranches, hasComb := unwrapped[comb].([]any); hasComb {
+					if _, hasProps := unwrapped["properties"]; !hasProps {
+						if _, hasAll := unwrapped["allOf"]; !hasAll {
+							nn := nonNullCombinatorBranches(doc, rawBranches, propVisited, depth+1)
+							if len(nn) == 1 {
+								if rSub, _, rVis, rCyc := resolveOpenAPIRef(doc, nn[0], propVisited, depth+2); !rCyc && rSub != nil {
+									unwrapped = rSub
+									propVisited = rVis
+								}
+							}
+						}
+					}
+				}
+			}
+
+			pType := schemaPrimaryType(unwrapped)
+			_, hasSubProps := unwrapped["properties"].(map[string]any)
+			_, hasAllOf := unwrapped["allOf"].([]any)
+			oneBranches, hasOneOf := unwrapped["oneOf"].([]any)
+			anyBranches, hasAnyOf := unwrapped["anyOf"].([]any)
+			hasPolyOneOf := hasOneOf && len(nonNullCombinatorBranches(doc, oneBranches, propVisited, depth+1)) >= 2
+			hasPolyAnyOf := hasAnyOf && len(nonNullCombinatorBranches(doc, anyBranches, propVisited, depth+1)) >= 2
 
 			switch {
-			case pType == "object" || hasSubProps || hasAllOf || hasOneOf || hasAnyOf:
-				if hasSubProps || hasAllOf || hasOneOf || hasAnyOf {
+			case pType == "object" || hasSubProps || hasAllOf || hasPolyOneOf || hasPolyAnyOf:
+				if hasSubProps || hasAllOf || hasPolyOneOf || hasPolyAnyOf {
 					acc.hasNested = true
 					beforeLen := len(acc.fields)
-					collectSchemaFields(doc, propResolved, propPath, isReq, propVisited, depth+1, acc)
+					collectSchemaFields(doc, unwrapped, propPath, isReq, propVisited, depth+1, acc)
 					if len(acc.fields) == beforeLen {
 						acc.fields = appendUniqueString(acc.fields, propPath)
 						if isReq {
@@ -300,15 +342,17 @@ func collectSchemaFields(doc map[string]any, schema map[string]any, prefix strin
 					}
 				}
 			case pType == "array":
-				if itemsMap, ok := propResolved["items"].(map[string]any); ok {
+				if itemsMap, ok := unwrapped["items"].(map[string]any); ok {
 					itemRes, _, itemVisited, itemCyclic := resolveOpenAPIRef(doc, itemsMap, propVisited, depth+1)
 					if !itemCyclic && itemRes != nil {
 						itemType := schemaPrimaryType(itemRes)
 						_, iProps := itemRes["properties"].(map[string]any)
 						_, iAll := itemRes["allOf"].([]any)
-						_, iOne := itemRes["oneOf"].([]any)
-						_, iAny := itemRes["anyOf"].([]any)
-						if itemType == "object" || iProps || iAll || iOne || iAny {
+						iOneB, iOne := itemRes["oneOf"].([]any)
+						iAnyB, iAny := itemRes["anyOf"].([]any)
+						iPoly := (iOne && len(nonNullCombinatorBranches(doc, iOneB, itemVisited, depth+1)) >= 2) ||
+							(iAny && len(nonNullCombinatorBranches(doc, iAnyB, itemVisited, depth+1)) >= 2)
+						if itemType == "object" || iProps || iAll || iPoly {
 							acc.hasNested = true
 							beforeLen := len(acc.fields)
 							collectSchemaFields(doc, itemRes, propPath+"[]", isReq, itemVisited, depth+1, acc)
@@ -330,6 +374,9 @@ func collectSchemaFields(doc map[string]any, schema map[string]any, prefix strin
 				acc.fields = appendUniqueString(acc.fields, propPath)
 				if isReq {
 					acc.required = appendUniqueString(acc.required, propPath)
+				}
+				if isConstrainedScalarSchema(unwrapped) {
+					acc.constrained = appendUniqueString(acc.constrained, propPath)
 				}
 			}
 		}
@@ -543,10 +590,24 @@ func applyOpenAPIBodySchema(doc map[string]any, mediaObj map[string]any, schema 
 	}
 
 	sample := synthesizeSchemaSample(doc, schema, nil, 0)
-	// Prefer explicit media-level example when provided and non-nil
+	// Prefer explicit media-level example (or first OpenAPI 3.x examples[*].value) when provided and non-nil
 	if mediaObj != nil {
 		if ex, ok := mediaObj["example"]; ok && ex != nil {
 			sample = ex
+		} else if examplesMap, ok := mediaObj["examples"].(map[string]any); ok && len(examplesMap) > 0 {
+			for _, exName := range sortedMapKeys(examplesMap) {
+				exObj, ok := examplesMap[exName].(map[string]any)
+				if !ok {
+					continue
+				}
+				exObj, _, _, _ = resolveOpenAPIRef(doc, exObj, nil, 0)
+				if exObj != nil {
+					if val, hasVal := exObj["value"]; hasVal && val != nil {
+						sample = val
+						break
+					}
+				}
+			}
 		}
 	}
 	res.SamplePayload = sample
@@ -554,16 +615,23 @@ func applyOpenAPIBodySchema(doc map[string]any, mediaObj map[string]any, schema 
 	if strings.Contains(lowCT, "form-urlencoded") {
 		res.BodyTemplate = synthesizeFormBodyTemplate(res.BodyFields, res.RequiredBodyFields, sample)
 	} else {
-		discLeaf := ""
-		if len(variants) > 0 && variants[0].Discriminator != "" {
-			if k, _, ok := strings.Cut(variants[0].Discriminator, "="); ok {
-				if pfx, _, hasWrap := strings.Cut(variants[0].Name, ":"); hasWrap {
-					discLeaf = pfx + "." + k
+		discLeaves := make(map[string]bool)
+		for _, v := range variants {
+			if v.Discriminator == "" {
+				continue
+			}
+			if k, _, ok := strings.Cut(v.Discriminator, "="); ok {
+				if pfx, _, hasWrap := strings.Cut(v.Name, ":"); hasWrap {
+					discLeaves[pfx+"."+k] = true
 				} else {
-					discLeaf = k
+					discLeaves[k] = true
 				}
 			}
 		}
-		res.BodyTemplate = synthesizeJSONBodyTemplate(sample, res.RequiredBodyFields, discLeaf)
+		constrainedLeaves := make(map[string]bool, len(acc.constrained))
+		for _, c := range acc.constrained {
+			constrainedLeaves[c] = true
+		}
+		res.BodyTemplate = synthesizeJSONBodyTemplate(sample, res.RequiredBodyFields, discLeaves, constrainedLeaves)
 	}
 }

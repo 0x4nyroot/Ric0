@@ -52,8 +52,18 @@ func discriminatorValueForBranch(parentSchema map[string]any, branchRaw map[stri
 }
 
 func synthesizeScalarSample(schema map[string]any, typ string) any {
+	if c, ok := schema["const"]; ok && c != nil {
+		return c
+	}
 	if ex, ok := schema["example"]; ok && ex != nil {
 		return ex
+	}
+	if exList, ok := schema["examples"].([]any); ok {
+		for _, ex := range exList {
+			if ex != nil {
+				return ex
+			}
+		}
 	}
 	if def, ok := schema["default"]; ok && def != nil {
 		return def
@@ -67,12 +77,12 @@ func synthesizeScalarSample(schema map[string]any, typ string) any {
 
 	switch typ {
 	case "integer":
-		if minV, ok := schema["minimum"].(float64); ok {
+		if minV, ok := schemaNumber(schema["minimum"]); ok {
 			return int64(minV)
 		}
 		return int64(1)
 	case "number":
-		if minV, ok := schema["minimum"].(float64); ok {
+		if minV, ok := schemaNumber(schema["minimum"]); ok {
 			return minV
 		}
 		return 1.5
@@ -105,6 +115,21 @@ func synthesizeScalarSample(schema map[string]any, typ string) any {
 		}
 	default:
 		return "canary"
+	}
+}
+
+func schemaNumber(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case uint64:
+		return float64(n), true
+	default:
+		return 0, false
 	}
 }
 
@@ -165,14 +190,20 @@ func synthesizeSchemaSample(doc map[string]any, schema map[string]any, visited m
 		}
 	}
 
-	// 2. Synthesize direct properties
+	// 2. Synthesize direct properties (deep-merging nested objects onto allOf compositions)
 	if props, ok := resolved["properties"].(map[string]any); ok && len(props) > 0 {
 		for _, k := range sortedMapKeys(props) {
+			var synthesized any = "canary"
 			if pMap, ok := props[k].(map[string]any); ok {
-				mergedObj[k] = synthesizeSchemaSample(doc, pMap, nextVisited, depth+1)
-			} else {
-				mergedObj[k] = "canary"
+				synthesized = synthesizeSchemaSample(doc, pMap, nextVisited, depth+1)
 			}
+			if existingObj, ok1 := mergedObj[k].(map[string]any); ok1 {
+				if incomingObj, ok2 := synthesized.(map[string]any); ok2 {
+					mergedObj[k] = deepMergeObjectMaps(existingObj, incomingObj)
+					continue
+				}
+			}
+			mergedObj[k] = synthesized
 		}
 		hasMergedObj = true
 	} else if addProps, ok := resolved["additionalProperties"].(map[string]any); ok && !hasMergedObj {
@@ -358,9 +389,14 @@ func collectScalarLeaves(node any, prefix string, out *[]stringLeafRef) {
 }
 
 // synthesizeJSONBodyTemplate clones sample, injects "{{PAYLOAD}}" into the highest-priority
-// string leaf (preferring required non-discriminator fields, falling back to scalar leaves
-// when no string leaf exists), and returns compact single-line JSON.
-func synthesizeJSONBodyTemplate(sample any, requiredPaths []string, discriminatorLeaf string) string {
+// string leaf (preferring required unconstrained non-discriminator fields, falling back to
+// constrained/discriminator or scalar leaves when necessary), and returns compact single-line JSON.
+func synthesizeJSONBodyTemplate(
+	sample any,
+	requiredPaths []string,
+	discriminatorLeaves map[string]bool,
+	constrainedLeaves map[string]bool,
+) string {
 	if sample == nil {
 		return ""
 	}
@@ -376,24 +412,48 @@ func synthesizeJSONBodyTemplate(sample any, requiredPaths []string, discriminato
 		reqLookup[r] = true
 	}
 
+	isDisc := func(path string) bool { return discriminatorLeaves != nil && discriminatorLeaves[path] }
+	isConstrained := func(path string) bool { return constrainedLeaves != nil && constrainedLeaves[path] }
+
 	var chosen *stringLeafRef
-	// Priority 1: required string leaf that is not the discriminator property
+	// Priority 1: required free-form leaf (not discriminator and not const/enum)
 	for i := range leaves {
-		if reqLookup[leaves[i].dotPath] && (discriminatorLeaf == "" || leaves[i].dotPath != discriminatorLeaf) {
+		p := leaves[i].dotPath
+		if reqLookup[p] && !isDisc(p) && !isConstrained(p) {
 			chosen = &leaves[i]
 			break
 		}
 	}
-	// Priority 2: any string leaf that is not the discriminator property
+	// Priority 2: any free-form leaf (not discriminator and not const/enum)
 	if chosen == nil {
 		for i := range leaves {
-			if discriminatorLeaf == "" || leaves[i].dotPath != discriminatorLeaf {
+			p := leaves[i].dotPath
+			if !isDisc(p) && !isConstrained(p) {
 				chosen = &leaves[i]
 				break
 			}
 		}
 	}
-	// Priority 3: fallback to first string leaf even if discriminator
+	// Priority 3: required non-discriminator leaf (even if constrained)
+	if chosen == nil {
+		for i := range leaves {
+			p := leaves[i].dotPath
+			if reqLookup[p] && !isDisc(p) {
+				chosen = &leaves[i]
+				break
+			}
+		}
+	}
+	// Priority 4: any non-discriminator leaf
+	if chosen == nil {
+		for i := range leaves {
+			if !isDisc(leaves[i].dotPath) {
+				chosen = &leaves[i]
+				break
+			}
+		}
+	}
+	// Priority 5: fallback to first leaf
 	if chosen == nil && len(leaves) > 0 {
 		chosen = &leaves[0]
 	}
@@ -444,6 +504,52 @@ func synthesizeFormBodyTemplate(fields []string, required []string, sample any) 
 	return strings.Join(parts, "&")
 }
 
+func setNestedMapPath(root map[string]any, dotPath string, val any) {
+	parts := strings.Split(dotPath, ".")
+	if len(parts) == 0 {
+		return
+	}
+	cur := root
+	for i := 0; i < len(parts)-1; i++ {
+		seg := parts[i]
+		next, ok := cur[seg].(map[string]any)
+		if !ok || next == nil {
+			next = make(map[string]any)
+			cur[seg] = next
+		}
+		cur = next
+	}
+	cur[parts[len(parts)-1]] = val
+}
+
+func collectMergedObjectProperties(doc map[string]any, resolved map[string]any, visited map[string]bool, depth int) map[string]any {
+	out := make(map[string]any)
+	if resolved == nil || depth > maxSchemaDepth {
+		return out
+	}
+	if allOf, ok := resolved["allOf"].([]any); ok {
+		for _, sub := range allOf {
+			subMap, ok := sub.(map[string]any)
+			if !ok {
+				continue
+			}
+			subRes, _, subVis, subCyc := resolveOpenAPIRef(doc, subMap, visited, depth+1)
+			if subCyc || subRes == nil {
+				continue
+			}
+			for k, v := range collectMergedObjectProperties(doc, subRes, subVis, depth+1) {
+				out[k] = v
+			}
+		}
+	}
+	if props, ok := resolved["properties"].(map[string]any); ok {
+		for k, v := range props {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func extractPolymorphicVariants(doc map[string]any, schema map[string]any, visited map[string]bool, depth int) []PolymorphicVariantSpec {
 	if schema == nil || depth > maxSchemaDepth {
 		return nil
@@ -455,14 +561,7 @@ func extractPolymorphicVariants(doc map[string]any, schema map[string]any, visit
 
 	// Synthesize shared base object properties from direct properties + non-polymorphic allOf entries
 	baseObj := make(map[string]any)
-	if props, ok := resolved["properties"].(map[string]any); ok {
-		for _, k := range sortedMapKeys(props) {
-			if pMap, ok := props[k].(map[string]any); ok {
-				baseObj[k] = synthesizeSchemaSample(doc, pMap, nextVisited, depth+1)
-			}
-		}
-	}
-	var allOfPolySub map[string]any
+	var allOfPolySubs []map[string]any
 	if allOf, ok := resolved["allOf"].([]any); ok {
 		for _, sub := range allOf {
 			subMap, ok := sub.(map[string]any)
@@ -473,16 +572,29 @@ func extractPolymorphicVariants(doc map[string]any, schema map[string]any, visit
 			if subCyc || subRes == nil {
 				continue
 			}
-			if _, hasOne := subRes["oneOf"].([]any); hasOne {
-				allOfPolySub = subRes
-				continue
-			}
-			if _, hasAny := subRes["anyOf"].([]any); hasAny {
-				allOfPolySub = subRes
+			oneB, hasOne := subRes["oneOf"].([]any)
+			anyB, hasAny := subRes["anyOf"].([]any)
+			if (hasOne && len(nonNullCombinatorBranches(doc, oneB, subVis, depth+1)) >= 2) ||
+				(hasAny && len(nonNullCombinatorBranches(doc, anyB, subVis, depth+1)) >= 2) {
+				allOfPolySubs = append(allOfPolySubs, subRes)
 				continue
 			}
 			if obj, ok := synthesizeSchemaSample(doc, subRes, subVis, depth+1).(map[string]any); ok {
 				baseObj = deepMergeObjectMaps(baseObj, obj)
+			}
+		}
+	}
+	if props, ok := resolved["properties"].(map[string]any); ok {
+		for _, k := range sortedMapKeys(props) {
+			if pMap, ok := props[k].(map[string]any); ok {
+				synth := synthesizeSchemaSample(doc, pMap, nextVisited, depth+1)
+				if existing, ok1 := baseObj[k].(map[string]any); ok1 {
+					if incoming, ok2 := synth.(map[string]any); ok2 {
+						baseObj[k] = deepMergeObjectMaps(existing, incoming)
+						continue
+					}
+				}
+				baseObj[k] = synth
 			}
 		}
 	}
@@ -493,10 +605,13 @@ func extractPolymorphicVariants(doc map[string]any, schema map[string]any, visit
 		if !ok {
 			return
 		}
-		for idx, rawBranch := range branches {
-			branchMap, ok := rawBranch.(map[string]any)
-			if !ok || isNullSchema(doc, branchMap, nextVisited, depth+1) {
-				continue
+		nnBranches := nonNullCombinatorBranches(doc, branches, nextVisited, depth)
+		if len(nnBranches) < 2 {
+			return
+		}
+		for idx, branchMap := range nnBranches {
+			if len(variants) >= maxPolymorphicVariants {
+				return
 			}
 			branchRes, refName, branchVis, branchCyc := resolveOpenAPIRef(doc, branchMap, nextVisited, depth+1)
 			if branchCyc || branchRes == nil {
@@ -523,7 +638,7 @@ func extractPolymorphicVariants(doc map[string]any, schema map[string]any, visit
 				if bObj, ok := branchSample.(map[string]any); ok && discKey != "" {
 					bObj[discKey] = discVal
 				}
-				wrapped[propWrapper] = branchSample
+				setNestedMapPath(wrapped, propWrapper, branchSample)
 				fullSample = wrapped
 			} else if bObj, ok := branchSample.(map[string]any); ok {
 				merged := deepCloneAny(baseObj).(map[string]any)
@@ -541,14 +656,19 @@ func extractPolymorphicVariants(doc map[string]any, schema map[string]any, visit
 			sort.Strings(branchAcc.required)
 
 			discLabel := ""
-			discLeafPath := ""
+			var discLeaves map[string]bool
 			if discKey != "" {
 				discLabel = discKey + "=" + discVal
+				discLeaves = make(map[string]bool, 1)
 				if propWrapper != "" {
-					discLeafPath = propWrapper + "." + discKey
+					discLeaves[propWrapper+"."+discKey] = true
 				} else {
-					discLeafPath = discKey
+					discLeaves[discKey] = true
 				}
+			}
+			constrainedLeaves := make(map[string]bool, len(branchAcc.constrained))
+			for _, c := range branchAcc.constrained {
+				constrainedLeaves[c] = true
 			}
 
 			variants = append(variants, PolymorphicVariantSpec{
@@ -557,7 +677,7 @@ func extractPolymorphicVariants(doc map[string]any, schema map[string]any, visit
 				Discriminator:  discLabel,
 				RequiredFields: branchAcc.required,
 				SamplePayload:  fullSample,
-				BodyTemplate:   synthesizeJSONBodyTemplate(fullSample, branchAcc.required, discLeafPath),
+				BodyTemplate:   synthesizeJSONBodyTemplate(fullSample, branchAcc.required, discLeaves, constrainedLeaves),
 			})
 		}
 	}
@@ -566,32 +686,51 @@ func extractPolymorphicVariants(doc map[string]any, schema map[string]any, visit
 	expandCombinator(resolved, "oneOf", "")
 	expandCombinator(resolved, "anyOf", "")
 
-	// Polymorphic branch embedded inside allOf
-	if len(variants) == 0 && allOfPolySub != nil {
-		expandCombinator(allOfPolySub, "oneOf", "")
-		expandCombinator(allOfPolySub, "anyOf", "")
+	// Polymorphic branches embedded inside allOf
+	if len(variants) == 0 && len(allOfPolySubs) > 0 {
+		for _, polySub := range allOfPolySubs {
+			expandCombinator(polySub, "oneOf", "")
+			expandCombinator(polySub, "anyOf", "")
+		}
 	}
 
-	// Nested property-level oneOf / anyOf (e.g. {"payment": {"oneOf": [...]}})
+	// Nested property-level oneOf / anyOf (including properties composed via allOf and multi-level objects up to depth 3)
 	if len(variants) == 0 {
-		if props, ok := resolved["properties"].(map[string]any); ok {
-			for _, propName := range sortedMapKeys(props) {
-				propMap, ok := props[propName].(map[string]any)
+		var walkNested func(propsMap map[string]any, prefix string, vis map[string]bool, nestedDepth int)
+		walkNested = func(propsMap map[string]any, prefix string, vis map[string]bool, nestedDepth int) {
+			if nestedDepth > 3 || len(variants) >= maxPolymorphicVariants {
+				return
+			}
+			for _, propName := range sortedMapKeys(propsMap) {
+				if len(variants) >= maxPolymorphicVariants {
+					return
+				}
+				propMap, ok := propsMap[propName].(map[string]any)
 				if !ok {
 					continue
 				}
-				propRes, _, _, propCyc := resolveOpenAPIRef(doc, propMap, nextVisited, depth+1)
+				propRes, _, propVis, propCyc := resolveOpenAPIRef(doc, propMap, vis, depth+nestedDepth)
 				if propCyc || propRes == nil {
 					continue
 				}
-				if _, ok := propRes["oneOf"].([]any); ok {
-					expandCombinator(propRes, "oneOf", propName)
+				propPath := propName
+				if prefix != "" {
+					propPath = prefix + "." + propName
 				}
-				if _, ok := propRes["anyOf"].([]any); ok {
-					expandCombinator(propRes, "anyOf", propName)
+				before := len(variants)
+				expandCombinator(propRes, "oneOf", propPath)
+				expandCombinator(propRes, "anyOf", propPath)
+				if len(variants) > before {
+					continue
+				}
+				subProps := collectMergedObjectProperties(doc, propRes, propVis, depth+nestedDepth)
+				if len(subProps) > 0 {
+					walkNested(subProps, propPath, propVis, nestedDepth+1)
 				}
 			}
 		}
+		mergedProps := collectMergedObjectProperties(doc, resolved, nextVisited, depth)
+		walkNested(mergedProps, "", nextVisited, 1)
 	}
 
 	return variants

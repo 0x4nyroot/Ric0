@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -331,6 +333,54 @@ func ClassifyAndRecommendProbes(route string) (string, []string) {
 	}
 }
 
+func normalizeYAMLValue(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for k, elem := range val {
+			out[k] = normalizeYAMLValue(elem)
+		}
+		return out
+	case map[any]any:
+		out := make(map[string]any, len(val))
+		for k, elem := range val {
+			out[fmt.Sprintf("%v", k)] = normalizeYAMLValue(elem)
+		}
+		return out
+	case []any:
+		out := make([]any, len(val))
+		for i, elem := range val {
+			out[i] = normalizeYAMLValue(elem)
+		}
+		return out
+	case int:
+		return float64(val)
+	case int64:
+		return float64(val)
+	case uint64:
+		return float64(val)
+	default:
+		return val
+	}
+}
+
+// decodeOpenAPIDocument parses an OpenAPI/Swagger specification encoded as JSON or YAML.
+func decodeOpenAPIDocument(body []byte) (map[string]any, error) {
+	var doc map[string]any
+	if err := json.Unmarshal(body, &doc); err == nil && doc != nil {
+		return doc, nil
+	}
+	var rawYAML any
+	if err := yaml.Unmarshal(body, &rawYAML); err != nil {
+		return nil, err
+	}
+	norm, ok := normalizeYAMLValue(rawYAML).(map[string]any)
+	if !ok || norm == nil {
+		return nil, fmt.Errorf("openapi document root is not an object")
+	}
+	return norm, nil
+}
+
 func mergeSchemaIntoEndpoint(ep *DiscoveredEndpoint, sc OpenAPIOpSchema) {
 	if ep == nil {
 		return
@@ -347,17 +397,43 @@ func mergeSchemaIntoEndpoint(ep *DiscoveredEndpoint, sc OpenAPIOpSchema) {
 	if sc.HasNestedBody {
 		ep.HasNestedBody = true
 	}
-	if sc.ContentType != "" && (ep.ContentType == "" || len(sc.BodyFields) > 0) {
+	// Keep ContentType, SamplePayload, and BodyTemplate mutually consistent across multi-method routes
+	// so e.g. a later multipart POST does not overwrite an existing JSON ContentType while leaving a JSON BodyTemplate.
+	if ep.ContentType == "" && sc.ContentType != "" {
 		ep.ContentType = sc.ContentType
-	}
-	if sc.SamplePayload != nil && ep.SamplePayload == nil {
+		if sc.SamplePayload != nil {
+			ep.SamplePayload = sc.SamplePayload
+		}
+		if sc.BodyTemplate != "" {
+			ep.BodyTemplate = sc.BodyTemplate
+		}
+	} else if ep.BodyTemplate == "" && sc.BodyTemplate != "" {
+		if sc.ContentType != "" {
+			ep.ContentType = sc.ContentType
+		}
+		if sc.SamplePayload != nil {
+			ep.SamplePayload = sc.SamplePayload
+		}
+		ep.BodyTemplate = sc.BodyTemplate
+	} else if ep.SamplePayload == nil && sc.SamplePayload != nil {
 		ep.SamplePayload = sc.SamplePayload
 	}
-	if sc.BodyTemplate != "" && ep.BodyTemplate == "" {
-		ep.BodyTemplate = sc.BodyTemplate
-	}
 	if len(sc.PolymorphicVariants) > 0 {
-		ep.PolymorphicVariants = append(ep.PolymorphicVariants, sc.PolymorphicVariants...)
+		seen := make(map[string]bool, len(ep.PolymorphicVariants))
+		for _, v := range ep.PolymorphicVariants {
+			seen[v.Combinator+"|"+v.Name] = true
+		}
+		for _, v := range sc.PolymorphicVariants {
+			if len(ep.PolymorphicVariants) >= maxPolymorphicVariants {
+				break
+			}
+			key := v.Combinator + "|" + v.Name
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			ep.PolymorphicVariants = append(ep.PolymorphicVariants, v)
+		}
 	}
 	if len(sc.MultipartFields) > 0 && len(ep.MultipartFields) == 0 {
 		ep.MultipartFields = sc.MultipartFields
@@ -412,8 +488,11 @@ func DiscoverTargetEndpoints(ctx context.Context, opts DiscoveryOptions) (map[st
 		return ep
 	}
 
-	// 1. OpenAPI v3 / Swagger v2 probing
-	openAPICandidates := []string{"/openapi.json", "/swagger.json", "/v3/api-docs", "/api-docs", "/api/openapi.json", "/swagger/v1/swagger.json"}
+	// 1. OpenAPI v3 / Swagger v2 probing (JSON and YAML specs)
+	openAPICandidates := []string{
+		"/openapi.json", "/swagger.json", "/v3/api-docs", "/api-docs", "/api/openapi.json", "/swagger/v1/swagger.json",
+		"/openapi.yaml", "/swagger.yaml", "/v3/api-docs.yaml",
+	}
 	if opts.OpenAPIPath != "" {
 		openAPICandidates = append([]string{opts.OpenAPIPath}, openAPICandidates...)
 	}
@@ -424,8 +503,8 @@ func DiscoverTargetEndpoints(ctx context.Context, opts DiscoveryOptions) (map[st
 		if err != nil || status != 200 || len(body) == 0 {
 			continue
 		}
-		var doc map[string]any
-		if err := json.Unmarshal(body, &doc); err != nil {
+		doc, err := decodeOpenAPIDocument(body)
+		if err != nil {
 			continue
 		}
 		pathsObj, ok := doc["paths"].(map[string]any)

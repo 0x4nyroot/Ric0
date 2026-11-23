@@ -12,9 +12,25 @@ func extractMultipartFields(doc map[string]any, mediaObj map[string]any, schema 
 		return nil, nil, nil, "", ""
 	}
 
-	// Merge properties and required sets across schema + allOf
+	// Merge properties and required sets across schema + allOf + oneOf/anyOf
 	props := make(map[string]any)
 	reqSet := extractRequiredSet(resolved)
+	mergePropsAndReq := func(sub map[string]any, vis map[string]bool, d int) {
+		subRes, _, _, subCyc := resolveOpenAPIRef(doc, sub, vis, d)
+		if subCyc || subRes == nil {
+			return
+		}
+		for rk := range extractRequiredSet(subRes) {
+			reqSet[rk] = true
+		}
+		if sp, ok := subRes["properties"].(map[string]any); ok {
+			for k, v := range sp {
+				if _, exists := props[k]; !exists {
+					props[k] = v
+				}
+			}
+		}
+	}
 	if directProps, ok := resolved["properties"].(map[string]any); ok {
 		for k, v := range directProps {
 			props[k] = v
@@ -23,18 +39,14 @@ func extractMultipartFields(doc map[string]any, mediaObj map[string]any, schema 
 	if allOf, ok := resolved["allOf"].([]any); ok {
 		for _, sub := range allOf {
 			if subMap, ok := sub.(map[string]any); ok {
-				subRes, _, _, subCyc := resolveOpenAPIRef(doc, subMap, visited, 1)
-				if subCyc || subRes == nil {
-					continue
-				}
-				for rk := range extractRequiredSet(subRes) {
-					reqSet[rk] = true
-				}
-				if sp, ok := subRes["properties"].(map[string]any); ok {
-					for k, v := range sp {
-						props[k] = v
-					}
-				}
+				mergePropsAndReq(subMap, visited, 1)
+			}
+		}
+	}
+	for _, comb := range []string{"oneOf", "anyOf"} {
+		if branches, ok := resolved[comb].([]any); ok {
+			for _, subMap := range nonNullCombinatorBranches(doc, branches, visited, 1) {
+				mergePropsAndReq(subMap, visited, 1)
 			}
 		}
 	}
@@ -68,6 +80,9 @@ func extractMultipartFields(doc map[string]any, mediaObj map[string]any, schema 
 			if _, hasCMT := propRes["contentMediaType"]; hasCMT {
 				isFile = true
 			}
+			if enc, ok := propRes["contentEncoding"].(string); ok && strings.TrimSpace(enc) != "" {
+				isFile = true
+			}
 			if pType == "array" {
 				if itemsMap, ok := propRes["items"].(map[string]any); ok {
 					itemRes, _, _, _ := resolveOpenAPIRef(doc, itemsMap, visited, 2)
@@ -84,7 +99,10 @@ func extractMultipartFields(doc map[string]any, mediaObj map[string]any, schema 
 		if encodingMap != nil {
 			if encObj, ok := encodingMap[name].(map[string]any); ok {
 				if ct, ok := encObj["contentType"].(string); ok {
-					partCT = strings.TrimSpace(ct)
+					trimmedCT := strings.TrimSpace(ct)
+					if !HasCRLFOrCtrl(trimmedCT) {
+						partCT = trimmedCT
+					}
 				}
 			}
 		}
@@ -139,32 +157,36 @@ func extractMultipartFields(doc map[string]any, mediaObj map[string]any, schema 
 	return fields, bodyFields, requiredFields, boundary, sampleBody
 }
 
+func sanitizeMIMEHeaderValue(v, fallback string) string {
+	trimmed := strings.TrimSpace(v)
+	if trimmed == "" || HasCRLFOrCtrl(trimmed) {
+		return fallback
+	}
+	return trimmed
+}
+
 func buildMultipartSampleBody(fields []MultipartFieldSpec, boundary string) string {
 	if len(fields) == 0 {
 		return ""
 	}
+	safeBound := sanitizeMIMEHeaderValue(boundary, defaultMultipartBound)
 	var b strings.Builder
 	for _, f := range fields {
 		b.WriteString("--")
-		b.WriteString(boundary)
+		b.WriteString(safeBound)
 		b.WriteString("\r\n")
 		if f.IsFile {
-			fn := f.Filename
-			if fn == "" {
-				fn = f.Name + ".bin"
-			}
+			fn := sanitizeMIMEHeaderValue(f.Filename, f.Name+".bin")
 			b.WriteString(fmt.Sprintf("Content-Disposition: form-data; name=%q; filename=%q\r\n", f.Name, fn))
-			ct := f.ContentType
-			if ct == "" {
-				ct = "application/octet-stream"
-			}
+			ct := sanitizeMIMEHeaderValue(f.ContentType, "application/octet-stream")
 			b.WriteString(fmt.Sprintf("Content-Type: %s\r\n\r\n", ct))
 			b.WriteString(f.SampleValue)
 			b.WriteString("\r\n")
 		} else {
 			b.WriteString(fmt.Sprintf("Content-Disposition: form-data; name=%q\r\n", f.Name))
-			if f.ContentType != "" && f.ContentType != "text/plain" {
-				b.WriteString(fmt.Sprintf("Content-Type: %s\r\n", f.ContentType))
+			ct := sanitizeMIMEHeaderValue(f.ContentType, "")
+			if ct != "" && ct != "text/plain" {
+				b.WriteString(fmt.Sprintf("Content-Type: %s\r\n", ct))
 			}
 			b.WriteString("\r\n")
 			b.WriteString(f.SampleValue)
@@ -172,7 +194,7 @@ func buildMultipartSampleBody(fields []MultipartFieldSpec, boundary string) stri
 		}
 	}
 	b.WriteString("--")
-	b.WriteString(boundary)
+	b.WriteString(safeBound)
 	b.WriteString("--\r\n")
 	return b.String()
 }
