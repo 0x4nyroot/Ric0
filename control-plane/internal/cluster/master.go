@@ -808,14 +808,34 @@ func (m *MasterServer) RunRemoteCampaign(ctx context.Context, req *ricov3.Remote
 		campaignID = camp.ID
 	}
 
+	baseParams := make(map[string]string, len(req.GetParameters()))
+	var itemParamOverrides []map[string]string
+	for k, v := range req.GetParameters() {
+		if k == ParamCampaignItemParamsJSON {
+			trimmed := strings.TrimSpace(v)
+			if trimmed == "" {
+				continue
+			}
+			if len(trimmed) > 512*1024 {
+				return nil, status.Errorf(codes.InvalidArgument, "%s exceeds maximum size (512 KiB)", ParamCampaignItemParamsJSON)
+			}
+			if err := json.Unmarshal([]byte(trimmed), &itemParamOverrides); err != nil {
+				return nil, status.Errorf(codes.InvalidArgument, "malformed %s JSON: %v", ParamCampaignItemParamsJSON, err)
+			}
+			continue
+		}
+		baseParams[k] = v
+	}
+
 	type workItem struct {
-		target   *ricov3.CampaignTargetSpec
-		pluginID string
+		target    *ricov3.CampaignTargetSpec
+		pluginID  string
+		pluginIdx int
 	}
 	var items []workItem
 	for _, tgt := range req.GetTargets() {
-		for _, pid := range req.GetPluginIds() {
-			items = append(items, workItem{target: tgt, pluginID: pid})
+		for pIdx, pid := range req.GetPluginIds() {
+			items = append(items, workItem{target: tgt, pluginID: pid, pluginIdx: pIdx})
 		}
 	}
 
@@ -838,6 +858,19 @@ func (m *MasterServer) RunRemoteCampaign(ctx context.Context, req *ricov3.Remote
 				return
 			}
 
+			taskParams := make(map[string]string, len(baseParams)+6)
+			for k, v := range baseParams {
+				taskParams[k] = v
+			}
+			if w.pluginIdx < len(itemParamOverrides) {
+				for k, v := range itemParamOverrides[w.pluginIdx] {
+					if strings.HasPrefix(k, "__rico_") || k == "target_host" || k == "target" {
+						continue
+					}
+					taskParams[k] = v
+				}
+			}
+
 			taskReq := &ricov3.RemoteTaskRequest{
 				CampaignId:        campaignID,
 				ScopeId:           req.GetScopeId(),
@@ -846,7 +879,7 @@ func (m *MasterServer) RunRemoteCampaign(ctx context.Context, req *ricov3.Remote
 				RunnerTargetIp:    w.target.GetRunnerTargetIp(),
 				Zone:              w.target.GetZone(),
 				SlaveId:           w.target.GetSlaveId(),
-				Parameters:        req.GetParameters(),
+				Parameters:        taskParams,
 				TimeoutSeconds:    req.GetTimeoutSeconds(),
 				TerminateAfterRun: req.GetTerminateAfterRun(),
 				WorkspaceId:       req.GetWorkspaceId(),

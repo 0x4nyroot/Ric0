@@ -2536,3 +2536,79 @@ func TestMCP_OpenAPI_NestedPolymorphicMultipart_And_LiveBodyTemplateBinding(t *t
 		t.Fatalf("expected live C probe to deliver synthesized nested JSON body (filter.user.email + filter.limit=10), got email=%q limit=%v", gotEmail, gotLimit)
 	}
 }
+
+func TestMCP_OpenAPI_MultiFieldFormUrlEncoded_LiveBodyTemplateBinding(t *testing.T) {
+	ctx := context.Background()
+	s := NewServer(ServerOptions{ProjectRoot: findProjectRoot()})
+	defer s.Close()
+
+	var mu sync.Mutex
+	var gotCSRF, gotUser, gotCT string
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/yaml")
+		_, _ = w.Write([]byte(`openapi: "3.0.3"
+paths:
+  /api/form/search:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [csrf_token, username]
+              properties:
+                csrf_token:
+                  type: string
+                username:
+                  type: string
+                  example: alice
+`))
+	})
+	mux.HandleFunc("/api/form/search", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		mu.Lock()
+		gotCT = r.Header.Get("Content-Type")
+		gotCSRF = r.FormValue("csrf_token")
+		gotUser = r.FormValue("username")
+		mu.Unlock()
+		if gotCSRF == "" || gotUser != "alice" {
+			http.Error(w, "missing required form fields", http.StatusUnprocessableEntity)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	parsedURL, _ := url.Parse(ts.URL)
+	port, _ := strconv.Atoi(parsedURL.Port())
+
+	campReq := fmt.Sprintf(
+		`{"jsonrpc":"2.0","id":4601,"method":"tools/call","params":{"name":"rico_campaign_run","arguments":{"campaign_id":"form-openapi-bind","target_host":"127.0.0.1","target_port":%d,"auto_discover":true,"plugins":["plugin-appsec-263-sqli_postgres_dollar_quote_bypass"],"target_paths":["/api/form/search"]}}}`,
+		port,
+	)
+	campBytes, err := s.HandleMessage(ctx, []byte(campReq))
+	if err != nil {
+		t.Fatalf("rico_campaign_run form binding error: %v", err)
+	}
+	var campResp Response
+	_ = json.Unmarshal(campBytes, &campResp)
+	campMap := campResp.Result.(map[string]any)
+	if isErr, _ := campMap["isError"].(bool); isErr {
+		t.Fatalf("rico_campaign_run form binding returned error: %v", campMap)
+	}
+
+	mu.Lock()
+	ct, csrf, user := gotCT, gotCSRF, gotUser
+	mu.Unlock()
+	if !strings.Contains(ct, "application/x-www-form-urlencoded") {
+		t.Fatalf("expected application/x-www-form-urlencoded Content-Type, got %q", ct)
+	}
+	if csrf == "" || user != "alice" {
+		t.Fatalf("expected live C probe to deliver BOTH required form fields via body_template (csrf_token=<payload>&username=alice), got csrf=%q username=%q", csrf, user)
+	}
+}

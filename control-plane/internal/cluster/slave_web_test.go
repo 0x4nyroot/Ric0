@@ -591,3 +591,123 @@ func TestCluster_SlaveWebTask_EmergencyRevocationAndCapabilityGuard(t *testing.T
 		t.Fatal("Slave web task failed to abort after emergency RevokeRemoteScope")
 	}
 }
+
+func TestCluster_RunRemoteCampaign_PerItemParamOverrides(t *testing.T) {
+	repos := store.NewMemoryRepositories()
+	pki, err := GenerateClusterPKI(nil)
+	if err != nil {
+		t.Fatalf("GenerateClusterPKI failed: %v", err)
+	}
+
+	master, err := NewMasterServer(MasterConfig{
+		MasterID:          "master-item-ov",
+		ListenAddr:        "127.0.0.1:0",
+		TLS:               pki.MasterTLSConfig(),
+		Repos:             repos,
+		DBPort:            store.DefaultDBPort,
+		HeartbeatInterval: 200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewMasterServer failed: %v", err)
+	}
+	if err := master.Start(); err != nil {
+		t.Fatalf("Master Start failed: %v", err)
+	}
+	defer master.Stop()
+
+	scopeID := seedScopeRepo(t, repos, master.TokenSigner(), []string{"10.242.0.0/24"})
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/spec-a.json", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"openapi":"3.0.3","paths":{"/only-from-spec-a":{"get":{}}}}`))
+	})
+	mux.HandleFunc("/spec-b.json", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"openapi":"3.0.3","paths":{"/only-from-spec-b":{"get":{}}}}`))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html></html>`))
+	})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	tu, _ := url.Parse(ts.URL)
+	tAddr := tu.Host
+	tPort, _ := strconv.Atoi(tu.Port())
+
+	slave, err := NewSlaveNode(SlaveConfig{
+		SlaveID:           "slave-item-ov",
+		Zone:              "zone-ov",
+		MasterAddr:        master.Addr(),
+		WireListenAddr:    "127.0.0.1:0",
+		HeartbeatInterval: 200 * time.Millisecond,
+		HTTPDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if strings.HasPrefix(addr, "10.242.0.10:") {
+				return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, tAddr)
+			}
+			return nil, net.UnknownNetworkError("blocked")
+		},
+		TLS: pki.SlaveTLSConfig(),
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode failed: %v", err)
+	}
+	if err := slave.Start(); err != nil {
+		t.Fatalf("Slave Start failed: %v", err)
+	}
+	defer func() { _ = slave.Stop() }()
+	wCtx, wCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer wCancel()
+	if err := slave.WaitConnected(wCtx); err != nil {
+		t.Fatalf("WaitConnected failed: %v", err)
+	}
+
+	clientCreds, _ := LoadClientTLSCredentials(pki.MCPClientTLSConfig())
+	conn, err := grpc.NewClient(master.Addr(), grpc.WithTransportCredentials(clientCreds))
+	if err != nil {
+		t.Fatalf("grpc.NewClient failed: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	client := ricov3.NewMasterClusterServiceClient(conn)
+
+	// 1. Malformed ParamCampaignItemParamsJSON must fail closed with InvalidArgument
+	_, badErr := client.RunRemoteCampaign(context.Background(), &ricov3.RemoteCampaignRequest{
+		ScopeId:   scopeID,
+		PluginIds: []string{PluginIDDiscoverEndpoints},
+		Targets:   []*ricov3.CampaignTargetSpec{{TargetId: "t1", TargetHost: "10.242.0.10", Zone: "zone-ov"}},
+		Parameters: map[string]string{
+			ParamCampaignItemParamsJSON: "{not-a-json-array",
+		},
+	})
+	if status.Code(badErr) != codes.InvalidArgument {
+		t.Fatalf("expected InvalidArgument for malformed %s, got: %v", ParamCampaignItemParamsJSON, badErr)
+	}
+
+	// 2. Valid per-item overrides deliver distinct openapi_path per PluginIds entry (while stripping reserved keys)
+	ovBytes, _ := json.Marshal([]map[string]string{
+		{"openapi_path": "/spec-a.json", "target_host": "198.51.100.99"}, // target_host smuggling ignored!
+		{"openapi_path": "/spec-b.json"},
+	})
+	campResp, err := client.RunRemoteCampaign(context.Background(), &ricov3.RemoteCampaignRequest{
+		ScopeId:        scopeID,
+		PluginIds:      []string{PluginIDDiscoverEndpoints, PluginIDDiscoverEndpoints},
+		Targets:        []*ricov3.CampaignTargetSpec{{TargetId: "t1", TargetHost: "10.242.0.10", Zone: "zone-ov"}},
+		TimeoutSeconds: 15,
+		Parameters: map[string]string{
+			"target_port":               strconv.Itoa(tPort),
+			ParamCampaignItemParamsJSON: string(ovBytes),
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunRemoteCampaign with per-item overrides failed: %v", err)
+	}
+	if campResp.GetCompletedRuns() != 2 || len(campResp.GetResults()) != 2 {
+		t.Fatalf("expected 2 completed runs, got %+v", campResp)
+	}
+	ev0 := string(campResp.GetResults()[0].GetEvidenceJson())
+	ev1 := string(campResp.GetResults()[1].GetEvidenceJson())
+	if !strings.Contains(ev0, "/only-from-spec-a") || strings.Contains(ev0, "/only-from-spec-b") {
+		t.Errorf("expected result[0] to use /spec-a.json override, got: %s", ev0)
+	}
+	if !strings.Contains(ev1, "/only-from-spec-b") || strings.Contains(ev1, "/only-from-spec-a") {
+		t.Errorf("expected result[1] to use /spec-b.json override, got: %s", ev1)
+	}
+}

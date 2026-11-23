@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -102,6 +101,138 @@ func handleCampaignCreate(ctx context.Context, s *Server, args map[string]any) (
 	}
 
 	return jsonResult(plan), nil
+}
+
+func acceptsCampaignFieldBinding(pid string) bool {
+	low := strings.ToLower(pid)
+	for _, tok := range []string{
+		"sqli", "nosql", "ssti", "ssrf", "xss", "xxe", "orm",
+		"blind", "mass_assignment", "race", "cmd_inject", "command_inject",
+		"path_traversal", "ldap", "xpath", "deserial",
+	} {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstFlatFieldName(candidates []string) string {
+	for _, f := range candidates {
+		if f != "" && !strings.Contains(f, ".") && !strings.Contains(f, "[") && !hasHTTPControlOrSpace(f) {
+			return f
+		}
+	}
+	return ""
+}
+
+// buildCampaignProbeOverrides computes per-probe route and OpenAPI schema parameter overrides
+// shared by both local C runner campaigns and Master/Slave sharded cluster campaigns.
+func buildCampaignProbeOverrides(
+	baseParams map[string]any,
+	pid string,
+	targetPath string,
+	discoveredByPath map[string]discoveredEndpoint,
+) map[string]string {
+	if targetPath == "" {
+		return nil
+	}
+	overrides := map[string]string{
+		"target_path": targetPath,
+	}
+	ep, ok := discoveredByPath[targetPath]
+	if !ok || !acceptsCampaignFieldBinding(pid) {
+		return overrides
+	}
+
+	if _, hasM := baseParams["http_method"]; !hasM && ep.PreferredMethod != "" {
+		overrides["http_method"] = ep.PreferredMethod
+	}
+	_, hasJF := baseParams["json_field"]
+	_, hasPN := baseParams["param_name"]
+	_, hasBT := baseParams["body_template"]
+	if hasJF || hasPN || hasBT {
+		return overrides
+	}
+
+	lowCT := strings.ToLower(ep.ContentType)
+	switch {
+	case strings.HasPrefix(lowCT, "multipart/"):
+		// Avoid emitting a boundary-less multipart Content-Type into raw JSON/form C probes;
+		// bind the first required non-file text field when available.
+		boundField := ""
+		for _, mf := range ep.MultipartFields {
+			if !mf.IsFile && mf.Required {
+				boundField = mf.Name
+				break
+			}
+		}
+		if boundField == "" {
+			for _, mf := range ep.MultipartFields {
+				if !mf.IsFile {
+					boundField = mf.Name
+					break
+				}
+			}
+		}
+		if boundField != "" {
+			overrides["param_name"] = boundField
+		}
+	case ep.BodyTemplate != "" &&
+		strings.Contains(ep.BodyTemplate, "{{PAYLOAD}}") &&
+		len(ep.BodyTemplate) <= webprobe.MaxSynthesizedTemplateBytes &&
+		!hasCRLFOrCtrl(ep.BodyTemplate) &&
+		(strings.Contains(lowCT, "json") || ep.HasNestedBody || len(ep.PolymorphicVariants) > 0 || len(ep.RequiredBodyFields) > 1):
+		overrides["body_template"] = ep.BodyTemplate
+		if ep.ContentType != "" {
+			overrides["content_type"] = ep.ContentType
+		} else {
+			overrides["content_type"] = "application/json"
+		}
+	case strings.Contains(lowCT, "form-urlencoded") && len(ep.BodyFields) > 0:
+		field := ep.BodyFields[0]
+		if len(ep.RequiredBodyFields) > 0 {
+			field = ep.RequiredBodyFields[0]
+		}
+		overrides["param_name"] = field
+		overrides["content_type"] = ep.ContentType
+	case len(ep.BodyFields) > 0:
+		field := firstFlatFieldName(ep.RequiredBodyFields)
+		if field == "" {
+			field = firstFlatFieldName(ep.BodyFields)
+		}
+		if field != "" {
+			overrides["json_field"] = field
+			if ep.ContentType != "" {
+				overrides["content_type"] = ep.ContentType
+			}
+		}
+	case len(ep.QueryParams) > 0:
+		overrides["param_name"] = ep.QueryParams[0]
+	}
+	return overrides
+}
+
+func resolveAutoDiscoverArgsForCampaign(args map[string]any, targetHost string) map[string]any {
+	discArgs := make(map[string]any, len(args)+3)
+	for k, v := range args {
+		discArgs[k] = v
+	}
+	if strArg(discArgs, "target_host") == "" {
+		targets := parseCampaignClusterTargets(args, targetHost)
+		if len(targets) > 0 {
+			if targets[0].GetTargetHost() != "" {
+				discArgs["target_host"] = targets[0].GetTargetHost()
+			}
+			if strArg(discArgs, "zone") == "" && targets[0].GetZone() != "" {
+				discArgs["zone"] = targets[0].GetZone()
+			}
+			if strArg(discArgs, "slave_id") == "" && targets[0].GetSlaveId() != "" {
+				discArgs["slave_id"] = targets[0].GetSlaveId()
+			}
+		}
+	}
+	return discArgs
 }
 
 func resolveCampaignPlugins(raw any) ([]string, error) {
@@ -224,13 +355,14 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 	var discovered []discoveredEndpoint
 	var discoverySummary map[string]any
 	if autoDiscover {
-		dOpts, dOptErr := parseDiscoveryOptions(args)
+		discArgs := resolveAutoDiscoverArgsForCampaign(args, targetHost)
+		dOpts, dOptErr := parseDiscoveryOptions(discArgs)
 		if dOptErr != nil {
 			return errorResult(fmt.Sprintf("campaign_run: %v", dOptErr)), nil
 		}
 		var dErr error
 		if useCluster {
-			discoverySummary, discovered, dErr = s.discoverEndpointsViaCluster(ctx, dOpts, args)
+			discoverySummary, discovered, dErr = s.discoverEndpointsViaCluster(ctx, dOpts, discArgs)
 		} else {
 			discoverySummary, discovered, dErr = discoverTargetEndpoints(ctx, dOpts)
 		}
@@ -331,8 +463,17 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		}
 	}
 
+	discoveredByPath := make(map[string]discoveredEndpoint, len(discovered))
+	for _, ep := range discovered {
+		discoveredByPath[ep.Path] = ep
+	}
+
 	if useCluster {
-		clusterRes, cErr := s.runCampaignViaCluster(ctx, campaignID, pluginIDs, targetHost, args, mergedParams, timeoutSec)
+		itemOverrides := make([]map[string]string, len(execItems))
+		for idx, item := range execItems {
+			itemOverrides[idx] = buildCampaignProbeOverrides(mergedParams, item.pluginID, item.targetPath, discoveredByPath)
+		}
+		clusterRes, cErr := s.runCampaignViaCluster(ctx, campaignID, pluginIDs, targetHost, args, mergedParams, itemOverrides, timeoutSec)
 		if cErr != nil {
 			return errorResult(cErr.Error()), nil
 		}
@@ -348,98 +489,19 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 	allClean := true
 	anyResidue := false
 
-	discoveredByPath := make(map[string]discoveredEndpoint, len(discovered))
-	for _, ep := range discovered {
-		discoveredByPath[ep.Path] = ep
-	}
-	acceptsFieldBinding := func(pid string) bool {
-		low := strings.ToLower(pid)
-		for _, tok := range []string{
-			"sqli", "nosql", "ssti", "ssrf", "xss", "xxe", "orm",
-			"blind", "mass_assignment", "race", "cmd_inject", "command_inject",
-			"path_traversal", "ldap", "xpath", "deserial",
-		} {
-			if strings.Contains(low, tok) {
-				return true
-			}
-		}
-		return false
-	}
-
 	for _, item := range execItems {
 		pid := item.pluginID
 		runParamsJSON := paramsJSON
-		if item.targetPath != "" {
-			perProbeMap := make(map[string]any, len(mergedParams)+5)
+		if overrides := buildCampaignProbeOverrides(mergedParams, pid, item.targetPath, discoveredByPath); len(overrides) > 0 {
+			perProbeMap := make(map[string]any, len(mergedParams)+len(overrides))
 			for k, v := range mergedParams {
 				perProbeMap[k] = v
 			}
-			perProbeMap["target_path"] = item.targetPath
-			if ep, ok := discoveredByPath[item.targetPath]; ok && acceptsFieldBinding(pid) {
-				if _, hasM := perProbeMap["http_method"]; !hasM && ep.PreferredMethod != "" {
-					perProbeMap["http_method"] = ep.PreferredMethod
-				}
-				_, hasJF := perProbeMap["json_field"]
-				_, hasPN := perProbeMap["param_name"]
-				_, hasBT := perProbeMap["body_template"]
-				if !hasJF && !hasPN && !hasBT {
-					lowCT := strings.ToLower(ep.ContentType)
-					switch {
-					case strings.HasPrefix(lowCT, "multipart/"):
-						// Avoid emitting a boundary-less multipart Content-Type into raw JSON/form C probes;
-						// bind the first required non-file text field when available.
-						boundField := ""
-						for _, mf := range ep.MultipartFields {
-							if !mf.IsFile && mf.Required {
-								boundField = mf.Name
-								break
-							}
-						}
-						if boundField == "" {
-							for _, mf := range ep.MultipartFields {
-								if !mf.IsFile {
-									boundField = mf.Name
-									break
-								}
-							}
-						}
-						if boundField != "" {
-							perProbeMap["param_name"] = boundField
-						}
-					case ep.BodyTemplate != "" &&
-						strings.Contains(ep.BodyTemplate, "{{PAYLOAD}}") &&
-						len(ep.BodyTemplate) <= webprobe.MaxSynthesizedTemplateBytes &&
-						!hasCRLFOrCtrl(ep.BodyTemplate) &&
-						(strings.Contains(lowCT, "json") || ep.HasNestedBody || len(ep.PolymorphicVariants) > 0 || len(ep.RequiredBodyFields) > 1):
-						perProbeMap["body_template"] = ep.BodyTemplate
-						if ep.ContentType != "" {
-							perProbeMap["content_type"] = ep.ContentType
-						} else {
-							perProbeMap["content_type"] = "application/json"
-						}
-					case strings.Contains(lowCT, "form-urlencoded") && len(ep.BodyFields) > 0:
-						field := ep.BodyFields[0]
-						if len(ep.RequiredBodyFields) > 0 {
-							field = ep.RequiredBodyFields[0]
-						}
-						perProbeMap["param_name"] = field
-						perProbeMap["content_type"] = ep.ContentType
-					case len(ep.BodyFields) > 0:
-						field := ep.BodyFields[0]
-						if len(ep.RequiredBodyFields) > 0 && !strings.Contains(ep.RequiredBodyFields[0], ".") {
-							field = ep.RequiredBodyFields[0]
-						}
-						perProbeMap["json_field"] = field
-						if ep.ContentType != "" {
-							perProbeMap["content_type"] = ep.ContentType
-						}
-					case len(ep.QueryParams) > 0:
-						perProbeMap["param_name"] = ep.QueryParams[0]
-					}
-				}
+			for k, v := range overrides {
+				perProbeMap[k] = v
 			}
-			if pb, mErr := json.Marshal(perProbeMap); mErr == nil {
-				runParamsJSON = string(pb)
+			if pb, mErr := marshalJSONNoEscapeHTML(perProbeMap); mErr == nil {
+				runParamsJSON = pb
 			}
 		}
 		persistArgs := map[string]any{"campaign_id": campaignID}

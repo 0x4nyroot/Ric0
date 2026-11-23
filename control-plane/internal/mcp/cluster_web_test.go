@@ -378,6 +378,28 @@ func TestMCP_CampaignAutoDiscover_ClusterModeRoutesDiscoveryToSlave(t *testing.T
 			t.Errorf("expected %s in cluster auto_discover campaign response, got: %s", needle, txt)
 		}
 	}
+
+	// Verify per-route target_path and OpenAPI body_template overrides are encoded for MasterServer.RunRemoteCampaign
+	rawItemParams := stub.lastCampaignReq.GetParameters()[cluster.ParamCampaignItemParamsJSON]
+	if rawItemParams == "" {
+		t.Fatalf("expected %s to propagate per-route OpenAPI bindings in cluster campaign, got params=%+v", cluster.ParamCampaignItemParamsJSON, stub.lastCampaignReq.GetParameters())
+	}
+	var itemOverrides []map[string]string
+	if err := json.Unmarshal([]byte(rawItemParams), &itemOverrides); err != nil {
+		t.Fatalf("failed decoding %s: %v", cluster.ParamCampaignItemParamsJSON, err)
+	}
+	if len(itemOverrides) != 3 {
+		t.Fatalf("expected 3 per-item override maps aligned with PluginIds, got %d (%+v)", len(itemOverrides), itemOverrides)
+	}
+	if itemOverrides[0]["target_path"] != "/api/v2/search" ||
+		itemOverrides[0]["http_method"] != "POST" ||
+		itemOverrides[0]["content_type"] != "application/json" ||
+		!strings.Contains(itemOverrides[0]["body_template"], `"query":"{{PAYLOAD}}"`) {
+		t.Errorf("expected item[0] SQLi probe to receive discovered nested body_template and target_path=/api/v2/search, got %+v", itemOverrides[0])
+	}
+	if itemOverrides[1]["target_path"] != "/api/v2/graphql" {
+		t.Errorf("expected item[1] GraphQL probe to receive discovered target_path=/api/v2/graphql, got %+v", itemOverrides[1])
+	}
 }
 
 type discoveryAwareClusterStub struct {
@@ -393,19 +415,34 @@ func (d *discoveryAwareClusterStub) ExecuteRemoteTask(ctx context.Context, in *r
 		resp.EvidenceJson = []byte(`{
 			"target_host":"10.250.0.20",
 			"target_port":8443,
-			"endpoint_count":1,
-			"paths":["/api/v2/graphql"],
-			"discovered_endpoints":[{
-				"path":"/api/v2/graphql",
-				"methods":["POST"],
-				"sources":["openapi:/openapi.json"],
-				"category":"graphql",
-				"recommended_probes":[
-					"plugin-appsec-076-graphql_introspection",
-					"plugin-appsec-258-authz_graphql_field_duplication_dos",
-					"plugin-appsec-291-graphql_fragment_cycle_dos"
-				]
-			}]
+			"endpoint_count":2,
+			"paths":["/api/v2/search","/api/v2/graphql"],
+			"discovered_endpoints":[
+				{
+					"path":"/api/v2/search",
+					"methods":["POST"],
+					"preferred_method":"POST",
+					"content_type":"application/json",
+					"has_nested_body":true,
+					"required_body_fields":["filter.query"],
+					"body_template":"{\"filter\":{\"query\":\"{{PAYLOAD}}\"}}",
+					"sources":["openapi:/openapi.json"],
+					"category":"injection_search",
+					"recommended_probes":[
+						"plugin-appsec-263-sqli_postgres_dollar_quote_bypass"
+					]
+				},
+				{
+					"path":"/api/v2/graphql",
+					"methods":["POST"],
+					"sources":["openapi:/openapi.json"],
+					"category":"graphql",
+					"recommended_probes":[
+						"plugin-appsec-076-graphql_introspection",
+						"plugin-appsec-258-authz_graphql_field_duplication_dos"
+					]
+				}
+			]
 		}`)
 	}
 	return resp, nil

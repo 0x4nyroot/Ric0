@@ -392,6 +392,7 @@ func (s *Server) runCampaignViaCluster(
 	targetHost string,
 	args map[string]any,
 	mergedParams map[string]any,
+	itemParamOverrides []map[string]string,
 	timeoutSec int,
 ) (map[string]any, error) {
 	client, err := s.getClusterClient()
@@ -426,6 +427,22 @@ func (s *Server) runCampaignViaCluster(
 		campUUID = campaignID
 	}
 
+	reqParams := stringifyParamMap(mergedParams, args)
+	if len(itemParamOverrides) > 0 {
+		hasNonEmpty := false
+		for _, ov := range itemParamOverrides {
+			if len(ov) > 0 {
+				hasNonEmpty = true
+				break
+			}
+		}
+		if hasNonEmpty {
+			if ovBytes, mErr := json.Marshal(itemParamOverrides); mErr == nil {
+				reqParams[cluster.ParamCampaignItemParamsJSON] = string(ovBytes)
+			}
+		}
+	}
+
 	resp, err := client.RunRemoteCampaign(ctx, &ricov3.RemoteCampaignRequest{
 		CampaignId:        campUUID,
 		Name:              campaignID,
@@ -433,7 +450,7 @@ func (s *Server) runCampaignViaCluster(
 		WorkspaceId:       workspaceID,
 		PluginIds:         pluginIDs,
 		Targets:           targets,
-		Parameters:        stringifyParamMap(mergedParams, args),
+		Parameters:        reqParams,
 		MaxConcurrency:    conc,
 		TimeoutSeconds:    int64(timeoutSec),
 		TerminateAfterRun: termAfterRun,
