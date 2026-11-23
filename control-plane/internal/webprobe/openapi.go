@@ -653,8 +653,52 @@ func collectStringLeaves(node any, prefix string, out *[]stringLeafRef) {
 	}
 }
 
+func collectScalarLeaves(node any, prefix string, out *[]stringLeafRef) {
+	switch val := node.(type) {
+	case map[string]any:
+		for _, k := range sortedMapKeys(val) {
+			elem := val[k]
+			p := k
+			if prefix != "" {
+				p = prefix + "." + k
+			}
+			switch elem.(type) {
+			case map[string]any, []any, nil:
+				collectScalarLeaves(elem, p, out)
+			default:
+				key := k
+				m := val
+				*out = append(*out, stringLeafRef{
+					dotPath: p,
+					setFn: func(s string) {
+						m[key] = s
+					},
+				})
+			}
+		}
+	case []any:
+		for idx, elem := range val {
+			p := prefix + "[]"
+			switch elem.(type) {
+			case map[string]any, []any, nil:
+				collectScalarLeaves(elem, p, out)
+			default:
+				i := idx
+				sl := val
+				*out = append(*out, stringLeafRef{
+					dotPath: p,
+					setFn: func(s string) {
+						sl[i] = s
+					},
+				})
+			}
+		}
+	}
+}
+
 // synthesizeJSONBodyTemplate clones sample, injects "{{PAYLOAD}}" into the highest-priority
-// string leaf (preferring required non-discriminator fields), and returns compact single-line JSON.
+// string leaf (preferring required non-discriminator fields, falling back to scalar leaves
+// when no string leaf exists), and returns compact single-line JSON.
 func synthesizeJSONBodyTemplate(sample any, requiredPaths []string, discriminatorLeaf string) string {
 	if sample == nil {
 		return ""
@@ -662,6 +706,9 @@ func synthesizeJSONBodyTemplate(sample any, requiredPaths []string, discriminato
 	cloned := deepCloneAny(sample)
 	var leaves []stringLeafRef
 	collectStringLeaves(cloned, "", &leaves)
+	if len(leaves) == 0 {
+		collectScalarLeaves(cloned, "", &leaves)
+	}
 
 	reqLookup := make(map[string]bool, len(requiredPaths))
 	for _, r := range requiredPaths {

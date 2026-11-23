@@ -394,6 +394,7 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 							perProbeMap["param_name"] = boundField
 						}
 					case ep.BodyTemplate != "" &&
+						strings.Contains(ep.BodyTemplate, "{{PAYLOAD}}") &&
 						len(ep.BodyTemplate) <= webprobe.MaxSynthesizedTemplateBytes &&
 						!hasCRLFOrCtrl(ep.BodyTemplate) &&
 						(strings.Contains(lowCT, "json") || ep.HasNestedBody || len(ep.PolymorphicVariants) > 0 || len(ep.RequiredBodyFields) > 1):

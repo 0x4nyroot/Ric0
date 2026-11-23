@@ -557,6 +557,44 @@ func TestOpenAPI_EdgeCases_EscapedRefNullableAndFormUrlEncoded(t *testing.T) {
 	if !strings.HasPrefix(formSc.BodyTemplate, "username={{PAYLOAD}}") {
 		t.Fatalf("expected required field username first in form BodyTemplate, got %q", formSc.BodyTemplate)
 	}
+
+	// Numeric-only nested JSON object must still synthesize an injectable {{PAYLOAD}} leaf
+	numSpec := `{
+		"openapi": "3.0.3",
+		"paths": {
+			"/api/metrics": {
+				"post": {
+					"requestBody": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["quota"],
+									"properties": {
+										"quota": {
+											"type": "object",
+											"required": ["limit"],
+											"properties": {
+												"limit": {"type": "integer"},
+												"enabled": {"type": "boolean"}
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}`
+	var numDoc map[string]any
+	_ = json.Unmarshal([]byte(numSpec), &numDoc)
+	numOp := numDoc["paths"].(map[string]any)["/api/metrics"].(map[string]any)["post"].(map[string]any)
+	numSc := ExtractOpenAPIOpSchema(numDoc, numOp)
+	if !strings.Contains(numSc.BodyTemplate, `"limit":"{{PAYLOAD}}"`) {
+		t.Fatalf("expected scalar-leaf fallback {{PAYLOAD}} on numeric-only nested JSON, got %q", numSc.BodyTemplate)
+	}
 }
 
 func TestExecuteWorkflow_EdgeCasesAndRaceDetection(t *testing.T) {
