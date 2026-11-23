@@ -1,7 +1,6 @@
 package webprobe
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -12,11 +11,15 @@ func extractMultipartFields(doc map[string]any, mediaObj map[string]any, schema 
 		return nil, nil, nil, "", ""
 	}
 
-	// Merge properties and required sets across schema + allOf + oneOf/anyOf
+	// Merge properties and required sets recursively across schema + allOf + oneOf/anyOf
 	props := make(map[string]any)
 	reqSet := extractRequiredSet(resolved)
-	mergePropsAndReq := func(sub map[string]any, vis map[string]bool, d int) {
-		subRes, _, _, subCyc := resolveOpenAPIRef(doc, sub, vis, d)
+	var mergePropsAndReq func(sub map[string]any, vis map[string]bool, d int)
+	mergePropsAndReq = func(sub map[string]any, vis map[string]bool, d int) {
+		if sub == nil || d > maxSchemaDepth {
+			return
+		}
+		subRes, _, subVis, subCyc := resolveOpenAPIRef(doc, sub, vis, d)
 		if subCyc || subRes == nil {
 			return
 		}
@@ -27,6 +30,20 @@ func extractMultipartFields(doc map[string]any, mediaObj map[string]any, schema 
 			for k, v := range sp {
 				if _, exists := props[k]; !exists {
 					props[k] = v
+				}
+			}
+		}
+		if nestedAll, ok := subRes["allOf"].([]any); ok {
+			for _, na := range nestedAll {
+				if naMap, ok := na.(map[string]any); ok {
+					mergePropsAndReq(naMap, subVis, d+1)
+				}
+			}
+		}
+		for _, comb := range []string{"oneOf", "anyOf"} {
+			if branches, ok := subRes[comb].([]any); ok {
+				for _, bMap := range nonNullCombinatorBranches(doc, branches, subVis, d+1) {
+					mergePropsAndReq(bMap, subVis, d+1)
 				}
 			}
 		}
@@ -65,8 +82,10 @@ func extractMultipartFields(doc map[string]any, mediaObj map[string]any, schema 
 		}
 
 		var propRes map[string]any
+		propVis := visited
 		if pm, ok := props[name].(map[string]any); ok {
-			propRes, _, _, _ = resolveOpenAPIRef(doc, pm, visited, 1)
+			propRes, _, propVis, _ = resolveOpenAPIRef(doc, pm, visited, 1)
+			propRes, propVis = unwrapNullableSchema(doc, propRes, propVis, 1)
 		}
 		pType := schemaPrimaryType(propRes)
 		if pType == "" {
@@ -85,7 +104,7 @@ func extractMultipartFields(doc map[string]any, mediaObj map[string]any, schema 
 			}
 			if pType == "array" {
 				if itemsMap, ok := propRes["items"].(map[string]any); ok {
-					itemRes, _, _, _ := resolveOpenAPIRef(doc, itemsMap, visited, 2)
+					itemRes, _, _, _ := resolveOpenAPIRef(doc, itemsMap, propVis, 2)
 					if itemRes != nil {
 						if f, _ := itemRes["format"].(string); strings.EqualFold(f, "binary") || strings.EqualFold(f, "byte") {
 							isFile = true
@@ -127,9 +146,9 @@ func extractMultipartFields(doc map[string]any, mediaObj map[string]any, schema 
 			if partCT == "" {
 				partCT = "application/json"
 			}
-			objSample := synthesizeSchemaSample(doc, propRes, visited, 1)
-			if raw, err := json.Marshal(objSample); err == nil {
-				sampleVal = string(raw)
+			objSample := synthesizeSchemaSample(doc, propRes, propVis, 1)
+			if raw, err := marshalJSONCompactNoEscapeHTML(objSample); err == nil {
+				sampleVal = raw
 			} else {
 				sampleVal = "{}"
 			}

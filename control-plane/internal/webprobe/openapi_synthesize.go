@@ -1,12 +1,23 @@
 package webprobe
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
 	"sort"
 	"strings"
 )
+
+func marshalJSONCompactNoEscapeHTML(v any) (string, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), nil
+}
 
 func deepMergeObjectMaps(dst, src map[string]any) map[string]any {
 	if dst == nil {
@@ -461,11 +472,11 @@ func synthesizeJSONBodyTemplate(
 		chosen.setFn("{{PAYLOAD}}")
 	}
 
-	raw, err := json.Marshal(cloned)
+	raw, err := marshalJSONCompactNoEscapeHTML(cloned)
 	if err != nil {
 		return ""
 	}
-	return string(raw)
+	return raw
 }
 
 func synthesizeFormBodyTemplate(fields []string, required []string, sample any) string {

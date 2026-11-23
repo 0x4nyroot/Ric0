@@ -200,6 +200,32 @@ func nonNullCombinatorBranches(doc map[string]any, branches []any, visited map[s
 	return out
 }
 
+// unwrapNullableSchema unwraps single-branch nullable combinators (such as FastAPI/Pydantic
+// Optional[T]: anyOf: [{...}, {type: null}]) while preserving $ref cycle tracking.
+func unwrapNullableSchema(doc map[string]any, schema map[string]any, visited map[string]bool, depth int) (map[string]any, map[string]bool) {
+	unwrapped := schema
+	curVisited := visited
+	if unwrapped == nil {
+		return nil, curVisited
+	}
+	for _, comb := range []string{"anyOf", "oneOf"} {
+		if rawBranches, hasComb := unwrapped[comb].([]any); hasComb {
+			if _, hasProps := unwrapped["properties"]; !hasProps {
+				if _, hasAll := unwrapped["allOf"]; !hasAll {
+					nn := nonNullCombinatorBranches(doc, rawBranches, curVisited, depth+1)
+					if len(nn) == 1 {
+						if rSub, _, rVis, rCyc := resolveOpenAPIRef(doc, nn[0], curVisited, depth+2); !rCyc && rSub != nil {
+							unwrapped = rSub
+							curVisited = rVis
+						}
+					}
+				}
+			}
+		}
+	}
+	return unwrapped, curVisited
+}
+
 func isConstrainedScalarSchema(schema map[string]any) bool {
 	if schema == nil {
 		return false
@@ -298,22 +324,7 @@ func collectSchemaFields(doc map[string]any, schema map[string]any, prefix strin
 
 			// Unwrap single-branch nullable wrappers (e.g., FastAPI/Pydantic Optional[T]: anyOf: [{type: T}, {type: null}])
 			// so simple optional scalar fields are not misclassified as nested/polymorphic bodies.
-			unwrapped := propResolved
-			for _, comb := range []string{"anyOf", "oneOf"} {
-				if rawBranches, hasComb := unwrapped[comb].([]any); hasComb {
-					if _, hasProps := unwrapped["properties"]; !hasProps {
-						if _, hasAll := unwrapped["allOf"]; !hasAll {
-							nn := nonNullCombinatorBranches(doc, rawBranches, propVisited, depth+1)
-							if len(nn) == 1 {
-								if rSub, _, rVis, rCyc := resolveOpenAPIRef(doc, nn[0], propVisited, depth+2); !rCyc && rSub != nil {
-									unwrapped = rSub
-									propVisited = rVis
-								}
-							}
-						}
-					}
-				}
-			}
+			unwrapped, propVisited := unwrapNullableSchema(doc, propResolved, propVisited, depth)
 
 			pType := schemaPrimaryType(unwrapped)
 			_, hasSubProps := unwrapped["properties"].(map[string]any)
