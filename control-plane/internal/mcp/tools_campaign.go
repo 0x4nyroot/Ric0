@@ -12,6 +12,7 @@ import (
 	"github.com/rric00/control-plane/internal/manifest"
 	"github.com/rric00/control-plane/internal/store"
 	"github.com/rric00/control-plane/internal/store/repository"
+	"github.com/rric00/control-plane/internal/webprobe"
 )
 
 func handleCampaignCreate(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
@@ -360,13 +361,58 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 				}
 				_, hasJF := perProbeMap["json_field"]
 				_, hasPN := perProbeMap["param_name"]
-				if !hasJF && !hasPN {
-					if len(ep.BodyFields) > 0 {
-						perProbeMap["json_field"] = ep.BodyFields[0]
+				_, hasBT := perProbeMap["body_template"]
+				if !hasJF && !hasPN && !hasBT {
+					lowCT := strings.ToLower(ep.ContentType)
+					switch {
+					case strings.HasPrefix(lowCT, "multipart/"):
+						// Avoid emitting a boundary-less multipart Content-Type into raw JSON/form C probes;
+						// bind the first required non-file text field when available.
+						boundField := ""
+						for _, mf := range ep.MultipartFields {
+							if !mf.IsFile && mf.Required {
+								boundField = mf.Name
+								break
+							}
+						}
+						if boundField == "" {
+							for _, mf := range ep.MultipartFields {
+								if !mf.IsFile {
+									boundField = mf.Name
+									break
+								}
+							}
+						}
+						if boundField != "" {
+							perProbeMap["param_name"] = boundField
+						}
+					case ep.BodyTemplate != "" &&
+						len(ep.BodyTemplate) <= webprobe.MaxSynthesizedTemplateBytes &&
+						!hasCRLFOrCtrl(ep.BodyTemplate) &&
+						(strings.Contains(lowCT, "json") || ep.HasNestedBody || len(ep.PolymorphicVariants) > 0 || len(ep.RequiredBodyFields) > 1):
+						perProbeMap["body_template"] = ep.BodyTemplate
+						if ep.ContentType != "" {
+							perProbeMap["content_type"] = ep.ContentType
+						} else {
+							perProbeMap["content_type"] = "application/json"
+						}
+					case strings.Contains(lowCT, "form-urlencoded") && len(ep.BodyFields) > 0:
+						field := ep.BodyFields[0]
+						if len(ep.RequiredBodyFields) > 0 {
+							field = ep.RequiredBodyFields[0]
+						}
+						perProbeMap["param_name"] = field
+						perProbeMap["content_type"] = ep.ContentType
+					case len(ep.BodyFields) > 0:
+						field := ep.BodyFields[0]
+						if len(ep.RequiredBodyFields) > 0 && !strings.Contains(ep.RequiredBodyFields[0], ".") {
+							field = ep.RequiredBodyFields[0]
+						}
+						perProbeMap["json_field"] = field
 						if ep.ContentType != "" {
 							perProbeMap["content_type"] = ep.ContentType
 						}
-					} else if len(ep.QueryParams) > 0 {
+					case len(ep.QueryParams) > 0:
 						perProbeMap["param_name"] = ep.QueryParams[0]
 					}
 				}

@@ -2310,3 +2310,206 @@ func TestMCP_WorkflowRun_And_OpenAPIFieldBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestMCP_OpenAPI_NestedPolymorphicMultipart_And_LiveBodyTemplateBinding(t *testing.T) {
+	s := newTestServer()
+	defer s.Close()
+	ctx := context.Background()
+
+	var capturedNestedEmail string
+	var capturedNestedLimit float64
+	var mu sync.Mutex
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/openapi.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"openapi": "3.0.3",
+			"components": {
+				"schemas": {
+					"NestedSearchFilter": {
+						"type": "object",
+						"required": ["filter"],
+						"properties": {
+							"filter": {
+								"type": "object",
+								"required": ["user"],
+								"properties": {
+									"limit": {"type": "integer", "minimum": 10},
+									"user": {
+										"type": "object",
+										"required": ["email"],
+										"properties": {
+											"email": {"type": "string", "format": "email"}
+										}
+									}
+								}
+							}
+						}
+					},
+					"CardPay": {
+						"type": "object",
+						"required": ["method", "pan"],
+						"properties": {
+							"method": {"type": "string"},
+							"pan": {"type": "string"}
+						}
+					},
+					"WirePay": {
+						"type": "object",
+						"required": ["method", "iban"],
+						"properties": {
+							"method": {"type": "string"},
+							"iban": {"type": "string"}
+						}
+					}
+				}
+			},
+			"paths": {
+				"/api/search/advanced": {
+					"post": {
+						"requestBody": {
+							"required": true,
+							"content": {
+								"application/json": {
+									"schema": {"$ref": "#/components/schemas/NestedSearchFilter"}
+								}
+							}
+						}
+					}
+				},
+				"/api/payments": {
+					"post": {
+						"requestBody": {
+							"content": {
+								"application/json": {
+									"schema": {
+										"oneOf": [
+											{"$ref": "#/components/schemas/CardPay"},
+											{"$ref": "#/components/schemas/WirePay"}
+										],
+										"discriminator": {
+											"propertyName": "method",
+											"mapping": {
+												"card": "#/components/schemas/CardPay",
+												"wire": "#/components/schemas/WirePay"
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				},
+				"/api/files/upload": {
+					"post": {
+						"requestBody": {
+							"content": {
+								"multipart/form-data": {
+									"schema": {
+										"type": "object",
+										"required": ["document", "category"],
+										"properties": {
+											"document": {"type": "string", "format": "binary"},
+											"category": {"type": "string"}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}`))
+	})
+	mux.HandleFunc("/api/search/advanced", func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var parsed map[string]any
+		if err := json.Unmarshal(body, &parsed); err != nil {
+			http.Error(w, "invalid json", http.StatusUnprocessableEntity)
+			return
+		}
+		f, ok := parsed["filter"].(map[string]any)
+		if !ok {
+			http.Error(w, "missing nested filter object", http.StatusUnprocessableEntity)
+			return
+		}
+		u, ok := f["user"].(map[string]any)
+		if !ok {
+			http.Error(w, "missing nested user object", http.StatusUnprocessableEntity)
+			return
+		}
+		email, _ := u["email"].(string)
+		limit, _ := f["limit"].(float64)
+		if email == "" {
+			http.Error(w, "missing nested email", http.StatusUnprocessableEntity)
+			return
+		}
+		mu.Lock()
+		capturedNestedEmail = email
+		capturedNestedLimit = limit
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"matched":true}`))
+	})
+	mux.HandleFunc("/api/payments", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	})
+	mux.HandleFunc("/api/files/upload", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	})
+
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	parsedURL, _ := url.Parse(ts.URL)
+	port, _ := strconv.Atoi(parsedURL.Port())
+
+	// 1. Discover endpoints and verify nested JSON, oneOf variants, and multipart required fields
+	discReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":4501,"method":"tools/call","params":{"name":"rico_discover_endpoints","arguments":{"target_host":"127.0.0.1","target_port":%d}}}`, port)
+	discBytes, err := s.HandleMessage(ctx, []byte(discReq))
+	if err != nil {
+		t.Fatalf("rico_discover_endpoints error: %v", err)
+	}
+	var discResp Response
+	_ = json.Unmarshal(discBytes, &discResp)
+	discText := discResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	for _, needle := range []string{
+		`"filter.user.email"`,
+		`"has_nested_body": true`,
+		`"body_template": "{\"filter\":{\"limit\":10,\"user\":{\"email\":\"{{PAYLOAD}}\"}}}"`,
+		`"polymorphic_variants"`,
+		`"method=card"`,
+		`"method=wire"`,
+		`"multipart_fields"`,
+		`"multipart_boundary"`,
+		`"multipart/form-data"`,
+	} {
+		if !strings.Contains(discText, needle) {
+			t.Errorf("expected %s in OpenAPI discovery output, got:\n%s", needle, discText)
+		}
+	}
+
+	// 2. Run auto_discover campaign targeting /api/search/advanced with a real C SQLi probe
+	campReq := fmt.Sprintf(
+		`{"jsonrpc":"2.0","id":4502,"method":"tools/call","params":{"name":"rico_campaign_run","arguments":{"campaign_id":"nested-openapi-bind","target_host":"127.0.0.1","target_port":%d,"auto_discover":true,"plugins":["plugin-appsec-263-sqli_postgres_dollar_quote_bypass"],"target_paths":["/api/search/advanced"]}}}`,
+		port,
+	)
+	campBytes, err := s.HandleMessage(ctx, []byte(campReq))
+	if err != nil {
+		t.Fatalf("rico_campaign_run nested binding error: %v", err)
+	}
+	var campResp Response
+	_ = json.Unmarshal(campBytes, &campResp)
+	campMap := campResp.Result.(map[string]any)
+	if isErr, _ := campMap["isError"].(bool); isErr {
+		t.Fatalf("rico_campaign_run nested binding returned error: %v", campMap)
+	}
+
+	mu.Lock()
+	gotEmail := capturedNestedEmail
+	gotLimit := capturedNestedLimit
+	mu.Unlock()
+	if gotEmail == "" || gotLimit != 10 {
+		t.Fatalf("expected live C probe to deliver synthesized nested JSON body (filter.user.email + filter.limit=10), got email=%q limit=%v", gotEmail, gotLimit)
+	}
+}
