@@ -54,15 +54,15 @@ type DiscoveredEndpoint struct {
 
 // DiscoveryOptions configures passive web/OpenAPI endpoint discovery.
 type DiscoveryOptions struct {
-	TargetHost   string                                                        `json:"target_host"`
-	TargetPort   int                                                           `json:"target_port"`
-	UseTLS       bool                                                          `json:"use_tls"`
-	OpenAPIPath  string                                                        `json:"openapi_path,omitempty"`
-	AuthToken    string                                                        `json:"auth_token,omitempty"`
-	AuthHeader   string                                                        `json:"auth_header,omitempty"`
-	Cookie       string                                                        `json:"cookie,omitempty"`
-	MaxEndpoints int                                                           `json:"max_endpoints,omitempty"`
-	TimeoutSec   int                                                           `json:"timeout_seconds,omitempty"`
+	TargetHost   string                                                            `json:"target_host"`
+	TargetPort   int                                                               `json:"target_port"`
+	UseTLS       bool                                                              `json:"use_tls"`
+	OpenAPIPath  string                                                            `json:"openapi_path,omitempty"`
+	AuthToken    string                                                            `json:"auth_token,omitempty"`
+	AuthHeader   string                                                            `json:"auth_header,omitempty"`
+	Cookie       string                                                            `json:"cookie,omitempty"`
+	MaxEndpoints int                                                               `json:"max_endpoints,omitempty"`
+	TimeoutSec   int                                                               `json:"timeout_seconds,omitempty"`
 	DialContext  func(ctx context.Context, network, addr string) (net.Conn, error) `json:"-"`
 }
 

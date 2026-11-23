@@ -33,14 +33,14 @@ type WorkflowStepSpec struct {
 
 // WorkflowOptions configures a stateful HTTP/TLS workflow execution.
 type WorkflowOptions struct {
-	TargetHost       string                                                        `json:"target_host"`
-	TargetPort       int                                                           `json:"target_port"`
-	UseTLS           bool                                                          `json:"use_tls"`
-	TimeoutSec       int                                                           `json:"timeout_seconds"`
-	DefaultAuthToken string                                                        `json:"auth_token,omitempty"`
-	DefaultCookie    string                                                        `json:"cookie,omitempty"`
-	Vars             map[string]string                                             `json:"vars,omitempty"`
-	Steps            []WorkflowStepSpec                                            `json:"steps"`
+	TargetHost       string                                                            `json:"target_host"`
+	TargetPort       int                                                               `json:"target_port"`
+	UseTLS           bool                                                              `json:"use_tls"`
+	TimeoutSec       int                                                               `json:"timeout_seconds"`
+	DefaultAuthToken string                                                            `json:"auth_token,omitempty"`
+	DefaultCookie    string                                                            `json:"cookie,omitempty"`
+	Vars             map[string]string                                                 `json:"vars,omitempty"`
+	Steps            []WorkflowStepSpec                                                `json:"steps"`
 	DialContext      func(ctx context.Context, network, addr string) (net.Conn, error) `json:"-"`
 }
 

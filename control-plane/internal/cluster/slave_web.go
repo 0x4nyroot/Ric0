@@ -15,8 +15,8 @@ import (
 
 	"github.com/rric00/control-plane/internal/scope"
 	"github.com/rric00/control-plane/internal/webprobe"
-	"github.com/rric00/control-plane/pkg/protocol"
 	ricov3 "github.com/rric00/control-plane/pkg/proto/v3"
+	"github.com/rric00/control-plane/pkg/protocol"
 )
 
 const (

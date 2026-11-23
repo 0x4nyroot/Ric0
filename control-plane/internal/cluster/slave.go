@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/rric00/control-plane/internal/orchestrator"
-	"github.com/rric00/control-plane/pkg/protocol"
 	ricov3 "github.com/rric00/control-plane/pkg/proto/v3"
+	"github.com/rric00/control-plane/pkg/protocol"
 	"google.golang.org/grpc"
 )
 
