@@ -447,6 +447,10 @@ func (s *SlaveNode) executeSlaveWebTask(ctx context.Context, sendEnv func(*ricov
 			result.ErrorMessage = fmt.Sprintf("slave %s discovery failed: %v", s.cfg.SlaveID, dErr)
 			return
 		}
+		if s.isTaskRevoked(taskID) {
+			result.ErrorMessage = "SCOPE_VIOLATION: task revoked during execution"
+			return
+		}
 		summary["slave_id"] = s.cfg.SlaveID
 		summary["zone"] = s.cfg.Zone
 		payloadObj = summary

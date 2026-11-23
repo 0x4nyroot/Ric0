@@ -522,8 +522,17 @@ func DiscoverTargetEndpoints(ctx context.Context, opts DiscoveryOptions) (map[st
 	openAPIDetected := ""
 	apiPrefixDetected := ""
 	for _, specPath := range openAPICandidates {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		status, _, body, err := fetchDiscoveryPath(ctx, client, opts, specPath)
-		if err != nil || status != 200 || len(body) == 0 {
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, nil, ctxErr
+			}
+			continue
+		}
+		if status != 200 || len(body) == 0 {
 			continue
 		}
 		doc, err := decodeOpenAPIDocument(body)
@@ -579,6 +588,9 @@ func DiscoverTargetEndpoints(ctx context.Context, opts DiscoveryOptions) (map[st
 	}
 
 	// 2. OIDC well-known discovery
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	if st, _, body, err := fetchDiscoveryPath(ctx, client, opts, "/.well-known/openid-configuration"); err == nil && st == 200 {
 		var oidc map[string]any
 		if json.Unmarshal(body, &oidc) == nil {
@@ -588,6 +600,8 @@ func DiscoverTargetEndpoints(ctx context.Context, opts DiscoveryOptions) (map[st
 				}
 			}
 		}
+	} else if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, nil, ctxErr
 	}
 
 	// 3. robots.txt & sitemap.xml
@@ -603,6 +617,8 @@ func DiscoverTargetEndpoints(ctx context.Context, opts DiscoveryOptions) (map[st
 				}
 			}
 		}
+	} else if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, nil, ctxErr
 	}
 	if st, _, body, err := fetchDiscoveryPath(ctx, client, opts, "/sitemap.xml"); err == nil && st == 200 {
 		for _, m := range reSitemap.FindAllStringSubmatch(string(body), 100) {
@@ -610,10 +626,15 @@ func DiscoverTargetEndpoints(ctx context.Context, opts DiscoveryOptions) (map[st
 				addRoute(m[1], "GET", "sitemap.xml")
 			}
 		}
+	} else if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, nil, ctxErr
 	}
 
 	// 4. Passive landing page HTML & inline script route extraction
 	landingStatus, _, landingBody, landingErr := fetchDiscoveryPath(ctx, client, opts, "/")
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, nil, ctxErr
+	}
 	if landingErr == nil && landingStatus > 0 && len(landingBody) > 0 {
 		bodyStr := string(landingBody)
 		var htmlFields []string

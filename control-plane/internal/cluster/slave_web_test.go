@@ -592,6 +592,158 @@ func TestCluster_SlaveWebTask_EmergencyRevocationAndCapabilityGuard(t *testing.T
 	}
 }
 
+func TestCluster_SlaveDiscoveryRevocationAfterPartialOpenAPIFailsClosed(t *testing.T) {
+	repos := store.NewMemoryRepositories()
+	pki, err := GenerateClusterPKI(nil)
+	if err != nil {
+		t.Fatalf("GenerateClusterPKI failed: %v", err)
+	}
+
+	master, err := NewMasterServer(MasterConfig{
+		MasterID:          "master-disc-revoke",
+		ListenAddr:        "127.0.0.1:0",
+		TLS:               pki.MasterTLSConfig(),
+		Repos:             repos,
+		DBPort:            store.DefaultDBPort,
+		HeartbeatInterval: 200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewMasterServer failed: %v", err)
+	}
+	if err := master.Start(); err != nil {
+		t.Fatalf("Master Start failed: %v", err)
+	}
+	defer master.Stop()
+
+	scopeID := seedScopeRepo(t, repos, master.TokenSigner(), []string{"10.243.0.0/24"})
+
+	// Serve /openapi.json immediately (populating endpoints > 0), then block on robots.txt until revoked.
+	afterOpenAPI := make(chan struct{}, 1)
+	slowDiscTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/openapi.json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"openapi":"3.0.3","paths":{"/api/v1/secrets":{"get":{}}}}`))
+		case "/.well-known/openid-configuration":
+			w.WriteHeader(http.StatusNotFound)
+		case "/robots.txt":
+			select {
+			case afterOpenAPI <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+				w.WriteHeader(http.StatusNotFound)
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer slowDiscTarget.Close()
+	su, _ := url.Parse(slowDiscTarget.URL)
+	targetAddr := su.Host
+	targetPort, _ := strconv.Atoi(su.Port())
+
+	slave, err := NewSlaveNode(SlaveConfig{
+		SlaveID:           "slave-disc-revoke",
+		Zone:              "dmz-disc-revoke",
+		MasterAddr:        master.Addr(),
+		WireListenAddr:    "127.0.0.1:0",
+		HeartbeatInterval: 200 * time.Millisecond,
+		HTTPDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if strings.HasPrefix(addr, "10.243.0.10:") {
+				return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, targetAddr)
+			}
+			return nil, net.UnknownNetworkError("blocked")
+		},
+		TLS: pki.SlaveTLSConfig(),
+	})
+	if err != nil {
+		t.Fatalf("NewSlaveNode failed: %v", err)
+	}
+	if err := slave.Start(); err != nil {
+		t.Fatalf("slave Start failed: %v", err)
+	}
+	defer func() { _ = slave.Stop() }()
+
+	wCtx, wCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer wCancel()
+	if err := slave.WaitConnected(wCtx); err != nil {
+		t.Fatalf("slave WaitConnected failed: %v", err)
+	}
+
+	creds, err := LoadClientTLSCredentials(pki.MCPClientTLSConfig())
+	if err != nil {
+		t.Fatalf("LoadClientTLSCredentials failed: %v", err)
+	}
+	conn, err := grpc.NewClient(master.Addr(), grpc.WithTransportCredentials(creds))
+	if err != nil {
+		t.Fatalf("grpc.NewClient failed: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+	client := ricov3.NewMasterClusterServiceClient(conn)
+
+	discJSON, _ := json.Marshal(webprobe.DiscoveryOptions{
+		TargetHost: "10.243.0.10",
+		TargetPort: targetPort,
+		TimeoutSec: 15,
+	})
+
+	type execOut struct {
+		resp *ricov3.RemoteTaskResponse
+		err  error
+	}
+	doneCh := make(chan execOut, 1)
+	go func() {
+		r, e := client.ExecuteRemoteTask(context.Background(), &ricov3.RemoteTaskRequest{
+			ScopeId:        scopeID,
+			PluginId:       PluginIDDiscoverEndpoints,
+			TargetHost:     "10.243.0.10",
+			Zone:           "dmz-disc-revoke",
+			TimeoutSeconds: 20,
+			Parameters: map[string]string{
+				ParamDiscoveryOptionsJSON: string(discJSON),
+				"target_port":             strconv.Itoa(targetPort),
+			},
+		})
+		doneCh <- execOut{resp: r, err: e}
+	}()
+
+	select {
+	case <-afterOpenAPI:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Slave discovery to pass /openapi.json and reach /robots.txt")
+	}
+
+	if _, revErr := client.RevokeRemoteScope(context.Background(), &ricov3.RemoteRevokeRequest{
+		TaskId:    "*",
+		ScopeId:   scopeID,
+		Reason:    "revoke discovery after partial openapi collection",
+		RevokedBy: "security-ops",
+	}); revErr != nil {
+		t.Fatalf("RevokeRemoteScope failed: %v", revErr)
+	}
+
+	select {
+	case out := <-doneCh:
+		if out.err != nil {
+			t.Fatalf("unexpected RPC error: %v", out.err)
+		}
+		if out.resp.GetSuccess() {
+			t.Fatalf("expected revoked discovery task to fail closed even after OpenAPI routes were found, got success: %s", string(out.resp.GetEvidenceJson()))
+		}
+		if !strings.Contains(out.resp.GetErrorMessage(), "SCOPE_VIOLATION") {
+			t.Fatalf("expected SCOPE_VIOLATION error message, got: %q", out.resp.GetErrorMessage())
+		}
+		if len(out.resp.GetEvidenceJson()) != 0 {
+			t.Fatalf("expected zero evidence on revoked discovery task, got %d bytes", len(out.resp.GetEvidenceJson()))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("revoked Slave discovery task failed to abort")
+	}
+}
+
 func TestCluster_RunRemoteCampaign_PerItemParamOverrides(t *testing.T) {
 	repos := store.NewMemoryRepositories()
 	pki, err := GenerateClusterPKI(nil)

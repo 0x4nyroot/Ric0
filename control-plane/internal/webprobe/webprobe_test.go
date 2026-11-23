@@ -3,6 +3,7 @@ package webprobe
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -916,5 +917,81 @@ paths:
 	}
 	if !sawFile {
 		t.Errorf("expected contentEncoding: binary to mark multipart field 'file' as IsFile=true, got %+v", assetsEP.MultipartFields)
+	}
+}
+
+func TestDiscoverTargetEndpoints_ContextCanceledAfterOpenAPIFailsClosed(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var landingHits atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/openapi.json":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"openapi":"3.0.3","paths":{"/api/v1/items":{"get":{}}}}`))
+		case "/.well-known/openid-configuration":
+			cancel()
+			w.WriteHeader(http.StatusNotFound)
+		case "/":
+			landingHits.Add(1)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+	u, _ := url.Parse(ts.URL)
+	port, _ := strconv.Atoi(u.Port())
+
+	_, eps, err := DiscoverTargetEndpoints(ctx, DiscoveryOptions{
+		TargetHost: "127.0.0.1",
+		TargetPort: port,
+		TimeoutSec: 5,
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled when discovery is cancelled after OpenAPI routes were already collected, got err=%v eps=%d", err, len(eps))
+	}
+	if landingHits.Load() != 0 {
+		t.Errorf("expected discovery to short-circuit before landing page after cancellation, got %d hits", landingHits.Load())
+	}
+}
+
+func TestExecuteWorkflow_ContextCanceledAbortsRemainingSteps(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var step2Hits atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/step1":
+			cancel()
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case "/step2":
+			step2Hits.Add(1)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+	u, _ := url.Parse(ts.URL)
+	port, _ := strconv.Atoi(u.Port())
+
+	_, err := ExecuteWorkflow(ctx, WorkflowOptions{
+		TargetHost: "127.0.0.1",
+		TargetPort: port,
+		TimeoutSec: 5,
+		Steps: []WorkflowStepSpec{
+			{Name: "s1", Method: "GET", Path: "/step1"},
+			{Name: "s2", Method: "GET", Path: "/step2"},
+		},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled on revoked/cancelled workflow, got %v", err)
+	}
+	if step2Hits.Load() != 0 {
+		t.Errorf("expected step 2 to never execute after cancellation, got %d hits", step2Hits.Load())
 	}
 }

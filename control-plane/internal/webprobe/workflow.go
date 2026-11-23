@@ -251,6 +251,9 @@ func ExecuteWorkflow(ctx context.Context, opts WorkflowOptions) (map[string]any,
 	raceDetected := false
 
 	for idx, step := range opts.Steps {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		stepName := strings.TrimSpace(step.Name)
 		if stepName == "" {
 			stepName = fmt.Sprintf("step_%d", idx+1)
@@ -337,6 +340,9 @@ func ExecuteWorkflow(ctx context.Context, opts WorkflowOptions) (map[string]any,
 			readyWG.Wait()
 			close(startGate)
 			doneWG.Wait()
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 
 		statusCounts := make(map[string]int)
