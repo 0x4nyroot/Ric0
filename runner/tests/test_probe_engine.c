@@ -1420,6 +1420,14 @@ static void test_dast_binding_race_blind_ws_h2(void) {
     assert(strstr(bound, "Content-Type: application/json") != NULL);
     assert(strstr(bound, "{\"email\":\"1' OR 1=1\"}") != NULL);
 
+    /* Multi-field application/x-www-form-urlencoded body_template must preserve sibling required fields & URL-encode payload */
+    assert(rico_probe_bind_http_request(
+               "{\"http_method\":\"POST\",\"content_type\":\"application/x-www-form-urlencoded\",\"body_template\":\"csrf_token={{PAYLOAD}}&username=canary\"}",
+               orig_req, strlen(orig_req), bound, sizeof(bound), &blen) == RICO_PROBE_OK);
+    assert(strstr(bound, "POST /api/v1/items HTTP/1.1") != NULL);
+    assert(strstr(bound, "Content-Type: application/x-www-form-urlencoded") != NULL);
+    assert(strstr(bound, "csrf_token=1%27%20OR%201%3D1&username=canary") != NULL);
+
     /* Fail-closed CR/LF rejection */
     assert(rico_probe_bind_http_request("{\"param_name\":\"bad\\r\\nX-Evil:1\"}", orig_req, strlen(orig_req), bound, sizeof(bound), &blen) == RICO_PROBE_ERR_INVALID);
     assert(rico_probe_bind_http_request("{\"http_method\":\"TRACE\"}", orig_req, strlen(orig_req), bound, sizeof(bound), &blen) == RICO_PROBE_ERR_INVALID);

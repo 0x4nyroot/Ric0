@@ -1349,6 +1349,32 @@ static size_t rico_url_decode_bounded(const char *src, size_t src_len, char *dst
     return di;
 }
 
+static size_t rico_url_encode_form_bounded(
+    const char *src,
+    size_t src_len,
+    char *dst,
+    size_t dst_cap)
+{
+    if (!dst || dst_cap == 0) return 0;
+    static const char k_hex[] = "0123456789ABCDEF";
+    size_t di = 0;
+    for (size_t i = 0; i < src_len && di + 1 < dst_cap; i++) {
+        unsigned char c = (unsigned char)src[i];
+        bool unreserved = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                          (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~';
+        if (unreserved) {
+            dst[di++] = (char)c;
+        } else {
+            if (di + 3 >= dst_cap) break;
+            dst[di++] = '%';
+            dst[di++] = k_hex[(c >> 4) & 0x0FU];
+            dst[di++] = k_hex[c & 0x0FU];
+        }
+    }
+    dst[di] = '\0';
+    return di;
+}
+
 static bool rico_subst_placeholder(
     const char *tmpl,
     const char *placeholder,
@@ -1534,10 +1560,20 @@ int rico_probe_bind_http_request(
         rico_url_decode_bounded(raw_payload, strlen(raw_payload), decoded_payload, sizeof(decoded_payload));
         bool want_form = (has_ctype && strstr(content_type, "form") != NULL && !has_jfield);
         if (want_form) {
-            const char *fkey = has_param ? param_name : (has_jfield ? json_field : "q");
-            int bw = snprintf(new_body, sizeof(new_body), "%s=%s", fkey, raw_payload);
-            if (bw <= 0 || (size_t)bw >= sizeof(new_body)) return RICO_PROBE_ERR_INVALID;
-            new_body_len = (size_t)bw;
+            if (has_btmpl) {
+                char encoded_val[3072] = {0};
+                rico_url_encode_form_bounded(decoded_payload, strlen(decoded_payload), encoded_val, sizeof(encoded_val));
+                if (!rico_subst_placeholder(body_template, "{{PAYLOAD}}", encoded_val, new_body, sizeof(new_body))) {
+                    if (strstr(body_template, "{{PAYLOAD}}") != NULL) return RICO_PROBE_ERR_INVALID;
+                    snprintf(new_body, sizeof(new_body), "%s", body_template);
+                }
+                new_body_len = strlen(new_body);
+            } else {
+                const char *fkey = has_param ? param_name : (has_jfield ? json_field : "q");
+                int bw = snprintf(new_body, sizeof(new_body), "%s=%s", fkey, raw_payload);
+                if (bw <= 0 || (size_t)bw >= sizeof(new_body)) return RICO_PROBE_ERR_INVALID;
+                new_body_len = (size_t)bw;
+            }
             snprintf(new_ctype, sizeof(new_ctype), "%s", has_ctype ? content_type : "application/x-www-form-urlencoded");
         } else {
             char escaped_val[2048] = {0};
