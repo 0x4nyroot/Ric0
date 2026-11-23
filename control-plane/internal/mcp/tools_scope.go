@@ -224,7 +224,7 @@ func handleTargetDiscover(ctx context.Context, s *Server, args map[string]any) (
 	return jsonResult(discoveryData), nil
 }
 
-func verifyScopeAuthorization(s *Server, targetHost string, tokenStr string) error {
+func verifyScopeAuthorization(ctx context.Context, s *Server, targetHost string, tokenStr string) error {
 	isLoopback := targetHost == "127.0.0.1" || targetHost == "localhost" || targetHost == "::1"
 	isPrivate := false
 	if ip := net.ParseIP(targetHost); ip != nil {
@@ -267,6 +267,10 @@ func verifyScopeAuthorization(s *Server, targetHost string, tokenStr string) err
 		payload, err := s.tokenSigner.VerifyToken(rawBytes, sigBytes)
 		if err != nil {
 			return fmt.Errorf("SCOPE_VIOLATION: %w", err)
+		}
+
+		if p := PrincipalFromContext(ctx); p != nil && !p.AllowsScope(payload.ScopeID) {
+			return fmt.Errorf("TENANT_ISOLATION_VIOLATION: principal %q is not authorized to use scope_token bound to scope_id %q", p.ID, payload.ScopeID)
 		}
 
 		normTarget := targetHost

@@ -114,7 +114,7 @@ func handleDiscoverEndpoints(ctx context.Context, s *Server, args map[string]any
 
 	tokenStr := strArg(args, "scope_token")
 	if !useCluster || tokenStr != "" {
-		if err := verifyScopeAuthorization(s, opts.TargetHost, tokenStr); err != nil {
+		if err := verifyScopeAuthorization(ctx, s, opts.TargetHost, tokenStr); err != nil {
 			return errorResult(err.Error()), nil
 		}
 	}

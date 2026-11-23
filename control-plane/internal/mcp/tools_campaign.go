@@ -165,6 +165,19 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 	if modeErr != nil {
 		return errorResult(fmt.Sprintf("campaign_run: %v", modeErr)), nil
 	}
+	if p := PrincipalFromContext(ctx); p != nil {
+		if _, wsErr := p.ValidateWorkspace(strArg(args, "workspace_id")); wsErr != nil {
+			return errorResult(wsErr.Error()), nil
+		}
+		if _, zErr := p.ResolveExecutionZone(strArg(args, "zone")); zErr != nil {
+			return errorResult(zErr.Error()), nil
+		}
+		if sid := strArg(args, "scope_id"); sid != "" {
+			if _, sErr := p.ValidateScope(sid); sErr != nil {
+				return errorResult(sErr.Error()), nil
+			}
+		}
+	}
 
 	campaignID, _ := args["campaign_id"].(string)
 	if strings.TrimSpace(campaignID) == "" {
@@ -177,7 +190,7 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 	}
 	tokenStr, _ := args["scope_token"].(string)
 	if !useCluster || tokenStr != "" {
-		if err := verifyScopeAuthorization(s, targetHost, tokenStr); err != nil {
+		if err := verifyScopeAuthorization(ctx, s, targetHost, tokenStr); err != nil {
 			return errorResult(err.Error()), nil
 		}
 	}

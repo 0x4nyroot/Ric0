@@ -523,3 +523,75 @@ func TestMCP_RBAC_DiscoverEndpointsOverHTTP(t *testing.T) {
 		t.Fatalf("expected viewer rico_workflow_run to return RBAC_DENIED, got code=%d res=%v", code, res)
 	}
 }
+
+func TestMCP_RBAC_LocalScopeTokenEnforcesAllowedScopeIDs(t *testing.T) {
+	srv := NewServer(ServerOptions{ProjectRoot: findProjectRoot()})
+	defer srv.Close()
+
+	// Issue a valid Ed25519 token signed by this server for foreign scope "scope-foreign-b"
+	signedForeign, rawForeign, err := srv.tokenSigner.IssueToken("task-foreign-1", "scope-foreign-b", "93.184.216.34", "any", 5*time.Minute)
+	if err != nil {
+		t.Fatalf("IssueToken failed: %v", err)
+	}
+	foreignEnvelope := hex.EncodeToString(rawForeign) + "." + hex.EncodeToString(signedForeign.Signature)
+
+	const tokTenantOp = "tok-tenant-a-op"
+	ht := NewHTTPTransport(srv, HTTPTransportOptions{
+		Principals: []AuthPrincipal{
+			{
+				ID:              "tenant-a-op",
+				Role:            RoleOperator,
+				AllowedScopeIDs: []string{"scope-tenant-a"},
+				Token:           tokTenantOp,
+			},
+		},
+	})
+	defer ht.Close()
+	ts := httptest.NewServer(ht)
+	defer ts.Close()
+
+	cases := []struct {
+		tool string
+		args map[string]any
+	}{
+		{
+			"rico_discover_endpoints",
+			map[string]any{"target_host": "93.184.216.34", "target_port": 80, "scope_token": foreignEnvelope},
+		},
+		{
+			"rico_workflow_run",
+			map[string]any{
+				"target_host": "93.184.216.34",
+				"target_port": 80,
+				"scope_token": foreignEnvelope,
+				"steps":       []any{map[string]any{"name": "s1", "method": "GET", "path": "/"}},
+			},
+		},
+		{
+			"rico_execute_probe",
+			map[string]any{"plugin_id": "T1082", "target_host": "93.184.216.34", "scope_token": foreignEnvelope},
+		},
+		{
+			"rico_campaign_run",
+			map[string]any{
+				"campaign_id": "camp-tenant-test",
+				"target_host": "93.184.216.34",
+				"scope_token": foreignEnvelope,
+				"plugins":     []any{"T1082"},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		code, res, _ := callHTTPMCPTool(t, ts.URL, tokTenantOp, "", tc.tool, tc.args)
+		if code != http.StatusOK || res["error"] != nil {
+			t.Fatalf("%s unexpected HTTP/RPC failure: code=%d res=%v", tc.tool, code, res)
+		}
+		resMap := res["result"].(map[string]any)
+		isErr, _ := resMap["isError"].(bool)
+		txt := resMap["content"].([]any)[0].(map[string]any)["text"].(string)
+		if !isErr || !strings.Contains(txt, "TENANT_ISOLATION_VIOLATION") {
+			t.Errorf("%s: expected TENANT_ISOLATION_VIOLATION for foreign scope_token, got isError=%v text=%q", tc.tool, isErr, txt)
+		}
+	}
+}

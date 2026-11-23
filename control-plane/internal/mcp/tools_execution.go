@@ -276,7 +276,7 @@ func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*C
 
 	tokenStr, _ := args["scope_token"].(string)
 	if !useCluster || tokenStr != "" {
-		if err := verifyScopeAuthorization(s, targetHost, tokenStr); err != nil {
+		if err := verifyScopeAuthorization(ctx, s, targetHost, tokenStr); err != nil {
 			return errorResult(err.Error()), nil
 		}
 	}
