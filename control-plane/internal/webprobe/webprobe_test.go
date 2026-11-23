@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -639,5 +640,104 @@ func TestExecuteWorkflow_EdgeCasesAndRaceDetection(t *testing.T) {
 	}
 	if res["race_detected"] != true || res["verdict"] != "RACE_CONDITION_MULTIPLE_SUCCESS" {
 		t.Fatalf("expected race_detected=true & RACE_CONDITION_MULTIPLE_SUCCESS, got %+v", res)
+	}
+}
+
+func TestTargetHostValidation_SSRFIPv6Port5432AndRedirectNoFollow(t *testing.T) {
+	// 1. Disallowed SSRF / host-smuggling forms must fail closed
+	badHosts := []string{
+		"allowed.internal@169.254.169.254",
+		"http://127.0.0.1",
+		"https://10.0.0.1:8443",
+		"127.0.0.1:8080",
+		"127.0.0.1/evil",
+		"127.0.0.1?x=1",
+		"127.0.0.1#frag",
+		"[::1]:8080",
+		"[127.0.0.1]",
+		"[::1",
+		"::1]",
+		"host with space",
+		"host\r\nX-Inject: 1",
+	}
+	for _, bh := range badHosts {
+		if got, err := ValidateAndNormalizeTargetHost(bh); err == nil {
+			t.Errorf("expected ValidateAndNormalizeTargetHost(%q) to fail, got %q", bh, got)
+		}
+		disc := DiscoveryOptions{TargetHost: bh, TargetPort: 80}
+		if err := ValidateDiscoveryOptions(&disc); err == nil {
+			t.Errorf("expected ValidateDiscoveryOptions to reject %q", bh)
+		}
+		wf := WorkflowOptions{TargetHost: bh, TargetPort: 80, Steps: []WorkflowStepSpec{{Name: "s1", Method: "GET", Path: "/"}}}
+		if err := ValidateWorkflowOptions(&wf); err == nil {
+			t.Errorf("expected ValidateWorkflowOptions to reject %q", bh)
+		}
+	}
+
+	// 2. Valid bare & bracketed IPv6, IPv4, and hostnames normalize cleanly
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"", "127.0.0.1"},
+		{"127.0.0.1", "127.0.0.1"},
+		{"::1", "::1"},
+		{"[::1]", "::1"},
+		{"[2001:db8::42]", "2001:db8::42"},
+		{"api.internal.corp", "api.internal.corp"},
+	} {
+		got, err := ValidateAndNormalizeTargetHost(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("ValidateAndNormalizeTargetHost(%q) = (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
+		}
+	}
+
+	// 3. Port 5432 prohibited per GEMINI.md in both DiscoveryOptions and WorkflowOptions
+	disc5432 := DiscoveryOptions{TargetHost: "127.0.0.1", TargetPort: 5432}
+	if err := ValidateDiscoveryOptions(&disc5432); err == nil || !strings.Contains(err.Error(), "5432") {
+		t.Fatalf("expected ValidateDiscoveryOptions to reject port 5432, got %v", err)
+	}
+	wf5432 := WorkflowOptions{TargetHost: "127.0.0.1", TargetPort: 5432, Steps: []WorkflowStepSpec{{Name: "s1", Method: "GET", Path: "/"}}}
+	if err := ValidateWorkflowOptions(&wf5432); err == nil || !strings.Contains(err.Error(), "5432") {
+		t.Fatalf("expected ValidateWorkflowOptions to reject port 5432, got %v", err)
+	}
+
+	// 4. 302 redirects to an external/out-of-scope backend MUST NOT be followed
+	var externalHits atomic.Int32
+	externalSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		externalHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"secret":"out-of-scope"}`))
+	}))
+	defer externalSrv.Close()
+
+	redirectingTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, externalSrv.URL+"/steal", http.StatusFound)
+	}))
+	defer redirectingTarget.Close()
+	ru, _ := url.Parse(redirectingTarget.URL)
+	rPort, _ := strconv.Atoi(ru.Port())
+
+	if _, _, err := DiscoverTargetEndpoints(context.Background(), DiscoveryOptions{
+		TargetHost: "127.0.0.1",
+		TargetPort: rPort,
+		TimeoutSec: 5,
+	}); err != nil {
+		t.Fatalf("DiscoverTargetEndpoints on 302 target returned unexpected error: %v", err)
+	}
+	wfRes, err := ExecuteWorkflow(context.Background(), WorkflowOptions{
+		TargetHost: "127.0.0.1",
+		TargetPort: rPort,
+		TimeoutSec: 5,
+		Steps:      []WorkflowStepSpec{{Name: "redir", Method: "GET", Path: "/", AssertStatus: []int{302}}},
+	})
+	if err != nil {
+		t.Fatalf("ExecuteWorkflow on 302 target failed: %v", err)
+	}
+	if wfRes["status"] != "SUCCESS" {
+		t.Fatalf("expected 302 status asserted without following redirect, got %+v", wfRes)
+	}
+	if externalHits.Load() != 0 {
+		t.Fatalf("expected zero hits to out-of-scope redirect target, got %d", externalHits.Load())
 	}
 }

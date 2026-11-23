@@ -116,13 +116,11 @@ func IsSensitiveWorkflowVar(name string) bool {
 
 // ValidateWorkflowOptions enforces strict bounds and injection guards before executing any workflow step.
 func ValidateWorkflowOptions(opts *WorkflowOptions) error {
-	opts.TargetHost = strings.TrimSpace(opts.TargetHost)
-	if opts.TargetHost == "" {
-		opts.TargetHost = "127.0.0.1"
+	normHost, err := ValidateAndNormalizeTargetHost(opts.TargetHost)
+	if err != nil {
+		return fmt.Errorf("workflow_run: %w", err)
 	}
-	if HasHTTPControlOrSpace(opts.TargetHost) {
-		return fmt.Errorf("workflow_run: target_host contains invalid control or whitespace characters")
-	}
+	opts.TargetHost = normHost
 	if opts.TargetPort <= 0 {
 		if opts.UseTLS {
 			opts.TargetPort = 443
@@ -132,6 +130,9 @@ func ValidateWorkflowOptions(opts *WorkflowOptions) error {
 	}
 	if opts.TargetPort < 1 || opts.TargetPort > 65535 {
 		return fmt.Errorf("workflow_run: target_port must be between 1 and 65535")
+	}
+	if opts.TargetPort == 5432 {
+		return fmt.Errorf("workflow_run: SCOPE_VIOLATION: port 5432 is strictly prohibited by GEMINI.md (use 5099)")
 	}
 	if opts.TimeoutSec <= 0 {
 		opts.TimeoutSec = 15
@@ -228,15 +229,17 @@ func ExecuteWorkflow(ctx context.Context, opts WorkflowOptions) (map[string]any,
 	if dialFn == nil {
 		dialFn = (&net.Dialer{Timeout: time.Duration(opts.TimeoutSec) * time.Second}).DialContext
 	}
-	client := &http.Client{
-		Timeout: time.Duration(opts.TimeoutSec) * time.Second,
-		Transport: &http.Transport{
-			DialContext: dialFn,
-			TLSClientConfig: &tls.Config{
-				ServerName:         opts.TargetHost,
-				InsecureSkipVerify: true,
-			},
+	tr := &http.Transport{
+		DialContext: dialFn,
+		TLSClientConfig: &tls.Config{
+			ServerName:         opts.TargetHost,
+			InsecureSkipVerify: true,
 		},
+	}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{
+		Timeout:   time.Duration(opts.TimeoutSec) * time.Second,
+		Transport: tr,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

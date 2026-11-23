@@ -66,13 +66,11 @@ type DiscoveryOptions struct {
 
 // ValidateDiscoveryOptions enforces strict input bounds and header/path injection guards.
 func ValidateDiscoveryOptions(opts *DiscoveryOptions) error {
-	opts.TargetHost = strings.TrimSpace(opts.TargetHost)
-	if opts.TargetHost == "" {
-		opts.TargetHost = "127.0.0.1"
+	normHost, err := ValidateAndNormalizeTargetHost(opts.TargetHost)
+	if err != nil {
+		return err
 	}
-	if HasHTTPControlOrSpace(opts.TargetHost) {
-		return fmt.Errorf("target_host contains invalid control or whitespace characters")
-	}
+	opts.TargetHost = normHost
 	if opts.TargetPort <= 0 {
 		if opts.UseTLS {
 			opts.TargetPort = 443
@@ -82,6 +80,9 @@ func ValidateDiscoveryOptions(opts *DiscoveryOptions) error {
 	}
 	if opts.TargetPort < 1 || opts.TargetPort > 65535 {
 		return fmt.Errorf("target_port must be between 1 and 65535")
+	}
+	if opts.TargetPort == 5432 {
+		return fmt.Errorf("SCOPE_VIOLATION: port 5432 is strictly prohibited by GEMINI.md (use 5099)")
 	}
 	if opts.OpenAPIPath != "" {
 		opts.OpenAPIPath = strings.TrimSpace(opts.OpenAPIPath)
@@ -371,6 +372,11 @@ func DiscoverTargetEndpoints(ctx context.Context, opts DiscoveryOptions) (map[st
 		return nil, nil, err
 	}
 	client := newDiscoveryHTTPClient(opts)
+	defer func() {
+		if tr, ok := client.Transport.(*http.Transport); ok && tr != nil {
+			tr.CloseIdleConnections()
+		}
+	}()
 
 	routeMap := make(map[string]*DiscoveredEndpoint)
 	addRoute := func(rawPath, method, source string) *DiscoveredEndpoint {

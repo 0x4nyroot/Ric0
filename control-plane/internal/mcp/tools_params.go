@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/rric00/control-plane/internal/webprobe"
 )
 
 func validateProbeID(rawID string) (string, error) {
@@ -29,21 +31,11 @@ func validateProbeID(rawID string) (string, error) {
 }
 
 func hasHTTPControlOrSpace(s string) bool {
-	for _, r := range s {
-		if r <= 0x20 || r == 0x7f {
-			return true
-		}
-	}
-	return false
+	return webprobe.HasHTTPControlOrSpace(s)
 }
 
 func hasCRLFOrCtrl(s string) bool {
-	for _, r := range s {
-		if r == '\r' || r == '\n' || r == 0x7f || (r < 0x20 && r != '\t') {
-			return true
-		}
-	}
-	return false
+	return webprobe.HasCRLFOrCtrl(s)
 }
 
 func parsePortArg(raw any) (int, bool, error) {
