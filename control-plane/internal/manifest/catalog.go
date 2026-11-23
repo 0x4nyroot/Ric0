@@ -1564,3 +1564,16 @@ func GetCatalogTechnique(techniqueID string) (MitreTechniqueCatalogEntry, bool) 
 	return entry, ok
 }
 
+// CountNativeCProbes returns the authoritative count of compiled native C probes
+// registered in the unified catalog.
+func CountNativeCProbes() int {
+	catalog := GetUnifiedCatalog()
+	count := 0
+	for id := range catalog {
+		if IsNativeCProbe(id) {
+			count++
+		}
+	}
+	return count
+}
+

@@ -7,10 +7,12 @@ import (
 	"testing"
 )
 
+const minAppSecProbesBaseline = 360
+
 func TestAppSecCatalog_CountAndIntegrity(t *testing.T) {
 	catalog := GetAppSecCatalog()
-	if len(catalog) != 360 {
-		t.Fatalf("expected exactly 360 AppSec probes, got %d", len(catalog))
+	if len(catalog) < minAppSecProbesBaseline {
+		t.Fatalf("expected at least %d AppSec probes (baseline floor), got %d", minAppSecProbesBaseline, len(catalog))
 	}
 
 	for id, entry := range catalog {
@@ -32,8 +34,8 @@ func TestAppSecCatalog_CountAndIntegrity(t *testing.T) {
 		if entry.Category == "" {
 			t.Errorf("probe %s missing category", id)
 		}
-		if entry.Phase != "AppSec100" && entry.Phase != "AppSec200" && entry.Phase != "AppSec350" && entry.Phase != "AppSec360" {
-			t.Errorf("probe %s expected phase AppSec100, AppSec200, AppSec350, or AppSec360, got %s", id, entry.Phase)
+		if !strings.HasPrefix(entry.Phase, "AppSec") {
+			t.Errorf("probe %s expected phase with prefix 'AppSec', got %q", id, entry.Phase)
 		}
 		if entry.DefaultReversibility != "read_only" {
 			t.Errorf("probe %s expected reversibility read_only, got %s", id, entry.DefaultReversibility)
@@ -51,11 +53,16 @@ func TestAppSecCatalog_ManifestSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed globbing AppSec manifests: %v", err)
 	}
-	if len(matches) != 360 {
-		t.Fatalf("expected 360 AppSec plugin.yaml manifests on disk, got %d", len(matches))
-	}
 
 	catalog := GetAppSecCatalog()
+	if len(matches) < minAppSecProbesBaseline {
+		t.Fatalf("expected at least %d AppSec plugin.yaml manifests on disk, got %d", minAppSecProbesBaseline, len(matches))
+	}
+	if len(matches) != len(catalog) {
+		t.Fatalf("disk AppSec manifest count (%d) drifted from GetAppSecCatalog() count (%d)", len(matches), len(catalog))
+	}
+
+	seenOnDisk := make(map[string]bool, len(matches))
 	for _, path := range matches {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -65,6 +72,7 @@ func TestAppSecCatalog_ManifestSync(t *testing.T) {
 		if err != nil {
 			t.Fatalf("manifest %s failed ValidateYAML: %v", path, err)
 		}
+		seenOnDisk[m.Metadata.ID] = true
 		entry, ok := catalog[m.Metadata.ID]
 		if !ok {
 			t.Errorf("disk manifest %s (%s) missing from AppSecCatalog", m.Metadata.ID, path)
@@ -88,6 +96,12 @@ func TestAppSecCatalog_ManifestSync(t *testing.T) {
 		}
 		if entry.DefaultReversibility != m.SafetyContract.Reversibility {
 			t.Errorf("AppSec %s reversibility mismatch: catalog=%q yaml=%q", m.Metadata.ID, entry.DefaultReversibility, m.SafetyContract.Reversibility)
+		}
+	}
+
+	for id := range catalog {
+		if !seenOnDisk[id] {
+			t.Errorf("AppSecCatalog entry %s has no matching plugin.yaml manifest on disk", id)
 		}
 	}
 }

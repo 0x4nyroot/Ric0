@@ -26,6 +26,7 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/rric00/control-plane/internal/detection"
 	"github.com/rric00/control-plane/internal/evidence"
+	"github.com/rric00/control-plane/internal/manifest"
 	"github.com/rric00/control-plane/internal/store"
 	"github.com/rric00/control-plane/internal/store/worm"
 )
@@ -1353,11 +1354,31 @@ func TestMCP_AppSecCalibrationParamsAndCampaignPropagation(t *testing.T) {
 	}
 }
 
+func assertCatalogCountsInSync(t *testing.T, catText string) {
+	t.Helper()
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(catText), &parsed); err != nil {
+		t.Fatalf("failed decoding rico_plugin_catalog JSON: %v (raw=%s)", err, catText)
+	}
+	expectedTotal, expectedNative := catalogCounts(manifest.GetUnifiedCatalog())
+	if expectedNative < 730 {
+		t.Fatalf("expected authoritative native C probe floor >= 730, got %d", expectedNative)
+	}
+	gotNative, _ := parsed["native_c_count"].(float64)
+	gotTotal, _ := parsed["total_catalog"].(float64)
+	if int(gotNative) != expectedNative {
+		t.Errorf("rico_plugin_catalog native_c_count=%d drifted from authoritative catalog count=%d", int(gotNative), expectedNative)
+	}
+	if int(gotTotal) != expectedTotal {
+		t.Errorf("rico_plugin_catalog total_catalog=%d drifted from authoritative catalog total=%d", int(gotTotal), expectedTotal)
+	}
+}
+
 func TestMCP_Batch4Probes_ExecuteAndCatalog(t *testing.T) {
 	s := newTestServer()
 	ctx := context.Background()
 
-	// 1. Verify rico_plugin_catalog includes Batch4 compiled pure C probes and updated native_c_count == 570
+	// 1. Verify rico_plugin_catalog includes Batch4 compiled pure C probes and matches authoritative catalog counts
 	catReq := `{"jsonrpc":"2.0","id":2401,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":100}}}`
 	catBytes, err := s.HandleMessage(ctx, []byte(catReq))
 	if err != nil {
@@ -1366,8 +1387,9 @@ func TestMCP_Batch4Probes_ExecuteAndCatalog(t *testing.T) {
 	var catResp Response
 	_ = json.Unmarshal(catBytes, &catResp)
 	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(catText, `"native_c_count": 730`) || !strings.Contains(catText, `"phase": "Batch4"`) {
-		t.Errorf("expected native_c_count: 720 and Batch4 probes in rico_plugin_catalog, got: %s", catText)
+	assertCatalogCountsInSync(t, catText)
+	if !strings.Contains(catText, `"phase": "Batch4"`) {
+		t.Errorf("expected Batch4 probes in rico_plugin_catalog, got: %s", catText)
 	}
 
 	// 2. Verify rico_plugin_info and live in-situ C execution across Batch 4 groups (4A, 4B, 4C, 4D)
@@ -1418,7 +1440,7 @@ func TestMCP_Batch5Probes_ExecuteAndCatalog(t *testing.T) {
 	s := newTestServer()
 	ctx := context.Background()
 
-	// 1. Verify rico_plugin_catalog includes Batch5 compiled pure C probes and updated native_c_count == 720
+	// 1. Verify rico_plugin_catalog includes Batch5 compiled pure C probes and matches authoritative catalog counts
 	catReq := `{"jsonrpc":"2.0","id":2501,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":100}}}`
 	catBytes, err := s.HandleMessage(ctx, []byte(catReq))
 	if err != nil {
@@ -1427,8 +1449,9 @@ func TestMCP_Batch5Probes_ExecuteAndCatalog(t *testing.T) {
 	var catResp Response
 	_ = json.Unmarshal(catBytes, &catResp)
 	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(catText, `"native_c_count": 730`) || !strings.Contains(catText, `"phase": "Batch5"`) {
-		t.Errorf("expected native_c_count: 720 and Batch5 probes in rico_plugin_catalog, got: %s", catText)
+	assertCatalogCountsInSync(t, catText)
+	if !strings.Contains(catText, `"phase": "Batch5"`) {
+		t.Errorf("expected Batch5 probes in rico_plugin_catalog, got: %s", catText)
 	}
 
 	// 2. Verify rico_plugin_info and live in-situ C execution across Batch 5 groups (5A..5E)
@@ -1820,10 +1843,10 @@ func TestMCP_AppSec201To350_CatalogAndInfo(t *testing.T) {
 	var catResp Response
 	_ = json.Unmarshal(catBytes, &catResp)
 	catText := catResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	assertCatalogCountsInSync(t, catText)
 	for _, needle := range []string{
 		"plugin-appsec-201-http10_downgrade_hostless_smuggle",
 		`"phase": "AppSec350"`,
-		`"native_c_count": 730`,
 		`"pure_c_probe": true`,
 	} {
 		if !strings.Contains(catText, needle) {
