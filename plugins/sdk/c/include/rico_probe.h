@@ -361,7 +361,7 @@ typedef struct {
 } rico_probe_authz_diff_t;
 
 int rico_probe_evaluate_multiuser_authz(
-    rico_probe_ctx_t *ctx,
+    const rico_probe_ctx_t *ctx,
     const char *target_host,
     int target_port,
     const char *method,

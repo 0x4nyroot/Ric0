@@ -611,7 +611,7 @@ int rico_probe_param_get_str(const char *json,
                 case 'u':
                     if (isxdigit((unsigned char)val[1]) && isxdigit((unsigned char)val[2]) &&
                         isxdigit((unsigned char)val[3]) && isxdigit((unsigned char)val[4])) {
-                        char hex4[5] = { val[1], val[2], val[3], val[4], '\0' };
+                        const char hex4[5] = { val[1], val[2], val[3], val[4], '\0' };
                         unsigned long cp = strtoul(hex4, NULL, 16);
                         if (cp >= 0x01UL && cp <= 0x7FUL) {
                             out_buf[copied++] = (char)cp;
@@ -1347,7 +1347,7 @@ static size_t rico_url_decode_bounded(const char *src, size_t src_len, char *dst
         if (src[i] == '%' && i + 2 < src_len &&
             isxdigit((unsigned char)src[i + 1]) &&
             isxdigit((unsigned char)src[i + 2])) {
-            char hex[3] = { src[i + 1], src[i + 2], '\0' };
+            const char hex[3] = { src[i + 1], src[i + 2], '\0' };
             unsigned int ch = (unsigned int)strtoul(hex, NULL, 16);
             if (ch == 0) break; /* Do not embed raw NUL inside C string payloads */
             dst[di++] = (char)ch;
@@ -2554,7 +2554,7 @@ static int rico_build_http_req(
 }
 
 int rico_probe_evaluate_multiuser_authz(
-    rico_probe_ctx_t *ctx,
+    const rico_probe_ctx_t *ctx,
     const char *target_host,
     int target_port,
     const char *method,
@@ -3569,7 +3569,7 @@ static void rico_sha1(const uint8_t *data, size_t len, uint8_t digest[20]) {
         h0 += a; h1 += b; h2 += c; h3 += d; h4 += e;
     }
 
-    uint32_t hs[5] = { h0, h1, h2, h3, h4 };
+    const uint32_t hs[5] = { h0, h1, h2, h3, h4 };
     for (int i = 0; i < 5; i++) {
         digest[i * 4]     = (uint8_t)((hs[i] >> 24) & 0xffU);
         digest[i * 4 + 1] = (uint8_t)((hs[i] >> 16) & 0xffU);
@@ -3768,7 +3768,7 @@ int rico_probe_concurrent_http_burst(
         snprintf(out_res->verdict, sizeof(out_res->verdict), "AUTH_REQUIRED_OR_FORBIDDEN");
     } else if (out_res->count_2xx > 1) {
         snprintf(out_res->verdict, sizeof(out_res->verdict), "RACE_CONDITION_MULTIPLE_SUCCESS");
-    } else if (out_res->count_409_429 > 0 && out_res->count_2xx <= 1) {
+    } else if (out_res->count_409_429 > 0) {
         snprintf(out_res->verdict, sizeof(out_res->verdict), "RACE_PROTECTED_IDEMPOTENT");
     } else if (out_res->count_5xx > 0 && out_res->count_2xx == 0) {
         snprintf(out_res->verdict, sizeof(out_res->verdict), "BACKEND_5XX_CONCURRENCY_ERROR");
@@ -4261,7 +4261,7 @@ int rico_probe_ws_exchange(
     size_t mlen = strlen(msg);
     if (mlen > 120U) mlen = 120U;
     uint8_t frame[132];
-    uint8_t mask[4] = { 0x52U, 0x49U, 0x43U, 0x4FU };
+    const uint8_t mask[4] = { 0x52U, 0x49U, 0x43U, 0x4FU };
     frame[0] = 0x81U;
     frame[1] = (uint8_t)(0x80U | (uint8_t)mlen);
     memcpy(frame + 2, mask, 4);
@@ -4910,9 +4910,8 @@ int rico_probe_mutate_live_jwt(
     if (mode == RICO_JWT_MUTATE_SIG_CORRUPT) {
         if (sig_len < 4U) {
             snprintf(sig_b64, sizeof(sig_b64), "corrupted_rric00_sig");
-            sig_len = strlen(sig_b64);
         } else {
-            for (size_t i = 0; i < 4U && i < sig_len; i++) {
+            for (size_t i = 0; i < 4U; i++) {
                 sig_b64[i] = (sig_b64[i] == 'A') ? 'Z' : 'A';
             }
         }

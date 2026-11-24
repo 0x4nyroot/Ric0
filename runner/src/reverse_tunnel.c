@@ -339,14 +339,16 @@ static int read_http_response_headers(rico_socket_t sock, int timeout_ms,
         char *colon = strchr(line, ':');
         if (!colon) continue;
 
-        const char *name_start = line;
-        const char *name_end = colon;
-        while (name_end > name_start && (name_end[-1] == ' ' || name_end[-1] == '\t')) {
-            name_end--;
+        size_t name_len = (size_t)(colon - line);
+        while (name_len > 0U) {
+            if (line[name_len - 1U] != ' ' && line[name_len - 1U] != '\t') {
+                break;
+            }
+            name_len--;
         }
 
-        if ((size_t)(name_end - name_start) == 20U &&
-            ascii_strncasecmp(name_start, "Sec-WebSocket-Accept", 20U) == 0) {
+        if (name_len == 20U &&
+            ascii_strncasecmp(line, "Sec-WebSocket-Accept", 20U) == 0) {
             char *val = colon + 1;
             while (*val == ' ' || *val == '\t') val++;
             size_t vlen = strlen(val);
@@ -795,7 +797,7 @@ void ws_stream_init(rico_ws_stream_t *stream, rico_socket_t sock, bool is_websoc
     stream->is_websocket = is_websocket;
 }
 
-int ws_stream_send_all(rico_ws_stream_t *stream, const uint8_t *data, size_t len, int timeout_ms) {
+int ws_stream_send_all(const rico_ws_stream_t *stream, const uint8_t *data, size_t len, int timeout_ms) {
     if (!stream || stream->sock == RICO_INVALID_SOCKET || (len > 0U && !data)) {
         return RICO_NET_ERR_INVALID_ARG;
     }
@@ -960,7 +962,7 @@ int ws_stream_recv_all(rico_ws_stream_t *stream, uint8_t *buf, size_t len, int t
     return ws_stream_recv_all_deadline(stream, buf, len, deadline_ms);
 }
 
-int ws_stream_send_frame_timeout(rico_ws_stream_t *stream, const frame_header_t *hdr,
+int ws_stream_send_frame_timeout(const rico_ws_stream_t *stream, const frame_header_t *hdr,
                                  const uint8_t *payload, const uint8_t *tag, int timeout_ms)
 {
     if (!stream || stream->sock == RICO_INVALID_SOCKET || !hdr) return RICO_NET_ERR_INVALID_ARG;
@@ -1022,7 +1024,7 @@ int ws_stream_send_frame_timeout(rico_ws_stream_t *stream, const frame_header_t 
     return rc;
 }
 
-int ws_stream_send_frame(rico_ws_stream_t *stream, const frame_header_t *hdr,
+int ws_stream_send_frame(const rico_ws_stream_t *stream, const frame_header_t *hdr,
                          const uint8_t *payload, const uint8_t *tag)
 {
     return ws_stream_send_frame_timeout(stream, hdr, payload, tag, RICO_DEFAULT_NET_TIMEOUT_MS);

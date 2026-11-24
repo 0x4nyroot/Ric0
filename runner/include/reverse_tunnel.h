@@ -80,12 +80,12 @@ typedef struct {
 
 void ws_stream_init(rico_ws_stream_t *stream, rico_socket_t sock, bool is_websocket);
 
-int ws_stream_send_all(rico_ws_stream_t *stream, const uint8_t *data, size_t len, int timeout_ms);
+int ws_stream_send_all(const rico_ws_stream_t *stream, const uint8_t *data, size_t len, int timeout_ms);
 int ws_stream_recv_all(rico_ws_stream_t *stream, uint8_t *buf, size_t len, int timeout_ms);
 
-int ws_stream_send_frame_timeout(rico_ws_stream_t *stream, const frame_header_t *hdr,
+int ws_stream_send_frame_timeout(const rico_ws_stream_t *stream, const frame_header_t *hdr,
                                  const uint8_t *payload, const uint8_t *tag, int timeout_ms);
-int ws_stream_send_frame(rico_ws_stream_t *stream, const frame_header_t *hdr,
+int ws_stream_send_frame(const rico_ws_stream_t *stream, const frame_header_t *hdr,
                          const uint8_t *payload, const uint8_t *tag);
 int ws_stream_recv_frame(rico_ws_stream_t *stream, frame_header_t *hdr,
                          uint8_t *payload_buf, size_t max_payload,
