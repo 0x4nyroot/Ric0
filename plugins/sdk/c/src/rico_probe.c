@@ -4508,11 +4508,11 @@ int rico_probe_h2_grpc_exchange(
 #endif
 
     /* Build HTTP/2 preface + SETTINGS + HEADERS(stream 1) + DATA(gRPC frame, stream 1) */
-    static const char k_h2_preface[24] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+    static const char k_h2_preface[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
     uint8_t wire[4096];
     size_t wpos = 0;
-    memcpy(wire + wpos, k_h2_preface, 24U);
-    wpos += 24U;
+    memcpy(wire + wpos, k_h2_preface, sizeof(k_h2_preface) - 1U);
+    wpos += sizeof(k_h2_preface) - 1U;
 
     /* Client empty SETTINGS frame (type=4, flags=0, stream=0) */
     rico_h2_write_hdr(wire + wpos, 0U, 0x04U, 0x00U, 0U);
