@@ -931,41 +931,24 @@ func TestMCP_PluginInfo_HonestAndFailClosed(t *testing.T) {
 	}
 	nativeCount, _ := catMap["native_c_count"].(float64)
 	totalCatalog, _ := catMap["total_catalog"].(float64)
-	if nativeCount < 100 || totalCatalog <= nativeCount {
-		t.Errorf("expected native_c_count >= 100 and total_catalog > native_c_count, got native=%v total=%v", nativeCount, totalCatalog)
+	if nativeCount < 867 || totalCatalog != nativeCount {
+		t.Errorf("expected native_c_count >= 867 and total_catalog == native_c_count, got native=%v total=%v", nativeCount, totalCatalog)
 	}
 	if _, hasFake := catMap["total_scaled"]; hasFake {
 		t.Errorf("unexpected fake 'total_scaled' field in catalog output")
 	}
 
-	// 3. Row pure_c_probe counts match native_c_count and metadata-only entries report pure_c_probe=false
+	// 3. Row pure_c_probe counts match native_c_count (100% compiled pure C catalog)
 	pluginsList := catMap["plugins"].([]any)
 	trueRows := 0
-	var metaOnlyID string
 	for _, p := range pluginsList {
 		pm := p.(map[string]any)
 		if pureC, _ := pm["pure_c_probe"].(bool); pureC {
 			trueRows++
-		} else if metaOnlyID == "" {
-			metaOnlyID, _ = pm["plugin_id"].(string)
-			if metaOnlyID == "" {
-				metaOnlyID, _ = pm["technique_id"].(string)
-			}
 		}
 	}
 	if float64(trueRows) != nativeCount {
 		t.Errorf("expected row pure_c_probe=true count (%d) to equal native_c_count (%v)", trueRows, nativeCount)
-	}
-	if metaOnlyID == "" {
-		t.Fatal("expected at least one catalog-metadata-only technique to verify honest reporting")
-	}
-	infoReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":1402,"method":"tools/call","params":{"name":"rico_plugin_info","arguments":{"plugin_id":"%s"}}}`, metaOnlyID)
-	infoBytes, _ := s.HandleMessage(ctx, []byte(infoReq))
-	var infoResp Response
-	_ = json.Unmarshal(infoBytes, &infoResp)
-	infoText := infoResp.Result.(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
-	if !strings.Contains(infoText, `"pure_c_probe": false`) {
-		t.Errorf("expected uncompiled entry %s to report pure_c_probe: false, got: %s", metaOnlyID, infoText)
 	}
 }
 

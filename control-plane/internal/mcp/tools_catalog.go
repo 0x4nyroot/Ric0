@@ -45,8 +45,13 @@ func matchesCatalogTactic(entry manifest.MitreTechniqueCatalogEntry, tactic stri
 		return true
 	}
 	lower := strings.ToLower(tactic)
-	return strings.Contains(strings.ToLower(entry.TacticName), lower) ||
-		strings.Contains(strings.ToLower(entry.Tactic), lower)
+	norm := strings.ReplaceAll(lower, "_", " ")
+	tName := strings.ToLower(entry.TacticName)
+	tCode := strings.ToLower(entry.Tactic)
+	return strings.Contains(tName, lower) ||
+		strings.Contains(tCode, lower) ||
+		strings.Contains(tName, norm) ||
+		strings.Contains(tCode, norm)
 }
 
 func matchesCatalogTechnique(catalogKey string, entry manifest.MitreTechniqueCatalogEntry, techniqueID string) bool {
