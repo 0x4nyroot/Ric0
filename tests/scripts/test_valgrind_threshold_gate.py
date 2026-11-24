@@ -181,6 +181,106 @@ class TestValgrindThresholdGate(unittest.TestCase):
         self.assertEqual(len(reports), 1)
         self.assertTrue(reports[0].is_clean)
 
+    def test_valgrind_326_bug_514613_unclosed_still_reachable_clean_passes(self):
+        # Valgrind 3.26.0 Bug #514613: unclosed <still_reachable> before <suppressed>
+        bug_xml = """<?xml version="1.0"?>
+<valgrindoutput>
+  <protocolversion>6</protocolversion>
+  <protocoltool>memcheck</protocoltool>
+  <status><state>FINISHED</state></status>
+  <errorcounts/>
+  <suppcounts>
+    <pair><count>1</count><name>openssl_libcrypto_init_reachable</name></pair>
+  </suppcounts>
+  <leak_summary>
+    <definitely_lost><bytes>0</bytes><blocks>0</blocks></definitely_lost>
+    <indirectly_lost><bytes>0</bytes><blocks>0</blocks></indirectly_lost>
+    <possibly_lost><bytes>0</bytes><blocks>0</blocks></possibly_lost>
+    <still_reachable>
+      <bytes>0</bytes>
+      <blocks>0</blocks>
+    <suppressed>
+      <bytes>56</bytes>
+      <blocks>1</blocks>
+    </suppressed>
+  </leak_summary>
+</valgrindoutput>
+"""
+        xml_path = self._write_file("vg326_clean.xml", bug_xml)
+        report = ValgrindFileReport(xml_path)
+        self.assertTrue(report.parse())
+        self.assertTrue(report.is_clean)
+        self.assertEqual(report.error_count, 0)
+
+    def test_valgrind_326_bug_514613_with_real_leak_still_fails(self):
+        # Bug #514613 recovery must NEVER hide a real leak in <error>
+        bug_with_leak_xml = """<?xml version="1.0"?>
+<valgrindoutput>
+  <protocolversion>6</protocolversion>
+  <protocoltool>memcheck</protocoltool>
+  <error>
+    <unique>0x1</unique>
+    <tid>1</tid>
+    <kind>Leak_DefinitelyLost</kind>
+    <xwhat>
+      <text>64 bytes in 1 blocks are definitely lost in loss record 1 of 1</text>
+      <leakedbytes>64</leakedbytes>
+      <leakedblocks>1</leakedblocks>
+    </xwhat>
+  </error>
+  <leak_summary>
+    <still_reachable>
+      <bytes>0</bytes>
+      <blocks>0</blocks>
+    <still_reachable>
+  </leak_summary>
+</valgrindoutput>
+"""
+        xml_path = self._write_file("vg326_leak.xml", bug_with_leak_xml)
+        report = ValgrindFileReport(xml_path)
+        self.assertTrue(report.parse())
+        self.assertFalse(report.is_clean)
+        self.assertEqual(report.error_count, 1)
+        self.assertEqual(report.definitely_lost, 64)
+
+    def test_valgrind_326_bug_514613_orphan_still_reachable_close_passes(self):
+        # Valgrind 3.26.0 Bug #514613 variant: orphan </still_reachable> when still_reachable == 0 and suppressed > 0
+        bug_xml = """<?xml version="1.0"?>
+<valgrindoutput>
+  <protocolversion>6</protocolversion>
+  <protocoltool>memcheck</protocoltool>
+  <status><state>FINISHED</state></status>
+  <errorcounts/>
+  <suppcounts>
+    <pair><count>1</count><name>openssl_libcrypto_init_reachable</name></pair>
+  </suppcounts>
+  <leak_summary>
+    <definitely_lost><bytes>0</bytes><blocks>0</blocks></definitely_lost>
+    <indirectly_lost><bytes>0</bytes><blocks>0</blocks></indirectly_lost>
+    <possibly_lost><bytes>0</bytes><blocks>0</blocks></possibly_lost>
+  </still_reachable>
+    <suppressed><bytes>56</bytes><blocks>1</blocks></suppressed>
+  </leak_summary>
+</valgrindoutput>
+"""
+        xml_path = self._write_file("vg326_orphan_close.xml", bug_xml)
+        report = ValgrindFileReport(xml_path)
+        self.assertTrue(report.parse())
+        self.assertTrue(report.is_clean)
+        self.assertEqual(report.error_count, 0)
+
+    def test_non_bug514613_malformed_error_tag_still_fails_closed(self):
+        bad_xml = """<?xml version="1.0"?>
+<valgrindoutput>
+  <error>
+    <kind>Leak_DefinitelyLost</kind>
+</valgrindoutput>
+"""
+        xml_path = self._write_file("bad_error.xml", bad_xml)
+        report = ValgrindFileReport(xml_path)
+        self.assertFalse(report.parse())
+        self.assertFalse(report.is_clean)
+
     def test_github_step_summary_output(self):
         xml_clean = self._write_file("clean.xml", SAMPLE_CLEAN_XML)
         xml_leak = self._write_file("leak.xml", SAMPLE_DEFINITE_LEAK_XML)

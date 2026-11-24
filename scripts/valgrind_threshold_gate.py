@@ -10,9 +10,168 @@ Desteklenen Modlar:
 """
 
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 from typing import Dict, List, Optional, Tuple
+
+
+_LEAK_SUMMARY_CHILDREN = frozenset({
+    "definitely_lost",
+    "indirectly_lost",
+    "possibly_lost",
+    "still_reachable",
+    "suppressed",
+    "definitelylost",
+    "indirectlylost",
+    "possiblylost",
+    "stillreachable",
+})
+
+_VALGRIND_TOP_LEVEL_TAGS = frozenset({
+    "status",
+    "error",
+    "errorcounts",
+    "suppcounts",
+    "leak_summary",
+    "valgrindoutput",
+})
+
+_STILL_REACHABLE_TYPOS = frozenset({
+    "stillreachable",
+    "reachable",
+    "still-reachable",
+    "still_reach",
+})
+
+
+def _repair_valgrind_326_leak_summary(xml_text: str) -> Optional[str]:
+    """
+    Narrow workaround for upstream Valgrind 3.26.0 Bug #514613
+    ("Unclosed leak_summary/still_reachable tag in xml output").
+
+    Only repairs unclosed/mismatched <still_reachable> or <leak_summary> tags
+    inside a complete <valgrindoutput>...</valgrindoutput> document.
+    Never modifies <error>, <xwhat>, or <stack> elements, and refuses to alter
+    truncated or otherwise corrupted XML so genuine failures remain fail-closed.
+    """
+    if "<valgrindoutput>" not in xml_text or "</valgrindoutput>" not in xml_text:
+        return None
+    if "<leak_summary>" not in xml_text and "<still_reachable>" not in xml_text:
+        return None
+
+    token_re = re.compile(r"<(/?)([A-Za-z0-9_:-]+)([^>]*)>")
+    out_parts: List[str] = []
+    pos = 0
+    in_leak_summary = False
+    stack: List[str] = []
+    changed = False
+
+    for match in token_re.finditer(xml_text):
+        start, end = match.span()
+        is_close = match.group(1) == "/"
+        tag = match.group(2)
+        rest = match.group(3)
+        is_self_closing = rest.rstrip().endswith("/")
+        raw = match.group(0)
+
+        out_parts.append(xml_text[pos:start])
+        pos = end
+
+        if not in_leak_summary:
+            if not is_close and not is_self_closing and tag == "leak_summary":
+                in_leak_summary = True
+                stack = ["leak_summary"]
+            out_parts.append(raw)
+            continue
+
+        if is_self_closing:
+            out_parts.append(raw)
+            continue
+
+        if not is_close:
+            if tag in _VALGRIND_TOP_LEVEL_TAGS and tag != "leak_summary":
+                if stack and stack[-1] == "still_reachable":
+                    out_parts.append("</still_reachable>")
+                    stack.pop()
+                    changed = True
+                if stack and stack[-1] == "leak_summary":
+                    out_parts.append("</leak_summary>")
+                    stack.pop()
+                    in_leak_summary = False
+                    changed = True
+                out_parts.append(raw)
+                continue
+
+            if tag == "still_reachable" and stack and stack[-1] == "still_reachable":
+                # Missing '/' on closing tag: <still_reachable> instead of </still_reachable>
+                out_parts.append("</still_reachable>")
+                stack.pop()
+                changed = True
+                continue
+
+            if tag in _LEAK_SUMMARY_CHILDREN and stack and stack[-1] == "still_reachable":
+                out_parts.append("</still_reachable>")
+                stack.pop()
+                changed = True
+
+            stack.append(tag)
+            out_parts.append(raw)
+        else:
+            if stack and stack[-1] == tag:
+                stack.pop()
+                out_parts.append(raw)
+                if tag == "leak_summary":
+                    in_leak_summary = False
+            elif tag == "leak_summary" and "leak_summary" in stack:
+                if stack[-1] == "still_reachable":
+                    out_parts.append("</still_reachable>")
+                    stack.pop()
+                    changed = True
+                if stack and stack[-1] == "leak_summary":
+                    stack.pop()
+                    in_leak_summary = False
+                out_parts.append(raw)
+            elif tag == "valgrindoutput":
+                if stack and stack[-1] == "still_reachable":
+                    out_parts.append("</still_reachable>")
+                    stack.pop()
+                    changed = True
+                if stack and stack[-1] == "leak_summary":
+                    out_parts.append("</leak_summary>")
+                    stack.pop()
+                    in_leak_summary = False
+                    changed = True
+                out_parts.append(raw)
+            elif stack and stack[-1] == "still_reachable" and tag in _STILL_REACHABLE_TYPOS:
+                out_parts.append("</still_reachable>")
+                stack.pop()
+                changed = True
+            elif tag == "still_reachable" and stack == ["leak_summary"]:
+                # Orphan </still_reachable> emitted when still_reachable == 0 and suppressed > 0
+                changed = True
+            else:
+                # Unknown mismatch: leave untouched so ET.fromstring fails closed
+                out_parts.append(raw)
+
+    out_parts.append(xml_text[pos:])
+    if not changed:
+        return None
+    return "".join(out_parts)
+
+
+def _format_parse_error_context(content: str, err: Exception) -> str:
+    msg = str(err)
+    m = re.search(r"line\s+(\d+)", msg)
+    if not m:
+        return msg
+    lineno = int(m.group(1))
+    lines = content.splitlines()
+    lo = max(1, lineno - 4)
+    hi = min(len(lines), lineno + 2)
+    snippet = " | ".join(f"L{idx}: {lines[idx - 1].strip()}" for idx in range(lo, hi + 1))
+    return f"{msg} [{snippet}]"
+
 
 class ValgrindFileReport:
     def __init__(self, file_path: str):
@@ -33,21 +192,26 @@ class ValgrindFileReport:
             tree = ET.parse(self.file_path)
             roots.append(tree.getroot())
         except Exception as e:
-            # Multi-process fork / trailing junk recovery:
-            # Extract all complete <valgrindoutput>...</valgrindoutput> blocks
+            # Multi-process fork / Valgrind 3.26.0 Bug #514613 recovery:
+            # Extract all complete <valgrindoutput>...</valgrindoutput> blocks,
+            # repairing only unclosed/mismatched <still_reachable>/<leak_summary> tags.
             try:
                 with open(self.file_path, "r", encoding="utf-8", errors="replace") as f:
                     content = f.read()
-                import re
                 blocks = re.findall(r"<valgrindoutput>.*?</valgrindoutput>", content, re.DOTALL)
                 for b in blocks:
                     try:
                         roots.append(ET.fromstring(b))
                     except Exception:
-                        pass
+                        repaired = _repair_valgrind_326_leak_summary(b)
+                        if repaired is not None:
+                            try:
+                                roots.append(ET.fromstring(repaired))
+                            except Exception:
+                                pass
                 if not roots:
                     self.parse_success = False
-                    self.parse_error = str(e)
+                    self.parse_error = _format_parse_error_context(content, e)
                     return False
             except Exception as read_err:
                 self.parse_success = False
