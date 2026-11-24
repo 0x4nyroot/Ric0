@@ -103,13 +103,13 @@ func TestUnifiedCatalog_Registration(t *testing.T) {
 	if Phase14ACatalog["T1543.001"].Name != "Launch Agent and User Daemon Persistence Audit Probe" {
 		t.Errorf("unexpected Phase14A T1543.001 Name: %q", Phase14ACatalog["T1543.001"].Name)
 	}
-	for _, id := range []string{"T1082", "T1552.005", "T1046", "T1071.001", "T1190", "T1539", "T1557.002", "T1498.001", "T1003.006", "T1578.004", "plugin-appsec-001-waf_smuggling_clte", "plugin-appsec-101-saml_xsw_signature_wrapping", "plugin-appsec-200-jwt_public_key_as_hmac_secret", "plugin-appsec-201-http10_downgrade_hostless_smuggle", "plugin-appsec-350-api_deprecated_v0_shadow_route"} {
+	for _, id := range []string{"T1082", "T1552.005", "T1046", "T1071.001", "T1190", "T1539", "T1557.002", "T1498.001", "T1003.006", "T1578.004", "T1484.001", "plugin-appsec-001-waf_smuggling_clte", "plugin-appsec-101-saml_xsw_signature_wrapping", "plugin-appsec-200-jwt_public_key_as_hmac_secret", "plugin-appsec-201-http10_downgrade_hostless_smuggle", "plugin-appsec-350-api_deprecated_v0_shadow_route"} {
 		if !IsNativeCProbe(id) {
 			t.Errorf("expected IsNativeCProbe(%q) == true", id)
 		}
 	}
-	if IsNativeCProbe("T1484.001") || IsNativeCProbe("T9999") {
-		t.Errorf("expected uncompiled Phase14A stub T1484.001 and unknown T9999 to return IsNativeCProbe == false")
+	if IsNativeCProbe("T9999") {
+		t.Errorf("expected unknown T9999 to return IsNativeCProbe == false")
 	}
 }
 
@@ -250,6 +250,33 @@ func TestBatch5Catalog_Registration(t *testing.T) {
 	assertBatchPreservedInUnified(t, "Batch5", Batch5Catalog)
 	if IsBatch5Technique("T9999") {
 		t.Errorf("expected IsBatch5Technique(T9999) to be false")
+	}
+}
+
+func TestBatch6Catalog_Registration(t *testing.T) {
+	if len(Batch6Catalog) != 97 {
+		t.Fatalf("expected exactly 97 Batch 6 techniques, got %d", len(Batch6Catalog))
+	}
+	for techID, entry := range Batch6Catalog {
+		if techID != entry.TechniqueID {
+			t.Errorf("mismatched key %s != %s", techID, entry.TechniqueID)
+		}
+		if entry.Tactic == "" || entry.TacticName == "" || entry.Name == "" || entry.Category == "" {
+			t.Errorf("incomplete catalog entry for Batch 6 technique %s", techID)
+		}
+		if entry.Phase != "Batch6" {
+			t.Errorf("expected Phase 'Batch6' for technique %s, got %s", techID, entry.Phase)
+		}
+		if !IsBatch6Technique(techID) {
+			t.Errorf("expected IsBatch6Technique(%s) to be true", techID)
+		}
+	}
+	assertBatchPreservedInUnified(t, "Batch6", Batch6Catalog)
+	if IsBatch6Technique("T9999") {
+		t.Errorf("expected IsBatch6Technique(T9999) to be false")
+	}
+	if CountNativeCProbes() != len(GetUnifiedCatalog()) {
+		t.Errorf("expected 100%% native C coverage (%d), got %d", len(GetUnifiedCatalog()), CountNativeCProbes())
 	}
 }
 
