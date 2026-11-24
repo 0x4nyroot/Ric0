@@ -5,6 +5,11 @@
 #include <stddef.h>
 #include <sys/types.h>
 
+#if defined(_MSC_VER) && !defined(RICO_PID_T_DEFINED)
+#define RICO_PID_T_DEFINED
+typedef int pid_t;
+#endif
+
 void secure_wipe(void *v, size_t n);
 void runner_set_child_pid(pid_t pid);
 void runner_terminate_tracked_child(void);

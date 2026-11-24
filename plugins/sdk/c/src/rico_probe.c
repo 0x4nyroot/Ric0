@@ -9,16 +9,22 @@
 #include <time.h>
 
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#ifndef SECURITY_WIN32
 #define SECURITY_WIN32
+#endif
 #include <security.h>
 #include <schannel.h>
 #include <io.h>
 typedef SSIZE_T ssize_t;
+#ifndef close
 #define close closesocket
+#endif
 
 static void ensure_winsock_initialized(void) {
     static int s_init = 0;
@@ -1270,8 +1276,8 @@ static int rico_stage_authenticated_request(
 static void rico_set_socket_timeout(int sock, uint32_t timeout_ms) {
 #if defined(_WIN32)
     DWORD tv_ms = (DWORD)timeout_ms;
-    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv_ms, sizeof(tv_ms));
-    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv_ms, sizeof(tv_ms));
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv_ms, (int)sizeof(tv_ms));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv_ms, (int)sizeof(tv_ms));
 #else
     struct timeval tv;
     tv.tv_sec = (time_t)(timeout_ms / 1000U);
@@ -4338,7 +4344,7 @@ int rico_probe_ws_exchange(
     } else
 #endif
     {
-        (void)send(sock, (const char *)close_f, sizeof(close_f), 0);
+        (void)send(sock, (const char *)close_f, (int)sizeof(close_f), 0);
     }
     close(sock);
     return RICO_PROBE_OK;
@@ -4601,7 +4607,7 @@ int rico_probe_h2_grpc_exchange(
                 if (is_tls && tls.ssl) (void)tls.fn_write(tls.ssl, ack, sizeof(ack));
                 else
 #endif
-                (void)send(sock, (const char *)ack, sizeof(ack), 0);
+                (void)send(sock, (const char *)ack, (int)sizeof(ack), 0);
             }
             if (ftype == 0x01U && sid == 1U) {
                 out_resp->response_headers_ok = true;
@@ -4635,7 +4641,7 @@ int rico_probe_h2_grpc_exchange(
     } else
 #endif
     {
-        (void)send(sock, (const char *)goaway, sizeof(goaway), 0);
+        (void)send(sock, (const char *)goaway, (int)sizeof(goaway), 0);
     }
     close(sock);
     return RICO_PROBE_OK;

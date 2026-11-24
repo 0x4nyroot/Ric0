@@ -404,6 +404,27 @@ static void test_win_registry_and_large_env(void) {
     /* 1. Verify registry NUL-termination on uninitialized stack buffer + HKU / invalid root */
     char reg_buf[128];
     memset(reg_buf, 'Z', sizeof(reg_buf));
+#if defined(_WIN32)
+    int r_rc = rico_probe_read_reg_str(RICO_REG_HKLM,
+                                       "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
+                                       "ProductName",
+                                       reg_buf,
+                                       sizeof(reg_buf));
+    assert(r_rc == RICO_PROBE_OK);
+    assert(reg_buf[0] != '\0');
+    assert(strlen(reg_buf) < sizeof(reg_buf));
+    assert(rico_probe_read_reg_str(RICO_REG_HKU,
+                                   "SOFTWARE\\Rric00NonExistentKey_FailClosed",
+                                   "MissingValue",
+                                   reg_buf,
+                                   sizeof(reg_buf)) != RICO_PROBE_OK);
+    assert(reg_buf[0] == '\0');
+    assert(rico_probe_read_reg_str((rico_reg_root_t)99,
+                                   "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
+                                   "ProductName",
+                                   reg_buf,
+                                   sizeof(reg_buf)) != RICO_PROBE_OK);
+#else
     int r_rc = rico_probe_read_reg_str(RICO_REG_HKLM,
                                        "SYSTEM\\CurrentControlSet\\Services\\NTDS\\Parameters",
                                        "Root Domain",
@@ -421,6 +442,7 @@ static void test_win_registry_and_large_env(void) {
                                    "Root Domain",
                                    reg_buf,
                                    sizeof(reg_buf)) != RICO_PROBE_OK);
+#endif
 
 #if !defined(_WIN32)
     /* 2. Verify >1024-byte inherited PATH is preserved without truncation/drop */

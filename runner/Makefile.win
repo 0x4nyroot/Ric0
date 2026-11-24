@@ -7,10 +7,10 @@
 CC = cl.exe
 LINK = link.exe
 
-CFLAGS = /nologo /W4 /WX /std:c11 /O2 /Iinclude /Iinclude/crypto /D_CRT_SECURE_NO_WARNINGS /DWIN32_LEAN_AND_MEAN
-ASAN_CFLAGS = /nologo /W4 /WX /std:c11 /Zi /fsanitize=address /MD /Iinclude /Iinclude/crypto /D_CRT_SECURE_NO_WARNINGS /DWIN32_LEAN_AND_MEAN
+CFLAGS = /nologo /W4 /WX /std:c11 /O2 /Iinclude /Iinclude/crypto /I..\plugins\sdk\c\include /D_CRT_SECURE_NO_WARNINGS /DWIN32_LEAN_AND_MEAN
+ASAN_CFLAGS = /nologo /W4 /WX /std:c11 /Zi /fsanitize=address /MD /Iinclude /Iinclude/crypto /I..\plugins\sdk\c\include /D_CRT_SECURE_NO_WARNINGS /DWIN32_LEAN_AND_MEAN
 
-LIBS = ws2_32.lib iphlpapi.lib advapi32.lib user32.lib
+LIBS = ws2_32.lib iphlpapi.lib secur32.lib advapi32.lib user32.lib
 
 CRYPTO_SRC = src\crypto\monocypher.c src\crypto\monocypher-ed25519.c src\crypto.c
 HAL_WIN_SRC = src\hal\windows\hal_windows_process.c src\hal\windows\hal_windows_net.c src\hal\windows\hal_windows_memory.c src\hal\windows\hal_windows_time.c src\hal\windows\hal_windows_interface.c
@@ -39,7 +39,7 @@ $(RUNNER_BIN): src\main.c $(COMMON_WIN_SRC)
 	@if not exist bin mkdir bin
 	$(CC) $(CFLAGS) $** /Fe:$@ $(LIBS)
 
-$(TEST_HAL_BIN): tests\test_hal_windows_mock.c src\arena.c src\cleanup.c src\executor.c $(HAL_WIN_SRC)
+$(TEST_HAL_BIN): tests\test_hal_windows_mock.c src\arena.c src\cleanup.c src\executor.c src\rico_probe.c $(HAL_WIN_SRC)
 	@if not exist bin mkdir bin
 	$(CC) $(ASAN_CFLAGS) $** /Fe:$@ $(LIBS)
 

@@ -94,7 +94,9 @@ static BOOL WINAPI hal_windows_ctrl_handler(DWORD ctrl_type) {
                 g_hal_emergency_cleanup_cb();
             }
             ExitProcess((UINT)(128 + ctrl_type));
+#if !defined(_MSC_VER)
             return TRUE;
+#endif
         default:
             return FALSE;
     }
