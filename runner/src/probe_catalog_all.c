@@ -526,7 +526,10 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "../../plugins/persistence/t1037_004_rc_scripts_linux/probe.c"
 #include "../../plugins/persistence/t1037_005_startup_items_linux/probe.c"
 
-/* 100 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
+/* Parti 6 (97 Native C11 MITRE Probes completing 100% Unified Catalog) */
+#include "probe_catalog_batch6.inc"
+
+/* 400 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
 void rico_probe_catalog_register_all(void) {
@@ -919,6 +922,9 @@ void rico_probe_catalog_register_all(void) {
     probe_engine_register(&g_probe_t1037_004);
     probe_engine_register(&g_probe_t1037_005);
 
-    /* 100 AppSec Probes registered after core MITRE matrix */
+    /* Parti 6: 97 MITRE ATT&CK Probes completing 100% native C coverage */
+    rico_probe_catalog_register_batch6();
+
+    /* 400 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
 }

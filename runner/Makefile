@@ -107,19 +107,19 @@ $(OBJ_DIR)/%.o: src/%.c | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_appsec.inc ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
+$(OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(ASAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_appsec.inc ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
+$(ASAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(ASAN_CFLAGS) -c $< -o $@
 
-$(CLANG_ASAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_appsec.inc ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
+$(CLANG_ASAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CLANG_BIN) $(CLANG_ASAN_CFLAGS) -c $< -o $@
 
-$(CLANG_UBSAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_appsec.inc ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
+$(CLANG_UBSAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CLANG_BIN) $(CLANG_UBSAN_CFLAGS) -c $< -o $@
 
