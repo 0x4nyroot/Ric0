@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"runtime"
@@ -125,14 +126,14 @@ func validateBenchConfig(cfg BenchConfig) error {
 	if cfg.QueueCap <= 0 {
 		return errors.New("queue-cap must be > 0")
 	}
-	if cfg.Chunks <= 0 {
-		return errors.New("chunks must be > 0")
+	if cfg.Chunks <= 0 || cfg.Chunks > math.MaxUint32 {
+		return errors.New("chunks must be between 1 and MaxUint32")
 	}
 	if cfg.ChunkBytes <= 0 {
 		return errors.New("chunk-bytes must be > 0")
 	}
-	if cfg.PoolMaxConns <= 0 {
-		return errors.New("pool-max-conns must be > 0")
+	if cfg.PoolMaxConns <= 0 || cfg.PoolMaxConns > math.MaxInt32 {
+		return errors.New("pool-max-conns must be between 1 and MaxInt32")
 	}
 	if cfg.Mode != "wire-memory" && cfg.Mode != "postgres-5099" {
 		return fmt.Errorf("unsupported --mode %q (want wire-memory or postgres-5099)", cfg.Mode)
@@ -397,7 +398,9 @@ func dialWireBenchAgent(
 					copy(buf, []byte(fmt.Sprintf(`{"task":"%s","chunk":%d}`, assign.TaskID, c)))
 					sum := sha256.Sum256(buf)
 					shaHex := hex.EncodeToString(sum[:])
-					sig, signErr := protocol.SignEvidenceAttestation(attPriv, assign.TaskID, uint32(c), shaHex)
+					chunkIdx := uint32(c)         // #nosec G115 - loop index bounded by validated chunks
+					totalChunks := uint32(chunks) // #nosec G115 - validated positive chunks <= MaxUint32
+					sig, signErr := protocol.SignEvidenceAttestation(attPriv, assign.TaskID, chunkIdx, shaHex)
 					if signErr != nil {
 						return
 					}
@@ -407,7 +410,7 @@ func dialWireBenchAgent(
 						flags = protocol.FlagLastChunk
 					}
 					if err := sendEncrypted(protocol.FrameEvidenceStream, flags, protocol.EvidenceChunkPayload{
-						TaskID: assign.TaskID, ChunkIndex: uint32(c), TotalChunks: uint32(chunks),
+						TaskID: assign.TaskID, ChunkIndex: chunkIdx, TotalChunks: totalChunks,
 						IsLastChunk: isLast, SHA256Checksum: shaHex, Data: buf,
 						AttestationPublicKey: attPub, AttestationSignature: sig,
 					}); err != nil {
@@ -733,6 +736,7 @@ func runPostgresLoadBench(cfg BenchConfig) (*BenchmarkReport, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
+	poolMaxConns := int32(cfg.PoolMaxConns) // #nosec G115 - validated <= MaxInt32 in validateBenchConfig
 	dbCfg := store.Config{
 		Host:         cfg.DBHost,
 		Port:         cfg.DBPort,
@@ -740,7 +744,7 @@ func runPostgresLoadBench(cfg BenchConfig) (*BenchmarkReport, error) {
 		User:         cfg.DBUser,
 		Password:     cfg.DBPass,
 		SSLMode:      cfg.DBSSLMode,
-		PoolMaxConns: int32(cfg.PoolMaxConns),
+		PoolMaxConns: poolMaxConns,
 	}
 	pool, err := store.NewPostgresPool(ctx, dbCfg)
 	if err != nil {

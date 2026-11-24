@@ -27,7 +27,6 @@ import (
 
 type simRunnerBehavior struct {
 	blockUntilRevoke bool
-	rejectBadScope   bool
 	localIPs         []string
 	expectedBindIP   string
 	taskDelay        time.Duration

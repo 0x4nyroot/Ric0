@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rric00/control-plane/internal/jobqueue"
@@ -167,7 +168,7 @@ func (c *CampaignCoordinator) ExecuteCampaign(ctx context.Context, cfg CampaignC
 		failedRuns      int
 		queuedRuns      int
 		tacticCoverage  = make(map[string]int)
-		aborted         bool
+		aborted         atomic.Bool
 	)
 
 	timeoutPerRun := cfg.TimeoutPerRun
@@ -176,22 +177,23 @@ func (c *CampaignCoordinator) ExecuteCampaign(ctx context.Context, cfg CampaignC
 	}
 
 	// 4. Dispatch tasks across targets and plugins
+dispatchLoop:
 	for _, target := range cfg.Targets {
 		for _, plugin := range resolvedPlugins {
-			if aborted {
-				break
+			if aborted.Load() {
+				break dispatchLoop
 			}
 
 			select {
 			case <-ctx.Done():
-				aborted = true
-				break
+				aborted.Store(true)
+				break dispatchLoop
 			case sem <- struct{}{}:
 			}
 
-			if aborted {
+			if aborted.Load() {
 				<-sem
-				break
+				break dispatchLoop
 			}
 
 			go func(t CampaignTarget, p *pluginengine.RegisteredPlugin) {
@@ -221,7 +223,7 @@ func (c *CampaignCoordinator) ExecuteCampaign(ctx context.Context, cfg CampaignC
 					if isViolation {
 						scopeViolations++
 						if cfg.StopOnViolation {
-							aborted = true
+							aborted.Store(true)
 						}
 					} else {
 						failedRuns++
@@ -262,7 +264,7 @@ func (c *CampaignCoordinator) ExecuteCampaign(ctx context.Context, cfg CampaignC
 
 	finishedTime := time.Now()
 	finalStatus := store.CampaignStatusCompleted
-	if aborted || (scopeViolations > 0 && cfg.StopOnViolation) {
+	if aborted.Load() || (scopeViolations > 0 && cfg.StopOnViolation) {
 		finalStatus = store.CampaignStatusAborted
 	}
 

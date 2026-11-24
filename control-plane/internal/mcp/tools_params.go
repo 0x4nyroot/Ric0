@@ -139,21 +139,6 @@ func parseProbeParamsMap(raw any) (map[string]any, error) {
 	}
 }
 
-func parseProbeParams(raw any) (string, error) {
-	m, err := parseProbeParamsMap(raw)
-	if err != nil {
-		return "", err
-	}
-	if len(m) == 0 {
-		return "", nil
-	}
-	encoded, err := marshalJSONNoEscapeHTML(m)
-	if err != nil {
-		return "", fmt.Errorf("failed encoding parameters object: %w", err)
-	}
-	return encoded, nil
-}
-
 func parseTimeoutArg(raw any, defaultSec int) int {
 	if raw == nil {
 		return defaultSec

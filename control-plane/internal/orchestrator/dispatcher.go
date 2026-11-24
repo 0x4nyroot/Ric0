@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"strings"
 	"sync"
@@ -494,10 +495,13 @@ func (s *WireSession) ReceiveHeartbeatAck() (time.Duration, error) {
 
 	rtt := time.Duration(0)
 	if len(plaintext) >= 8 {
-		sentMicro := int64(binary.BigEndian.Uint64(plaintext[:8]))
-		nowMicro := time.Now().UnixMicro()
-		if nowMicro >= sentMicro {
-			rtt = time.Duration(nowMicro-sentMicro) * time.Microsecond
+		sentRaw := binary.BigEndian.Uint64(plaintext[:8])
+		if sentRaw <= math.MaxInt64 {
+			sentMicro := int64(sentRaw) // #nosec G115 - bounded by math.MaxInt64
+			nowMicro := time.Now().UnixMicro()
+			if nowMicro >= sentMicro {
+				rtt = time.Duration(nowMicro-sentMicro) * time.Microsecond
+			}
 		}
 	}
 

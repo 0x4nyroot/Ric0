@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -419,7 +420,11 @@ func (s *Server) runCampaignViaCluster(
 		}
 		tgt.Zone = resolvedZone
 	}
-	conc := int32(parseTimeoutArg(args["max_concurrency"], 8))
+	concVal := parseTimeoutArg(args["max_concurrency"], 8)
+	if concVal > math.MaxInt32 {
+		concVal = math.MaxInt32
+	}
+	conc := int32(concVal) // #nosec G115 - clamped to [1, math.MaxInt32]
 	termAfterRun, _ := args["terminate_after_run"].(bool)
 
 	var campUUID string
@@ -542,13 +547,18 @@ func (s *Server) fetchClusterStatus(ctx context.Context, zone string) (map[strin
 		})
 	}
 
+	totalSlaves := len(visibleSlaves)
+	if totalSlaves > math.MaxInt32 {
+		totalSlaves = math.MaxInt32
+	}
+	totalSlaves32 := int32(totalSlaves) // #nosec G115 - clamped to [0, math.MaxInt32]
 	return map[string]any{
 		"master_id":               st.GetMasterId(),
 		"master_scope_pubkey_hex": st.GetMasterScopePubkeyHex(),
 		"mandatory_db_port":       st.GetMandatoryDbPort(),
 		"db_connected":            st.GetDbConnected(),
 		"worm_chain_tip":          st.GetWormChainTip(),
-		"total_slaves":            int32(len(visibleSlaves)),
+		"total_slaves":            totalSlaves32,
 		"healthy_slaves":          healthySlaves,
 		"total_runners":           totalRunners,
 		"slaves":                  slavesOut,

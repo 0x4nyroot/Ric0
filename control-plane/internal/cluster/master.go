@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/url"
 	"os"
@@ -38,6 +39,16 @@ const (
 	maxCampaignConcurrency     = 64
 	defaultCampaignConcurrency = 8
 )
+
+func clampInt32(n int) int32 {
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if n < math.MinInt32 {
+		return math.MinInt32
+	}
+	return int32(n) // #nosec G115 - clamped to [math.MinInt32, math.MaxInt32]
+}
 
 // MasterConfig configures the Master Control Plane gRPC mTLS cluster coordinator.
 type MasterConfig struct {
@@ -933,7 +944,7 @@ func (m *MasterServer) RunRemoteCampaign(ctx context.Context, req *ricov3.Remote
 	return &ricov3.RemoteCampaignResponse{
 		CampaignId:        campaignID,
 		Status:            string(finalStatus),
-		TotalRuns:         int32(len(results)),
+		TotalRuns:         clampInt32(len(results)),
 		CompletedRuns:     completed,
 		FailedRuns:        failed,
 		ScopeViolations:   scopeViolations,
@@ -1066,7 +1077,7 @@ func (m *MasterServer) GetClusterStatus(ctx context.Context, req *ricov3.Cluster
 		if st.GetHealthy() {
 			healthyCount++
 		}
-		runnerCount += int32(len(st.GetRunners()))
+		runnerCount += clampInt32(len(st.GetRunners()))
 	}
 
 	dbConnected := true
@@ -1084,10 +1095,10 @@ func (m *MasterServer) GetClusterStatus(ctx context.Context, req *ricov3.Cluster
 	return &ricov3.ClusterStatusResponse{
 		MasterId:             m.cfg.MasterID,
 		MasterScopePubkeyHex: hex.EncodeToString(m.tokenSigner.PublicKey()),
-		MandatoryDbPort:      int32(m.cfg.DBPort),
+		MandatoryDbPort:      clampInt32(m.cfg.DBPort),
 		DbConnected:          dbConnected,
 		WormChainTip:         wormTip,
-		TotalSlaves:          int32(len(slavesSnapshot)),
+		TotalSlaves:          clampInt32(len(slavesSnapshot)),
 		HealthySlaves:        healthyCount,
 		TotalRunners:         runnerCount,
 		Slaves:               slavesSnapshot,
@@ -1220,7 +1231,7 @@ func (m *MasterServer) pickEligibleSlave(zone, slaveID, runnerTargetIP, preferre
 			idleMatches = append(idleMatches, scored{
 				cs:          cs,
 				runner:      cp,
-				active:      active + int32(m.reservedRunners[sessID]),
+				active:      active + clampInt32(m.reservedRunners[sessID]),
 				exactTarget: exact,
 			})
 		}

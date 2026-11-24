@@ -130,7 +130,7 @@ func LoadConfigFromEnv() (Config, error) {
 		if err != nil || parsedMax <= 0 {
 			return Config{}, fmt.Errorf("invalid RICO_DB_POOL_MAX_CONNS value '%s': must be positive integer", maxStr)
 		}
-		poolMaxConns = int32(parsedMax)
+		poolMaxConns = int32(parsedMax) // #nosec G115 - ParseInt bitSize=32 guarantees int32 bounds
 	}
 
 	var poolMinConns int32
@@ -139,7 +139,7 @@ func LoadConfigFromEnv() (Config, error) {
 		if err != nil || parsedMin < 0 {
 			return Config{}, fmt.Errorf("invalid RICO_DB_POOL_MIN_CONNS value '%s': must be non-negative integer", minStr)
 		}
-		poolMinConns = int32(parsedMin)
+		poolMinConns = int32(parsedMin) // #nosec G115 - ParseInt bitSize=32 guarantees int32 bounds
 	}
 
 	var maxLifetime time.Duration

@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"os/signal"
@@ -212,9 +213,15 @@ func main() {
 			case "db-sslmode":
 				cfg.SSLMode = *sslMode
 			case "db-pool-max-conns":
-				cfg.PoolMaxConns = int32(*dbPoolMaxConns)
+				if *dbPoolMaxConns <= 0 || *dbPoolMaxConns > math.MaxInt32 {
+					log.Fatalf("[FATAL] Invalid --db-pool-max-conns value: %d", *dbPoolMaxConns)
+				}
+				cfg.PoolMaxConns = int32(*dbPoolMaxConns) // #nosec G115 - bounds checked against [1, math.MaxInt32]
 			case "db-pool-min-conns":
-				cfg.PoolMinConns = int32(*dbPoolMinConns)
+				if *dbPoolMinConns < 0 || *dbPoolMinConns > math.MaxInt32 {
+					log.Fatalf("[FATAL] Invalid --db-pool-min-conns value: %d", *dbPoolMinConns)
+				}
+				cfg.PoolMinConns = int32(*dbPoolMinConns) // #nosec G115 - bounds checked against [0, math.MaxInt32]
 			}
 		})
 

@@ -172,7 +172,7 @@ func SaveTokenSignerToFile(keyPath string, signer *TokenSigner) error {
 
 func writePubKeySibling(keyPath string, pubHex string) error {
 	pubPath := keyPath + ".pub"
-	if err := os.WriteFile(pubPath, []byte(pubHex+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(pubPath, []byte(pubHex+"\n"), 0o600); err != nil {
 		return fmt.Errorf("write scope public key file %s: %w", pubPath, err)
 	}
 	return nil

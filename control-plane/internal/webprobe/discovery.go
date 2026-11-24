@@ -126,12 +126,14 @@ func newDiscoveryHTTPClient(opts DiscoveryOptions) *http.Client {
 			Timeout: time.Duration(opts.TimeoutSec) * time.Second,
 		}).DialContext
 	}
+	// #nosec G402 - discovery intentionally inspects self-signed / staging certs
+	tlsCfg := &tls.Config{
+		ServerName:         opts.TargetHost,
+		InsecureSkipVerify: true,
+	}
 	tr := &http.Transport{
-		DialContext: dialFn,
-		TLSClientConfig: &tls.Config{
-			ServerName:         opts.TargetHost,
-			InsecureSkipVerify: true, // Discovery inspects self-signed / staging certs cleanly
-		},
+		DialContext:     dialFn,
+		TLSClientConfig: tlsCfg,
 	}
 	return &http.Client{
 		Timeout:   time.Duration(opts.TimeoutSec) * time.Second,

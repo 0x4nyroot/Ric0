@@ -345,7 +345,7 @@ func InitClusterCA(caDir, org string, validDays int) (*ClusterCA, error) {
 		if err := os.MkdirAll(caDir, 0o700); err != nil {
 			return nil, fmt.Errorf("create CA dir: %w", err)
 		}
-		if err := os.WriteFile(filepath.Join(caDir, "ca.crt"), caPEM, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(caDir, "ca.crt"), caPEM, 0o600); err != nil {
 			return nil, fmt.Errorf("write ca.crt: %w", err)
 		}
 		if err := os.WriteFile(filepath.Join(caDir, "ca.key"), caKeyPEM, 0o600); err != nil {

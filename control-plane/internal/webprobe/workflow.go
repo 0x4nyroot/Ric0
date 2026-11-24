@@ -229,12 +229,14 @@ func ExecuteWorkflow(ctx context.Context, opts WorkflowOptions) (map[string]any,
 	if dialFn == nil {
 		dialFn = (&net.Dialer{Timeout: time.Duration(opts.TimeoutSec) * time.Second}).DialContext
 	}
+	// #nosec G402 - validation workflow targets self-signed / staging TLS endpoints
+	tlsCfg := &tls.Config{
+		ServerName:         opts.TargetHost,
+		InsecureSkipVerify: true,
+	}
 	tr := &http.Transport{
-		DialContext: dialFn,
-		TLSClientConfig: &tls.Config{
-			ServerName:         opts.TargetHost,
-			InsecureSkipVerify: true,
-		},
+		DialContext:     dialFn,
+		TLSClientConfig: tlsCfg,
 	}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{

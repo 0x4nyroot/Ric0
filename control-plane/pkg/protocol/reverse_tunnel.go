@@ -3,7 +3,7 @@ package protocol
 import (
 	"bufio"
 	"crypto/rand"
-	"crypto/sha1" // #nosec G401 - RFC 6455 explicitly mandates SHA-1 for WebSocket handshake verification
+	"crypto/sha1" // #nosec G505 - RFC 6455 explicitly mandates SHA-1 for WebSocket handshake verification
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
@@ -92,7 +92,7 @@ func (p *HTTPConnectProxySimulator) acceptLoop() {
 }
 
 func (p *HTTPConnectProxySimulator) handleProxyConn(clientConn net.Conn) {
-	defer clientConn.Close()
+	defer func() { _ = clientConn.Close() }()
 
 	reader := bufio.NewReader(clientConn)
 	req, err := http.ReadRequest(reader)
@@ -137,7 +137,7 @@ func (p *HTTPConnectProxySimulator) handleProxyConn(clientConn net.Conn) {
 		_, _ = clientConn.Write([]byte(resp))
 		return
 	}
-	defer targetConn.Close()
+	defer func() { _ = targetConn.Close() }()
 
 	// Acknowledge connection established
 	ack := "HTTP/1.1 200 Connection established\r\nProxy-Agent: Rric00-ProxySimulator\r\n\r\n"
@@ -264,7 +264,7 @@ func (ws *WebSocketConn) readBinaryFrame() ([]byte, error) {
 		if payloadLen64 > uint64(MaxPayloadLength)+1024 {
 			return nil, ErrPayloadTooLarge
 		}
-		payloadLen := int(payloadLen64)
+		payloadLen := int(payloadLen64) // #nosec G115 - bounded by MaxPayloadLength+1024
 
 		var maskKey [4]byte
 		if isMasked {

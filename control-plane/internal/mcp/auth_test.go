@@ -288,7 +288,7 @@ func TestMCP_RBAC_And_TenantIsolationOverHTTP(t *testing.T) {
 	}
 
 	// Cross-zone cluster_status request must fail closed
-	code, res, _ = callHTTPMCPTool(t, ts.URL, tokViewer, "", "rico_cluster_status", map[string]any{"zone": "corp-b"})
+	_, res, _ = callHTTPMCPTool(t, ts.URL, tokViewer, "", "rico_cluster_status", map[string]any{"zone": "corp-b"})
 	errText := res["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	if !strings.Contains(errText, "TENANT_ISOLATION_VIOLATION") {
 		t.Fatalf("expected TENANT_ISOLATION_VIOLATION for cross-zone status query, got: %s", errText)
@@ -315,7 +315,7 @@ func TestMCP_RBAC_And_TenantIsolationOverHTTP(t *testing.T) {
 	}
 
 	// Operator denied Admin-only token signing tool
-	code, res, _ = callHTTPMCPTool(t, ts.URL, tokAcmeOp, "", "rico_scope_generate_token", map[string]any{"target_ip": "127.0.0.1"})
+	_, res, _ = callHTTPMCPTool(t, ts.URL, tokAcmeOp, "", "rico_scope_generate_token", map[string]any{"target_ip": "127.0.0.1"})
 	if res["error"] == nil || !strings.Contains(res["error"].(map[string]any)["message"].(string), "RBAC_DENIED") {
 		t.Fatalf("expected operator rico_scope_generate_token to return RBAC_DENIED, got: %v", res)
 	}

@@ -292,7 +292,7 @@ func runClusterOnboard(ctx context.Context) error {
 		return fmt.Errorf("create onboarding pki directory: %w", err)
 	}
 	caBundlePath := filepath.Join(pkiBundleDir, "ca.crt")
-	if err := os.WriteFile(caBundlePath, ca.CertPEM, 0o644); err != nil {
+	if err := os.WriteFile(caBundlePath, ca.CertPEM, 0o600); err != nil {
 		return fmt.Errorf("write bundle ca.crt: %w", err)
 	}
 
@@ -426,7 +426,7 @@ func writeNodeCertFiles(dir, base string, certPEM, keyPEM []byte) (certPath, key
 	}
 	certPath = filepath.Join(dir, base+".crt")
 	keyPath = filepath.Join(dir, base+".key")
-	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
+	if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
 		return "", "", fmt.Errorf("write %s: %w", certPath, err)
 	}
 	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {

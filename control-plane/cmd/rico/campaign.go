@@ -19,13 +19,6 @@ var (
 	campaignWorkspaceID string
 	campaignProfile     string
 	campaignID          string
-	campaignScopeID     string
-	campaignPlugins     string
-	campaignTactic      string
-	campaignTargets     string
-	campaignConcurrency int
-	campaignStopOnViol  bool
-	campaignTimeoutSec  int
 )
 
 var campaignCmd = &cobra.Command{

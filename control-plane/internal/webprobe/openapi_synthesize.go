@@ -645,14 +645,20 @@ func extractPolymorphicVariants(doc map[string]any, schema map[string]any, visit
 
 			var fullSample any
 			if propWrapper != "" {
-				wrapped := deepCloneAny(baseObj).(map[string]any)
+				wrapped, ok := deepCloneAny(baseObj).(map[string]any)
+				if !ok {
+					wrapped = make(map[string]any)
+				}
 				if bObj, ok := branchSample.(map[string]any); ok && discKey != "" {
 					bObj[discKey] = discVal
 				}
 				setNestedMapPath(wrapped, propWrapper, branchSample)
 				fullSample = wrapped
 			} else if bObj, ok := branchSample.(map[string]any); ok {
-				merged := deepCloneAny(baseObj).(map[string]any)
+				merged, ok := deepCloneAny(baseObj).(map[string]any)
+				if !ok {
+					merged = make(map[string]any)
+				}
 				merged = deepMergeObjectMaps(merged, bObj)
 				if discKey != "" {
 					merged[discKey] = discVal
