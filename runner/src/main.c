@@ -162,25 +162,28 @@ int main(int argc, char *argv[]) {
         if (strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
             server_host = argv[++i];
         } else if (strcmp(argv[i], "--port") == 0) {
-            if (i + 1 >= argc || !parse_u16_port(argv[++i], &server_port)) {
+            if (i + 1 >= argc || !parse_u16_port(argv[i + 1], &server_port)) {
                 fprintf(stderr, "[ERROR] Invalid --port value; expected integer 1..65535\n");
                 runner_cleanup_and_wipe(&arena, &tunnel_cfg);
                 return 1;
             }
+            i++;
         } else if (strcmp(argv[i], "--stream-id") == 0 && i + 1 < argc) {
             stream_id = (uint32_t)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--cp-key") == 0) {
-            if (i + 1 >= argc || parse_hex_key(argv[++i], cp_master_pubkey) != 0) {
+            if (i + 1 >= argc || parse_hex_key(argv[i + 1], cp_master_pubkey) != 0) {
                 fprintf(stderr, "[ERROR] Invalid 64-hex char Ed25519 key provided\n");
                 runner_cleanup_and_wipe(&arena, &tunnel_cfg);
                 return 1;
             }
+            i++;
         } else if (strcmp(argv[i], "--scope-key") == 0) {
-            if (i + 1 >= argc || parse_hex_key(argv[++i], cp_scope_pubkey) != 0) {
+            if (i + 1 >= argc || parse_hex_key(argv[i + 1], cp_scope_pubkey) != 0) {
                 fprintf(stderr, "[ERROR] Invalid 64-hex char Ed25519 scope key provided\n");
                 runner_cleanup_and_wipe(&arena, &tunnel_cfg);
                 return 1;
             }
+            i++;
             has_scope_key = true;
         } else if (strcmp(argv[i], "--reverse") == 0) {
             use_reverse_tunnel = true;
@@ -201,11 +204,12 @@ int main(int argc, char *argv[]) {
             use_http_proxy = true;
             memcpy(tunnel_cfg.proxy_host, ph, phlen + 1U);
         } else if (strcmp(argv[i], "--proxy-port") == 0) {
-            if (i + 1 >= argc || !parse_u16_port(argv[++i], &tunnel_cfg.proxy_port)) {
+            if (i + 1 >= argc || !parse_u16_port(argv[i + 1], &tunnel_cfg.proxy_port)) {
                 fprintf(stderr, "[ERROR] Invalid --proxy-port value; expected integer 1..65535\n");
                 runner_cleanup_and_wipe(&arena, &tunnel_cfg);
                 return 1;
             }
+            i++;
         } else if (strcmp(argv[i], "--proxy-auth") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "[ERROR] Missing value for --proxy-auth; expected user:pass\n");

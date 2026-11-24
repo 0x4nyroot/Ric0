@@ -40,8 +40,16 @@ static void base64_encode(const unsigned char *src, size_t len, char *out, size_
 
         out[j++] = b64_table[(triple >> 18) & 0x3F];
         out[j++] = b64_table[(triple >> 12) & 0x3F];
-        out[j++] = (rem > 1) ? b64_table[(triple >> 6) & 0x3F] : '=';
-        out[j++] = (rem > 2) ? b64_table[triple & 0x3F] : '=';
+        if (rem > 1) {
+            out[j++] = b64_table[(triple >> 6) & 0x3F];
+        } else {
+            out[j++] = '=';
+        }
+        if (rem > 2) {
+            out[j++] = b64_table[triple & 0x3F];
+        } else {
+            out[j++] = '=';
+        }
     }
     out[j] = '\0';
 }
