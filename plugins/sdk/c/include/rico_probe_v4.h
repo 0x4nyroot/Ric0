@@ -1,0 +1,477 @@
+#ifndef RICO_PROBE_V4_H
+#define RICO_PROBE_V4_H
+
+#include "rico_probe.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ============================================================================
+ * STANDARD FAIL-CLOSED VERDICT VOCABULARY (GEMINI.md Rule 7.3)
+ * ============================================================================ */
+
+#define RICO_VERDICT_SCOPE_VIOLATION          "SCOPE_VIOLATION"
+#define RICO_VERDICT_MUTATION_DENIED          "SCOPE_VIOLATION_MUTATION_DENIED"
+#define RICO_VERDICT_INVALID_PARAM            "INVALID_PARAMETER_REJECTED"
+#define RICO_VERDICT_ENDPOINT_NOT_FOUND_404   "ENDPOINT_NOT_FOUND_404"
+#define RICO_VERDICT_RATE_LIMITED_429         "RATE_LIMITED_429"
+#define RICO_VERDICT_SCHEMA_REJECTED_422      "SCHEMA_VALIDATION_REJECTED_422"
+#define RICO_VERDICT_AUTH_REQUIRED_401        "AUTH_CONTEXT_REQUIRED_401"
+#define RICO_VERDICT_CONTROL_ENFORCED         "CONTROL_ENFORCED"
+#define RICO_VERDICT_BLOCKED_BY_DEFENSE       "BLOCKED_BY_DEFENSE"
+#define RICO_VERDICT_CONTROL_GAP_CONFIRMED    "CONTROL_GAP_CONFIRMED"
+#define RICO_VERDICT_RESIDUE_VIOLATION        "RESIDUE_VIOLATION"
+
+/**
+ * Classifies an HTTP status code through GEMINI.md Rule 7.3 fail-closed rules
+ * BEFORE any vulnerability decision branch runs.
+ * Returns true if status is a terminal fail-closed state (404/429/422/401)
+ * and writes the canonical verdict into verdict_out.
+ */
+bool rico_v4_classify_fail_closed_http(
+    int http_status,
+    bool is_rate_limit_probe,
+    bool requires_auth_context,
+    char *verdict_out,
+    size_t verdict_cap
+);
+
+/* ============================================================================
+ * MODULE 1: STATEFUL HTTP SESSION & CSRF JAR (v4/rico_http_session.c)
+ * ============================================================================ */
+
+#define RICO_V4_MAX_COOKIES   16
+#define RICO_V4_COOKIE_NAME   64
+#define RICO_V4_COOKIE_VAL    256
+#define RICO_V4_CSRF_MAX      256
+
+typedef struct {
+    char name[RICO_V4_COOKIE_NAME];
+    char value[RICO_V4_COOKIE_VAL];
+} rico_v4_cookie_t;
+
+typedef struct {
+    char target_host[256];
+    int target_port;
+    bool use_tls;
+    uint32_t timeout_sec;
+    rico_v4_cookie_t cookies[RICO_V4_MAX_COOKIES];
+    size_t cookie_count;
+    char csrf_header_name[64];
+    char csrf_token[RICO_V4_CSRF_MAX];
+    char auth_bearer[512];
+} rico_http_session_t;
+
+int rico_session_init(
+    rico_http_session_t *sess,
+    const char *target_host,
+    int target_port,
+    bool use_tls,
+    uint32_t timeout_sec
+);
+
+int rico_session_set_cookie(
+    rico_http_session_t *sess,
+    const char *name,
+    const char *value
+);
+
+int rico_session_extract_csrf(
+    rico_http_session_t *sess,
+    const char *http_resp_buf,
+    const char *token_key
+);
+
+int rico_session_request(
+    rico_http_session_t *sess,
+    const char *method,
+    const char *path,
+    const char *extra_headers,
+    const char *body,
+    size_t body_len,
+    rico_probe_http_response_t *out_resp
+);
+
+void rico_session_clear(rico_http_session_t *sess);
+
+/* ============================================================================
+ * MODULE 2: MULTI-ROLE / MULTI-TENANT MATRIX ENGINE (v4/rico_authz_matrix.c)
+ * ============================================================================ */
+
+#define RICO_V4_MAX_MATRIX_ROLES     4
+#define RICO_V4_MAX_MATRIX_ENDPOINTS 8
+
+typedef struct {
+    char role_name[32];
+    char auth_bearer[512];
+    char cookie[512];
+    char custom_header[256];
+} rico_authz_role_t;
+
+typedef struct {
+    int statuses[RICO_V4_MAX_MATRIX_ROLES][RICO_V4_MAX_MATRIX_ENDPOINTS];
+    bool gap_detected;
+    bool fail_closed_triggered;
+    char verdict[64];
+    char summary[256];
+} rico_authz_matrix_result_t;
+
+int rico_authz_matrix_run(
+    const char *target_host,
+    int target_port,
+    bool use_tls,
+    uint32_t timeout_sec,
+    const rico_authz_role_t roles[RICO_V4_MAX_MATRIX_ROLES],
+    const char *const endpoints[],
+    size_t endpoint_count,
+    rico_authz_matrix_result_t *out_res
+);
+
+/* ============================================================================
+ * MODULE 3: ASN.1 BER/DER & LDAPv3 WIRE CODEC (v4/rico_asn1_ldap.c)
+ * ============================================================================ */
+
+typedef struct {
+    uint8_t tag;
+    bool constructed;
+    size_t length;
+    const uint8_t *value;
+    size_t total_len;
+    bool non_canonical_der;
+} rico_asn1_tlv_t;
+
+int rico_asn1_parse_tlv(
+    const uint8_t *buf,
+    size_t len,
+    rico_asn1_tlv_t *out_tlv
+);
+
+typedef struct {
+    bool connected;
+    int result_code;
+    bool signing_required;
+    bool epa_enforced;
+    bool anonymous_allowed;
+    char root_dse_nc[256];
+    char diagnostic_msg[256];
+} rico_ldap_audit_result_t;
+
+int rico_ldap_bind(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    const char *bind_dn,
+    const char *password,
+    rico_ldap_audit_result_t *out_res
+);
+
+int rico_ldap_search_paged(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    const char *base_dn,
+    const char *filter_attr,
+    rico_ldap_audit_result_t *out_res
+);
+
+int rico_ldap_parse_sd(
+    const uint8_t *sd_buf,
+    size_t sd_len,
+    bool *has_dacl_out,
+    uint16_t *ace_count_out
+);
+
+int rico_ldap_check_signing_epa(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    rico_ldap_audit_result_t *out_res
+);
+
+/* ============================================================================
+ * MODULE 4: KERBEROS v5 (RFC 4120) CODEC (v4/rico_krb5_wire.c)
+ * ============================================================================ */
+
+typedef struct {
+    bool kdc_reachable;
+    int32_t krb_error_code;
+    bool preauth_required;
+    bool weak_rc4_accepted;
+    bool weak_des_accepted;
+    bool fast_supported;
+    char realm[128];
+} rico_krb5_audit_result_t;
+
+int rico_krb5_build_as_req(
+    const char *realm,
+    const char *principal,
+    const int32_t *enctypes,
+    size_t enctype_count,
+    bool include_padata,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+int rico_krb5_parse_err(
+    const uint8_t *wire_buf,
+    size_t wire_len,
+    int32_t *error_code_out
+);
+
+int rico_krb5_check_enctypes(
+    const char *kdc_host,
+    int port,
+    uint32_t timeout_ms,
+    const char *realm,
+    const char *principal,
+    rico_krb5_audit_result_t *out_res
+);
+
+int rico_krb5_check_fast(
+    const char *kdc_host,
+    int port,
+    uint32_t timeout_ms,
+    const char *realm,
+    rico_krb5_audit_result_t *out_res
+);
+
+/* ============================================================================
+ * MODULE 5: SMB2/3 & NTLM NEGOTIATE CODEC (v4/rico_smb2_ntlm.c)
+ * ============================================================================ */
+
+typedef struct {
+    bool reachable;
+    bool signing_enabled;
+    bool signing_required;
+    bool smb3_encryption;
+    bool smb1_accepted;
+    uint16_t dialect_revision;
+    bool ntlm_v1_negotiated;
+    bool ntlm_mic_present;
+    bool epa_enforced;
+    bool rpc_bind_accepted;
+} rico_smb2_audit_result_t;
+
+int rico_smb2_negotiate(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    rico_smb2_audit_result_t *out_res
+);
+
+int rico_ntlm_parse_challenge(
+    const uint8_t *msg_buf,
+    size_t msg_len,
+    uint32_t *flags_out,
+    bool *has_target_info_out
+);
+
+int rico_smb2_tree_audit(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    const char *share_name,
+    rico_smb2_audit_result_t *out_res
+);
+
+int rico_rpc_bind_audit(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    const uint8_t uuid_le[16],
+    uint16_t if_ver,
+    rico_smb2_audit_result_t *out_res
+);
+
+/* ============================================================================
+ * MODULE 6: TLS / X.509 & CRYPTO AUDIT HELPER (v4/rico_tls_x509.c)
+ * ============================================================================ */
+
+typedef struct {
+    bool tcp_reachable;
+    bool tls_handshake_ok;
+    uint16_t negotiated_version;
+    uint16_t negotiated_cipher;
+    bool weak_cipher_accepted;
+    bool alt_svc_http3_advertised;
+} rico_tls_probe_result_t;
+
+int rico_tls_probe_suite(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    uint16_t max_tls_version,
+    const uint16_t *cipher_suites,
+    size_t suite_count,
+    rico_tls_probe_result_t *out_res
+);
+
+int rico_x509_parse_eku_san(
+    const uint8_t *der_cert,
+    size_t der_len,
+    bool *has_san_out,
+    bool *has_eku_out,
+    size_t *tbs_len_out
+);
+
+double rico_crypto_shannon_entropy(const uint8_t *data, size_t len);
+
+int rico_http3_quic_probe(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    bool *quic_replied_out
+);
+
+/* ============================================================================
+ * MODULE 7: CLOUD SigV4 / OAuth2 / K8s API HELPER (v4/rico_cloud_k8s.c)
+ * ============================================================================ */
+
+int rico_aws_sigv4_sign(
+    const char *access_key,
+    const char *secret_key,
+    const char *region,
+    const char *service,
+    const char *amz_date,
+    const char *method,
+    const char *canonical_uri,
+    const char *canonical_query,
+    const char *payload_sha256_hex,
+    char *auth_header_out,
+    size_t auth_cap
+);
+
+int rico_k8s_ssar_check(
+    const char *api_host,
+    int api_port,
+    const char *bearer_token,
+    const char *ns,
+    const char *verb,
+    const char *resource,
+    uint32_t timeout_sec,
+    bool *allowed_out,
+    int *http_status_out
+);
+
+int rico_k8s_dryrun_request(
+    const char *api_host,
+    int api_port,
+    const char *bearer_token,
+    const char *resource_path,
+    const char *pod_json,
+    uint32_t timeout_sec,
+    int *http_status_out,
+    bool *rejected_by_admission_out
+);
+
+int rico_jwt_jwks_verify(
+    const char *jwt_token,
+    char *alg_out,
+    size_t alg_cap,
+    char *kid_out,
+    size_t kid_cap,
+    bool *has_jku_or_x5u_out
+);
+
+/* ============================================================================
+ * MODULE 8: STRUCTURED DOCUMENT & ARCHIVE BUILDER (v4/rico_doc_builder.c)
+ * ============================================================================ */
+
+typedef struct {
+    bool is_pe;
+    bool has_aslr;
+    bool has_high_entropy_va;
+    bool has_nx;
+    bool has_cfg;
+    bool is_64bit;
+} rico_pe_audit_info_t;
+
+int rico_zip_build_canary(
+    const char *entry_name,
+    const uint8_t *payload,
+    size_t payload_len,
+    uint8_t *out_zip,
+    size_t out_cap,
+    size_t *out_len
+);
+
+int rico_xml_build_safe_canary(
+    const char *oast_url,
+    const char *root_elem,
+    char *out_xml,
+    size_t out_cap,
+    size_t *out_len
+);
+
+int rico_multipart_build(
+    const char *boundary,
+    const char *field_name,
+    const char *filename,
+    const char *content_type,
+    const uint8_t *file_data,
+    size_t file_len,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+int rico_pe_elf_audit(
+    const uint8_t *bin_buf,
+    size_t bin_len,
+    rico_pe_audit_info_t *pe_out,
+    rico_probe_elf_info_t *elf_out
+);
+
+/* ============================================================================
+ * MODULE 9: DNS WIRE & OAST CLIENT HELPER (v4/rico_dns_oast.c)
+ * ============================================================================ */
+
+typedef struct {
+    bool replied;
+    uint16_t rcode;
+    bool recursion_available;
+    bool authentic_data;
+    uint16_t answer_count;
+    bool axfr_allowed;
+} rico_dns_audit_result_t;
+
+int rico_dns_query_raw(
+    const char *dns_host,
+    int dns_port,
+    uint32_t timeout_ms,
+    const char *qname,
+    uint16_t qtype,
+    bool recursion_desired,
+    rico_dns_audit_result_t *out_res
+);
+
+int rico_dns_axfr_audit(
+    const char *dns_host,
+    int dns_port,
+    uint32_t timeout_ms,
+    const char *zone_name,
+    rico_dns_audit_result_t *out_res
+);
+
+int rico_oast_format_token(
+    const char *base_domain,
+    const char *nonce,
+    char *fqdn_out,
+    size_t fqdn_cap
+);
+
+int rico_oast_poll_cp(
+    const char *cp_host,
+    int cp_port,
+    const char *oast_nonce,
+    uint32_t timeout_sec,
+    bool *interaction_observed_out
+);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* RICO_PROBE_V4_H */
