@@ -1,6 +1,6 @@
 package manifest
 
-// PluginManifestJSONSchema provides the standard JSON Schema specification for Rric00 plugin manifests (v3.0).
+// PluginManifestJSONSchema provides the standard JSON Schema specification for Rric00 plugin manifests (v3.0 and v3.1).
 const PluginManifestJSONSchema = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Rric00PluginManifest",
@@ -17,18 +17,20 @@ const PluginManifestJSONSchema = `{
   "properties": {
     "schema_version": {
       "type": "string",
-      "const": "3.0"
+      "enum": ["3.0", "3.1"]
     },
     "metadata": {
       "type": "object",
       "required": ["id", "name", "version", "author", "description", "category"],
       "properties": {
-        "id": { "type": "string", "pattern": "^plugin-[a-z0-9-]+$" },
+        "id": { "type": "string", "pattern": "^plugin-[a-z0-9-_]+$" },
         "name": { "type": "string", "minLength": 3 },
         "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
         "author": { "type": "string", "minLength": 2 },
         "description": { "type": "string", "minLength": 10 },
-        "category": { "type": "string" }
+        "category": { "type": "string" },
+        "domain_family": { "type": "string", "enum": ["weblogic", "ad", "net", "cloud", "k8s", "cicd", "client", "proto"] },
+        "execution_layer": { "type": "string", "enum": ["native_c_probe", "cp_dag_playbook", "cp_dom_sidecar"] }
       },
       "additionalProperties": false
     },
@@ -75,7 +77,10 @@ const PluginManifestJSONSchema = `{
         "timeout_seconds": { "type": "integer", "minimum": 5, "maximum": 300 },
         "reversibility": { "type": "string", "enum": ["full", "partial", "read_only"] },
         "impact_level": { "type": "string", "enum": ["low", "medium", "high"] },
-        "requires_network": { "type": "boolean" }
+        "requires_network": { "type": "boolean" },
+        "safety_tier": { "type": "string", "enum": ["safe_readonly", "controlled_canary_rollback"] },
+        "requires_scope_flag": { "type": "string", "enum": ["", "allow_controlled_mutation"] },
+        "dry_run_supported": { "type": "boolean" }
       },
       "additionalProperties": false
     },
@@ -115,7 +120,8 @@ const PluginManifestJSONSchema = `{
           "items": { "type": "string" },
           "minItems": 1
         },
-        "sha256_hashing": { "type": "boolean" }
+        "sha256_hashing": { "type": "boolean" },
+        "fp_fn_calibrated": { "type": "boolean" }
       },
       "additionalProperties": false
     }

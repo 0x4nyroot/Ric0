@@ -22,6 +22,9 @@ var (
 	ErrInvalidCleanupAction  = fmt.Errorf("%w: cleanup.action_type must be 'in_situ', 'scripted', or 'reboot'", ErrValidation)
 	ErrMissingEvidenceKeys   = fmt.Errorf("%w: evidence_contract.expected_keys must contain at least one key", ErrValidation)
 	ErrInvalidMetadata       = fmt.Errorf("%w: metadata fields cannot be empty or invalid", ErrValidation)
+	ErrInvalidSafetyTier     = fmt.Errorf("%w: safety_contract.safety_tier or requires_scope_flag is invalid", ErrValidation)
+	ErrInvalidDomainFamily   = fmt.Errorf("%w: metadata.domain_family is invalid", ErrValidation)
+	ErrInvalidExecutionLayer = fmt.Errorf("%w: metadata.execution_layer is invalid", ErrValidation)
 )
 
 var (
@@ -103,6 +106,20 @@ func (v *Validator) validateMetadata(meta *Metadata) error {
 	if strings.TrimSpace(meta.Category) == "" {
 		return fmt.Errorf("%w: metadata.category cannot be empty", ErrInvalidMetadata)
 	}
+	if meta.DomainFamily != "" {
+		switch meta.DomainFamily {
+		case "weblogic", "ad", "net", "cloud", "k8s", "cicd", "client", "proto":
+		default:
+			return fmt.Errorf("%w: got '%s'", ErrInvalidDomainFamily, meta.DomainFamily)
+		}
+	}
+	if meta.ExecutionLayer != "" {
+		switch meta.ExecutionLayer {
+		case "native_c_probe", "cp_dag_playbook", "cp_dom_sidecar":
+		default:
+			return fmt.Errorf("%w: got '%s'", ErrInvalidExecutionLayer, meta.ExecutionLayer)
+		}
+	}
 	return nil
 }
 
@@ -169,6 +186,25 @@ func (v *Validator) validateSafetyContract(safety *SafetyContract) error {
 	case "low", "medium", "high":
 	default:
 		return fmt.Errorf("%w: got '%s'", ErrInvalidImpactLevel, safety.ImpactLevel)
+	}
+
+	if safety.SafetyTier != "" {
+		switch safety.SafetyTier {
+		case "safe_readonly":
+			if safety.RequiresScopeFlag != "" {
+				return fmt.Errorf("%w: safe_readonly cannot require scope flag '%s'", ErrInvalidSafetyTier, safety.RequiresScopeFlag)
+			}
+		case "controlled_canary_rollback":
+			if safety.RequiresScopeFlag != "allow_controlled_mutation" {
+				return fmt.Errorf("%w: controlled_canary_rollback requires requires_scope_flag='allow_controlled_mutation'", ErrInvalidSafetyTier)
+			}
+		default:
+			return fmt.Errorf("%w: unknown safety_tier '%s'", ErrInvalidSafetyTier, safety.SafetyTier)
+		}
+	} else if safety.RequiresScopeFlag != "" {
+		if safety.RequiresScopeFlag != "allow_controlled_mutation" {
+			return fmt.Errorf("%w: unknown requires_scope_flag '%s'", ErrInvalidSafetyTier, safety.RequiresScopeFlag)
+		}
 	}
 
 	return nil

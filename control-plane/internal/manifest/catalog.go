@@ -12,6 +12,9 @@ type MitreTechniqueCatalogEntry struct {
 	DefaultReversibility string `json:"default_reversibility"`
 	PrivilegesRequired   string `json:"privileges_required"`
 	Phase                string `json:"phase"`
+	DomainFamily         string `json:"domain_family,omitempty"`
+	ExecutionLayer       string `json:"execution_layer,omitempty"`
+	SafetyTier           string `json:"safety_tier,omitempty"`
 }
 
 // Phase14ACatalog contains the 25 new enterprise MITRE ATT&CK validation techniques
