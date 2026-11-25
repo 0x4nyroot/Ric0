@@ -1,5 +1,5 @@
 CC = clang
-CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -I../../runner/include -I../../runner/include/crypto
+CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -I../../runner/include -I../../runner/include/crypto -I../../plugins/sdk/c/include
 
 HAL_SRC = ../../runner/src/hal/linux/hal_linux_process.c \
           ../../runner/src/hal/linux/hal_linux_net.c \
@@ -12,8 +12,10 @@ COMMON_SRC = ../../runner/src/protocol.c ../../runner/src/arena.c ../../runner/s
              ../../runner/src/crypto/monocypher.c ../../runner/src/crypto/monocypher-ed25519.c ../../runner/src/crypto.c \
              $(HAL_SRC)
 
-BINS = bin/fuzz_protocol_frame bin/fuzz_handshake_init
-STRICT_BINS = bin/fuzz_protocol_frame_strict bin/fuzz_handshake_init_strict
+V4_SRC = ../../runner/src/rico_probe.c ../../runner/src/rico_probe_v4.c
+
+BINS = bin/fuzz_protocol_frame bin/fuzz_handshake_init bin/fuzz_v4_parsers
+STRICT_BINS = bin/fuzz_protocol_frame_strict bin/fuzz_handshake_init_strict bin/fuzz_v4_parsers_strict
 
 all: $(BINS) corpus
 
@@ -38,9 +40,16 @@ bin/fuzz_protocol_frame_strict: fuzz_protocol_frame.c $(COMMON_SRC) | bin
 bin/fuzz_handshake_init_strict: fuzz_handshake_init.c $(COMMON_SRC) | bin
 	$(CC) $(CFLAGS) -fsanitize=fuzzer,address,undefined -DLIBFUZZER_STANDALONE $^ -o $@
 
+bin/fuzz_v4_parsers: fuzz_v4_parsers.c $(V4_SRC) | bin
+	$(CC) $(CFLAGS) -fsanitize=address,undefined $^ -o $@
+
+bin/fuzz_v4_parsers_strict: fuzz_v4_parsers.c $(V4_SRC) | bin
+	$(CC) $(CFLAGS) -fsanitize=fuzzer,address,undefined -DLIBFUZZER_STANDALONE $^ -o $@
+
 test: all
 	./bin/fuzz_protocol_frame corpus/seed_task_assign.bin
 	./bin/fuzz_handshake_init corpus/seed_handshake_init.bin
+	./bin/fuzz_v4_parsers corpus/seed_task_assign.bin
 	@echo "✓ Fuzz harnesses executed successfully on initial seed corpus with 0 crashes."
 
 fuzz_strict: $(STRICT_BINS) corpus

@@ -22,8 +22,8 @@ WIN_AD_PROBE_SRC = ../plugins/credential_access/t1558_001_golden_ticket_indicato
 	../plugins/lateral_movement/t1550_002_pass_the_hash_indicator/probe.c \
 	../plugins/lateral_movement/t1550_003_pass_the_ticket_indicator/probe.c
 
-COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/reverse_tunnel.c src/session.c src/executor.c src/probe_engine.c src/rico_probe.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_LINUX_SRC)
-COMMON_WIN_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/reverse_tunnel.c src/session.c src/executor.c src/probe_engine.c src/rico_probe.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_WINDOWS_SRC)
+COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/reverse_tunnel.c src/session.c src/executor.c src/probe_engine.c src/rico_probe.c src/rico_probe_v4.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_LINUX_SRC)
+COMMON_WIN_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/reverse_tunnel.c src/session.c src/executor.c src/probe_engine.c src/rico_probe.c src/rico_probe_v4.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_WINDOWS_SRC)
 
 BUILD_DIR ?= build
 OBJ_DIR = $(BUILD_DIR)/obj
@@ -48,7 +48,7 @@ CLANG_CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iincl
 CLANG_ASAN_CFLAGS ?= $(CLANG_CFLAGS) -fsanitize=address -fno-omit-frame-pointer
 CLANG_UBSAN_CFLAGS ?= $(CLANG_CFLAGS) -fsanitize=undefined -fno-omit-frame-pointer
 
-TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_crypto bin/test_handshake bin/test_network bin/test_reverse_tunnel bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_hal_windows_mock bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience bin/test_probe_engine
+TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_crypto bin/test_handshake bin/test_network bin/test_reverse_tunnel bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_hal_windows_mock bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience bin/test_probe_engine bin/test_sdk_v4
 RUNNER_BIN = bin/rico-runner
 MUSL_BIN = bin/rico_runner_musl
 WIN_BIN = bin/rico_runner.exe
@@ -206,6 +206,7 @@ test: $(TEST_BINS)
 	./bin/test_asan_comprehensive
 	./bin/test_crash_resilience
 	./bin/test_probe_engine
+	./bin/test_sdk_v4
 
 test_asan: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
 test_asan: LDFLAGS = -fsanitize=address,undefined
@@ -247,6 +248,7 @@ test_asan_full: clean bin/test_asan_comprehensive bin/test_valgrind_lifecycle bi
 	./bin/test_asan_comprehensive
 	./bin/test_valgrind_lifecycle
 	./bin/test_probe_engine
+	./bin/test_sdk_v4
 	@echo "✓ All AddressSanitizer and UndefinedBehaviorSanitizer checks passed with 0 errors."
 
 test_valgrind_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
