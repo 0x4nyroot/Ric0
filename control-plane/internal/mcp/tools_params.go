@@ -372,6 +372,7 @@ func mergeProbeRuntimeParams(args map[string]any, targetHost string) (string, ma
 		{"samples", 2, 5},
 		{"delay_threshold_ms", 500, 5000},
 		{"wait_ms", 200, 5000},
+		{"dom_sidecar_depth", 1, 5},
 	} {
 		rawV, exists := merged[ikey.name]
 		if !exists || rawV == nil {
@@ -385,6 +386,65 @@ func mergeProbeRuntimeParams(args map[string]any, targetHost string) (string, ma
 			return "", nil, fmt.Errorf("%s must be between %d and %d", ikey.name, ikey.min, ikey.max)
 		}
 		merged[ikey.name] = iv
+	}
+
+	for _, key := range []string{"oast_nonce", "oast_callback_url", "canary_prefix", "ad_domain", "k8s_namespace", "cloud_provider", "cloud_region", "grpc_service"} {
+		rawVal, exists := merged[key]
+		if !exists || rawVal == nil {
+			rawVal = args[key]
+		}
+		if rawVal == nil {
+			continue
+		}
+		s, ok := rawVal.(string)
+		if !ok {
+			return "", nil, fmt.Errorf("%s must be a string", key)
+		}
+		trimmed := strings.TrimSpace(s)
+		if trimmed == "" {
+			delete(merged, key)
+			continue
+		}
+		if len(trimmed) > 256 {
+			return "", nil, fmt.Errorf("%s exceeds 256 characters", key)
+		}
+		if hasHTTPControlOrSpace(trimmed) {
+			return "", nil, fmt.Errorf("%s contains invalid control or whitespace characters", key)
+		}
+		merged[key] = trimmed
+	}
+
+	if rawDN, existsDN := merged["ldap_base_dn"]; !existsDN || rawDN == nil {
+		if topDN := args["ldap_base_dn"]; topDN != nil {
+			merged["ldap_base_dn"] = topDN
+		}
+	}
+	if rawDN, existsDN := merged["ldap_base_dn"]; existsDN && rawDN != nil {
+		s, ok := rawDN.(string)
+		if !ok {
+			return "", nil, fmt.Errorf("ldap_base_dn must be a string")
+		}
+		trimmed := strings.TrimSpace(s)
+		if trimmed == "" {
+			delete(merged, "ldap_base_dn")
+		} else {
+			if len(trimmed) > 256 || hasCRLFOrCtrl(trimmed) {
+				return "", nil, fmt.Errorf("ldap_base_dn contains invalid characters or exceeds 256 chars")
+			}
+			merged["ldap_base_dn"] = trimmed
+		}
+	}
+
+	rawMut, hasMut := merged["allow_controlled_mutation"]
+	if !hasMut || rawMut == nil {
+		rawMut = args["allow_controlled_mutation"]
+	}
+	if rawMut != nil {
+		b, ok := rawMut.(bool)
+		if !ok {
+			return "", nil, fmt.Errorf("allow_controlled_mutation must be a boolean")
+		}
+		merged["allow_controlled_mutation"] = b
 	}
 
 	if targetHost != "" {

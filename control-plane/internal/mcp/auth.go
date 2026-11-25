@@ -67,12 +67,16 @@ var toolRequiredRole = map[string]string{
 	"rico_skills_list":         RoleViewer,
 	"rico_server_status":       RoleViewer,
 	"rico_cluster_status":      RoleViewer,
+	"rico_playbook_list":       RoleViewer,
+	"rico_oast_status":         RoleViewer,
 
 	// Active probe & campaign execution tools (operator tier)
 	"rico_execute_probe":   RoleOperator,
 	"rico_campaign_create": RoleOperator,
 	"rico_campaign_run":    RoleOperator,
 	"rico_workflow_run":    RoleOperator,
+	"rico_playbook_run":    RoleOperator,
+	"rico_dom_audit":       RoleOperator,
 
 	// Cryptographic scope token signing (admin tier)
 	"rico_scope_generate_token": RoleAdmin,

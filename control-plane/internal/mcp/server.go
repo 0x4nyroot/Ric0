@@ -10,12 +10,15 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rric00/control-plane/internal/cluster"
 	"github.com/rric00/control-plane/internal/detection"
 	"github.com/rric00/control-plane/internal/evidence"
+	"github.com/rric00/control-plane/internal/oast"
 	"github.com/rric00/control-plane/internal/scope"
 	"github.com/rric00/control-plane/internal/store"
 	"github.com/rric00/control-plane/internal/store/worm"
@@ -34,13 +37,18 @@ type ServerOptions struct {
 	ClusterClient   ricov3.MasterClusterServiceClient
 	WORMStorage     worm.WORMStorage
 	DetectionEngine *detection.Engine
+	OASTService     *oast.Service
+	DOMSidecarURL   string
 }
 
 // Server implements the Native Go Model Context Protocol (MCP) server.
 type Server struct {
-	projectRoot string
-	logger      *log.Logger
-	tokenSigner *scope.TokenSigner
+	projectRoot   string
+	logger        *log.Logger
+	tokenSigner   *scope.TokenSigner
+	oastSvc       *oast.Service
+	ownsOASTSvc   bool
+	domSidecarURL string
 
 	dbMu       sync.Mutex
 	dbPool     *pgxpool.Pool
@@ -98,10 +106,26 @@ func NewServer(opts ServerOptions) *Server {
 		}
 	}
 
+	oastSvc := opts.OASTService
+	ownsOAST := false
+	if oastSvc == nil {
+		if svc, oErr := oast.NewService("", nil); oErr == nil {
+			oastSvc = svc
+			ownsOAST = true
+		}
+	}
+	sidecarURL := strings.TrimSpace(opts.DOMSidecarURL)
+	if sidecarURL == "" {
+		sidecarURL = strings.TrimSpace(os.Getenv("RICO_DOM_SIDECAR_URL"))
+	}
+
 	s := &Server{
 		projectRoot:     root,
 		logger:          logger,
 		tokenSigner:     signer,
+		oastSvc:         oastSvc,
+		ownsOASTSvc:     ownsOAST,
+		domSidecarURL:   sidecarURL,
 		dbPool:          opts.DBPool,
 		ownsDBPool:      false,
 		wormStorage:     opts.WORMStorage,
@@ -158,6 +182,12 @@ func (s *Server) Close() {
 		s.clusterConn = nil
 	}
 	s.clusterMu.Unlock()
+
+	if s.ownsOASTSvc && s.oastSvc != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = s.oastSvc.Stop(ctx)
+	}
 }
 
 // getDBPool loads policy-validated config (strictly Port 5099, ResolveDefaultSSLMode)
@@ -511,6 +541,9 @@ func (s *Server) handleResourcesRead(ctx context.Context, req Request) ([]byte, 
 
 	s.resourcesMu.RLock()
 	regRes, exists := s.resources[params.URI]
+	if !exists && strings.HasPrefix(params.URI, "rico://oast/interactions/") {
+		regRes, exists = s.resources["rico://oast/interactions/{run_id}"]
+	}
 	s.resourcesMu.RUnlock()
 
 	if !exists {

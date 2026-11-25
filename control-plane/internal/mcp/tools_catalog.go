@@ -61,6 +61,22 @@ func matchesCatalogTechnique(catalogKey string, entry manifest.MitreTechniqueCat
 	return strings.EqualFold(catalogKey, techniqueID) || strings.EqualFold(entry.TechniqueID, techniqueID)
 }
 
+func matchesCatalogFilter(entry manifest.MitreTechniqueCatalogEntry, domainFamily, safetyTier string) bool {
+	if domainFamily != "" && !strings.EqualFold(entry.DomainFamily, domainFamily) {
+		return false
+	}
+	if safetyTier != "" {
+		st := entry.SafetyTier
+		if st == "" {
+			st = "safe_readonly"
+		}
+		if !strings.EqualFold(st, safetyTier) {
+			return false
+		}
+	}
+	return true
+}
+
 func lookupCatalogEntry(cleanID string) (string, manifest.MitreTechniqueCatalogEntry, bool) {
 	cat := manifest.GetUnifiedCatalog()
 	if entry, ok := cat[cleanID]; ok {
@@ -69,6 +85,12 @@ func lookupCatalogEntry(cleanID string) (string, manifest.MitreTechniqueCatalogE
 	orderedKeys := sortedCatalogKeys(cat, true)
 	for _, key := range orderedKeys {
 		if strings.EqualFold(key, cleanID) {
+			return key, cat[key], true
+		}
+	}
+	shortPrefix := "plugin-" + strings.ReplaceAll(strings.ToLower(cleanID), "_", "-") + "-"
+	for _, key := range orderedKeys {
+		if strings.HasPrefix(strings.ToLower(key), shortPrefix) {
 			return key, cat[key], true
 		}
 	}
@@ -95,6 +117,8 @@ func handleRecommendProbes(ctx context.Context, s *Server, args map[string]any) 
 	tactic, _ := args["tactic"].(string)
 	techniqueID, _ := args["technique_id"].(string)
 	privilege, _ := args["privilege"].(string)
+	domainFamily, _ := args["domain_family"].(string)
+	safetyTier, _ := args["safety_tier"].(string)
 
 	limit := 10
 	if l, ok := args["limit"].(float64); ok && l > 0 {
@@ -111,6 +135,9 @@ func handleRecommendProbes(ctx context.Context, s *Server, args map[string]any) 
 			continue
 		}
 		if !matchesCatalogTactic(entry, tactic) {
+			continue
+		}
+		if !matchesCatalogFilter(entry, domainFamily, safetyTier) {
 			continue
 		}
 		if privilege != "" && !strings.EqualFold(entry.PrivilegesRequired, privilege) {
@@ -160,6 +187,8 @@ func handlePluginCatalog(ctx context.Context, s *Server, args map[string]any) (*
 	tactic, _ := args["tactic"].(string)
 	techniqueID, _ := args["technique_id"].(string)
 	search, _ := args["search"].(string)
+	domainFamily, _ := args["domain_family"].(string)
+	safetyTier, _ := args["safety_tier"].(string)
 
 	limit := 50
 	if l, ok := args["limit"].(float64); ok && l > 0 {
@@ -176,6 +205,9 @@ func handlePluginCatalog(ctx context.Context, s *Server, args map[string]any) (*
 			continue
 		}
 		if !matchesCatalogTactic(entry, tactic) {
+			continue
+		}
+		if !matchesCatalogFilter(entry, domainFamily, safetyTier) {
 			continue
 		}
 		if search != "" {
@@ -254,6 +286,9 @@ func handlePluginInfo(ctx context.Context, s *Server, args map[string]any) (*Cal
 		"default_reversibility": foundEntry.DefaultReversibility,
 		"privileges_required":   foundEntry.PrivilegesRequired,
 		"phase":                 foundEntry.Phase,
+		"domain_family":         foundEntry.DomainFamily,
+		"execution_layer":       foundEntry.ExecutionLayer,
+		"safety_tier":           foundEntry.SafetyTier,
 		"pure_c_probe":          isNativeC,
 		"executable_in_runner":  isNativeC,
 		"language":              language,

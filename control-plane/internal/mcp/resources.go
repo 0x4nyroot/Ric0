@@ -2,9 +2,11 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/rric00/control-plane/internal/manifest"
 )
@@ -74,6 +76,24 @@ func BuiltinResources() []RegisteredResource {
 				MimeType:    "text/markdown",
 			},
 			Handler: handleResourceActiveScope,
+		},
+		{
+			Resource: Resource{
+				URI:         "rico://playbooks",
+				Name:        "Attack-Path DAG Playbooks Catalog",
+				Description: "Declarative multi-step DAG validation playbooks (playbook_001..050) with evidence binding and mandatory LIFO rollback.",
+				MimeType:    "application/json",
+			},
+			Handler: handleResourcePlaybooks,
+		},
+		{
+			Resource: Resource{
+				URI:         "rico://oast/interactions/{run_id}",
+				Name:        "Centralized OAST Callback Interactions",
+				Description: "Read-only DNS/HTTP/SMTP OAST callback interactions correlated to a run_id.",
+				MimeType:    "application/json",
+			},
+			Handler: handleResourceOASTInteractions,
 		},
 	}
 }
@@ -181,5 +201,44 @@ func handleResourceActiveScope(ctx context.Context, s *Server, uri string) (*Res
 		URI:      uri,
 		MimeType: "text/markdown",
 		Text:     text,
+	}, nil
+}
+
+func handleResourcePlaybooks(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
+	pbs, err := loadPlaybooksCatalog(s.projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.MarshalIndent(pbs, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return &ResourceContent{
+		URI:      uri,
+		MimeType: "application/json",
+		Text:     string(raw),
+	}, nil
+}
+
+func handleResourceOASTInteractions(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
+	runID := strings.TrimPrefix(uri, "rico://oast/interactions/")
+	if runID == "{run_id}" {
+		runID = ""
+	}
+	var interactions any = []any{}
+	if s.oastSvc != nil {
+		interactions = s.oastSvc.QueryInteractions(runID, "", "")
+	}
+	raw, err := json.MarshalIndent(map[string]any{
+		"run_id":       runID,
+		"interactions": interactions,
+	}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return &ResourceContent{
+		URI:      uri,
+		MimeType: "application/json",
+		Text:     string(raw),
 	}, nil
 }

@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/rric00/control-plane/internal/scope"
 )
 
 func handleScopeValidate(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
@@ -112,7 +114,16 @@ func handleScopeGenerateToken(ctx context.Context, s *Server, args map[string]an
 		return errorResult("scope_generate_token: master token signer not initialized"), nil
 	}
 
-	signedToken, rawJSON, err := s.tokenSigner.IssueToken(taskID, scopeID, targetIP, pluginID, time.Duration(durationSec)*time.Second)
+	allowMut, _ := args["allow_controlled_mutation"].(bool)
+	canaryPrefix, _ := args["allowed_canary_prefix"].(string)
+
+	signedToken, rawJSON, err := s.tokenSigner.IssueTokenWithOptions(
+		taskID, scopeID, targetIP, pluginID, time.Duration(durationSec)*time.Second,
+		scope.ScopeTokenOptions{
+			AllowControlledMutation: allowMut,
+			AllowedCanaryPrefix:     canaryPrefix,
+		},
+	)
 	if err != nil {
 		return errorResult(fmt.Sprintf("failed issuing scope token: %v", err)), nil
 	}
@@ -121,20 +132,22 @@ func handleScopeGenerateToken(ctx context.Context, s *Server, args map[string]an
 	expiresAt := time.Unix(signedToken.Payload.ValidUntil, 0).UTC()
 
 	tokenData := map[string]any{
-		"token_id":         signedToken.Payload.TaskID,
-		"scope_id":         scopeID,
-		"target":           target,
-		"target_ip":        targetIP,
-		"operator_id":      operatorID,
-		"issued_at":        now.Format(time.RFC3339),
-		"expires_at":       expiresAt.Format(time.RFC3339),
-		"validity_seconds": durationSec,
-		"claims_json":      string(rawJSON),
-		"signature_hex":    hex.EncodeToString(signedToken.Signature),
-		"public_key_hex":   hex.EncodeToString(s.tokenSigner.PublicKey()),
-		"token_envelope":   fmt.Sprintf("%s.%s", hex.EncodeToString(rawJSON), hex.EncodeToString(signedToken.Signature)),
-		"algorithm":        "Ed25519",
-		"status":           "VALID",
+		"token_id":                  signedToken.Payload.TaskID,
+		"scope_id":                  scopeID,
+		"target":                    target,
+		"target_ip":                 targetIP,
+		"operator_id":               operatorID,
+		"issued_at":                 now.Format(time.RFC3339),
+		"expires_at":                expiresAt.Format(time.RFC3339),
+		"validity_seconds":          durationSec,
+		"allow_controlled_mutation": signedToken.Payload.AllowControlledMutation,
+		"allowed_canary_prefix":     signedToken.Payload.AllowedCanaryPrefix,
+		"claims_json":               string(rawJSON),
+		"signature_hex":             hex.EncodeToString(signedToken.Signature),
+		"public_key_hex":            hex.EncodeToString(s.tokenSigner.PublicKey()),
+		"token_envelope":            fmt.Sprintf("%s.%s", hex.EncodeToString(rawJSON), hex.EncodeToString(signedToken.Signature)),
+		"algorithm":                 "Ed25519",
+		"status":                    "VALID",
 	}
 
 	return jsonResult(tokenData), nil
@@ -225,6 +238,11 @@ func handleTargetDiscover(ctx context.Context, s *Server, args map[string]any) (
 }
 
 func verifyScopeAuthorization(ctx context.Context, s *Server, targetHost string, tokenStr string) error {
+	_, err := verifyScopeAuthorizationPayload(ctx, s, targetHost, tokenStr)
+	return err
+}
+
+func verifyScopeAuthorizationPayload(ctx context.Context, s *Server, targetHost string, tokenStr string) (*scope.ScopeTokenPayload, error) {
 	isLoopback := targetHost == "127.0.0.1" || targetHost == "localhost" || targetHost == "::1"
 	isPrivate := false
 	if ip := net.ParseIP(targetHost); ip != nil {
@@ -233,10 +251,10 @@ func verifyScopeAuthorization(ctx context.Context, s *Server, targetHost string,
 
 	if (!isLoopback && !isPrivate) || tokenStr != "" {
 		if tokenStr == "" {
-			return fmt.Errorf("SCOPE_VIOLATION: Execution on target '%s' is outside private RFC 1918 boundary and requires a signed Ed25519 scope token", targetHost)
+			return nil, fmt.Errorf("SCOPE_VIOLATION: Execution on target '%s' is outside private RFC 1918 boundary and requires a signed Ed25519 scope token", targetHost)
 		}
 		if s.tokenSigner == nil {
-			return errors.New("SCOPE_VIOLATION: Server scope token verification engine unavailable")
+			return nil, errors.New("SCOPE_VIOLATION: Server scope token verification engine unavailable")
 		}
 
 		var rawBytes []byte
@@ -261,16 +279,16 @@ func verifyScopeAuthorization(ctx context.Context, s *Server, targetHost string,
 		}
 
 		if len(rawBytes) == 0 || len(sigBytes) == 0 {
-			return errors.New("SCOPE_VIOLATION: Malformed scope token format; expected 'raw_hex.sig_hex' envelope or JSON claims")
+			return nil, errors.New("SCOPE_VIOLATION: Malformed scope token format; expected 'raw_hex.sig_hex' envelope or JSON claims")
 		}
 
 		payload, err := s.tokenSigner.VerifyToken(rawBytes, sigBytes)
 		if err != nil {
-			return fmt.Errorf("SCOPE_VIOLATION: %w", err)
+			return nil, fmt.Errorf("SCOPE_VIOLATION: %w", err)
 		}
 
 		if p := PrincipalFromContext(ctx); p != nil && !p.AllowsScope(payload.ScopeID) {
-			return fmt.Errorf("TENANT_ISOLATION_VIOLATION: principal %q is not authorized to use scope_token bound to scope_id %q", p.ID, payload.ScopeID)
+			return nil, fmt.Errorf("TENANT_ISOLATION_VIOLATION: principal %q is not authorized to use scope_token bound to scope_id %q", p.ID, payload.ScopeID)
 		}
 
 		normTarget := targetHost
@@ -278,9 +296,10 @@ func verifyScopeAuthorization(ctx context.Context, s *Server, targetHost string,
 			normTarget = "127.0.0.1"
 		}
 		if payload.TargetIP != normTarget && payload.TargetIP != "0.0.0.0" {
-			return fmt.Errorf("SCOPE_VIOLATION: Token authorized target IP '%s' does not match target host '%s'", payload.TargetIP, targetHost)
+			return nil, fmt.Errorf("SCOPE_VIOLATION: Token authorized target IP '%s' does not match target host '%s'", payload.TargetIP, targetHost)
 		}
+		return payload, nil
 	}
 
-	return nil
+	return nil, nil
 }

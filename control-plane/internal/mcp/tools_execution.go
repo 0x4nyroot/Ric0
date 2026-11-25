@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rric00/control-plane/internal/scope"
 )
 
 func locateRunnerBinary(projectRoot string) (string, error) {
@@ -275,9 +276,18 @@ func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*C
 	}
 
 	tokenStr, _ := args["scope_token"].(string)
+	var verifiedPayload *scope.ScopeTokenPayload
 	if !useCluster || tokenStr != "" {
-		if err := verifyScopeAuthorization(ctx, s, targetHost, tokenStr); err != nil {
+		verifiedPayload, err = verifyScopeAuthorizationPayload(ctx, s, targetHost, tokenStr)
+		if err != nil {
 			return errorResult(err.Error()), nil
+		}
+	}
+
+	_, catEntry, foundInCatalog := lookupCatalogEntry(cleanPluginID)
+	if foundInCatalog && catEntry.SafetyTier == "controlled_canary_rollback" {
+		if verifiedPayload == nil || !verifiedPayload.AllowControlledMutation {
+			return errorResult(fmt.Sprintf("SCOPE_VIOLATION_MUTATION_DENIED: plugin '%s' has safety_tier='controlled_canary_rollback' and requires a signed scope_token with allow_controlled_mutation=true", cleanPluginID)), nil
 		}
 	}
 
@@ -287,6 +297,15 @@ func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*C
 	}
 
 	timeoutSec := parseTimeoutArg(args["timeout_seconds"], 30)
+
+	if foundInCatalog && catEntry.ExecutionLayer == "cp_dom_sidecar" {
+		domRes, dErr := callDOMSidecarAudit(ctx, s, targetHost, mergedParams, timeoutSec)
+		if dErr != nil {
+			return errorResult(dErr.Error()), nil
+		}
+		domRes["plugin_id"] = cleanPluginID
+		return jsonResult(domRes), nil
+	}
 
 	if useCluster {
 		probeResult, cErr := s.executeProbeViaCluster(ctx, cleanPluginID, targetHost, args, mergedParams, timeoutSec)

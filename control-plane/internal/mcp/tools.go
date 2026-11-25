@@ -15,7 +15,7 @@ type RegisteredTool struct {
 	Handler ToolHandler
 }
 
-// BuiltinTools returns all 21 native Rico MCP tools.
+// BuiltinTools returns all 25 native Rico MCP tools.
 func BuiltinTools() []RegisteredTool {
 	return []RegisteredTool{
 		{
@@ -65,6 +65,14 @@ func BuiltinTools() []RegisteredTool {
 						"duration_seconds": {
 							Type:        "integer",
 							Description: "Token validity duration in seconds (default: 300, max: 3600)",
+						},
+						"allow_controlled_mutation": {
+							Type:        "boolean",
+							Description: "Authorize controlled_canary_rollback probes/playbooks (v3.1 dual-tier gate)",
+						},
+						"allowed_canary_prefix": {
+							Type:        "string",
+							Description: "Allowed canary prefix when allow_controlled_mutation is true (default: rico-canary-)",
 						},
 					},
 					Required: []string{"target"},
@@ -204,6 +212,14 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "string",
 							Description: "Target privilege level ('user', 'root', 'admin')",
 						},
+						"domain_family": {
+							Type:        "string",
+							Description: "Filter by domain family (weblogic, ad, net, cloud, k8s, cicd, client, proto)",
+						},
+						"safety_tier": {
+							Type:        "string",
+							Description: "Filter by safety tier (safe_readonly, controlled_canary_rollback)",
+						},
 						"limit": {
 							Type:        "integer",
 							Description: "Maximum number of probes to recommend (default: 10)",
@@ -231,6 +247,14 @@ func BuiltinTools() []RegisteredTool {
 						"search": {
 							Type:        "string",
 							Description: "Free-text search keyword in probe name or category",
+						},
+						"domain_family": {
+							Type:        "string",
+							Description: "Filter by domain family (weblogic, ad, net, cloud, k8s, cicd, client, proto)",
+						},
+						"safety_tier": {
+							Type:        "string",
+							Description: "Filter by safety tier (safe_readonly, controlled_canary_rollback)",
 						},
 						"limit": {
 							Type:        "integer",
@@ -428,6 +452,50 @@ func BuiltinTools() []RegisteredTool {
 						"terminate_after_run": {
 							Type:        "boolean",
 							Description: "When true, sends FRAME_TERMINATE to the remote C Runner immediately after cleanup",
+						},
+						"oast_nonce": {
+							Type:        "string",
+							Description: "Optional HMAC-SHA256 OAST nonce for centralized out-of-band correlation",
+						},
+						"oast_callback_url": {
+							Type:        "string",
+							Description: "Optional centralized OAST callback URL/domain",
+						},
+						"allow_controlled_mutation": {
+							Type:        "boolean",
+							Description: "Explicit runtime toggle for controlled_canary_rollback probes (must also be signed in scope_token)",
+						},
+						"canary_prefix": {
+							Type:        "string",
+							Description: "Canary prefix override (default: rico-canary-)",
+						},
+						"ad_domain": {
+							Type:        "string",
+							Description: "Active Directory domain / Kerberos realm",
+						},
+						"ldap_base_dn": {
+							Type:        "string",
+							Description: "LDAP Base DN (e.g. DC=corp,DC=local)",
+						},
+						"k8s_namespace": {
+							Type:        "string",
+							Description: "Target Kubernetes namespace for SSAR/dry-run validation",
+						},
+						"cloud_provider": {
+							Type:        "string",
+							Description: "Cloud provider (aws, gcp, azure)",
+						},
+						"cloud_region": {
+							Type:        "string",
+							Description: "Cloud region (e.g. us-east-1)",
+						},
+						"grpc_service": {
+							Type:        "string",
+							Description: "Target gRPC service path",
+						},
+						"dom_sidecar_depth": {
+							Type:        "integer",
+							Description: "Traversal depth (1-5) for cp_dom_sidecar probes",
 						},
 					},
 					Required: []string{"plugin_id"},
@@ -838,6 +906,167 @@ func BuiltinTools() []RegisteredTool {
 				},
 			},
 			Handler: handleClusterStatus,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_playbook_list",
+				Description: "List declarative multi-step Attack-Path DAG Playbooks (playbook_001..050) with node chains and safety tiers.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"wave": {
+							Type:        "string",
+							Description: "Filter by wave (e.g. Dalga 1A, Faz 21)",
+						},
+						"domain_family": {
+							Type:        "string",
+							Description: "Filter by domain family (weblogic, ad, net, cloud, k8s, cicd, client, proto)",
+						},
+						"safety_tier": {
+							Type:        "string",
+							Description: "Filter by safety tier (safe_readonly, controlled_canary_rollback)",
+						},
+						"search": {
+							Type:        "string",
+							Description: "Free-text search keyword",
+						},
+					},
+				},
+			},
+			Handler: handlePlaybookList,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_playbook_run",
+				Description: "Execute an Attack-Path DAG Playbook with per-node fail-closed scope verification, cross-probe evidence binding, and mandatory LIFO rollback.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"playbook_id": {
+							Type:        "string",
+							Description: "Playbook ID to execute (e.g. playbook_001)",
+						},
+						"target_host": {
+							Type:        "string",
+							Description: "Target host or IP (default: 127.0.0.1)",
+						},
+						"target_port": {
+							Type:        "integer",
+							Description: "Target TCP port (1-65535, port 5432 prohibited)",
+						},
+						"api_prefix": {
+							Type:        "string",
+							Description: "Optional API route prefix passed to {{scope.api_prefix}}",
+						},
+						"scope_token": {
+							Type:        "string",
+							Description: "Signed Ed25519 scope authorization token",
+						},
+						"vars": {
+							Type:        "object",
+							Description: "Initial variable bindings for {{vars.*}}",
+						},
+						"dry_run_only": {
+							Type:        "boolean",
+							Description: "Simulate DAG execution without running live probes",
+						},
+						"zone": {
+							Type:        "string",
+							Description: "Optional regional Slave zone",
+						},
+						"slave_id": {
+							Type:        "string",
+							Description: "Optional Slave Control Plane ID",
+						},
+						"scope_id": {
+							Type:        "string",
+							Description: "Optional tenant Scope UUID",
+						},
+						"workspace_id": {
+							Type:        "string",
+							Description: "Optional tenant Workspace UUID",
+						},
+						"execution_mode": {
+							Type:        "string",
+							Description: "Execution routing: auto, local, or remote",
+						},
+					},
+					Required: []string{"playbook_id"},
+				},
+			},
+			Handler: handlePlaybookRun,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_oast_status",
+				Description: "Inspect centralized Control-Plane OAST (DNS/HTTP/SMTP) callback service health and correlated nonce interactions.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"run_id": {
+							Type:        "string",
+							Description: "Filter by run_id or playbook_run_id",
+						},
+						"oast_nonce": {
+							Type:        "string",
+							Description: "Filter by HMAC-SHA256 OAST nonce",
+						},
+						"protocol": {
+							Type:        "string",
+							Description: "Filter by protocol: dns, http, or smtp",
+						},
+					},
+				},
+			},
+			Handler: handleOASTStatus,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_dom_audit",
+				Description: "Run isolated Control-Plane DOM/JS Sidecar audit (AST sink/source, PostMessage, SourceMap, CSP) against an in-scope SPA target (zero target dependencies).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"target_host": {
+							Type:        "string",
+							Description: "Target web host or IP (default: 127.0.0.1)",
+						},
+						"target_port": {
+							Type:        "integer",
+							Description: "Target TCP port (port 5432 prohibited)",
+						},
+						"use_tls": {
+							Type:        "boolean",
+							Description: "Use HTTPS/TLS when fetching target SPA",
+						},
+						"entry_path": {
+							Type:        "string",
+							Description: "Entry path to audit (default: /)",
+						},
+						"auth_token": {
+							Type:        "string",
+							Description: "Optional Bearer token",
+						},
+						"cookie": {
+							Type:        "string",
+							Description: "Optional Cookie header",
+						},
+						"scope_token": {
+							Type:        "string",
+							Description: "Signed Ed25519 scope authorization token",
+						},
+						"zone": {
+							Type:        "string",
+							Description: "Optional regional zone",
+						},
+						"execution_mode": {
+							Type:        "string",
+							Description: "Execution routing mode",
+						},
+					},
+				},
+			},
+			Handler: handleDOMAudit,
 		},
 	}
 }
