@@ -264,3 +264,32 @@ func TestTokenSigner_PersistentKeyAndEnv(t *testing.T) {
 		t.Fatalf("expected ErrInvalidPrivateKey for malformed key length, got: %v", err)
 	}
 }
+
+func TestTokenSigner_ControlledMutationOptions(t *testing.T) {
+	signer, err := GenerateTokenSigner()
+	if err != nil {
+		t.Fatalf("GenerateTokenSigner failed: %v", err)
+	}
+
+	// Fail closed: canary prefix without allow_controlled_mutation=true
+	if _, _, err := signer.IssueTokenWithOptions("task-m-0", "scope-1", "127.0.0.1", "weblogic_001", time.Minute, ScopeTokenOptions{
+		AllowedCanaryPrefix: "rico-canary-",
+	}); err == nil {
+		t.Fatal("expected failure when allowed_canary_prefix is set without allow_controlled_mutation")
+	}
+
+	// Valid controlled mutation token defaults canary prefix to rico-canary-
+	tok, rawJSON, err := signer.IssueTokenWithOptions("task-m-1", "scope-1", "127.0.0.1", "weblogic_001", 2*time.Minute, ScopeTokenOptions{
+		AllowControlledMutation: true,
+	})
+	if err != nil {
+		t.Fatalf("IssueTokenWithOptions failed: %v", err)
+	}
+	parsed, err := signer.VerifyToken(rawJSON, tok.Signature)
+	if err != nil {
+		t.Fatalf("VerifyToken failed: %v", err)
+	}
+	if !parsed.AllowControlledMutation || parsed.AllowedCanaryPrefix != "rico-canary-" {
+		t.Fatalf("expected allow_controlled_mutation=true and default prefix rico-canary-, got: %+v", parsed)
+	}
+}

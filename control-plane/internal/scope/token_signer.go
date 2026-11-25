@@ -34,14 +34,23 @@ var (
 
 // ScopeTokenPayload represents the canonical authorization claim verified by both Control Plane and C Runner.
 type ScopeTokenPayload struct {
-	TaskID       string `json:"task_id"`
-	ScopeID      string `json:"scope_id"`
-	TargetIP     string `json:"target_ip"`
-	PluginID     string `json:"plugin_id"`
-	IssuedAt     int64  `json:"issued_at"`   // Unix timestamp in seconds
-	ValidUntil   int64  `json:"valid_until"` // Unix timestamp in seconds
-	Nonce        string `json:"nonce"`
-	BundleSHA256 string `json:"bundle_sha256,omitempty"`
+	TaskID                  string `json:"task_id"`
+	ScopeID                 string `json:"scope_id"`
+	TargetIP                string `json:"target_ip"`
+	PluginID                string `json:"plugin_id"`
+	IssuedAt                int64  `json:"issued_at"`   // Unix timestamp in seconds
+	ValidUntil              int64  `json:"valid_until"` // Unix timestamp in seconds
+	Nonce                   string `json:"nonce"`
+	BundleSHA256            string `json:"bundle_sha256,omitempty"`
+	AllowControlledMutation bool   `json:"allow_controlled_mutation,omitempty"`
+	AllowedCanaryPrefix     string `json:"allowed_canary_prefix,omitempty"`
+}
+
+// ScopeTokenOptions carries optional v3.1 dual-tier safety flags when issuing a signed scope token.
+type ScopeTokenOptions struct {
+	BundleSHA256            string
+	AllowControlledMutation bool
+	AllowedCanaryPrefix     string
 }
 
 // SignedScopeToken wraps the verified payload, the canonical signed JSON bytes, and the Ed25519 signature.
@@ -256,6 +265,12 @@ func ResolveTokenSigner(explicitFile string, devMode bool) (*TokenSigner, string
 // IssueToken creates a cryptographically signed scope token with fail-closed parameter validation.
 // It returns the SignedScopeToken struct and the canonical raw JSON bytes.
 func (s *TokenSigner) IssueToken(taskID, scopeID, targetIP, pluginID string, validity time.Duration) (*SignedScopeToken, []byte, error) {
+	return s.IssueTokenWithOptions(taskID, scopeID, targetIP, pluginID, validity, ScopeTokenOptions{})
+}
+
+// IssueTokenWithOptions creates a cryptographically signed scope token with optional bundle binding
+// and v3.1 dual-tier safety flags (allow_controlled_mutation, allowed_canary_prefix).
+func (s *TokenSigner) IssueTokenWithOptions(taskID, scopeID, targetIP, pluginID string, validity time.Duration, opts ScopeTokenOptions) (*SignedScopeToken, []byte, error) {
 	if s.masterPrivKey == nil {
 		return nil, nil, errors.New("token signer does not have private key configured for issuing tokens")
 	}
@@ -270,6 +285,23 @@ func (s *TokenSigner) IssueToken(taskID, scopeID, targetIP, pluginID string, val
 
 	if ip := net.ParseIP(targetIP); ip == nil {
 		return nil, nil, fmt.Errorf("%w: '%s'", ErrInvalidTargetIP, targetIP)
+	}
+
+	if opts.BundleSHA256 != "" && len(opts.BundleSHA256) != 64 {
+		return nil, nil, errors.New("bundle_sha256 must be strictly 64 hexadecimal characters")
+	}
+
+	canaryPrefix := strings.TrimSpace(opts.AllowedCanaryPrefix)
+	if !opts.AllowControlledMutation && canaryPrefix != "" {
+		return nil, nil, errors.New("SCOPE_VIOLATION: allowed_canary_prefix requires allow_controlled_mutation=true")
+	}
+	if opts.AllowControlledMutation {
+		if canaryPrefix == "" {
+			canaryPrefix = "rico-canary-"
+		}
+		if len(canaryPrefix) > 48 || strings.ContainsAny(canaryPrefix, " \t\r\n/\\") {
+			return nil, nil, errors.New("SCOPE_VIOLATION: allowed_canary_prefix contains invalid characters or exceeds 48 chars")
+		}
 	}
 
 	if validity <= 0 {
@@ -287,13 +319,16 @@ func (s *TokenSigner) IssueToken(taskID, scopeID, targetIP, pluginID string, val
 	validUntil := now + int64(validity.Seconds())
 
 	payload := ScopeTokenPayload{
-		TaskID:     taskID,
-		ScopeID:    scopeID,
-		TargetIP:   targetIP,
-		PluginID:   pluginID,
-		IssuedAt:   issuedAt,
-		ValidUntil: validUntil,
-		Nonce:      nonce,
+		TaskID:                  taskID,
+		ScopeID:                 scopeID,
+		TargetIP:                targetIP,
+		PluginID:                pluginID,
+		IssuedAt:                issuedAt,
+		ValidUntil:              validUntil,
+		Nonce:                   nonce,
+		BundleSHA256:            opts.BundleSHA256,
+		AllowControlledMutation: opts.AllowControlledMutation,
+		AllowedCanaryPrefix:     canaryPrefix,
 	}
 
 	rawJSON, err := json.Marshal(payload)
@@ -314,65 +349,12 @@ func (s *TokenSigner) IssueToken(taskID, scopeID, targetIP, pluginID string, val
 
 // IssueTokenWithBundle creates a cryptographically signed scope token bound to a specific plugin bundle SHA-256 digest.
 func (s *TokenSigner) IssueTokenWithBundle(taskID, scopeID, targetIP, pluginID, bundleSHA256 string, validity time.Duration) (*SignedScopeToken, []byte, error) {
-	if s.masterPrivKey == nil {
-		return nil, nil, errors.New("token signer does not have private key configured for issuing tokens")
-	}
-
-	if taskID == "" || scopeID == "" || pluginID == "" {
-		return nil, nil, fmt.Errorf("%w: task_id, scope_id, and plugin_id cannot be empty", ErrEmptyField)
-	}
-
-	if targetIP == "" {
-		return nil, nil, fmt.Errorf("%w: target_ip cannot be empty", ErrEmptyField)
-	}
-
-	if ip := net.ParseIP(targetIP); ip == nil {
-		return nil, nil, fmt.Errorf("%w: '%s'", ErrInvalidTargetIP, targetIP)
-	}
-
 	if len(bundleSHA256) != 64 {
 		return nil, nil, errors.New("bundle_sha256 must be strictly 64 hexadecimal characters")
 	}
-
-	if validity <= 0 {
-		return nil, nil, errors.New("validity duration must be positive")
-	}
-
-	nonceBytes := make([]byte, 16)
-	if _, err := rand.Read(nonceBytes); err != nil {
-		return nil, nil, fmt.Errorf("failed to generate cryptographic nonce: %w", err)
-	}
-	nonce := hex.EncodeToString(nonceBytes)
-
-	now := time.Now().Unix()
-	issuedAt := now
-	validUntil := now + int64(validity.Seconds())
-
-	payload := ScopeTokenPayload{
-		TaskID:       taskID,
-		ScopeID:      scopeID,
-		TargetIP:     targetIP,
-		PluginID:     pluginID,
-		IssuedAt:     issuedAt,
-		ValidUntil:   validUntil,
-		Nonce:        nonce,
+	return s.IssueTokenWithOptions(taskID, scopeID, targetIP, pluginID, validity, ScopeTokenOptions{
 		BundleSHA256: bundleSHA256,
-	}
-
-	rawJSON, err := json.Marshal(payload)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to marshal token payload: %w", err)
-	}
-
-	signature := ed25519.Sign(s.masterPrivKey, rawJSON)
-
-	signedToken := &SignedScopeToken{
-		Payload:   payload,
-		RawJSON:   rawJSON,
-		Signature: signature,
-	}
-
-	return signedToken, rawJSON, nil
+	})
 }
 
 
