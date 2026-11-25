@@ -109,6 +109,24 @@ static int extract_json_int64(const char *val_start, const char *json_end, int64
     return runner_extract_json_int64(val_start, json_end, out_val);
 }
 
+int runner_extract_json_bool(const char *val_start, const char *json_end, bool *out_val) {
+    if (!val_start || val_start >= json_end || !out_val) {
+        return -1;
+    }
+    const char *p = val_start;
+    while (p < json_end && isspace((unsigned char)*p)) p++;
+    size_t rem = (size_t)(json_end - p);
+    if (rem >= 4 && memcmp(p, "true", 4) == 0) {
+        *out_val = true;
+        return 0;
+    }
+    if (rem >= 5 && memcmp(p, "false", 5) == 0) {
+        *out_val = false;
+        return 0;
+    }
+    return -1;
+}
+
 void runner_scope_crl_init(runner_scope_crl_t *crl) {
     if (!crl) return;
     memset(crl, 0, sizeof(*crl));
@@ -206,6 +224,16 @@ int runner_scope_verify_and_parse_with_crl(
     const char *p_bsha = find_json_key(json_str, json_len, "bundle_sha256");
     if (p_bsha) {
         (void)extract_json_string(p_bsha, json_end, payload.bundle_sha256, sizeof(payload.bundle_sha256));
+    }
+
+    const char *p_mut = find_json_key(json_str, json_len, "allow_controlled_mutation");
+    if (p_mut) {
+        (void)runner_extract_json_bool(p_mut, json_end, &payload.allow_controlled_mutation);
+    }
+
+    const char *p_canary = find_json_key(json_str, json_len, "allowed_canary_prefix");
+    if (p_canary) {
+        (void)extract_json_string(p_canary, json_end, payload.allowed_canary_prefix, sizeof(payload.allowed_canary_prefix));
     }
 
     // Mandatory fields check

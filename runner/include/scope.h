@@ -22,6 +22,7 @@
 #define RICO_SCOPE_ERR_HOST_MISMATCH -6
 #define RICO_SCOPE_ERR_PORT_FORBIDDEN -7
 #define RICO_SCOPE_ERR_REVOKED      -8
+#define RICO_SCOPE_ERR_MUTATION_DENIED -9
 
 // Structured scope token payload representation in C
 typedef struct {
@@ -33,6 +34,8 @@ typedef struct {
     int64_t valid_until;
     char nonce[RICO_SCOPE_NONCE_LEN];
     char bundle_sha256[65];
+    bool allow_controlled_mutation;
+    char allowed_canary_prefix[64];
 } runner_scope_payload_t;
 
 /**
@@ -70,6 +73,7 @@ int runner_scope_verify_and_parse_at_time(
 const char *runner_find_json_key(const char *json, size_t len, const char *key);
 int runner_extract_json_string(const char *val_start, const char *json_end, char *out_buf, size_t max_len);
 int runner_extract_json_int64(const char *val_start, const char *json_end, int64_t *out_val);
+int runner_extract_json_bool(const char *val_start, const char *json_end, bool *out_val);
 
 /**
  * Verifies that target_ip matches at least one active local network interface (NIC)
