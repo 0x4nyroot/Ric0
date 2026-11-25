@@ -1,0 +1,144 @@
+package playbook
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+const samplePlaybookYAML = `
+schema_version: "1.0"
+playbook_id: "playbook_001"
+name: "OAuth Redirect/PKCE Check to Multi-Tenant BOLA Validation"
+wave: "Dalga 1A (Faz 21)"
+safety_tier: "safe_readonly"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "discover_api"
+    probe_id: "appsec_326_well_known_openid_config_audit"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: 8080
+  - id: "pkce_check"
+    depends_on: ["discover_api"]
+    when: "nodes.discover_api.verdict == 'CONTROL_GAP_CONFIRMED' || nodes.discover_api.evidence.token_endpoint != ''"
+    probe_id: "weblogic_029"
+    params:
+      target_path: "{{nodes.discover_api.evidence.token_endpoint}}"
+      auth_token: "secret-bearer-token"
+`
+
+func TestPlaybook_DAGCycleRejection(t *testing.T) {
+	cyclic := `
+schema_version: "1.0"
+playbook_id: "playbook_cycle"
+name: "Cyclic"
+wave: "Test"
+safety_tier: "safe_readonly"
+nodes:
+  - id: "a"
+    depends_on: ["b"]
+    probe_id: "weblogic_001"
+  - id: "b"
+    depends_on: ["a"]
+    probe_id: "weblogic_002"
+`
+	if _, err := ParsePlaybookYAML([]byte(cyclic)); !errors.Is(err, ErrDAGCycle) {
+		t.Fatalf("expected ErrDAGCycle, got: %v", err)
+	}
+}
+
+func TestPlaybook_EvidenceBindingAndRedaction(t *testing.T) {
+	pb, err := ParsePlaybookYAML([]byte(samplePlaybookYAML))
+	if err != nil {
+		t.Fatalf("ParsePlaybookYAML failed: %v", err)
+	}
+
+	var seenTargetPath string
+	res, err := Execute(context.Background(), pb, RunOptions{
+		PlaybookRunID: "pb-run-01",
+		TargetHost:    "127.0.0.1",
+		TargetPort:    8080,
+		ProbeExecutor: func(ctx context.Context, probeID, targetHost string, params map[string]any) (map[string]any, func(context.Context) error, error) {
+			if probeID == "appsec_326_well_known_openid_config_audit" {
+				return map[string]any{
+					"verdict": "CONTROL_ENFORCED",
+					"evidence": map[string]any{
+						"token_endpoint": "/oauth/token",
+					},
+				}, nil, nil
+			}
+			seenTargetPath, _ = params["target_path"].(string)
+			return map[string]any{
+				"verdict": "CONTROL_GAP_CONFIRMED",
+			}, nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	if seenTargetPath != "/oauth/token" {
+		t.Fatalf("expected bound target_path '/oauth/token', got %q", seenTargetPath)
+	}
+	if res.Verdict != "CONTROL_GAP_CONFIRMED" || len(res.Steps) != 2 {
+		t.Fatalf("unexpected run result: %+v", res)
+	}
+	if res.Steps[1].BoundInputs["auth_token"] != "[REDACTED]" {
+		t.Fatalf("expected sensitive auth_token redacted in step binding, got: %v", res.Steps[1].BoundInputs["auth_token"])
+	}
+}
+
+func TestPlaybook_LIFORollbackAndScopeViolation(t *testing.T) {
+	pb := &Playbook{
+		SchemaVersion:  "1.0",
+		PlaybookID:     "playbook_002",
+		Name:           "Canary Rollback Test",
+		Wave:           "Dalga 1A",
+		SafetyTier:     "controlled_canary_rollback",
+		RollbackPolicy: "lifo_mandatory",
+		Nodes: []PlaybookNode{
+			{ID: "step1", ProbeID: "weblogic_001"},
+			{ID: "step2", DependsOn: []string{"step1"}, ProbeID: "weblogic_002"},
+		},
+	}
+
+	var rollbackOrder []string
+	res, err := Execute(context.Background(), pb, RunOptions{
+		PlaybookRunID: "pb-run-02",
+		TargetHost:    "127.0.0.1",
+		TargetPort:    8080,
+		ProbeExecutor: func(ctx context.Context, probeID, targetHost string, params map[string]any) (map[string]any, func(context.Context) error, error) {
+			if probeID == "weblogic_001" {
+				return map[string]any{"verdict": "CONTROL_ENFORCED"}, func(context.Context) error {
+					rollbackOrder = append(rollbackOrder, "step1")
+					return nil
+				}, nil
+			}
+			return nil, func(context.Context) error {
+				rollbackOrder = append(rollbackOrder, "step2")
+				return nil
+			}, errors.New("simulated failure")
+		},
+	})
+	if err == nil {
+		t.Fatal("expected execution error on step2")
+	}
+	if !res.RollbackExecuted || len(rollbackOrder) != 2 || rollbackOrder[0] != "step2" || rollbackOrder[1] != "step1" {
+		t.Fatalf("expected LIFO rollback [step2, step1], got: %v", rollbackOrder)
+	}
+
+	// Port 5432 must fail-closed immediately
+	res5432, err5432 := Execute(context.Background(), pb, RunOptions{
+		PlaybookRunID: "pb-run-5432",
+		TargetHost:    "127.0.0.1",
+		TargetPort:    5432,
+		ProbeExecutor: func(ctx context.Context, probeID, targetHost string, params map[string]any) (map[string]any, func(context.Context) error, error) {
+			return nil, nil, nil
+		},
+	})
+	if err5432 == nil || !strings.Contains(res5432.Verdict, "SCOPE_VIOLATION") {
+		t.Fatalf("expected SCOPE_VIOLATION for port 5432, got res=%+v err=%v", res5432, err5432)
+	}
+}
