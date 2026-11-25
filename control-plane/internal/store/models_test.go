@@ -339,3 +339,36 @@ func TestEvidenceArtifact_WORMValidation(t *testing.T) {
 		t.Fatalf("JSON roundtrip lost WORM fields: %+v", decoded)
 	}
 }
+
+func TestPlugin_ValidateIDBounds(t *testing.T) {
+	sha := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	p := Plugin{
+		ID:                 "plugin-weblogic-001-checkout_price_integrity",
+		Name:               "Checkout Price Integrity",
+		Version:            "1.0.0",
+		Category:           "Web Business Logic",
+		MitreTactic:        "TA0001",
+		MitreTechniqueID:   "T1190",
+		PrivilegesRequired: "user",
+		Reversibility:      "full",
+		ImpactLevel:        "low",
+		SHA256Checksum:     sha,
+		SchemaVersion:      "3.1",
+		DomainFamily:       "weblogic",
+		ExecutionLayer:     "native_c_probe",
+		SafetyTier:         "controlled_canary_rollback",
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("expected valid 128-char compatible plugin, got: %v", err)
+	}
+
+	p.ID = strings.Repeat("a", 65)
+	if err := p.Validate(); err != nil {
+		t.Fatalf("expected 65-char plugin ID to be accepted per Migration 014, got: %v", err)
+	}
+
+	p.ID = strings.Repeat("a", 129)
+	if err := p.Validate(); err == nil {
+		t.Fatal("expected error for plugin ID exceeding 128 characters")
+	}
+}
