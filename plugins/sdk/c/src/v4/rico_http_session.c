@@ -15,6 +15,22 @@ static bool v4_has_ctrl_or_crlf(const char *s) {
     return false;
 }
 
+static bool v4_has_invalid_extra_headers(const char *s) {
+    if (!s || s[0] == '\0') return false;
+    if (strstr(s, "\r\n\r\n") != NULL) return true;
+    for (size_t i = 0; s[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '\r') {
+            if (s[i + 1] != '\n') return true;
+        } else if (c == '\n') {
+            if (i == 0 || s[i - 1] != '\r') return true;
+        } else if (c < 0x20 && c != '\t') {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool v4_strncaseeq(const char *a, const char *b, size_t n) {
     for (size_t i = 0; i < n; i++) {
         if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) {
@@ -194,7 +210,7 @@ int rico_session_request(
     if (!sess || !path || !out_resp) {
         return RICO_PROBE_ERR_INVALID;
     }
-    if (v4_has_ctrl_or_crlf(path) || (extra_headers && v4_has_ctrl_or_crlf(extra_headers))) {
+    if (v4_has_ctrl_or_crlf(path) || (extra_headers && v4_has_invalid_extra_headers(extra_headers))) {
         return RICO_PROBE_ERR_INVALID;
     }
     const char *safe_method = (method && method[0] != '\0') ? method : "GET";
