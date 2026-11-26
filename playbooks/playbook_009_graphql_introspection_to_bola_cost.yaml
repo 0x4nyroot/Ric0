@@ -1,0 +1,34 @@
+schema_version: "1.0"
+playbook_id: "playbook_009"
+name: "GraphQL Introspection to Persisted Query, Nested BOLA and Cost Cap"
+wave: "Dalga 1A (Faz 21)"
+domain_family: "weblogic"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "introspection"
+    probe_id: "appsec_076_graphql_introspection"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: 8080
+  - id: "apq_enforce"
+    depends_on: ["introspection"]
+    probe_id: "weblogic_047"
+    params:
+      target_path: "/api/v1/graphql"
+  - id: "nested_bola"
+    depends_on: ["apq_enforce"]
+    probe_id: "weblogic_013"
+    params:
+      target_path: "/api/v1/graphql"
+  - id: "mutation_authz"
+    depends_on: ["nested_bola"]
+    probe_id: "weblogic_014"
+    params:
+      target_path: "/api/v1/graphql"
+  - id: "cost_cap"
+    depends_on: ["mutation_authz"]
+    probe_id: "weblogic_048"
+    params:
+      target_path: "/api/v1/graphql"
