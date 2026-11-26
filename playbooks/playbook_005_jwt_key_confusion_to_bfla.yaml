@@ -1,0 +1,34 @@
+schema_version: "1.0"
+playbook_id: "playbook_005"
+name: "JWKS Discovery to Live JWT Key Confusion and BFLA Matrix"
+wave: "Dalga 1A (Faz 21)"
+domain_family: "weblogic"
+safety_tier: "safe_readonly"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "oidc_discover"
+    probe_id: "appsec_326_well_known_openid_config_audit"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: 8080
+  - id: "alg_confusion"
+    depends_on: ["oidc_discover"]
+    probe_id: "weblogic_034"
+    params:
+      target_path: "/api/v1/auth/verify"
+  - id: "kid_guard"
+    depends_on: ["alg_confusion"]
+    probe_id: "weblogic_032"
+    params:
+      target_path: "/api/v1/auth/verify"
+  - id: "jku_oast"
+    depends_on: ["kid_guard"]
+    probe_id: "weblogic_033"
+    params:
+      target_path: "/api/v1/auth/verify"
+  - id: "bfla_matrix"
+    depends_on: ["jku_oast"]
+    probe_id: "weblogic_012"
+    params:
+      target_path: "/api/v1/admin/users"
