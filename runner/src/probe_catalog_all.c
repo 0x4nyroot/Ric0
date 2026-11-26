@@ -532,6 +532,9 @@ static const rico_probe_def_t s_probe_t1082 = {
 /* 400 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
+/* 60 Phase 21 (Wave 1A) Web Business Logic, State Machine & Modern AuthZ Probes */
+#include "probe_catalog_weblogic.inc"
+
 void rico_probe_catalog_register_all(void) {
     probe_engine_register(&s_probe_t1082);
     probe_engine_register(&g_probe_t1190_waf_sqli);
@@ -927,4 +930,7 @@ void rico_probe_catalog_register_all(void) {
 
     /* 400 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
+
+    /* 60 Phase 21 (Wave 1A) WebLogic Probes */
+    register_weblogic_probes();
 }
