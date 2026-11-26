@@ -1,10 +1,11 @@
-schema_version: "3.0"
+schema_version: "3.1"
 metadata:
   id: "plugin-appsec-254-authz_currency_precision_rounding"
   name: "Sub-Unit Fractional Currency Precision & Rounding Abuse Canary"
   version: "1.0.0"
   author: "Rric00 Security Lab"
   description: "Submits sub-cent fractional currency amount (0.0001) testing strict server-side minimum/precision enforcement."
+  execution_layer: "native_c_probe"
   category: "Modern API Security"
 mitre_attack:
   tactic: "TA0040 - Impact"
@@ -24,6 +25,8 @@ safety_contract:
   reversibility: "read_only"
   impact_level: "low"
   requires_network: true
+  safety_tier: "safe_readonly"
+  dry_run_supported: true
 parameters:
   target_host:
     type: "string"
@@ -60,6 +63,7 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+  fp_fn_calibrated: true
 execution:
   engine: "native_c_probe"
   symbol: "g_probe_appsec_254_authz_currency_precision_rounding"

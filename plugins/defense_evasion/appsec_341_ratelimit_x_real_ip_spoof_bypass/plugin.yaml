@@ -1,10 +1,11 @@
-schema_version: "3.0"
+schema_version: "3.1"
 metadata:
   id: "plugin-appsec-341-ratelimit_x_real_ip_spoof_bypass"
   name: "Spoofed X-Real-IP & True-Client-IP Rate-Limit Evasion Differential Check"
   version: "1.0.0"
   author: "Rric00 Security Lab"
   description: "Compares baseline request against spoofed X-Real-IP / True-Client-IP checking for rate-limit/WAF differential treatment."
+  execution_layer: "native_c_probe"
   category: "WAF & Proxy"
 mitre_attack:
   tactic: "TA0005 - Defense Evasion"
@@ -24,6 +25,8 @@ safety_contract:
   reversibility: "read_only"
   impact_level: "low"
   requires_network: true
+  safety_tier: "safe_readonly"
+  dry_run_supported: true
 parameters:
   target_host:
     type: "string"
@@ -60,6 +63,7 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+  fp_fn_calibrated: true
 execution:
   engine: "native_c_probe"
   symbol: "g_probe_appsec_341_ratelimit_x_real_ip_spoof_bypass"
