@@ -1,0 +1,29 @@
+schema_version: "1.0"
+playbook_id: "playbook_008"
+name: "SAML XSW Signature Wrapping, Assertion Replay and Role BFLA Matrix"
+wave: "Dalga 1A (Faz 21)"
+domain_family: "weblogic"
+safety_tier: "safe_readonly"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "saml_xsw"
+    probe_id: "weblogic_035"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: 8080
+  - id: "assertion_replay"
+    depends_on: ["saml_xsw"]
+    probe_id: "weblogic_036"
+    params:
+      target_path: "/api/v1/sso/saml/acs"
+  - id: "recipient_check"
+    depends_on: ["assertion_replay"]
+    probe_id: "appsec_103_saml_recipient_mismatch"
+    params:
+      target_path: "/api/v1/sso/saml/acs"
+  - id: "bfla_matrix"
+    depends_on: ["recipient_check"]
+    probe_id: "weblogic_012"
+    params:
+      target_path: "/api/v1/admin/users"
