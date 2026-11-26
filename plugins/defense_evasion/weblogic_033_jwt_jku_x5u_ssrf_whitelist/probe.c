@@ -89,12 +89,6 @@ static int probe_weblogic_033_jwt_jku_x5u_ssrf_whitelist_execute(rico_probe_ctx_
     int blen = snprintf(body_payload, sizeof(body_payload),
                         "{\"canary_id\":\"rico-canary-033\",\"callback_host\":\"%s\"}", oast_fqdn);
     int src = rico_session_request(&sess, "POST", target_path, extra_hdr, body_payload, (size_t)(blen > 0 ? blen : 0), &resp);
-    if (false) {
-        rico_probe_http_response_t rb_resp;
-        memset(&rb_resp, 0, sizeof(rb_resp));
-        (void)rico_session_request(&sess, "DELETE", target_path, "X-Rico-Canary-Rollback: true\r\n", NULL, 0, &rb_resp);
-        rico_probe_secure_zero(&rb_resp, sizeof(rb_resp));
-    }
     rico_session_clear(&sess);
 
     if (src != RICO_PROBE_OK || !resp.connection_success) {

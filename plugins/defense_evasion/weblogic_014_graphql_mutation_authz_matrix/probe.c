@@ -118,7 +118,7 @@ static int probe_weblogic_014_graphql_mutation_authz_matrix_execute(rico_probe_c
             rico_session_clear(&v_sess);
         }
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (strstr(v_resp.resp_buf, "\"unauthorized_mutation_ok\":true") != NULL || strstr(v_resp.resp_buf, "\"control_gap\":true") != NULL)) {
+            if (http_status == 200 && (rico_v4_has_acceptance_indicator(v_resp.resp_buf, "\"unauthorized_mutation_ok\":true"))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 401 || http_status == 403 || http_status == 405) {

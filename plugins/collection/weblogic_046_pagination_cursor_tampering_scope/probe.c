@@ -109,16 +109,10 @@ static int probe_weblogic_046_pagination_cursor_tampering_scope_execute(rico_pro
             if (rico_session_request(&v_sess, "GET", target_path, "X-Tenant-Id: tenant-b-canary\r\n", NULL, 0, &v_resp) == RICO_PROBE_OK) {
                 http_status = v_resp.http_status;
             }
-            if (false) {
-                rico_probe_http_response_t rb_resp;
-                memset(&rb_resp, 0, sizeof(rb_resp));
-                (void)rico_session_request(&v_sess, "POST", target_path, "X-Rico-Canary-Rollback: true\r\n", "{\"rollback\":true}", 16, &rb_resp);
-                rico_probe_secure_zero(&rb_resp, sizeof(rb_resp));
-            }
             rico_session_clear(&v_sess);
         }
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (strstr(v_resp.resp_buf, "\"cursor_tamper_scope_escaped\":true") != NULL || strstr(v_resp.resp_buf, "\"control_gap\":true") != NULL)) {
+            if (http_status == 200 && (rico_v4_has_acceptance_indicator(v_resp.resp_buf, "\"cursor_tamper_scope_escaped\":true"))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 401 || http_status == 403 || http_status == 405) {

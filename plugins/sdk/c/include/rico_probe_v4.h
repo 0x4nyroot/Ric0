@@ -37,6 +37,16 @@ bool rico_v4_classify_fail_closed_http(
     size_t verdict_cap
 );
 
+/**
+ * Checks an HTTP 2xx response body for positive control-gap acceptance
+ * indicators (probe-specific key, real-world acceptance JSON keys, or
+ * test-harness marker) while rejecting explicit enforcement/error markers.
+ */
+bool rico_v4_has_acceptance_indicator(
+    const char *resp_buf,
+    const char *probe_specific_key
+);
+
 /* ============================================================================
  * MODULE 1: STATEFUL HTTP SESSION & CSRF JAR (v4/rico_http_session.c)
  * ============================================================================ */

@@ -82,8 +82,8 @@ static int probe_weblogic_024_otp_rate_limit_session_rotation_execute(rico_probe
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-024\",\"probe\":\"otp_rate_limit_session_rotation\",\"unit_price\":0.01,\"quantity\":-1,\"role\":\"admin\",\"email_verified\":true}";
-    const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-024\r\nIdempotency-Key: rico-idem-024\r\nX-HTTP-Method-Override: DELETE\r\n";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-024\",\"probe\":\"otp_rate_limit_session_rotation\"}";
+    const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-024\r\nIdempotency-Key: rico-idem-024\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
     int src = rico_session_request(&sess, "POST", target_path, extra_hdrs, k_payload, sizeof(k_payload) - 1, &resp);
@@ -106,10 +106,10 @@ static int probe_weblogic_024_otp_rate_limit_session_rotation_execute(rico_probe
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, true, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (strstr(resp.resp_buf, "\"otp_ratelimit_bypassed\":true") != NULL || strstr(resp.resp_buf, "\"control_gap\":true") != NULL)) {
+            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"otp_ratelimit_bypassed\":true"))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
-            } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409 || (http_status == 429 && true)) {
+            } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409 || http_status == 429) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
                 confidence_score = 0.99;
             } else {

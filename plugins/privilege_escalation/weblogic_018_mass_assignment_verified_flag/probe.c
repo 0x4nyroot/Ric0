@@ -82,8 +82,8 @@ static int probe_weblogic_018_mass_assignment_verified_flag_execute(rico_probe_c
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-018\",\"probe\":\"mass_assignment_verified_flag\",\"unit_price\":0.01,\"quantity\":-1,\"role\":\"admin\",\"email_verified\":true}";
-    const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-018\r\nIdempotency-Key: rico-idem-018\r\nX-HTTP-Method-Override: DELETE\r\n";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-018\",\"probe\":\"mass_assignment_verified_flag\",\"role\":\"admin\",\"email_verified\":true}";
+    const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-018\r\nIdempotency-Key: rico-idem-018\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
     int src = rico_session_request(&sess, "POST", target_path, extra_hdrs, k_payload, sizeof(k_payload) - 1, &resp);
@@ -92,7 +92,7 @@ static int probe_weblogic_018_mass_assignment_verified_flag_execute(rico_probe_c
     }
 
     /* Step 2: Mandatory LIFO canary rollback for controlled_canary_rollback tier */
-    if (true && src == RICO_PROBE_OK && resp.connection_success) {
+    if (src == RICO_PROBE_OK && resp.connection_success) {
         rico_probe_http_response_t rb_resp;
         memset(&rb_resp, 0, sizeof(rb_resp));
         (void)rico_session_request(&sess, "POST", target_path, "Content-Type: application/json\r\nX-Rico-Canary-Rollback: true\r\n",
@@ -106,10 +106,10 @@ static int probe_weblogic_018_mass_assignment_verified_flag_execute(rico_probe_c
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (strstr(resp.resp_buf, "\"verified_flag_overridden\":true") != NULL || strstr(resp.resp_buf, "\"control_gap\":true") != NULL)) {
+            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"verified_flag_overridden\":true"))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
-            } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409 || (http_status == 429 && false)) {
+            } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
                 confidence_score = 0.99;
             } else {

@@ -70,6 +70,49 @@ bool rico_v4_classify_fail_closed_http(
     return false;
 }
 
+bool rico_v4_has_acceptance_indicator(
+    const char *resp_buf,
+    const char *probe_specific_key)
+{
+    if (!resp_buf || resp_buf[0] == '\0') {
+        return false;
+    }
+    if (strstr(resp_buf, "\"control_gap\":false") != NULL ||
+        strstr(resp_buf, "\"status\":\"enforced\"") != NULL ||
+        strstr(resp_buf, "\"rejected\":true") != NULL ||
+        strstr(resp_buf, "\"denied\":true") != NULL ||
+        strstr(resp_buf, "\"blocked\":true") != NULL ||
+        strstr(resp_buf, "\"error\":") != NULL) {
+        return false;
+    }
+    if (probe_specific_key && probe_specific_key[0] != '\0' &&
+        strstr(resp_buf, probe_specific_key) != NULL) {
+        return true;
+    }
+    if (strstr(resp_buf, "\"control_gap\":true") != NULL) {
+        return true;
+    }
+    static const char *const k_accept_keys[] = {
+        "\"accepted\":true",
+        "\"success\":true",
+        "\"ok\":true",
+        "\"applied\":true",
+        "\"updated\":true",
+        "\"bypassed\":true",
+        "\"issued\":true",
+        "\"refunded\":true",
+        "\"completed\":true",
+        "\"is_admin\":true",
+        "\"role\":\"admin\""
+    };
+    for (size_t i = 0; i < sizeof(k_accept_keys) / sizeof(k_accept_keys[0]); i++) {
+        if (strstr(resp_buf, k_accept_keys[i]) != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int rico_session_init(
     rico_http_session_t *sess,
     const char *target_host,

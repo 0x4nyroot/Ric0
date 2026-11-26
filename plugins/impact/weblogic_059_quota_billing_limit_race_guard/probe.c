@@ -107,7 +107,7 @@ static int probe_weblogic_059_quota_billing_limit_race_guard_execute(rico_probe_
         snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
     } else if (bres.count_2xx == 0 && rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
         confidence_score = 1.00;
-    } else if (bres.count_2xx > 1 && (strstr(rb_resp.resp_buf, "\"quota_cap_exceeded\":true") != NULL || strstr(rb_resp.resp_buf, "\"control_gap\":true") != NULL)) {
+    } else if (bres.count_2xx > 1 && (rico_v4_has_acceptance_indicator(rb_resp.resp_buf, "\"quota_cap_exceeded\":true"))) {
         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
         confidence_score = 0.98;
     } else if (bres.count_409_429 > 0 || bres.count_401_403 > 0) {

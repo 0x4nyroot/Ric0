@@ -95,7 +95,7 @@ static int probe_weblogic_019_password_reset_token_entropy_execute(rico_probe_ct
         }
         double ent = rico_crypto_shannon_entropy((const uint8_t *)sample, strlen(sample));
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && ((extracted_tok[0] != '\0' && ent < 3.0) || strstr(resp.resp_buf, "\"weak_token_entropy\":true") != NULL || strstr(resp.resp_buf, "\"control_gap\":true") != NULL)) {
+            if (http_status == 200 && ((extracted_tok[0] != '\0' && ent < 3.0) || rico_v4_has_acceptance_indicator(resp.resp_buf, "\"weak_token_entropy\":true"))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 400 || http_status == 401 || http_status == 403) {

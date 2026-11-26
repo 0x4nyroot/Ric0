@@ -42,7 +42,17 @@ static int probe_weblogic_053_http_smuggling_cl_te_desync_safe_execute(rico_prob
         if (t > 0 && t <= 30) timeout_sec = (int)t;
         use_tls = rico_probe_param_get_bool(ctx->params_json, "use_tls", false);
     }
-    (void)use_tls;
+    if (use_tls) {
+        char telemetry[512];
+        snprintf(telemetry, sizeof(telemetry),
+                 "{\"target_host\":\"%s\",\"target_port\":%d,\"http_status\":0,"
+                 "\"verdict\":\"UNSUPPORTED_TLS_TRANSPORT\",\"probe_id\":\"plugin-weblogic-053-http_smuggling_cl_te_desync_safe\\\","
+                 "\"confidence_score\":1.00,\"status\":\"EVALUATED\"}",
+                 target_host, target_port);
+        rico_probe_set_telemetry(ctx, telemetry);
+        snprintf(ctx->message, sizeof(ctx->message), "TLS transport not supported by raw socket probe; failed closed");
+        return RICO_PROBE_ERR_FAILED;
+    }
 
     /* Fail-Closed Rule 4.1: Standard PostgreSQL port 5432 is strictly forbidden (must use 5099) */
     if (target_port == 5432) {
