@@ -31,8 +31,8 @@ Bu plan, **Rric00** platformunu `GEMINI.md` kurallarından tek milimetre taviz v
 | **Toplam Katalog (Hedef)** | **1,192** atomik prob + **50** DAG Playbook | `872` (211+90 yükseltilmiş) + `320` yeni = `1,192` saf C11 + Sidecar destekli doğrulama probu |
 
 > **Katalog Referans Dokümanları:**
-> - 320 yeni eklentinin tam maddeli listesi: [`MANUAL_PENTEST_PLUGIN_CATALOG_320.md`](./MANUAL_PENTEST_PLUGIN_CATALOG_320.md)
-> - 50 DAG Playbook ve 211 MITRE + 90 AppSec yükseltme matrisi: [`MANUAL_PENTEST_PLAYBOOKS_50_AND_UPGRADES_211.md`](./MANUAL_PENTEST_PLAYBOOKS_50_AND_UPGRADES_211.md)
+> - 320 yeni eklentinin tam maddeli listesi: [`SECURITY_VALIDATION_PLUGIN_CATALOG_320.md`](./SECURITY_VALIDATION_PLUGIN_CATALOG_320.md)
+> - 50 DAG Playbook ve 211 MITRE + 90 AppSec yükseltme matrisi: [`SECURITY_VALIDATION_PLAYBOOKS_50_AND_UPGRADES_211.md`](./SECURITY_VALIDATION_PLAYBOOKS_50_AND_UPGRADES_211.md)
 
 ---
 
@@ -43,7 +43,7 @@ Hedef sistemde harici runtime (Python/Node/Chromium) kurulmasını kesinlikle ya
 ```mermaid
 flowchart TD
     MCP["MCP & Operator API (Go Control Plane)"] --> Scope["Fail-Closed Scope Engine v3.1 (Ed25519 + Safety Tier Gate)"]
-    Scope --> DAG["Katman B: Attack-Path DAG Engine (Playbook Executor)"]
+    Scope --> DAG["Katman B: Kontrol Doğrulama DAG Engine (Playbook Executor)"]
     Scope --> OAST["Katman B: Merkezi OAST Callback Servisi (DNS / HTTP / SMTP)"]
     Scope --> Sidecar["Katman C: İzole Control-Plane DOM/JS Sidecar (Hedefe Kurulmaz)"]
     DAG --> Wire["Wire Protocol v3 (X25519 + Ed25519 + ChaCha20-Poly1305 AEAD)"]
@@ -85,7 +85,7 @@ flowchart TD
 - **Kapsam Sınırı:** Hedef makineye **asla kurulmaz**; yalnızca Control Plane yanında ayrı bir izole konteyner/süreç olarak çalışır ve Wire/gRPC üzerinden yalnızca Scope Token ile yetkilendirilmiş hedef URL'lere bağlanır.
 - **Görevleri:**
   - Modern SPA (React/Next.js/Vue/Angular) uygulamalarında istemci tarafı rota keşfi, kaynak haritası (`*.js.map`) ve webpack chunk analizi.
-  - AST tabanlı tehlikeli sink/source (DOM veri akışı, `postMessage` origin denetimi, `localStorage` hassas veri sızıntısı, CSP bypass yüzeyleri, `window.name` / `document.domain` / `ServiceWorker` kapsamı) analizi.
+  - AST tabanlı güvensiz sink/source (DOM veri akışı, `postMessage` origin denetimi, `localStorage` hassas veri sızıntısı, CSP politika zayıflığı yüzeyleri, `window.name` / `document.domain` / `ServiceWorker` kapsamı) analizi.
   - Çalışma zamanında üretilen tüm bulgular standart `ValidationResult` JSON ve SHA-256 kanıt özetiyle WORM defterine kaydedilir.
 
 ---
@@ -143,7 +143,7 @@ Tüm yeni ve yükseltilen problar aşağıdaki standart fail-closed karar hiyera
 | Öncelik | Koşul | Zorunlu Karar (`verdict`) | Anlamı |
 | :---: | :--- | :--- | :--- |
 | 1 | Scope/CIDR/Port/Flag ihlali veya `5432` port sızıntısı | `SCOPE_VIOLATION` | Fail-closed sert duruş |
-| 2 | CR/LF veya kontrol karakterli parametre | `INVALID_PARAMETER_REJECTED` | Enjeksiyon/smuggling engeli |
+| 2 | CR/LF veya kontrol karakterli parametre | `INVALID_PARAMETER_REJECTED` | Girdi doğrulama / HTTP başlık ayrıştırma engeli |
 | 3 | HTTP `404` / RPC `NOT_FOUND` / K8s `NotFound` | `ENDPOINT_NOT_FOUND_404` | Asla `VULNERABLE` veya `WAF_BLOCKED` sayılmaz |
 | 4 | HTTP `429` (rate-limit testi dışındaki problar) | `RATE_LIMITED_429` | Fail-closed duruş, false-positive engeli |
 | 5 | HTTP `422` / Şema veya UUID doğrulama reddi | `SCHEMA_VALIDATION_REJECTED_422` | Güvenli girdi reddi |
@@ -164,7 +164,7 @@ Yeni eklentiler mevcut kayıt düzenini bozmadan modüler katalog dosyalarına e
 | **C Runner Katalogları** | `runner/src/probe_catalog_weblogic.inc`, `probe_catalog_ad.inc`, `probe_catalog_net.inc`, `probe_catalog_cloud.inc`, `probe_catalog_k8s.inc`, `probe_catalog_cicd.inc`, `probe_catalog_proto.inc` | Alan bazlı derleme izolasyonu; `probe_catalog_all.c` içine dahil edilir |
 | **Go Manifest Katalogları** | `control-plane/internal/manifest/{weblogic,ad,net,cloud,k8s,cicd,client,proto}_catalog.go` | `GetUnifiedCatalog()` ve `IsNativeCProbe()` kaydı; MCP katalog ve doğrulama motoru beslemesi |
 | **Playbook Deposu** | `playbooks/playbook_001..050_*.yaml` + `control-plane/internal/playbook/` | DAG şema doğrulama, yürütme ve WORM defteri bağlama |
-| **PostgreSQL (`5099`) Migration** | `deployments/migrations/014_manual_pentest_catalog_and_playbooks.up.sql` | `playbooks`, `playbook_runs`, `playbook_step_bindings`, `oast_interactions` tabloları ve `public.plugins` senkronizasyonu (yalnızca Port `5099`) |
+| **PostgreSQL (`5099`) Migration** | `deployments/migrations/014_phase20_validation_catalog_and_playbooks.up.sql` | `playbooks`, `playbook_runs`, `playbook_step_bindings`, `oast_interactions` tabloları ve `public.plugins` senkronizasyonu (yalnızca Port `5099`) |
 
 ### 4.2 Rico MCP Tam Entegrasyon Sözleşmesi (`control-plane/internal/mcp/`)
 
@@ -237,10 +237,10 @@ Her faz kendi bağımsız derleme, laboratuvar doğrulama ve kabul kapısına (A
 | :--- | :---: | :--- | :--- |
 | **Schema v3.1 & Katalog Genişletme** | **Tamamlandı** | `control-plane/internal/manifest/{manifest,schema,validator,catalog}.go` (`3.0` + `3.1` geriye uyumlu, `domain_family`, `execution_layer`, `safety_tier`, `requires_scope_flag`, `dry_run_supported`, `fp_fn_calibrated`) | `go test -race ./internal/manifest/...` **PASS** |
 | **Çift Kademeli Ed25519 Scope Kapısı** | **Tamamlandı** | `control-plane/internal/scope/token_signer.go` (`ScopeTokenOptions`, `allow_controlled_mutation`, `allowed_canary_prefix`) + `runner/include/scope.h` & `runner/src/scope.c` (`RICO_SCOPE_ERR_MUTATION_DENIED`) | `go test -race ./internal/scope/...`, `runner/bin/test_scope`, `runner/bin/test_scope_security`, `runner/bin/asan_test_sdk_v4` / `asan_test_scope_security` **PASS** |
-| **PostgreSQL Port `5099` Migration `014` & Store** | **Tamamlandı (Dosya/Model)** | `deployments/migrations/014_manual_pentest_catalog_and_playbooks.{up,down}.sql` (`plugins.id` `VARCHAR(128)`, `playbooks`, `playbook_runs`, `playbook_step_bindings`, `oast_interactions`) + `control-plane/internal/store/models.go` (`128` karakter doğrulaması) | `go test -race ./internal/store/...` **PASS** *(Not: Canlı PostgreSQL `5099` üzerinde `db_migrate` çalıştırılması hedefli lab kurulumunda uygulanacaktır)* |
+| **PostgreSQL Port `5099` Migration `014` & Store** | **Tamamlandı (Dosya/Model)** | `deployments/migrations/014_phase20_validation_catalog_and_playbooks.{up,down}.sql` (`plugins.id` `VARCHAR(128)`, `playbooks`, `playbook_runs`, `playbook_step_bindings`, `oast_interactions`) + `control-plane/internal/store/models.go` (`128` karakter doğrulaması) | `go test -race ./internal/store/...` **PASS** *(Not: Canlı PostgreSQL `5099` üzerinde `db_migrate` çalıştırılması hedefli lab kurulumunda uygulanacaktır)* |
 | **C11 SDK v4 (9 Modül + 7.3 Fail-Closed)** | **Tamamlandı** | `plugins/sdk/c/include/rico_probe_v4.h`, `plugins/sdk/c/src/v4/{rico_http_session,rico_authz_matrix,rico_asn1_ldap,rico_krb5_wire,rico_smb2_ntlm,rico_tls_x509,rico_cloud_k8s,rico_doc_builder,rico_dns_oast}.c`, `runner/src/rico_probe_v4.c`, `plugins/sdk/c/Makefile`, `runner/Makefile` | `test_sdk_v4` & `asan_test_sdk_v4` (`-Wall -Wextra -Werror -pedantic -std=c11`, ASan/UBSan 0 hata) **PASS**; `tests/fuzz/fuzz_v4_parsers_strict` (`1,000,000` iterasyon, `0` crash) **PASS** |
 | **Merkezi OAST Servisi (`DNS`/`HTTP`/`SMTP`)** | **Tamamlandı** | `control-plane/internal/oast/service.go` (`HMAC-SHA256` nonce üretimi/doğrulaması, UDP DNS + HTTP + TCP SMTP dinleyicileri, SHA-256 kanıt özeti) | `go test -race ./internal/oast/...` **PASS** (HTTP + DNS + SMTP callback korelasyonu) |
-| **Attack-Path DAG Playbook Motoru** | **Tamamlandı** | `control-plane/internal/playbook/{types,loader,executor}.go` (Kahn döngü kontrolü, `when` koşulları, `{{nodes.*}}` evidence binding, hassas değişken maskeleme, her düğümde Scope doğrulaması, LIFO rollback) + `playbooks/playbook_001_oidc_to_bola.yaml` | `go test -race ./internal/playbook/...` **PASS** |
+| **Kontrol Doğrulama DAG Playbook Motoru** | **Tamamlandı** | `control-plane/internal/playbook/{types,loader,executor}.go` (Kahn döngü kontrolü, `when` koşulları, `{{nodes.*}}` evidence binding, hassas değişken maskeleme, her düğümde Scope doğrulaması, LIFO rollback) + `playbooks/playbook_001_oidc_to_bola.yaml` | `go test -race ./internal/playbook/...` **PASS** |
 | **İzole Control-Plane DOM/JS Sidecar** | **Tamamlandı (İskelet)** | `services/dom-sidecar/server.js` (0 harici npm bağımlılığı, `5432` port yasağı, `404/429` fail-closed, DOM sink/PostMessage/SourceMap/CSP analizi) | `node services/dom-sidecar/test_sidecar.js` **PASS** |
 | **Rico MCP Faz 20 Entegrasyonu (`21 → 25`)** | **Tamamlandı** | `control-plane/internal/mcp/{tools,auth,tools_params,tools_scope,tools_catalog,tools_execution,tools_playbook_oast_dom,resources,server}.go` (`rico_playbook_list`, `rico_playbook_run`, `rico_oast_status`, `rico_dom_audit`, v4 parametre beyaz listesi, `SCOPE_VIOLATION_MUTATION_DENIED`, `cp_dom_sidecar` yönlendirmesi) | `go test -race ./internal/mcp/...` **PASS** (`5.758s`) |
 | **Faz 21–27 (320 Yeni Prob, 49 Kalan Playbook, 211+90 Yükseltme)** | **Bekliyor** | Sonraki dalgalarda (Faz 21'den itibaren) uygulanacak | — |

@@ -1,4 +1,4 @@
--- deployments/migrations/014_manual_pentest_catalog_and_playbooks.up.sql
+-- deployments/migrations/014_phase20_validation_catalog_and_playbooks.up.sql
 -- Mandatory Database: PostgreSQL 16+ on Port 5099 (GEMINI.md Rule 4.1 Compliance — port 5432 prohibited)
 -- Adds Phase 20 Schema v3.1 plugin metadata columns, DAG Playbooks, Playbook Runs, Step Bindings, and OAST Interactions.
 

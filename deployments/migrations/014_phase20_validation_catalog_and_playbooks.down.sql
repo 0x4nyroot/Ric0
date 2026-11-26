@@ -1,4 +1,4 @@
--- deployments/migrations/014_manual_pentest_catalog_and_playbooks.down.sql
+-- deployments/migrations/014_phase20_validation_catalog_and_playbooks.down.sql
 -- Rollback for Phase 20 Schema v3.1, Playbooks, and OAST Interactions (PostgreSQL Port 5099).
 
 BEGIN;

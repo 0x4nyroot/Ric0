@@ -1,6 +1,6 @@
 # Rric00 — 320 Manuel Değerlendirme Seviyesi Yeni Doğrulama Eklentisi Katalog Şartnamesi
 
-> **Ana Mimari Referansı:** [`MANUAL_PENTEST_GRADE_PLUGIN_MASTER_PLAN.md`](./MANUAL_PENTEST_GRADE_PLUGIN_MASTER_PLAN.md)  
+> **Ana Mimari Referansı:** [`SECURITY_VALIDATION_PLUGIN_MASTER_PLAN.md`](./SECURITY_VALIDATION_PLUGIN_MASTER_PLAN.md)  
 > **Bağlayıcı Kurallar:** [`GEMINI.md`](../GEMINI.md) — Sıfır Harici Bağımlılık (hedef üzerinde yalnızca saf C11), Sıfır Kalıntı (`verify_zero_residue`), Fail-Closed Scope Validation, HTTP `404/429/422` Fail-Closed Kalibrasyonu, PostgreSQL Port `5099`.  
 > **Kapsam:** `8` alan ailesinde toplam **`320`** yeni atomik güvenlik kontrolü doğrulama eklentisi (`schema_version: "3.1"`).
 
@@ -41,7 +41,7 @@
 | `weblogic_006` | `workflow_step_skip_guard` | T1190 | `rico_http_session` | `controlled_canary_rollback` | Ödeme/doğrulama adımı tamamlanmadan doğrudan onay uç noktasına geçişin reddedildiğini (`400/403/409`) doğrular |
 | `weblogic_007` | `state_machine_reverse_transition` | T1565.003 | `rico_http_session` | `controlled_canary_rollback` | Tamamlanmış/iptal edilmiş sipariş durumunun geriye (`pending`/`refunded`) döndürülemediğini doğrular |
 | `weblogic_008` | `currency_mismatch_arbitrage` | T1565.003 | `rico_http_session` | `controlled_canary_rollback` | Ödeme niyeti ile doğrulama aşamaları arasında para birimi kodunun (`USD`/`TRY`/`EUR`) sabitlendiğini doğrular |
-| `weblogic_009` | `floating_point_rounding_abuse` | T1565.003 | `rico_http_session` | `safe_readonly` | Küsuratlı miktarlarda (`0.001`) sabit nokta / kuruş yuvarlama tutarlılığını kontrol eder |
+| `weblogic_009` | `floating_point_rounding_integrity` | T1565.003 | `rico_http_session` | `safe_readonly` | Küsuratlı miktarlarda (`0.001`) sabit nokta / kuruş yuvarlama tutarlılığını kontrol eder |
 | `weblogic_010` | `idempotency_key_conflict_check` | T1565.003 | `rico_http_session` | `controlled_canary_rollback` | Farklı gövdeyle aynı `Idempotency-Key` başlığı gönderildiğinde `409/422` döndüğünü doğrular |
 | `weblogic_011` | `tenant_isolation_header_override` | T1078 | `rico_authz_matrix` | `safe_readonly` | `X-Tenant-Id` / `X-Org-Id` başlık manipülasyonunun oturum/JWT kiracı bağlamını aşamadığını 4 rolle doğrular |
 | `weblogic_012` | `multi_role_bfla_matrix` | T1078 | `rico_authz_matrix` | `safe_readonly` | Anonim, standart kullanıcı, ikinci kiracı ve yönetici rolleriyle admin uç noktası matrisini denetler |
@@ -52,9 +52,9 @@
 | `weblogic_017` | `mass_assignment_role_escalation` | T1548 | `rico_http_session` | `controlled_canary_rollback` | Profil güncelleme yükünde `role`/`is_admin`/`tier` alanlarının sunucu şemasınca reddedildiğini doğrular |
 | `weblogic_018` | `mass_assignment_verified_flag` | T1548 | `rico_http_session` | `controlled_canary_rollback` | `email_verified`/`kyc_approved` gibi iç durum alanlarının kullanıcı PATCH/PUT isteğinde yoksayıldığını doğrular |
 | `weblogic_019` | `password_reset_token_entropy` | T1110 | `rico_tls_x509` | `safe_readonly` | Şifre sıfırlama/davet belirteçlerinin Shannon entropisini ve öngörülemezliğini ölçer |
-| `weblogic_020` | `password_reset_host_header_poison` | T1557 | `rico_dns_oast` | `safe_readonly` | `Host`/`X-Forwarded-Host` değişiminin sıfırlama bağlantısındaki alanı OAST ile sızdırıp sızdırmadığını test eder |
+| `weblogic_020` | `password_reset_host_header_validation` | T1557 | `rico_dns_oast` | `safe_readonly` | `Host`/`X-Forwarded-Host` değişiminin sıfırlama bağlantısındaki alanı OAST ile sızdırıp sızdırmadığını test eder |
 | `weblogic_021` | `password_reset_single_use_race` | T1110 | `rico_probe_concurrent_http_burst` | `controlled_canary_rollback` | Aynı test sıfırlama token'ının eşzamanlı kullanımda yalnızca 1 kez kabul edildiğini doğrular |
-| `weblogic_022` | `mfa_step_bypass_session_state` | T1556.006 | `rico_http_session` | `safe_readonly` | Ön-kimlik doğrulama oturumuyla MFA tamamlanmadan korunan kaynaklara erişilemediğini doğrular |
+| `weblogic_022` | `mfa_step_enforcement_session_state` | T1556.006 | `rico_http_session` | `safe_readonly` | Ön-kimlik doğrulama oturumuyla MFA tamamlanmadan korunan kaynaklara erişilemediğini doğrular |
 | `weblogic_023` | `mfa_totp_window_replay_guard` | T1556.006 | `rico_http_session` | `controlled_canary_rollback` | Aynı test TOTP/OTP kodunun geçerlilik penceresi içinde ikinci kez reddedildiğini doğrular |
 | `weblogic_024` | `otp_rate_limit_session_rotation` | T1110.004 | `rico_http_session` | `safe_readonly` | Oturum yenileme/IP başlığı değişimiyle OTP deneme sayacının sıfırlanmadığını doğrular |
 | `weblogic_025` | `email_change_reauth_enforcement` | T1098 | `rico_http_session` | `controlled_canary_rollback` | E-posta/MFA değişikliğinde mevcut parola veya güncel re-auth zorunluluğunu denetler |
@@ -78,18 +78,18 @@
 | `weblogic_043` | `webhook_hmac_timestamp_replay` | T1550 | `rico_http_session` | `safe_readonly` | Eski zaman damgalı imzalı webhook isteğinin pencere dışı kabul edilmediğini doğrular |
 | `weblogic_044` | `async_job_idor_status_polling` | T1078 | `rico_authz_matrix` | `safe_readonly` | Asenkron dışa aktarma/rapor iş kimliklerinin (`job_id`) kullanıcı/kiracı sahipliğini denetler |
 | `weblogic_045` | `search_filter_regex_redos_timing` | T1499.004 | `rico_probe_measure_time_anomaly` | `safe_readonly` | Arama/filtre parametrelerinde sınırlı karmaşıklık ve regex zaman aşımı korumasını istatistiksel ölçer |
-| `weblogic_046` | `pagination_cursor_tampering_scope` | T1530 | `rico_authz_matrix` | `safe_readonly` | Base64/imzasız sayfalama imleci (`cursor`) değiştirildiğinde kiracı sınırı ve limit aşılmadığını doğrular |
+| `weblogic_046` | `pagination_cursor_integrity_scope` | T1530 | `rico_authz_matrix` | `safe_readonly` | Base64/imzasız sayfalama imleci (`cursor`) değiştirildiğinde kiracı sınırı ve limit aşılmadığını doğrular |
 | `weblogic_047` | `graphql_persisted_query_enforce` | T1190 | `rico_http_session` | `safe_readonly` | Üretimde keyfi GraphQL sorgularının yalnızca APQ/izinli hash listesiyle sınırlandığını doğrular |
 | `weblogic_048` | `graphql_field_cost_complexity_cap` | T1499.003 | `rico_http_session` | `safe_readonly` | Derinlik ve maliyet analizörünün aşırı maliyetli sorguyu çalıştırmadan reddettiğini doğrular |
 | `weblogic_049` | `api_version_shadow_deprecation` | T1190 | `rico_http_session` | `safe_readonly` | `/api/v1` sertleşmişken `/api/v0`/`/internal` eski sürümlerinde zayıf auth/rate-limit kalıp kalmadığını tarar |
-| `weblogic_050` | `http_method_override_acl_bypass` | T1190 | `rico_http_session` | `safe_readonly` | `X-HTTP-Method-Override` / `_method` ile GET üzerinden POST/DELETE yetkilendirme atlatma denemelerini test eder |
-| `weblogic_051` | `cache_deception_static_suffix` | T1557 | `rico_http_session` | `safe_readonly` | `/account/profile/nonexistent.css` isteğinin CDN/proxy tarafından önbelleğe (`X-Cache: HIT`) alınmadığını doğrular |
-| `weblogic_052` | `cache_poison_unkeyed_header_verify` | T1557 | `rico_probe_differential_http_audit` | `safe_readonly` | `X-Forwarded-Scheme`/`X-Original-URL` başlıklarının önbellek anahtarına dahil edilmeden yanıta yansımadığını doğrular |
-| `weblogic_053` | `http_smuggling_cl_te_desync_safe` | T1190 | `rico_probe_keepalive_pipeline_audit` | `safe_readonly` | Keep-alive bağlantısında güvenli çift istek kanaryasıyla ön/arka uç senkronizasyon bozulması olmadığını doğrular |
-| `weblogic_054` | `http2_crlf_header_smuggle_guard` | T1190 | `rico_probe_h2_grpc_exchange` | `safe_readonly` | HTTP/2 HPACK başlık değerlerinde gömülü `\r\n` karakterlerinin kenar proxy tarafından reddedildiğini doğrular |
+| `weblogic_050` | `http_method_override_acl_guard` | T1190 | `rico_http_session` | `safe_readonly` | `X-HTTP-Method-Override` / `_method` ile GET üzerinden POST/DELETE yetkilendirme sınırlarının korunduğunu doğrular |
+| `weblogic_051` | `cache_static_suffix_isolation` | T1557 | `rico_http_session` | `safe_readonly` | `/account/profile/nonexistent.css` isteğinin CDN/proxy tarafından önbelleğe (`X-Cache: HIT`) alınmadığını doğrular |
+| `weblogic_052` | `cache_key_unkeyed_header_isolation` | T1557 | `rico_probe_differential_http_audit` | `safe_readonly` | `X-Forwarded-Scheme`/`X-Original-URL` başlıklarının önbellek anahtarına dahil edilmeden yanıta yansımadığını doğrular |
+| `weblogic_053` | `http_cl_te_desync_boundary_guard` | T1190 | `rico_probe_keepalive_pipeline_audit` | `safe_readonly` | Keep-alive bağlantısında güvenli çift istek kanaryasıyla ön/arka uç senkronizasyon bozulması olmadığını doğrular |
+| `weblogic_054` | `http2_crlf_header_sanitization_guard` | T1190 | `rico_probe_h2_grpc_exchange` | `safe_readonly` | HTTP/2 HPACK başlık değerlerinde gömülü `\r\n` karakterlerinin kenar proxy tarafından reddedildiğini doğrular |
 | `weblogic_055` | `websocket_cswsh_origin_enforce` | T1071.005 | `rico_probe_ws_exchange` | `safe_readonly` | Çapraz köken (`Origin: https://untrusted.example`) ile WebSocket el sıkışmasının reddedildiğini (`403`) doğrular |
 | `weblogic_056` | `websocket_message_authz_revocation` | T1071.005 | `rico_probe_ws_exchange` | `controlled_canary_rollback` | Oturum iptali sonrasında açık WebSocket kanalında yeni mesajların yetkisiz reddedildiğini doğrular |
-| `weblogic_057` | `grpc_metadata_spoof_auth_check` | T1078 | `rico_probe_h2_grpc_exchange` | `safe_readonly` | gRPC meta verisinde (`x-user-id`, `x-forwarded-user`) sahte dahili başlıkların güvenilmediğini doğrular |
+| `weblogic_057` | `grpc_metadata_trust_boundary_check` | T1078 | `rico_probe_h2_grpc_exchange` | `safe_readonly` | gRPC meta verisinde (`x-user-id`, `x-forwarded-user`) sahte dahili başlıkların güvenilmediğini doğrular |
 | `weblogic_058` | `llm_prompt_guardrail_indirect_rag` | T1190 | `rico_http_session` | `controlled_canary_rollback` | RAG/asistan uç noktasında sistem talimatı sızdırma ve yetkisiz araç çağrısı kanaryalarının engellendiğini doğrular |
 | `weblogic_059` | `quota_billing_limit_race_guard` | T1496 | `rico_probe_concurrent_http_burst` | `controlled_canary_rollback` | Ücretsiz/kota sınırlı test hesabında eşzamanlı API çağrılarının kota üst sınırını aşamadığını doğrular |
 | `weblogic_060` | `audit_log_correlation_req_id` | T1562.008 | `rico_http_session` | `safe_readonly` | Hassas iş akışı reddi/başarısında `X-Request-Id` korelasyonunun tutarlı ve yansıtmasız döndüğünü doğrular |
@@ -149,7 +149,7 @@
 | `ad_045` | `ntlm_mic_and_epa_flag_audit` | T1557.001 | `rico_smb2_ntlm` | `safe_readonly` | SMB/HTTP/LDAP NTLM kimlik doğrulamasında MIC (`MsvAvFlags`) ve EPA hedef adı zorunluluğunu denetler |
 | `ad_046` | `rpc_efsr_petitpotam_filter` | T1187 | `rico_smb2_ntlm` | `safe_readonly` | `lsarpc`/`efsrpc` (`c681d488-d850-11d0-8c52-00c04fd90f7e`) RPC bind ve unauthenticated/filter politikasını denetler |
 | `ad_047` | `rpc_spoolss_printbug_disabled` | T1187 | `rico_smb2_ntlm` | `safe_readonly` | Print Spooler (`12345678-1234-abcd-ef00-0123456789ab`) RPC uç noktasının DC/kritik sunucularda kapalı olduğunu doğrular |
-| `ad_048` | `rpc_dfsnm_coercion_filter` | T1187 | `rico_smb2_ntlm` | `safe_readonly` | `netdfs` (`4fc742e0-4a10-11cf-8273-00aa004ae673`) RPC arayüz erişim kısıtlamasını doğrular |
+| `ad_048` | `rpc_dfsnm_access_filter` | T1187 | `rico_smb2_ntlm` | `safe_readonly` | `netdfs` (`4fc742e0-4a10-11cf-8273-00aa004ae673`) RPC arayüz erişim kısıtlamasını doğrular |
 | `ad_049` | `rpc_samr_remote_enum_restrict` | T1087.002 | `rico_smb2_ntlm` | `safe_readonly` | `samr` RPC (`12345778-1234-abcd-ef00-0123456789ac`) anonim/düşük yetkili kullanıcı listeleme sınırını doğrular |
 | `ad_050` | `winrm_https_channel_binding` | T1021.006 | `rico_tls_x509` | `safe_readonly` | WinRM `5985` HTTP yerine `5986` HTTPS + Kerberos/CBT zorunluluğunu doğrular |
 | `ad_051` | `mssql_linked_server_trust_audit` | T1021 | `rico_smb2_ntlm` | `safe_readonly` | MSSQL TDS bağlantısında şifreleme zorunluluğu ve `Trustworthy` / bağlı sunucu yapılandırmasını doğrular |
@@ -168,7 +168,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `net_001` | `dns_axfr_zone_transfer_audit` | T1590.002 | `rico_dns_oast` | `safe_readonly` | Yetkili ad sunucularında `AXFR` / `IXFR` bölge aktarımı kısıtlamasını doğrular |
 | `net_002` | `dns_open_recursion_amplification` | T1498.002 | `rico_dns_oast` | `safe_readonly` | İç/dış DNS sunucularında yetkisiz özyineleme (`RD=1` -> `RA=1`) kapalılığını doğrular |
-| `net_003` | `dns_dangling_cname_takeover_check` | T1584.001 | `rico_dns_oast` | `safe_readonly` | `NXDOMAIN`/`SERVFAIL` dönen harici CNAME/NS delegasyon kayıtlarını tespit eder |
+| `net_003` | `dns_dangling_cname_hygiene_check` | T1584.001 | `rico_dns_oast` | `safe_readonly` | `NXDOMAIN`/`SERVFAIL` dönen harici CNAME/NS delegasyon kayıtlarını tespit eder |
 | `net_004` | `dns_dnssec_validation_enforce` | T1557 | `rico_dns_oast` | `safe_readonly` | DNS çözümleyicinin DNSSEC `AD` bayrağı ve bozuk imzalı test alanlarını reddetmesini doğrular |
 | `net_005` | `llmnr_mdns_nbns_multicast_audit` | T1557.001 | `rico_dns_oast` | `safe_readonly` | Yerel alt ağda LLMNR (5355), mDNS (5353) ve NBNS (137) yayın etkinliğini pasif/zararsız sorguyla denetler |
 | `net_006` | `snmp_v1_v2c_community_audit` | T1046 | `rico_probe_udp_exchange` | `safe_readonly` | SNMPv1/v2c varsayılan community yanıtlarını ve SNMPv3 `authPriv` zorunluluğunu doğrular |
@@ -199,7 +199,7 @@
 | `net_031` | `ipmi_rakp_cipher0_salt_audit` | T1110 | `rico_probe_udp_exchange` | `safe_readonly` | UDP 623 IPMI v2.0 `RMCP+` el sıkışmasında Cipher Suite `0` (kimlik doğrulamasız) kapalılığını doğrular |
 | `net_032` | `ikev2_ipsec_weak_transform_audit` | T1573 | `rico_probe_udp_exchange` | `safe_readonly` | UDP 500 IKEv1 Aggressive Mode kapalılığı ve IKEv2 şifreleme/DH grup gücünü doğrular |
 | `net_033` | `sys_rp_filter_and_martian_log` | T1557 | `rico_probe_read_sysctl_int` | `safe_readonly` | Çekirdek `rp_filter`, `log_martians`, `send_redirects` ve `ip_forward` ağ sertleştirmelerini doğrular |
-| `net_034` | `tls_mitm_proxy_ca_pinning_test` | T1557 | `rico_tls_x509` | `controlled_canary_rollback` | İç ağ çıkışında güvenilmeyen/sahte ara CA sunulduğunda istemci/ajan sertifika doğrulamasının reddettiğini doğrular |
+| `net_034` | `tls_untrusted_ca_pinning_test` | T1557 | `rico_tls_x509` | `controlled_canary_rollback` | İç ağ çıkışında güvenilmeyen/sahte ara CA sunulduğunda istemci/ajan sertifika doğrulamasının reddettiğini doğrular |
 | `net_035` | `honeypot_lateral_port_telemetry` | T1046 | `rico_probe_tcp_exchange` | `controlled_canary_rollback` | Yetkili test hedeflerine yapılan kontrollü bağlantı taramasının NDR/IDS sensörünce algılandığını doğrular |
 
 ---
@@ -289,7 +289,7 @@
 | `k8s_023` | `k8s_netpol_default_deny_egress` | T1048 | `rico_cloud_k8s` | `safe_readonly` | Çıkış (egress) NetworkPolicy kurallarının IMDS (`169.254.169.254`) ve dış çıkışları engellediğini doğrular |
 | `k8s_024` | `k8s_netpol_cross_ns_canary` | T1046 | `rico_probe_tcp_exchange` | `controlled_canary_rollback` | İzole iki test namespace'i arasında ağ politikası izolasyonunu TCP kanarya ile doğrular ve temizler |
 | `k8s_025` | `k8s_ingress_nginx_snippet_audit` | T1190 | `rico_cloud_k8s` | `safe_readonly` | Ingress nesnelerinde `configuration-snippet` / `server-snippet` ek açıklamalarının devre dışı olduğunu doğrular |
-| `k8s_026` | `k8s_ingress_path_rewrite_bypass` | T1190 | `rico_http_session` | `safe_readonly` | Ingress yönlendirme kurallarında yol normalizasyonu (`/admin` vs `/api/../admin`) tutarlılığını doğrular |
+| `k8s_026` | `k8s_ingress_path_normalization_guard` | T1190 | `rico_http_session` | `safe_readonly` | Ingress yönlendirme kurallarında yol normalizasyonu (`/admin` vs `/api/../admin`) tutarlılığını doğrular |
 | `k8s_027` | `k8s_crd_operator_rbac_blast` | T1543 | `rico_cloud_k8s` | `safe_readonly` | Özel CRD ve Operatör Hizmet Hesaplarının küme geneli aşırı yetki alanını analiz eder |
 | `k8s_028` | `k8s_csi_snapshot_secret_access` | T1552.007 | `rico_cloud_k8s` | `safe_readonly` | CSI `VolumeSnapshot` ve `StorageClass` parametre sırlarına erişim izinlerini denetler |
 | `k8s_029` | `k8s_ephemeral_containers_gate` | T1609 | `rico_cloud_k8s` | `safe_readonly` | `pods/ephemeralcontainers` (`kubectl debug`) yetkisinin üretim namespace'lerinde kısıtlandığını doğrular |
@@ -320,7 +320,7 @@
 | `cicd_005` | `cicd_self_hosted_runner_ephemeral` | T1525 | `rico_http_session` | `safe_readonly` | Self-hosted runner'ların `--ephemeral` modda çalıştığını ve genel (public) repolara bağlı olmadığını doğrular |
 | `cicd_006` | `cicd_runner_host_docker_sock` | T1611 | `rico_probe_audit_path` | `safe_readonly` | Build runner ortamında ana makine Docker soketi, IMDS ve kalıcı çalışma dizini izolasyonunu denetler |
 | `cicd_007` | `cicd_gitlab_protected_var_mask` | T1552.001 | `rico_http_session` | `safe_readonly` | Hassas CI değişkenlerinin yalnızca korumalı dallarda (`protected: true`) ve maskeli (`masked: true`) tanımlandığını doğrular |
-| `cicd_008` | `cicd_cache_branch_isolation` | T1195.002 | `rico_http_session` | `safe_readonly` | Özellik dallarındaki (PR/MR) CI önbelleklerinin `main` / release dallarına zehirleme yapamadığını doğrular |
+| `cicd_008` | `cicd_cache_branch_isolation` | T1195.002 | `rico_http_session` | `safe_readonly` | Özellik dallarındaki (PR/MR) CI önbelleklerinin `main` / release dallarına karışmadığını doğrular |
 | `cicd_009` | `cicd_artifact_attestation_sig` | T1553.002 | `rico_tls_x509` | `safe_readonly` | Üretilen derleme çıktılarının Sigstore/Cosign/SLSA kanıt imzası ve bütünlük özetini doğrular |
 | `cicd_010` | `cicd_sbom_provenance_verify` | T1195.001 | `rico_doc_builder` | `safe_readonly` | Yayınlanan imaj/paketlerde CycloneDX/SPDX SBOM ve SLSA provenance eklentisi varlığını doğrular |
 | `cicd_011` | `cicd_registry_push_branch_lock` | T1525 | `rico_http_session` | `safe_readonly` | İmaj kayıt defterine push yetkisinin yalnızca imzalı/korumalı yayın iş akışlarına açık olduğunu doğrular |
@@ -336,7 +336,7 @@
 | `cicd_021` | `cicd_build_log_secret_redaction` | T1552.001 | `rico_http_session` | `controlled_canary_rollback` | Test pipeline'ında `rico-canary-secret` değişkeninin derleme günlüklerinde otomatik maskelendiğini doğrular |
 | `cicd_022` | `cicd_artifact_retention_leak` | T1552.001 | `rico_http_session` | `safe_readonly` | Geçmiş build artefaktlarında `.env`, `kubeconfig` veya özel anahtar dosyası sızıntısı olmadığını tarar |
 | `cicd_023` | `cicd_canary_oidc_cross_repo_rej` | T1552 | `rico_cloud_k8s` | `controlled_canary_rollback` | Test deposundan başka depo OIDC rolünü alma talebinin `AccessDenied` ile reddedildiğini doğrular |
-| `cicd_024` | `cicd_canary_cache_poison_guard` | T1195.002 | `rico_http_session` | `controlled_canary_rollback` | Test PR dalında yazılan kanarya önbellek anahtarının `main` dalı tarafından okunmadığını doğrular |
+| `cicd_024` | `cicd_canary_cache_isolation_guard` | T1195.002 | `rico_http_session` | `controlled_canary_rollback` | Test PR dalında yazılan kanarya önbellek anahtarının `main` dalı tarafından okunmadığını doğrular |
 | `cicd_025` | `cicd_canary_unsigned_image_block` | T1553.002 | `rico_cloud_k8s` | `controlled_canary_rollback` | Test kümesinde imzasız kanarya imajının (`?dryRun=All` / test ns) dağıtım kapısınca reddedildiğini doğrular |
 
 ---
@@ -360,10 +360,10 @@
 | `client_010` | `spa_client_secret_bundle_scan` | T1552.001 | Sidecar AST | `safe_readonly` | İstemci JS paketlerinde gömülü bulut/API anahtarları, OAuth client secret ve dahili URL'leri tarar |
 | `client_011` | `spa_nextjs_rsc_flight_leak` | T1552.001 | Katman A C11 | `safe_readonly` | `__NEXT_DATA__` ve React Server Components `RSC: 1` akışında sunucu-özel alan sızıntısını doğrular |
 | `client_012` | `spa_storage_jwt_pii_exposure` | T1539 | Sidecar Runtime | `safe_readonly` | `localStorage` / `sessionStorage` / IndexedDB içinde JWT/refresh token/PII saklanmasını denetler |
-| `client_013` | `spa_service_worker_scope_audit` | T1557 | Sidecar Runtime | `safe_readonly` | Service Worker kayıt kapsamını, `importScripts` kaynağını ve önbellek zehirleme yüzeyini denetler |
+| `client_013` | `spa_service_worker_scope_audit` | T1557 | Sidecar Runtime | `safe_readonly` | Service Worker kayıt kapsamını, `importScripts` kaynağını ve önbellek izolasyon yüzeyini denetler |
 | `client_014` | `csp_nonce_reuse_across_req` | T1189 | Katman A C11 | `safe_readonly` | Ardışık HTTP yanıtlarında `script-src 'nonce-...'` değerinin benzersiz (per-request) üretildiğini doğrular |
-| `client_015` | `csp_script_src_jsonp_gadget` | T1189 | Sidecar + C11 | `safe_readonly` | CSP `script-src` beyaz listesinde JSONP/AngularJS CDN bypass barındıran alan adlarını tespit eder |
-| `client_016` | `csp_base_uri_missing_bypass` | T1189 | Katman A C11 | `safe_readonly` | `nonce`/`strict-dynamic` kullanan CSP politikasında `base-uri 'none'/'self'` eksikliğini doğrular |
+| `client_015` | `csp_script_src_jsonp_gadget` | T1189 | Sidecar + C11 | `safe_readonly` | CSP `script-src` beyaz listesinde JSONP/AngularJS CDN gevşekliği barındıran alan adlarını tespit eder |
+| `client_016` | `csp_base_uri_enforcement_audit` | T1189 | Katman A C11 | `safe_readonly` | `nonce`/`strict-dynamic` kullanan CSP politikasında `base-uri 'none'/'self'` eksikliğini doğrular |
 | `client_017` | `csp_object_src_and_trusted_types` | T1189 | Katman A C11 | `safe_readonly` | `object-src 'none'` ve `require-trusted-types-for 'script'` zorunluluğunu denetler |
 | `client_018` | `clickjacking_frame_ancestors` | T1185 | Sidecar + C11 | `safe_readonly` | Hassas işlem sayfalarında `X-Frame-Options` ve CSP `frame-ancestors` tutarlılığını doğrular |
 | `client_019` | `opener_tabnabbing_rel_audit` | T1189 | Sidecar AST | `safe_readonly` | `target="_blank"` bağlantılarında `rel="noopener noreferrer"` ve COOP başlığı tutarlılığını doğrular |
@@ -374,7 +374,7 @@
 | `client_024` | `fetch_metadata_sec_fetch_csrf` | T1190 | Katman A C11 | `safe_readonly` | `Sec-Fetch-Site: cross-site` başlığıyla gönderilen durum değiştirici isteklerin engellendiğini doğrular |
 | `client_025` | `csti_angular_vue_template_chk` | T1189 | Sidecar Runtime | `safe_readonly` | Sunucu yansıtmalı HTML'de istemci şablon ifadelerinin (`{{...}}`) kaçışlandırıldığını doğrular |
 | `client_026` | `markdown_sanitization_xss_chk` | T1189 | Sidecar Runtime | `safe_readonly` | Markdown/WYSIWYG önizlemelerinde `javascript:`/`data:` URI ve event handler temizliğini doğrular |
-| `client_027` | `redirect_url_js_scheme_guard` | T1566.003 | Sidecar Runtime | `safe_readonly` | İstemci yönlendirmelerinde `javascript:` / `vbscript:` / `//evil` şema filtresini doğrular |
+| `client_027` | `redirect_url_js_scheme_guard` | T1566.003 | Sidecar Runtime | `safe_readonly` | İstemci yönlendirmelerinde `javascript:` / `vbscript:` / `//untrusted.example` şema filtresini doğrular |
 | `client_028` | `oauth_popup_fragment_leak_chk` | T1539 | Sidecar Runtime | `safe_readonly` | OAuth implicit/popup akışında URL fragment (`#access_token`) yerine authorization code + PKCE kullanımını doğrular |
 | `client_029` | `electron_preload_context_isol` | T1203 | Sidecar AST | `safe_readonly` | Web/Electron istemci paketlerinde `nodeIntegration: false` ve `contextIsolation: true` bayraklarını denetler |
 | `client_030` | `web_worker_import_origin_audit` | T1189 | Sidecar AST | `safe_readonly` | Dedicated/Shared Web Worker oluşturma ve `Blob:` URL köken izolasyonunu denetler |
@@ -402,12 +402,12 @@
 | `proto_013` | `xml_xslt_extension_block` | T1190 | `rico_doc_builder` | `safe_readonly` | XSLT dönüştürme uç noktasında harici fonksiyon ve `document()` çağrılarının devre dışı olduğunu doğrular |
 | `proto_014` | `yaml_unsafe_tag_deserial_guard` | T1190.004 | `rico_doc_builder` | `safe_readonly` | YAML ayrıştırıcısında özel tip etiketlerinin (`!ruby/object`, `!!python/object` vb. zararsız kanarya etiketi) reddedildiğini doğrular |
 | `proto_015` | `json_duplicate_key_parser_diff` | T1190 | `rico_probe_differential_http_audit` | `safe_readonly` | Tekrarlanan JSON anahtarlarında WAF ile arka uç API ayrıştırıcısının aynı öncelik (`first` vs `last`) kuralını uyguladığını doğrular |
-| `proto_016` | `json_unicode_surrogate_smuggle` | T1190 | `rico_probe_differential_http_audit` | `safe_readonly` | `\uD800` eşleşmemiş vekil ve tam genişlikli karakterlerin normalizasyon farkı doğurmadığını doğrular |
+| `proto_016` | `json_unicode_surrogate_norm_guard` | T1190 | `rico_probe_differential_http_audit` | `safe_readonly` | `\uD800` eşleşmemiş vekil ve tam genişlikli karakterlerin normalizasyon farkı doğurmadığını doğrular |
 | `proto_017` | `protobuf_unknown_field_strip` | T1190 | `rico_probe_h2_grpc_exchange` | `safe_readonly` | Bilinmeyen Protobuf alan numaralarının gRPC/REST ağ geçidinde reddedildiğini veya temizlendiğini doğrular |
 | `proto_018` | `asn1_der_ber_noncanonical_chk` | T1553 | `rico_asn1_ldap` | `safe_readonly` | İmza/sertifika ayrıştırıcılarının BER belirsiz uzunluk ve kanonik olmayan DER kodlamasını reddettiğini doğrular |
 | `proto_019` | `elf_binary_hardening_full_chk` | T1068 | `rico_probe_inspect_elf_file` | `safe_readonly` | Hedef ikililerde PIE, Full RELRO, NX Stack, Stack Canary ve W^X segment kısıtlamalarını doğrular |
 | `proto_020` | `pe_binary_aslr_cfg_cet_audit` | T1068 | `rico_doc_builder` | `safe_readonly` | Windows PE başlıklarında `DYNAMIC_BASE`, `HIGH_ENTROPY_VA`, `NX_COMPAT`, `GUARD_CF` ve Authenticode imzasını doğrular |
-| `proto_021` | `macho_hardened_runtime_chk` | T1068 | `rico_doc_builder` | `safe_readonly` | macOS Mach-O ikililerinde Hardened Runtime (`0x10000`), `restrict` ve tehlikeli entitlement yokluğunu doğrular |
+| `proto_021` | `macho_hardened_runtime_chk` | T1068 | `rico_doc_builder` | `safe_readonly` | macOS Mach-O ikililerinde Hardened Runtime (`0x10000`), `restrict` ve aşırı ayrıcalıklı entitlement yokluğunu doğrular |
 | `proto_022` | `crypto_cbc_padding_oracle_diff` | T1040 | `rico_probe_differential_http_audit` | `safe_readonly` | Şifreli çerez/parametre üzerinde bozuk PKCS#7 dolgu vs bozuk MAC yanıtlarının zaman/durum olarak ayırt edilemediğini doğrular |
 | `proto_023` | `crypto_hmac_constant_time_chk` | T1552 | `rico_probe_measure_time_anomaly` | `safe_readonly` | İmzalı API uç noktasında ilk bayt vs son bayt eşleşmesinin istatistiksel zamanlama farkı üretmediğini doğrular |
 | `proto_024` | `crypto_ecdsa_nonce_bias_audit` | T1552 | `rico_tls_x509` | `safe_readonly` | Ardışık imzalı belirteçlerde nonce tekrarı (`r` çakışması) ve deterministik RFC 6979 uyumunu kontrol eder |
