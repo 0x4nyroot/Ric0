@@ -1,0 +1,29 @@
+schema_version: "1.0"
+playbook_id: "playbook_011"
+name: "Async Job IDOR, PDF Renderer SSRF, Webhook DNS Rebinding and HMAC Replay"
+wave: "Dalga 1A (Faz 21)"
+domain_family: "weblogic"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "job_idor"
+    probe_id: "weblogic_044"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: 8080
+  - id: "pdf_oast"
+    depends_on: ["job_idor"]
+    probe_id: "weblogic_041"
+    params:
+      target_path: "/api/v1/reports/render-pdf"
+  - id: "webhook_ssrf"
+    depends_on: ["pdf_oast"]
+    probe_id: "weblogic_042"
+    params:
+      target_path: "/api/v1/webhooks/register"
+  - id: "webhook_hmac"
+    depends_on: ["webhook_ssrf"]
+    probe_id: "weblogic_043"
+    params:
+      target_path: "/api/v1/webhooks/inbound"
