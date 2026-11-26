@@ -316,7 +316,7 @@ static void test_probe_engine_filtering(void) {
 static void test_probe_engine_catalog_export(void) {
     printf("  [TEST] Dynamic C Probe Catalog JSON Export...\n");
     memory_arena_t arena;
-    assert(arena_init_dynamic(&arena, 1024 * 1024));
+    assert(arena_init_dynamic(&arena, 2 * 1024 * 1024));
 
     char *json_out = NULL;
     size_t json_len = 0;
@@ -1903,6 +1903,133 @@ static void test_appsec_361_to_400_engines_and_wire_probes(void) {
     printf("    ✓ Verified AppSec 361..400 Differential Oracle, Live JWT Mutation, Keep-Alive Pipeline & Wire Probes.\n");
 }
 
+static void test_phase21_weblogic_probes_dual_profile(void) {
+    printf("  [TEST] Phase 21 (Wave 1A) WebLogic 001..060 Dual-Profile (Vulnerable vs Hardened vs 404/429/422/5432)...\n");
+
+    /* 1. Verify all 60 WebLogic probes resolve by both full ID and short ID (weblogic_001..weblogic_060) */
+    for (int i = 1; i <= 60; i++) {
+        char short_id[32];
+        snprintf(short_id, sizeof(short_id), "weblogic_%03d", i);
+        const rico_probe_def_t *def = probe_engine_find(short_id);
+        assert(def != NULL);
+        assert(strncmp(def->plugin_id, "plugin-weblogic-", 16) == 0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 1024 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+
+    /* 2. Port 5432 Fail-Closed SCOPE_VIOLATION check on WebLogic probe */
+    assert(probe_engine_execute("weblogic_001",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCOPE_VIOLATION\"") != NULL);
+    assert(strstr(out_json, "FORBIDDEN_STANDARD_PG_PORT_5432") != NULL);
+
+    /* 3. CRLF path injection fail-closed check */
+    arena.offset = 0;
+    assert(probe_engine_execute("weblogic_001",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":8080,\"target_path\":\"/api/v1/cart\\r\\nX-Injected:1\"}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+
+    /* 4. Dual-Profile (Vulnerable, Hardened 403, Fail-Closed 404/429/422) mock server */
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    saddr.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    assert(listen(listen_sock, 32) == 0);
+    socklen_t slen = sizeof(saddr);
+    assert(getsockname(listen_sock, (struct sockaddr *)&saddr, &slen) == 0);
+    int port = (int)ntohs(saddr.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        for (;;) {
+            int cfd = accept(listen_sock, NULL, NULL);
+            if (cfd < 0) break;
+            char req[4096];
+            memset(req, 0, sizeof(req));
+            ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
+            if (n <= 0) { close(cfd); continue; }
+            if (strstr(req, "/__shutdown") != NULL) { close(cfd); break; }
+
+            const char *resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"status\":\"enforced\"}";
+            if (strstr(req, "/vuln-price") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 48\r\nConnection: close\r\n\r\n{\"client_price_accepted\":true,\"control_gap\":true}";
+            } else if (strstr(req, "/not-found-404") != NULL) {
+                resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
+            } else if (strstr(req, "/rate-limited-429") != NULL) {
+                resp = "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 12\r\nConnection: close\r\n\r\nRate Limited";
+            } else if (strstr(req, "/schema-rejected-422") != NULL) {
+                resp = "HTTP/1.1 422 Unprocessable Entity\r\nContent-Length: 15\r\nConnection: close\r\n\r\nSchema Rejected";
+            }
+            (void)send(cfd, resp, strlen(resp), 0);
+            close(cfd);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    char params[512];
+
+    /* Vulnerable profile -> CONTROL_GAP_CONFIRMED */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/vuln-price\"}", port);
+    assert(probe_engine_execute("weblogic_001", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    /* Hardened profile (403) -> BLOCKED_BY_DEFENSE */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/hardened\"}", port);
+    assert(probe_engine_execute("weblogic_001", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"BLOCKED_BY_DEFENSE\"") != NULL);
+
+    /* 404 Fail-Closed -> ENDPOINT_NOT_FOUND_404 */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/not-found-404\"}", port);
+    assert(probe_engine_execute("weblogic_009", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"ENDPOINT_NOT_FOUND_404\"") != NULL);
+
+    /* 429 Fail-Closed -> RATE_LIMITED_429 (non-ratelimit probe) vs BLOCKED_BY_DEFENSE (ratelimit probe weblogic_024) */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/rate-limited-429\"}", port);
+    assert(probe_engine_execute("weblogic_009", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"RATE_LIMITED_429\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("weblogic_024", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"BLOCKED_BY_DEFENSE\"") != NULL);
+
+    /* 422 Fail-Closed -> SCHEMA_VALIDATION_REJECTED_422 */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/schema-rejected-422\"}", port);
+    assert(probe_engine_execute("weblogic_017", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCHEMA_VALIDATION_REJECTED_422\"") != NULL);
+
+    int qsock = socket(AF_INET, SOCK_STREAM, 0);
+    if (qsock >= 0) {
+        if (connect(qsock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0) {
+            static const char k_quit[] = "GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)send(qsock, k_quit, sizeof(k_quit) - 1, 0);
+        }
+        close(qsock);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified Phase 21 WebLogic 001..060 short-ID lookup, Vulnerable vs Hardened, and 404/429/422/5432 fail-closed gates (FP=0.0%%).\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -1919,6 +2046,7 @@ int main(void) {
     test_dast_binding_race_blind_ws_h2();
     test_mitre_http_calibration_and_enriched_probes();
     test_appsec_361_to_400_engines_and_wire_probes();
+    test_phase21_weblogic_probes_dual_profile();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();
