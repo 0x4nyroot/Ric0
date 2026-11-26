@@ -10,7 +10,7 @@
 
 | Bölüm | Alan Öneki | Adet | Faz | Çalıştırma Katmanı | Varsayılan / Kademeli Güvenlik Politikası |
 | :---: | :--- | :---: | :---: | :--- | :--- |
-| 1 | `weblogic_001..060` | **60** | Faz 21 | Katman A (Saf C11) | `safe_readonly` (34) + `controlled_canary_rollback` (26) |
+| 1 | `weblogic_001..060` | **60** | Faz 21 (**Tamamlandı**) | Katman A (Saf C11) | `safe_readonly` (35) + `controlled_canary_rollback` (25) |
 | 2 | `ad_001..055` | **55** | Faz 23 | Katman A (Saf C11) | `safe_readonly` (45) + `controlled_canary_rollback` (10) |
 | 3 | `net_001..035` | **35** | Faz 24 | Katman A (Saf C11) | `safe_readonly` (33) + `controlled_canary_rollback` (2) |
 | 4 | `cloud_001..045` | **45** | Faz 25 | Katman A (Saf C11) | `safe_readonly` (35) + `controlled_canary_rollback` (10) |
@@ -23,7 +23,7 @@
 > **Ortak Fail-Closed & Rico MCP Kuralı (`GEMINI.md` Madde 7.3):**
 > - HTTP/API tabanlı tüm problar `target_path` ve `api_prefix` parametrelerini `rico_probe_resolve_http_path` ile çözümler; `404` → `ENDPOINT_NOT_FOUND_404`, `429` (rate-limit testi hariç) → `RATE_LIMITED_429`, `422` → `SCHEMA_VALIDATION_REJECTED_422`, Scope dışı veya `allow_controlled_mutation` eksikliği → `SCOPE_VIOLATION`.
 > - **Rico MCP Erişilebilirliği:** Tüm `320` eklenti `rico_plugin_catalog`, `rico_recommend_probes`, `rico_plugin_info`, `rico_plugin_validate`, `rico_execute_probe` (hem `native_c_probe` hem `cp_dom_sidecar` yönlendirmesi) ve `rico_campaign_run` araçlarıyla tam uyumlu kayıt edilir; `controlled_canary_rollback` probları `rico_scope_generate_token` tarafından imzalanmış `allow_controlled_mutation: true` olmadan MCP katmanında fail-closed reddedilir.
-> - **Altyapı Durumu (Faz 20 Tamamlandı):** Schema v3.1, 9 adet C11 SDK v4 modülü (`plugins/sdk/c/include/rico_probe_v4.h`), `allow_controlled_mutation` Ed25519 Scope kapısı, Migration `014` (`plugins.id VARCHAR(128)`), `services/dom-sidecar/` iskeleti ve `25` araçlı Rico MCP entegrasyonu tamamlandı. Aşağıdaki `320` probun C11/Go katalog uygulamaları Faz 21–26 dalgalarında geliştirilecektir.
+> - **Altyapı Durumu (Faz 20 & Faz 21 Tamamlandı):** Schema v3.1, 9 adet C11 SDK v4 modülü (`plugins/sdk/c/include/rico_probe_v4.h`), `allow_controlled_mutation` Ed25519 Scope kapısı, Migration `014` (`plugins.id VARCHAR(128)`), `services/dom-sidecar/` iskeleti ve `25` araçlı Rico MCP entegrasyonu tamamlandı. Aşağıdaki `320` probun C11/Go katalog uygulamaları Faz 21–26 dalgalarında geliştirilecektir.
 
 ---
 
