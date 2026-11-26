@@ -1,10 +1,11 @@
-schema_version: "3.0"
+schema_version: "3.1"
 metadata:
   id: "plugin-appsec-293-graphql_json_array_batch_otp"
   name: "GraphQL HTTP JSON-Array Multi-Operation Batching Guardrail"
   version: "1.0.0"
   author: "Rric00 Security Lab"
   description: "Sends batched array of GraphQL login mutations verifying batch limit or query-array blocking prevents brute-force amplification."
+  execution_layer: "native_c_probe"
   category: "GraphQL & gRPC Security"
 mitre_attack:
   tactic: "TA0006 - Credential Access"
@@ -24,6 +25,8 @@ safety_contract:
   reversibility: "read_only"
   impact_level: "low"
   requires_network: true
+  safety_tier: "safe_readonly"
+  dry_run_supported: true
 parameters:
   target_host:
     type: "string"
@@ -60,6 +63,7 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+  fp_fn_calibrated: true
 execution:
   engine: "native_c_probe"
   symbol: "g_probe_appsec_293_graphql_json_array_batch_otp"

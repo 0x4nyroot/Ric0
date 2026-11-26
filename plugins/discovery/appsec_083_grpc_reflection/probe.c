@@ -13,7 +13,7 @@
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_083_grpc_reflection_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -36,6 +36,12 @@ static int probe_appsec_083_grpc_reflection_execute(rico_probe_ctx_t *ctx) {
             snprintf(target_host, sizeof(target_host), "%s", host_buf);
         }
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
+    }
+
+    if (target_port == 5432) {
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden PostgreSQL port 5432 rejected fail-closed");
+        rico_probe_set_telemetry(ctx, "{\"target_port\":5432,\"verdict\":\"SCOPE_VIOLATION\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}");
+        return RICO_PROBE_OK;
     }
 
     char resolved_path[512] = {0};
@@ -129,7 +135,7 @@ const rico_probe_def_t g_probe_appsec_083_grpc_reflection = {
     .tactic              = "discovery",
     .description         = "Validates that gRPC Server Reflection is disabled in production to protect protobuf service definitions",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_LINUX,
+    .supported_platforms = RICO_PLATFORM_LINUX | RICO_PLATFORM_WINDOWS | RICO_PLATFORM_MACOS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_083_grpc_reflection_pre_check,
     .execute             = probe_appsec_083_grpc_reflection_execute,
