@@ -11,15 +11,20 @@ nodes:
     probe_id: "appsec_326_well_known_openid_config_audit"
     params:
       target_host: "{{scope.target_host}}"
-      target_port: 80
+      target_port: 8080
   - id: "pkce_check"
     depends_on: ["discover_api"]
     when: "nodes.discover_api.verdict == 'CONTROL_GAP_CONFIRMED' || nodes.discover_api.evidence.token_endpoint != ''"
     probe_id: "weblogic_029"
     params:
       target_path: "{{nodes.discover_api.evidence.token_endpoint}}"
-  - id: "bola_matrix"
+  - id: "tenant_header_matrix"
     depends_on: ["pkce_check"]
+    probe_id: "weblogic_011"
+    params:
+      api_prefix: "{{scope.api_prefix}}"
+  - id: "bola_matrix"
+    depends_on: ["tenant_header_matrix"]
     probe_id: "weblogic_012"
     params:
       api_prefix: "{{scope.api_prefix}}"
