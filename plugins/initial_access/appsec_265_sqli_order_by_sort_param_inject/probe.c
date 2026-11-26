@@ -17,7 +17,7 @@
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static const char *probe_appsec_265_sqli_order_by_sort_param_inject_ci_str(const char *haystack, const char *needle) {
     if (!haystack || !needle) return NULL;
@@ -57,6 +57,12 @@ static int probe_appsec_265_sqli_order_by_sort_param_inject_execute(rico_probe_c
         if (p > 0 && p <= 65535) target_port = (int)p;
         int64_t t = rico_probe_param_get_int(ctx->params_json, "timeout_sec", 5);
         if (t > 0 && t <= 30) timeout_sec = (int)t;
+    }
+
+    if (target_port == 5432) {
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden PostgreSQL port 5432 rejected fail-closed");
+        rico_probe_set_telemetry(ctx, "{\"target_port\":5432,\"verdict\":\"SCOPE_VIOLATION\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}");
+        return RICO_PROBE_OK;
     }
 
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/items?sort=(CASE+WHEN+(1=1)+THEN+id+ELSE+name+END)", target_path, sizeof(target_path)) != RICO_PROBE_OK) {

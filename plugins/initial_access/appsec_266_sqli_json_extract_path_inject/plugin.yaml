@@ -1,10 +1,11 @@
-schema_version: "3.0"
+schema_version: "3.1"
 metadata:
   id: "plugin-appsec-266-sqli_json_extract_path_inject"
   name: "JSON/JSONB Path Extraction Operator SQL Injection Canary"
   version: "1.0.0"
   author: "Rric00 Security Lab"
   description: "Probes JSON-extract filter syntax for unescaped single quotes leaking SQL syntax exceptions."
+  execution_layer: "native_c_probe"
   category: "Database & Injection Security"
 mitre_attack:
   tactic: "TA0001 - Initial Access"
@@ -24,6 +25,8 @@ safety_contract:
   reversibility: "read_only"
   impact_level: "low"
   requires_network: true
+  safety_tier: "safe_readonly"
+  dry_run_supported: true
 parameters:
   target_host:
     type: "string"
@@ -60,6 +63,7 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+  fp_fn_calibrated: true
 execution:
   engine: "native_c_probe"
   symbol: "g_probe_appsec_266_sqli_json_extract_path_inject"
