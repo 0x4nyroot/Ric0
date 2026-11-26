@@ -142,3 +142,21 @@ func TestPlaybook_LIFORollbackAndScopeViolation(t *testing.T) {
 		t.Fatalf("expected SCOPE_VIOLATION for port 5432, got res=%+v err=%v", res5432, err5432)
 	}
 }
+
+func TestPlaybook_LoadPhase21Dalga1ACatalog(t *testing.T) {
+	pbs, err := LoadPlaybooksFromDir("../../../playbooks")
+	if err != nil {
+		t.Fatalf("LoadPlaybooksFromDir failed: %v", err)
+	}
+	if len(pbs) < 12 {
+		t.Fatalf("expected at least 12 Dalga 1A playbooks, got %d", len(pbs))
+	}
+	for i := 0; i < 12; i++ {
+		if pbs[i].DomainFamily != "weblogic" {
+			t.Errorf("playbook %s expected domain_family 'weblogic', got %q", pbs[i].PlaybookID, pbs[i].DomainFamily)
+		}
+		if len(pbs[i].Nodes) < 3 {
+			t.Errorf("playbook %s expected at least 3 DAG nodes, got %d", pbs[i].PlaybookID, len(pbs[i].Nodes))
+		}
+	}
+}
