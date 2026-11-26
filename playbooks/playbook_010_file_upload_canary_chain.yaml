@@ -1,0 +1,29 @@
+schema_version: "1.0"
+playbook_id: "playbook_010"
+name: "File Upload MIME/Magic, SVG Sanitization, Traversal and EXIF Strip Chain"
+wave: "Dalga 1A (Faz 21)"
+domain_family: "weblogic"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "magic_mime"
+    probe_id: "weblogic_037"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: 8080
+  - id: "svg_sanitize"
+    depends_on: ["magic_mime"]
+    probe_id: "weblogic_038"
+    params:
+      target_path: "/api/v1/files/upload"
+  - id: "path_traversal"
+    depends_on: ["svg_sanitize"]
+    probe_id: "weblogic_039"
+    params:
+      target_path: "/api/v1/files/upload"
+  - id: "exif_strip"
+    depends_on: ["path_traversal"]
+    probe_id: "weblogic_040"
+    params:
+      target_path: "/api/v1/files/upload"
