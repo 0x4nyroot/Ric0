@@ -1,0 +1,30 @@
+schema_version: "1.0"
+playbook_id: "playbook_002"
+name: "E-Commerce Cart Price Integrity and Single-Use Coupon Race Validation"
+wave: "Dalga 1A (Faz 21)"
+domain_family: "weblogic"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "price_check"
+    probe_id: "weblogic_001"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: 8080
+  - id: "coupon_stack"
+    depends_on: ["price_check"]
+    probe_id: "weblogic_003"
+    params:
+      target_path: "/api/v1/coupons/apply"
+  - id: "coupon_race"
+    depends_on: ["coupon_stack"]
+    probe_id: "weblogic_004"
+    params:
+      target_path: "/api/v1/coupons/redeem"
+      concurrency: 6
+  - id: "step_skip"
+    depends_on: ["coupon_race"]
+    probe_id: "weblogic_006"
+    params:
+      target_path: "/api/v1/checkout/confirm"
