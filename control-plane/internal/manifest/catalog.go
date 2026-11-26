@@ -1492,6 +1492,9 @@ func IsNativeCProbe(id string) bool {
 	if _, ok := AppSecCatalog[id]; ok {
 		return true
 	}
+	if _, ok := WebLogicCatalog[id]; ok {
+		return true
+	}
 	return nativeCExtraTechniques[id]
 }
 
@@ -1532,6 +1535,11 @@ func GetUnifiedCatalog() map[string]MitreTechniqueCatalogEntry {
 			}
 		}
 		for k, v := range AppSecCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range WebLogicCatalog {
 			if _, exists := unifiedCatalog[k]; !exists {
 				unifiedCatalog[k] = v
 			}
