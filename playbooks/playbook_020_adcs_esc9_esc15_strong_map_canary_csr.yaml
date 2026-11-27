@@ -1,0 +1,56 @@
+schema_version: "1.0"
+playbook_id: "playbook_020"
+name: "ADCS ESC9-ESC15 Certificate Mapping & Controlled Canary CSR Validation"
+wave: "Dalga 2A (Faz 23)"
+domain_family: "ad"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "pki_container_acl"
+    probe_id: "ad_008"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "strong_map_esc9_10"
+    depends_on: ["pki_container_acl"]
+    when: "nodes.pki_container_acl.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_010"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "icpr_rpc_esc11"
+    depends_on: ["strong_map_esc9_10"]
+    when: "nodes.strong_map_esc9_10.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_011"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "oid_group_esc13"
+    depends_on: ["icpr_rpc_esc11"]
+    when: "nodes.icpr_rpc_esc11.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_012"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "altsecid_esc14"
+    depends_on: ["oid_group_esc13"]
+    when: "nodes.oid_group_esc13.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_013"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "schema_v1_esc15"
+    depends_on: ["altsecid_esc14"]
+    when: "nodes.altsecid_esc14.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_014"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "canary_csr_verify"
+    depends_on: ["schema_v1_esc15"]
+    when: "nodes.schema_v1_esc15.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_015"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
