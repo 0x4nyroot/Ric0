@@ -8,6 +8,9 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -68,15 +71,25 @@ static int probe_net_014_nfs_v3_v4_export_root_squash_execute(rico_probe_ctx_t *
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    static const char k_tcp_payload[] = "RICO_NFS_NULL_PING\r\n";
-    char tbuf[1024];
-    memset(tbuf, 0, sizeof(tbuf));
-    size_t tlen = 0;
-    bool treach = false;
-    int wrc = rico_probe_tcp_exchange(target_host, target_port, 350U, k_tcp_payload, sizeof(k_tcp_payload) - 1, &treach, tbuf, sizeof(tbuf) - 1, &tlen);
-    if (wrc == RICO_PROBE_OK && treach && tlen > 0 && strncmp(tbuf, "HTTP/1.", 7) != 0) {
-        protocol_code = (int)tlen;
-        if (strstr(tbuf, "no_root_squash") != NULL) {
+    static const uint8_t k_oncrpc_mount_export[44] = {
+        0x80, 0x00, 0x00, 0x28, /* Record Mark: Last fragment, 40 bytes */
+        0x52, 0x49, 0x00, 0x0E, /* XID */
+        0x00, 0x00, 0x00, 0x00, /* Call (0) */
+        0x00, 0x00, 0x00, 0x02, /* RPC v2 */
+        0x00, 0x01, 0x86, 0xA5, /* Program: MOUNTPROG (100005) */
+        0x00, 0x00, 0x00, 0x03, /* Version: 3 */
+        0x00, 0x00, 0x00, 0x05, /* Procedure: MOUNTPROC3_EXPORT (5) */
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /* AUTH_NULL cred */
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00  /* AUTH_NULL verf */
+    };
+    char rbuf[512];
+    memset(rbuf, 0, sizeof(rbuf));
+    size_t rlen = 0;
+    bool rreach = false;
+    int wrc = rico_probe_tcp_exchange(target_host, target_port, 350U, k_oncrpc_mount_export, sizeof(k_oncrpc_mount_export), &rreach, rbuf, sizeof(rbuf), &rlen);
+    if (wrc == RICO_PROBE_OK && rreach && rlen >= 28 && memcmp(rbuf + 4, "\x52\x49\x00\x0E", 4) == 0) {
+        protocol_code = (int)(uint8_t)rbuf[15];
+        if (rbuf[15] == 0x00 && rbuf[27] == 0x00 && rlen > 32 && rbuf[31] == 0x01) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
             confidence_score = 0.99;
         } else {
