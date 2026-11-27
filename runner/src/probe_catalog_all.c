@@ -544,6 +544,11 @@ static const rico_probe_def_t s_probe_t1082 = {
 /* 35 Phase 24 (Wave 2B) Internal Network, L2/L3 & Service Protocol Probes */
 #include "probe_catalog_net.inc"
 
+/* 110 Phase 25 (Wave 3) Cloud IAM (45), Kubernetes (40) & CI/CD Supply Chain (25) Probes */
+#include "probe_catalog_cloud.inc"
+#include "probe_catalog_k8s.inc"
+#include "probe_catalog_cicd.inc"
+
 void rico_probe_catalog_register_all(void) {
     probe_engine_register(&s_probe_t1082);
     probe_engine_register(&g_probe_t1190_waf_sqli);
@@ -951,4 +956,9 @@ void rico_probe_catalog_register_all(void) {
 
     /* 35 Phase 24 (Wave 2B) Internal Network, L2/L3 & Service Protocol Probes */
     register_net_probes();
+
+    /* 110 Phase 25 (Wave 3) Cloud IAM, Kubernetes & CI/CD Supply Chain Probes */
+    register_cloud_probes();
+    register_k8s_probes();
+    register_cicd_probes();
 }
