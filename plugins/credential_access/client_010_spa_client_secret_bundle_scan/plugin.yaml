@@ -1,0 +1,73 @@
+schema_version: "3.1"
+metadata:
+  id: "plugin-client-010-spa_client_secret_bundle_scan"
+  name: "Client-Side JS Bundle Embedded Cloud/API Secret Leak Scan"
+  version: "1.0.0"
+  author: "Rric00 Security Lab"
+  description: "Scans client-side JavaScript bundles for hardcoded cloud access keys, OAuth client secrets, and private keys."
+  category: "SPA Bundle & Asset Security"
+  domain_family: "client"
+  execution_layer: "cp_dom_sidecar"
+mitre_attack:
+  tactic: "TA0006 - Credential Access"
+  technique_id: "T1552"
+  subtechnique_id: "T1552.001"
+  matrix: "Enterprise"
+requirements:
+  target_os:
+    - "linux"
+    - "darwin"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+safety_contract:
+  timeout_seconds: 20
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+  safety_tier: "safe_readonly"
+  requires_scope_flag: ""
+  dry_run_supported: true
+parameters:
+  target_host:
+    type: "string"
+    description: "Target SPA or web application host"
+    default: "127.0.0.1"
+    required: false
+  target_port:
+    type: "integer"
+    description: "Target HTTP/HTTPS service port (Port 5432 is strictly forbidden)"
+    default: 8080
+    required: false
+  target_path:
+    type: "string"
+    description: "Optional endpoint or asset path override"
+    default: "/static/js/config.bundle.js"
+    required: false
+  api_prefix:
+    type: "string"
+    description: "Optional path prefix rewrite"
+    default: ""
+    required: false
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Read-only client/SPA audit with zero target runtime installation; wipes all in-memory session buffers."
+evidence_contract:
+  expected_keys:
+    - "target_host"
+    - "target_port"
+    - "target_path"
+    - "http_status"
+    - "verdict"
+    - "probe_id"
+    - "confidence_score"
+    - "remediation_ref"
+  sha256_hashing: true
+  fp_fn_calibrated: true
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_client_010_spa_client_secret_bundle_scan"
+  source: "probe.c"
