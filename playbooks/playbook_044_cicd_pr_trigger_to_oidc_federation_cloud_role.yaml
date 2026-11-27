@@ -1,0 +1,49 @@
+schema_version: "1.0"
+playbook_id: "playbook_044"
+name: "GitHub/GitLab PR Trigger Guard to OIDC Federation Subject & Cloud Role Boundary"
+wave: "Dalga 3 (Faz 25)"
+domain_family: "cicd"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "gh_pr_target_chk"
+    probe_id: "cicd_002"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "gh_token_perms"
+    depends_on: ["gh_pr_target_chk"]
+    when: "nodes.gh_pr_target_chk.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cicd_003"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "action_sha_pin"
+    depends_on: ["gh_token_perms"]
+    when: "nodes.gh_token_perms.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cicd_004"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "oidc_sub_template"
+    depends_on: ["action_sha_pin"]
+    when: "nodes.action_sha_pin.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cicd_001"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "oidc_cross_repo_rej"
+    depends_on: ["oidc_sub_template"]
+    when: "nodes.oidc_sub_template.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cicd_023"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "cloud_fed_canary"
+    depends_on: ["oidc_cross_repo_rej"]
+    when: "nodes.oidc_cross_repo_rej.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_044"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
