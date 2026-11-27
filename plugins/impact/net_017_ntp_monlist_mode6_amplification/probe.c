@@ -8,6 +8,9 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -68,16 +71,21 @@ static int probe_net_017_ntp_monlist_mode6_amplification_execute(rico_probe_ctx_
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    static const uint8_t k_udp_pkt[16] = { 0x30, 0x0E, 0x02, 0x01, 0x01, 0x04, 0x06, 'p', 'u', 'b', 'l', 'i', 'c', 0xA0, 0x01, 0x00 };
-    uint8_t uresp[256];
+    uint8_t ntp_monlist[48];
+    memset(ntp_monlist, 0, sizeof(ntp_monlist));
+    ntp_monlist[0] = 0x17; /* LI=0, VN=2, Mode=7 (Private) */
+    ntp_monlist[1] = 0x00; /* Auth=0,Implementation=0 */
+    ntp_monlist[2] = 0x03; /* Implementation=XNTPD (3) */
+    ntp_monlist[3] = 0x2A; /* RequestCode=REQ_MON_GETLIST_1 (42) */
+    uint8_t uresp[512];
     size_t ulen = 0;
     bool ureplied = false;
-    int wrc = rico_probe_udp_exchange(target_host, target_port, 350U, k_udp_pkt, sizeof(k_udp_pkt), &ureplied, uresp, sizeof(uresp), &ulen);
-    if (wrc == RICO_PROBE_OK && ureplied && ulen >= 4) {
-        protocol_code = (int)uresp[0];
-        if (uresp[0] == 0x30 || uresp[0] == 0x17 || uresp[0] == 0x06) {
+    int wrc = rico_probe_udp_exchange(target_host, target_port, 350U, ntp_monlist, sizeof(ntp_monlist), &ureplied, uresp, sizeof(uresp), &ulen);
+    if (wrc == RICO_PROBE_OK && ureplied && ulen >= 8) {
+        protocol_code = (int)(uresp[0] & 0x07U);
+        if (((uresp[0] & 0x07U) == 7U && uresp[3] == 0x2AU) || ((uresp[0] & 0x07U) == 6U)) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
-            confidence_score = 0.98;
+            confidence_score = 0.99;
         } else {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
             confidence_score = 0.98;
