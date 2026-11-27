@@ -42,7 +42,6 @@ static int probe_weblogic_038_file_upload_svg_script_sanitization_execute(rico_p
         if (t > 0 && t <= 30) timeout_sec = (int)t;
         use_tls = rico_probe_param_get_bool(ctx->params_json, "use_tls", false);
     }
-    (void)use_tls;
 
     /* Fail-Closed Rule 4.1: Standard PostgreSQL port 5432 is strictly forbidden (must use 5099) */
     if (target_port == 5432) {
@@ -71,18 +70,11 @@ static int probe_weblogic_038_file_upload_svg_script_sanitization_execute(rico_p
     uint8_t doc_buf[1024];
     size_t doc_len = 0;
     const char *content_type_hdr = "Content-Type: multipart/form-data; boundary=RicoBoundaryV4\r\n";
-    if (38 == 35) {
-        char xml_buf[512];
-        size_t xml_len = 0;
-        (void)rico_xml_build_safe_canary("https://sso.rico.internal/xsw", "samlp:Response", xml_buf, sizeof(xml_buf), &xml_len);
-        memcpy(doc_buf, xml_buf, xml_len);
-        doc_len = xml_len;
-        content_type_hdr = "Content-Type: application/xml\r\n";
-    } else {
-        const uint8_t k_file_data[] = "<svg xmlns=\"http://www.w3.org/2000/svg\"><!--rico-canary-038--></svg>";
-        const char *fname = (38 == 39) ? "../rico-canary-038.txt" : "rico-canary-038.svg";
-        const char *mtype = (38 == 37) ? "image/png" : "image/svg+xml";
-        (void)rico_multipart_build("RicoBoundaryV4", "file", fname, mtype, k_file_data, sizeof(k_file_data) - 1, doc_buf, sizeof(doc_buf), &doc_len);
+    static const uint8_t k_file_data[] = "<svg xmlns=\"http://www.w3.org/2000/svg\"><!--rico-canary-038--></svg>";
+    if (rico_multipart_build("RicoBoundaryV4", "file", "rico-canary-038.svg", "image/svg+xml",
+                             k_file_data, sizeof(k_file_data) - 1,
+                             doc_buf, sizeof(doc_buf), &doc_len) != RICO_PROBE_OK) {
+        return RICO_PROBE_ERR_FAILED;
     }
 
     rico_http_session_t sess;
@@ -92,7 +84,7 @@ static int probe_weblogic_038_file_upload_svg_script_sanitization_execute(rico_p
         return RICO_PROBE_ERR_FAILED;
     }
     int src = rico_session_request(&sess, "POST", target_path, content_type_hdr, (const char *)doc_buf, doc_len, &resp);
-    if (true) {
+    if (src == RICO_PROBE_OK && resp.connection_success) {
         rico_probe_http_response_t rb_resp;
         memset(&rb_resp, 0, sizeof(rb_resp));
         (void)rico_session_request(&sess, "DELETE", target_path, "X-Rico-Canary-Rollback: true\r\n", NULL, 0, &rb_resp);
