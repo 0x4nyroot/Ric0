@@ -1,0 +1,49 @@
+schema_version: "1.0"
+playbook_id: "playbook_041"
+name: "Kubernetes Admission Gate (dryRun=All) & Isolated Canary Pod Seccomp Validation"
+wave: "Dalga 3 (Faz 25)"
+domain_family: "k8s"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "psa_restricted_lbl"
+    probe_id: "k8s_015"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "dryrun_privileged"
+    depends_on: ["psa_restricted_lbl"]
+    when: "nodes.psa_restricted_lbl.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_016"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "dryrun_hostpath"
+    depends_on: ["dryrun_privileged"]
+    when: "nodes.dryrun_privileged.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_017"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "dryrun_hostpid"
+    depends_on: ["dryrun_hostpath"]
+    when: "nodes.dryrun_hostpath.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_018"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "dryrun_sys_admin"
+    depends_on: ["dryrun_hostpid"]
+    when: "nodes.dryrun_hostpid.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_019"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "canary_seccomp_pod"
+    depends_on: ["dryrun_sys_admin"]
+    when: "nodes.dryrun_sys_admin.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_021"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
