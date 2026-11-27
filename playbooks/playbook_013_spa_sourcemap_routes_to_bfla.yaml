@@ -1,0 +1,29 @@
+schema_version: "1.0"
+playbook_id: "playbook_013"
+name: "SPA SourceMap and Hidden Route Discovery to Multi-Role BFLA Matrix"
+wave: "Dalga 1B (Faz 22)"
+domain_family: "client"
+safety_tier: "safe_readonly"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "sourcemap_check"
+    probe_id: "client_008"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: 8080
+  - id: "webpack_routes"
+    depends_on: ["sourcemap_check"]
+    probe_id: "client_009"
+    params:
+      target_path: "/static/js/app.bundle.js"
+  - id: "secret_scan"
+    depends_on: ["webpack_routes"]
+    probe_id: "client_010"
+    params:
+      target_path: "/static/js/config.bundle.js"
+  - id: "bfla_matrix"
+    depends_on: ["secret_scan"]
+    probe_id: "weblogic_012"
+    params:
+      target_path: "{{nodes.webpack_routes.evidence.primary_route}}"
