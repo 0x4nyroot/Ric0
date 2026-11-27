@@ -16,7 +16,7 @@
 | 4 | `cloud_001..045` | **45** | Faz 25 | Katman A (Saf C11) | `safe_readonly` (35) + `controlled_canary_rollback` (10) |
 | 5 | `k8s_001..040` | **40** | Faz 25 | Katman A (Saf C11) | `safe_readonly` (30) + `controlled_canary_rollback` (10) |
 | 6 | `cicd_001..025` | **25** | Faz 25 | Katman A (Saf C11) | `safe_readonly` (21) + `controlled_canary_rollback` (4) |
-| 7 | `client_001..030` | **30** | Faz 22 | Katman C (Sidecar) + Katman A | `safe_readonly` (30) |
+| 7 | `client_001..030` | **30** | Faz 22 (**Tamamlandı**) | Katman C (Sidecar) + Katman A | `safe_readonly` (30) |
 | 8 | `proto_001..030` | **30** | Faz 26 | Katman A (Saf C11) | `safe_readonly` (28) + `controlled_canary_rollback` (2) |
 | **TOPLAM** | `8 Alan Ailesi` | **320** | **Faz 21–26** | **Saf C11 + İzole Sidecar** | **256 `safe_readonly` + 64 `controlled_canary_rollback`** |
 
