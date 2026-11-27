@@ -8,6 +8,9 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -68,16 +71,20 @@ static int probe_net_006_snmp_v1_v2c_community_audit_execute(rico_probe_ctx_t *c
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    static const uint8_t k_udp_pkt[16] = { 0x30, 0x0E, 0x02, 0x01, 0x01, 0x04, 0x06, 'p', 'u', 'b', 'l', 'i', 'c', 0xA0, 0x01, 0x00 };
+    static const uint8_t k_snmp_get_sysdescr[] = {
+        0x30, 0x27, 0x02, 0x01, 0x01, 0x04, 0x06, 'p', 'u', 'b', 'l', 'i', 'c',
+        0xA0, 0x1A, 0x02, 0x04, 0x52, 0x49, 0x00, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00,
+        0x30, 0x0C, 0x30, 0x0A, 0x06, 0x08, 0x2B, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00, 0x05, 0x00
+    };
     uint8_t uresp[256];
     size_t ulen = 0;
     bool ureplied = false;
-    int wrc = rico_probe_udp_exchange(target_host, target_port, 350U, k_udp_pkt, sizeof(k_udp_pkt), &ureplied, uresp, sizeof(uresp), &ulen);
-    if (wrc == RICO_PROBE_OK && ureplied && ulen >= 4) {
+    int wrc = rico_probe_udp_exchange(target_host, target_port, 350U, k_snmp_get_sysdescr, sizeof(k_snmp_get_sysdescr), &ureplied, uresp, sizeof(uresp), &ulen);
+    if (wrc == RICO_PROBE_OK && ureplied && ulen >= 14) {
         protocol_code = (int)uresp[0];
-        if (uresp[0] == 0x30 || uresp[0] == 0x17 || uresp[0] == 0x06) {
+        if (uresp[0] == 0x30 && memchr(uresp, 0xA2, ulen) != NULL) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
-            confidence_score = 0.98;
+            confidence_score = 0.99;
         } else {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
             confidence_score = 0.98;
