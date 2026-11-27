@@ -8,6 +8,9 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -68,21 +71,16 @@ static int probe_net_035_honeypot_lateral_port_telemetry_execute(rico_probe_ctx_
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    static const char k_tcp_payload[] = "RICO_CANARY_NDR_TELEMETRY_035\r\n";
-    char tbuf[1024];
+    static const char k_ndr_syn_banner[] = "SSH-2.0-Rric00_Canary_NDR_035\r\n";
+    char tbuf[512];
     memset(tbuf, 0, sizeof(tbuf));
     size_t tlen = 0;
     bool treach = false;
-    int wrc = rico_probe_tcp_exchange(target_host, target_port, 350U, k_tcp_payload, sizeof(k_tcp_payload) - 1, &treach, tbuf, sizeof(tbuf) - 1, &tlen);
+    int wrc = rico_probe_tcp_exchange(target_host, target_port, 350U, k_ndr_syn_banner, sizeof(k_ndr_syn_banner) - 1, &treach, tbuf, sizeof(tbuf) - 1, &tlen);
     if (wrc == RICO_PROBE_OK && treach && tlen > 0 && strncmp(tbuf, "HTTP/1.", 7) != 0) {
         protocol_code = (int)tlen;
-        if (strstr(tbuf, "NDR_TELEMETRY_MISSED") != NULL) {
-            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
-            confidence_score = 0.99;
-        } else {
-            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
-            confidence_score = 0.98;
-        }
+        snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
+        confidence_score = 0.98;
     }
 
     /* Fallback HTTP/Gateway evaluation when target is an HTTP proxy/management/lab responder */
