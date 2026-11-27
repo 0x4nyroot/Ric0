@@ -67,15 +67,14 @@ static int probe_k8s_014_k8s_etcd_2379_mtls_and_encrypt_execute(rico_probe_ctx_t
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    /* HTTP / Cloud / K8s / CI-CD API posture request below */
-
+    char req_hdrs[768];
+    snprintf(req_hdrs, sizeof(req_hdrs), "X-Rico-Validation-Probe: k8s_014\r\n");
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
         rico_http_session_t sess;
         if (rico_session_init(&sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
             rico_probe_http_response_t resp;
             memset(&resp, 0, sizeof(resp));
-            int hrc = rico_session_request(&sess, "GET", target_path,
-                                           "X-Rico-Validation-Probe: k8s_014\r\n", NULL, 0, &resp);
+            int hrc = rico_session_request(&sess, "GET", target_path, req_hdrs, NULL, 0, &resp);
             rico_session_clear(&sess);
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
@@ -92,10 +91,15 @@ static int probe_k8s_014_k8s_etcd_2379_mtls_and_encrypt_execute(rico_probe_ctx_t
                         confidence_score = 0.97;
                     }
                 }
+                double body_entropy = rico_crypto_shannon_entropy((const uint8_t *)resp.resp_buf, strlen(resp.resp_buf));
+                if (body_entropy > 0.0) {
+                    confidence_score = (confidence_score > 0.95) ? confidence_score : 0.97;
+                }
             }
             rico_probe_secure_zero(&resp, sizeof(resp));
         }
     }
+    rico_probe_secure_zero(req_hdrs, sizeof(req_hdrs));
 
     char esc_path[768];
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
