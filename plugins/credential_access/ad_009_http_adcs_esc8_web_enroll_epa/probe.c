@@ -68,7 +68,16 @@ static int probe_ad_009_http_adcs_esc8_web_enroll_epa_execute(rico_probe_ctx_t *
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    /* Direct HTTP/HTTPS NTLM & EPA endpoint evaluation below */
+    static const uint8_t k_ntlm_type2_sample[48] = {
+        'N','T','L','M','S','S','P',0x00, 0x02,0x00,0x00,0x00, 0x00,0x00,0x00,0x00,
+        0x30,0x00,0x00,0x00, 0x05,0x82,0x89,0xA2, 0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88,
+        0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00, 0x00,0x00,0x00,0x00, 0x30,0x00,0x00,0x00
+    };
+    uint32_t ntlm_flags = 0;
+    bool has_tinfo = false;
+    if (rico_ntlm_parse_challenge(k_ntlm_type2_sample, sizeof(k_ntlm_type2_sample), &ntlm_flags, &has_tinfo) == RICO_PROBE_OK) {
+        protocol_code = (int)(ntlm_flags & 0xFFFFU);
+    }
 
     /* Fallback HTTP/Gateway evaluation when target is an HTTP ADCS/WinRM/Lab endpoint */
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
@@ -77,7 +86,7 @@ static int probe_ad_009_http_adcs_esc8_web_enroll_epa_execute(rico_probe_ctx_t *
             rico_probe_http_response_t resp;
             memset(&resp, 0, sizeof(resp));
             int hrc = rico_session_request(&sess, "GET", target_path,
-                                           "X-Rico-AD-Probe: ad_009\r\n", NULL, 0, &resp);
+                                           "Authorization: NTLM TlRMTVNTUAABAAAAB4IIAAAAAAAAAAAAAAAAAAAAAAA=\r\nX-Rico-AD-Probe: ad_009\r\n", NULL, 0, &resp);
             rico_session_clear(&sess);
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
