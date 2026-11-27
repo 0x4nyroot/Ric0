@@ -8,6 +8,9 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -68,13 +71,15 @@ static int probe_net_026_postgres_wire_ssl_scram_audit_execute(rico_probe_ctx_t 
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    static const uint16_t k_suites[2] = { 0x0005U, 0x1301U };
-    rico_tls_probe_result_t tres;
-    memset(&tres, 0, sizeof(tres));
-    int wrc = rico_tls_probe_suite(target_host, target_port, (uint32_t)timeout_sec * 1000U, 0x0303U, k_suites, 2U, &tres);
-    if (wrc == RICO_PROBE_OK && tres.tls_handshake_ok) {
-        protocol_code = (int)tres.negotiated_cipher;
-        if (tres.weak_cipher_accepted) {
+    static const uint8_t k_pg_ssl_req[8] = { 0x00, 0x00, 0x00, 0x08, 0x04, 0xD2, 0x16, 0x2F };
+    char pg_rep[64];
+    memset(pg_rep, 0, sizeof(pg_rep));
+    size_t pg_len = 0;
+    bool pg_reach = false;
+    int wrc = rico_probe_tcp_exchange(target_host, target_port, 350U, k_pg_ssl_req, sizeof(k_pg_ssl_req), &pg_reach, pg_rep, sizeof(pg_rep), &pg_len);
+    if (wrc == RICO_PROBE_OK && pg_reach && pg_len == 1 && (pg_rep[0] == 'S' || pg_rep[0] == 'N')) {
+        protocol_code = (int)(uint8_t)pg_rep[0];
+        if (pg_rep[0] == 'N') {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
             confidence_score = 0.99;
         } else {
