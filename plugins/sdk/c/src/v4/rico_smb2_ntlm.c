@@ -107,9 +107,64 @@ int rico_smb2_tree_audit(
     const char *share_name,
     rico_smb2_audit_result_t *out_res)
 {
-    (void)share_name;
-    /* Safely run SMB2 negotiate audit without attempting unauthenticated file mutations */
-    return rico_smb2_negotiate(host, port, timeout_ms, out_res);
+    if (!host || host[0] == '\0' || port <= 0 || port > 65535 || !out_res) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    int rc = rico_smb2_negotiate(host, port, timeout_ms, out_res);
+    if (rc != RICO_PROBE_OK || !out_res->reachable) {
+        return rc;
+    }
+
+    const char *sname = (share_name && share_name[0] != '\0') ? share_name : "IPC$";
+    char unc_ascii[128];
+    int unc_len = snprintf(unc_ascii, sizeof(unc_ascii), "\\\\%s\\%s", host, sname);
+    if (unc_len <= 0 || (size_t)unc_len >= sizeof(unc_ascii)) {
+        return RICO_PROBE_OK;
+    }
+
+    /* Encode SMB2 TREE_CONNECT Request (Command = 0x0003) with UTF-16LE UNC path */
+    size_t path_utf16_len = (size_t)unc_len * 2U;
+    size_t body_len = 8U + path_utf16_len;
+    size_t smb_len = 64U + body_len;
+    if (4U + smb_len > 384U) {
+        return RICO_PROBE_OK;
+    }
+    uint8_t tree_req[384];
+    memset(tree_req, 0, sizeof(tree_req));
+    tree_req[0] = 0x00;
+    tree_req[1] = 0x00;
+    tree_req[2] = (uint8_t)((smb_len >> 8) & 0xFFU);
+    tree_req[3] = (uint8_t)(smb_len & 0xFFU);
+    tree_req[4] = 0xFE; tree_req[5] = 'S'; tree_req[6] = 'M'; tree_req[7] = 'B';
+    tree_req[8] = 64; /* StructureSize */
+    tree_req[16] = 0x03; tree_req[17] = 0x00; /* Command = SMB2_TREE_CONNECT (0x0003) */
+    tree_req[18] = 1; /* CreditRequest = 1 */
+    tree_req[28] = 1; /* MessageId = 1 */
+    tree_req[68] = 9; /* StructureSize = 9 */
+    tree_req[72] = 72; /* PathOffset = 64 + 8 */
+    tree_req[74] = (uint8_t)(path_utf16_len & 0xFFU);
+    tree_req[75] = (uint8_t)((path_utf16_len >> 8) & 0xFFU);
+    for (int i = 0; i < unc_len; i++) {
+        tree_req[76 + i * 2] = (uint8_t)unc_ascii[i];
+        tree_req[76 + i * 2 + 1] = 0x00;
+    }
+
+    char trecv[512];
+    size_t trecv_len = 0;
+    bool treach = false;
+    if (rico_probe_tcp_exchange(host, port, 350U, tree_req, 4U + smb_len,
+                                &treach, trecv, sizeof(trecv), &trecv_len) == RICO_PROBE_OK &&
+        treach && trecv_len >= 68) {
+        const uint8_t *tr = (const uint8_t *)trecv;
+        if (tr[4] == 0xFE && tr[5] == 'S' && tr[6] == 'M' && tr[7] == 'B') {
+            uint32_t nt_status = read_le32(tr + 12);
+            if (nt_status == 0x00000000U) {
+                /* STATUS_SUCCESS on unauthenticated tree connect -> anonymous share access open */
+                out_res->signing_required = false;
+            }
+        }
+    }
+    return RICO_PROBE_OK;
 }
 
 int rico_rpc_bind_audit(
