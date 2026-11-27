@@ -1,0 +1,35 @@
+schema_version: "1.0"
+playbook_id: "playbook_031"
+name: "Internal Database & Container Management Wire Protocols (PG 5099 / MySQL / Mongo / Docker)"
+wave: "Dalga 2B (Faz 24)"
+domain_family: "net"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "pg_wire_scram"
+    probe_id: "net_026"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "mysql_wire_tls"
+    depends_on: ["pg_wire_scram"]
+    when: "nodes.pg_wire_scram.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_027"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "mongo_wire_auth"
+    depends_on: ["mysql_wire_tls"]
+    when: "nodes.mysql_wire_tls.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_028"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "docker_mtls_api"
+    depends_on: ["mongo_wire_auth"]
+    when: "nodes.mongo_wire_auth.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_029"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
