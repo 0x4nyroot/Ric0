@@ -1,0 +1,49 @@
+schema_version: "1.0"
+playbook_id: "playbook_039"
+name: "Azure IMDS, RBAC/Entra Service Principal Ownership, Key Vault & Blob Canary Chain"
+wave: "Dalga 3 (Faz 25)"
+domain_family: "cloud"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "azure_imds_hdr"
+    probe_id: "cloud_035"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "azure_rbac_uaa"
+    depends_on: ["azure_imds_hdr"]
+    when: "nodes.azure_imds_hdr.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_036"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "entra_sp_owners"
+    depends_on: ["azure_rbac_uaa"]
+    when: "nodes.azure_rbac_uaa.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_037"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "keyvault_rbac_fw"
+    depends_on: ["entra_sp_owners"]
+    when: "nodes.entra_sp_owners.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_038"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "storage_sas_public"
+    depends_on: ["keyvault_rbac_fw"]
+    when: "nodes.keyvault_rbac_fw.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_039"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "blob_canary_write"
+    depends_on: ["storage_sas_public"]
+    when: "nodes.storage_sas_public.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_040"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
