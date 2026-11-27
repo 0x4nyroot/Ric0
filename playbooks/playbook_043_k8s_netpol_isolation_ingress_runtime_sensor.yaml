@@ -1,0 +1,49 @@
+schema_version: "1.0"
+playbook_id: "playbook_043"
+name: "Kubernetes NetworkPolicy Isolation, Ingress Snippet Guard & eBPF Runtime Sensor Check"
+wave: "Dalga 3 (Faz 25)"
+domain_family: "k8s"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "netpol_deny_ingress"
+    probe_id: "k8s_022"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "netpol_deny_egress"
+    depends_on: ["netpol_deny_ingress"]
+    when: "nodes.netpol_deny_ingress.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_023"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "netpol_cross_ns"
+    depends_on: ["netpol_deny_egress"]
+    when: "nodes.netpol_deny_egress.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_024"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "ingress_snippet_off"
+    depends_on: ["netpol_cross_ns"]
+    when: "nodes.netpol_cross_ns.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_025"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "apiserver_audit_chk"
+    depends_on: ["ingress_snippet_off"]
+    when: "nodes.ingress_snippet_off.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_039"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "falco_tetragon_probe"
+    depends_on: ["apiserver_audit_chk"]
+    when: "nodes.apiserver_audit_chk.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_040"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
