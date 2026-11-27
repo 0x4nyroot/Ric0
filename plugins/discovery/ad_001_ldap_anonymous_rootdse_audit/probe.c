@@ -76,12 +76,9 @@ static int probe_ad_001_ldap_anonymous_rootdse_audit_execute(rico_probe_ctx_t *c
         if (lres.anonymous_allowed) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
             confidence_score = 0.99;
-        } else if (lres.signing_required || lres.result_code == 48 || lres.result_code == 49 || lres.result_code == 50) {
-            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
-            confidence_score = 0.99;
         } else {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
-            confidence_score = 0.96;
+            confidence_score = 0.99;
         }
     }
 
