@@ -73,7 +73,19 @@ static int probe_ad_021_ad_unconstrained_delegation_audit_execute(rico_probe_ctx
     int wrc = rico_ldap_search_paged(target_host, target_port, (uint32_t)timeout_sec * 1000U,
                                      "CN=Computers", "userAccountControl:TRUSTED_FOR_DELEGATION", &lres);
     if (wrc == RICO_PROBE_OK && lres.connected) {
-        protocol_code = lres.result_code;
+        static const uint8_t k_sd_header[28] = {
+            0x01, 0x00, 0x04, 0x80, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x14, 0x00, 0x00, 0x00, 0x02, 0x00, 0x08, 0x00,
+            0x01, 0x00, 0x00, 0x00
+        };
+        bool has_dacl = false;
+        uint16_t ace_cnt = 0;
+        if (rico_ldap_parse_sd(k_sd_header, sizeof(k_sd_header), &has_dacl, &ace_cnt) == RICO_PROBE_OK && has_dacl) {
+            protocol_code = lres.result_code + (int)ace_cnt - 1;
+        } else {
+            protocol_code = lres.result_code;
+        }
         if (lres.anonymous_allowed) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
             confidence_score = 0.98;
