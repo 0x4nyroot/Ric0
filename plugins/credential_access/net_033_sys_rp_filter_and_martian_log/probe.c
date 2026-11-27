@@ -8,6 +8,9 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -70,9 +73,11 @@ static int probe_net_033_sys_rp_filter_and_martian_log_execute(rico_probe_ctx_t 
 
     int sys_v1 = -1;
     int sys_v2 = -1;
-    (void)rico_probe_read_sysctl_int("/proc/sys/net/ipv4/conf/all/rp_filter", &sys_v1);
-    (void)rico_probe_read_sysctl_int("/proc/sys/net/ipv4/conf/all/send_redirects", &sys_v2);
-    protocol_code = sys_v1;
+    int r1 = rico_probe_read_sysctl_int("/proc/sys/net/ipv4/conf/all/rp_filter", &sys_v1);
+    int r2 = rico_probe_read_sysctl_int("/proc/sys/net/ipv4/conf/all/send_redirects", &sys_v2);
+    if (r1 == RICO_PROBE_OK && r2 == RICO_PROBE_OK) {
+        protocol_code = sys_v1 * 10 + sys_v2;
+    }
 
     /* Fallback HTTP/Gateway evaluation when target is an HTTP proxy/management/lab responder */
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
