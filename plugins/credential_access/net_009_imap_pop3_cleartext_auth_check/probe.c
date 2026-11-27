@@ -8,6 +8,9 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -68,18 +71,20 @@ static int probe_net_009_imap_pop3_cleartext_auth_check_execute(rico_probe_ctx_t
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    static const uint16_t k_suites[2] = { 0x0005U, 0x1301U };
-    rico_tls_probe_result_t tres;
-    memset(&tres, 0, sizeof(tres));
-    int wrc = rico_tls_probe_suite(target_host, target_port, (uint32_t)timeout_sec * 1000U, 0x0303U, k_suites, 2U, &tres);
-    if (wrc == RICO_PROBE_OK && tres.tls_handshake_ok) {
-        protocol_code = (int)tres.negotiated_cipher;
-        if (tres.weak_cipher_accepted) {
+    static const char k_imap_cap[] = "a001 CAPABILITY\r\na002 LOGOUT\r\n";
+    char tbuf[1024];
+    memset(tbuf, 0, sizeof(tbuf));
+    size_t tlen = 0;
+    bool treach = false;
+    int wrc = rico_probe_tcp_exchange(target_host, target_port, 350U, k_imap_cap, sizeof(k_imap_cap) - 1, &treach, tbuf, sizeof(tbuf) - 1, &tlen);
+    if (wrc == RICO_PROBE_OK && treach && tlen >= 4 && (strstr(tbuf, "CAPABILITY") != NULL || strncmp(tbuf, "+OK", 3) == 0)) {
+        protocol_code = 143;
+        if (strstr(tbuf, "LOGINDISABLED") == NULL && strstr(tbuf, "AUTH=PLAIN") != NULL) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
             confidence_score = 0.99;
         } else {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
-            confidence_score = 0.99;
+            confidence_score = 0.98;
         }
     }
 
