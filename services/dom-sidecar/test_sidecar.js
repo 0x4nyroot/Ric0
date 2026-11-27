@@ -5,22 +5,44 @@ const http = require('http');
 const { createSidecarServer } = require('./server');
 
 async function runTests() {
-  // Mock vulnerable SPA endpoint
+  // Mock vulnerable SPA + hardened SPA endpoints
   const spaServer = http.createServer((req, res) => {
     if (req.url === '/missing') {
       res.writeHead(404);
       res.end('not found');
       return;
     }
+    if (req.url === '/ratelimited') {
+      res.writeHead(429);
+      res.end('rate limited');
+      return;
+    }
+    if (req.url === '/hardened') {
+      res.writeHead(200, {
+        'Content-Type': 'text/html',
+        'Content-Security-Policy': "default-src 'self'; script-src 'nonce-9f8e7d6c5b4a'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'",
+        'X-Frame-Options': 'DENY',
+        'Cross-Origin-Resource-Policy': 'same-origin'
+      });
+      res.end('<html><body><p>Hardened SPA</p></body></html>');
+      return;
+    }
     res.writeHead(200, {
       'Content-Type': 'text/html',
-      'Content-Security-Policy': "script-src 'nonce-abc123'"
+      'Content-Security-Policy': "script-src 'nonce-abc123' https://cdnjs.cloudflare.com",
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Credentials': 'true'
     });
     res.end(`
       <html><body>
+      <a href="https://ext.example" target="_blank">External</a>
+      <script src="https://cdn.example.com/lib.js"></script>
       <script>
+        const routes = ["/admin", "/api/v1/internal/users"];
         window.addEventListener('message', (e) => { document.body.innerHTML = e.data; });
         window.parent.postMessage({token: localStorage.getItem('auth_token')}, '*');
+        localStorage.setItem('jwt_token', 'eyJ...');
+        eval('console.log(1)');
         //# sourceMappingURL=app.bundle.js.map
       </script>
       </body></html>
@@ -61,19 +83,37 @@ async function runTests() {
     assert.strictEqual(r5432.status, 403);
     assert.strictEqual(r5432.json.verdict, 'SCOPE_VIOLATION');
 
-    // 2. 404 must be classified fail-closed as ENDPOINT_NOT_FOUND_404
+    // 2. 404 & 429 must be classified fail-closed
     const r404 = await postAudit({ target_host: '127.0.0.1', target_port: spaPort, entry_path: '/missing' });
     assert.strictEqual(r404.status, 200);
     assert.strictEqual(r404.json.verdict, 'ENDPOINT_NOT_FOUND_404');
 
-    // 3. Vulnerable SPA findings detected
+    const r429 = await postAudit({ target_host: '127.0.0.1', target_port: spaPort, entry_path: '/ratelimited' });
+    assert.strictEqual(r429.status, 200);
+    assert.strictEqual(r429.json.verdict, 'RATE_LIMITED_429');
+
+    // 3. Hardened SPA endpoint produces CONTROL_ENFORCED (0 findings, FP=0.0%)
+    const rHardened = await postAudit({ target_host: '127.0.0.1', target_port: spaPort, entry_path: '/hardened' });
+    assert.strictEqual(rHardened.status, 200);
+    assert.strictEqual(rHardened.json.verdict, 'CONTROL_ENFORCED');
+    assert.strictEqual(rHardened.json.findings_count, 0);
+
+    // 4. Vulnerable SPA findings detected + hidden routes extracted for DAG playbook binding
     const rSpa = await postAudit({ target_host: '127.0.0.1', target_port: spaPort, entry_path: '/' });
     assert.strictEqual(rSpa.status, 200);
     assert.strictEqual(rSpa.json.verdict, 'CONTROL_GAP_CONFIRMED');
-    assert.ok(rSpa.json.findings_count >= 4, `expected >= 4 findings, got ${rSpa.json.findings_count}`);
+    assert.ok(rSpa.json.findings_count >= 8, `expected >= 8 findings, got ${rSpa.json.findings_count}`);
+    assert.ok(Array.isArray(rSpa.json.evidence.hidden_routes) && rSpa.json.evidence.hidden_routes.includes('/admin'));
     assert.strictEqual(rSpa.json.zero_target_dependency, true);
 
-    console.log('✓ All DOM/JS Sidecar tests passed.');
+    // 5. Probe-specific filtering (client_009)
+    const r009 = await postAudit({ target_host: '127.0.0.1', target_port: spaPort, entry_path: '/', probe_id: 'client_009' });
+    assert.strictEqual(r009.status, 200);
+    assert.strictEqual(r009.json.verdict, 'CONTROL_GAP_CONFIRMED');
+    assert.strictEqual(r009.json.findings_count, 1);
+    assert.strictEqual(r009.json.findings[0].probe_id, 'client_009');
+
+    console.log('✓ All Phase 22 DOM/JS Sidecar 30-probe tests passed.');
   } finally {
     sidecar.close();
     spaServer.close();
