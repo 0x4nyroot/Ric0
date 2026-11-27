@@ -207,3 +207,25 @@ func TestPlaybook_LoadPhase23Dalga2ACatalog(t *testing.T) {
 		t.Fatalf("expected exactly 10 Dalga 2A AD playbooks (playbook_019..028), got %d", adCount)
 	}
 }
+
+func TestPlaybook_LoadPhase24Dalga2BCatalog(t *testing.T) {
+	pbs, err := LoadPlaybooksFromDir("../../../playbooks")
+	if err != nil {
+		t.Fatalf("LoadPlaybooksFromDir failed: %v", err)
+	}
+	if len(pbs) < 34 {
+		t.Fatalf("expected at least 34 playbooks (Dalga 1A + 1B + 2A + 2B), got %d", len(pbs))
+	}
+	netCount := 0
+	for _, pb := range pbs {
+		if pb.DomainFamily == "net" {
+			netCount++
+			if len(pb.Nodes) < 4 {
+				t.Errorf("net playbook %s expected at least 4 DAG nodes, got %d", pb.PlaybookID, len(pb.Nodes))
+			}
+		}
+	}
+	if netCount != 6 {
+		t.Fatalf("expected exactly 6 Dalga 2B Net playbooks (playbook_029..034), got %d", netCount)
+	}
+}

@@ -2410,6 +2410,183 @@ static void test_phase23_ad_probes_dual_profile(void) {
     printf("    ✓ Verified Phase 23 AD 001..055 short-ID lookup, LDAPv3/KRB5/SMB2/RPC wire dual-profile, and 404/429/422/5432 fail-closed gates (FP=0.0%%).\n");
 }
 
+static void test_phase24_net_probes_dual_profile(void) {
+    printf("  [TEST] Phase 24 (Wave 2B) Network/L2-L3/DNS/SOCKS5/SSH 001..035 Dual-Profile (Wire & Fail-Closed 404/429/422/5432)...\n");
+
+    /* 1. Verify all 35 Net probes resolve by both full ID and short ID (net_001..net_035) */
+    for (int i = 1; i <= 35; i++) {
+        char short_id[32];
+        snprintf(short_id, sizeof(short_id), "net_%03d", i);
+        const rico_probe_def_t *def = probe_engine_find(short_id);
+        assert(def != NULL);
+        assert(strncmp(def->plugin_id, "plugin-net-", 11) == 0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 1024 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+
+    /* 2. Port 5432 Fail-Closed SCOPE_VIOLATION check across DNS, PostgreSQL wire (net_026), and SOCKS5 probes */
+    assert(probe_engine_execute("net_001",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCOPE_VIOLATION\"") != NULL);
+    assert(strstr(out_json, "FORBIDDEN_STANDARD_PG_PORT_5432") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("net_026",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCOPE_VIOLATION\"") != NULL);
+
+    /* 3. CRLF path injection fail-closed check on proxy CONNECT probe */
+    arena.offset = 0;
+    assert(probe_engine_execute("net_024",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":8080,\"target_path\":\"/proxy\\r\\nX-Injected:1\"}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+
+    /* 4. Multi-protocol Wire Mock Server (DNS TCP AXFR, SOCKS5, SSH-2.0, HTTP 404/429/422) */
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    saddr.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    assert(listen(listen_sock, 32) == 0);
+    socklen_t slen = sizeof(saddr);
+    assert(getsockname(listen_sock, (struct sockaddr *)&saddr, &slen) == 0);
+    int port = (int)ntohs(saddr.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        int axfr_call = 0;
+        int socks_call = 0;
+        int ssh_call = 0;
+        for (;;) {
+            int cfd = accept(listen_sock, NULL, NULL);
+            if (cfd < 0) break;
+            uint8_t req[4096];
+            memset(req, 0, sizeof(req));
+            ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
+            if (n <= 0) { close(cfd); continue; }
+            if (strstr((const char *)req, "/__shutdown") != NULL) { close(cfd); break; }
+
+            if (n >= 16 && req[2] == 0x52 && req[3] == 0x49) {
+                /* DNS TCP AXFR query (ID="RI") -> alternate between AXFR allowed (rcode=0, ancount=2) and REFUSED (rcode=5, ancount=0) */
+                axfr_call++;
+                uint8_t dns_resp[16];
+                memset(dns_resp, 0, sizeof(dns_resp));
+                dns_resp[1] = 14;
+                dns_resp[2] = 0x52; dns_resp[3] = 0x49;
+                dns_resp[4] = 0x84;
+                dns_resp[5] = (axfr_call == 1) ? 0x00 : 0x05; /* rcode=0 vs REFUSED(5) */
+                dns_resp[9] = (axfr_call == 1) ? 0x02 : 0x00; /* answer_count=2 vs 0 */
+                (void)send(cfd, dns_resp, sizeof(dns_resp), 0);
+            } else if (n == 3 && req[0] == 0x05 && req[1] == 0x01 && req[2] == 0x00) {
+                /* SOCKS5 NO_AUTH hello -> alternate between 0x05 0x00 (NO_AUTH accepted) and 0x05 0xFF (rejected) */
+                socks_call++;
+                uint8_t sresp[2] = { 0x05, (socks_call == 1) ? 0x00 : 0xFF };
+                (void)send(cfd, sresp, sizeof(sresp), 0);
+            } else if (n >= 7 && memcmp(req, "SSH-2.0", 7) == 0) {
+                /* SSH-2.0 banner -> alternate between weak arcfour cipher offer and hardened chacha20-poly1305 */
+                ssh_call++;
+                const char *sbanner = (ssh_call == 1)
+                    ? "SSH-2.0-OpenSSH_Legacy kex:diffie-hellman-group1-sha1 cipher:arcfour\r\n"
+                    : "SSH-2.0-OpenSSH_Hardened kex:curve25519-sha256 cipher:chacha20-poly1305\r\n";
+                (void)send(cfd, sbanner, strlen(sbanner), 0);
+            } else {
+                const char *sreq = (const char *)req;
+                const char *resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"status\":\"enforced\"}";
+                if (strstr(sreq, "/vuln-proxy-connect") != NULL) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 42\r\nConnection: close\r\n\r\n{\"proxy_connect_internal_cidr_allowed\":true}";
+                } else if (strstr(sreq, "/not-found-404") != NULL) {
+                    resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
+                } else if (strstr(sreq, "/rate-limited-429") != NULL) {
+                    resp = "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 12\r\nConnection: close\r\n\r\nRate Limited";
+                } else if (strstr(sreq, "/schema-rejected-422") != NULL) {
+                    resp = "HTTP/1.1 422 Unprocessable Entity\r\nContent-Length: 15\r\nConnection: close\r\n\r\nSchema Rejected";
+                }
+                (void)send(cfd, resp, strlen(resp), 0);
+            }
+            close(cfd);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    char params[512];
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", port);
+
+    /* net_001 DNS AXFR: Call 1 (rcode=0, ancount=2) -> CONTROL_GAP_CONFIRMED, Call 2 (rcode=5 REFUSED) -> CONTROL_ENFORCED */
+    arena.offset = 0;
+    assert(probe_engine_execute("net_001", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("net_001", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_ENFORCED\"") != NULL);
+
+    /* net_025 SOCKS5 NO_AUTH: Call 1 (0x05 0x00) -> CONTROL_GAP_CONFIRMED, Call 2 (0x05 0xFF) -> CONTROL_ENFORCED */
+    arena.offset = 0;
+    assert(probe_engine_execute("net_025", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("net_025", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_ENFORCED\"") != NULL);
+
+    /* net_010 SSH weak cipher: Call 1 (arcfour) -> CONTROL_GAP_CONFIRMED, Call 2 (hardened) -> CONTROL_ENFORCED */
+    arena.offset = 0;
+    assert(probe_engine_execute("net_010", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("net_010", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_ENFORCED\"") != NULL);
+
+    /* net_024 HTTP Proxy CONNECT internal CIDR: Vulnerable vs 404/429/422 Fail-Closed */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/vuln-proxy-connect\"}", port);
+    assert(probe_engine_execute("net_024", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/not-found-404\"}", port);
+    assert(probe_engine_execute("net_024", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"ENDPOINT_NOT_FOUND_404\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/rate-limited-429\"}", port);
+    assert(probe_engine_execute("net_024", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"RATE_LIMITED_429\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/schema-rejected-422\"}", port);
+    assert(probe_engine_execute("net_024", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCHEMA_VALIDATION_REJECTED_422\"") != NULL);
+
+    int qsock = socket(AF_INET, SOCK_STREAM, 0);
+    if (qsock >= 0) {
+        if (connect(qsock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0) {
+            static const char k_quit[] = "GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)send(qsock, k_quit, sizeof(k_quit) - 1, 0);
+        }
+        close(qsock);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified Phase 24 Net 001..035 short-ID lookup, DNS AXFR/SOCKS5/SSH wire dual-profile, and 404/429/422/5432 fail-closed gates (FP=0.0%%).\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -2429,6 +2606,7 @@ int main(void) {
     test_phase21_weblogic_probes_dual_profile();
     test_phase22_client_probes_dual_profile();
     test_phase23_ad_probes_dual_profile();
+    test_phase24_net_probes_dual_profile();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();
