@@ -541,6 +541,9 @@ static const rico_probe_def_t s_probe_t1082 = {
 /* 55 Phase 23 (Wave 2A) Active Directory, Kerberos, ADCS, LDAP & SMB/NTLM Probes */
 #include "probe_catalog_ad.inc"
 
+/* 35 Phase 24 (Wave 2B) Internal Network, L2/L3 & Service Protocol Probes */
+#include "probe_catalog_net.inc"
+
 void rico_probe_catalog_register_all(void) {
     probe_engine_register(&s_probe_t1082);
     probe_engine_register(&g_probe_t1190_waf_sqli);
@@ -945,4 +948,7 @@ void rico_probe_catalog_register_all(void) {
 
     /* 55 Phase 23 (Wave 2A) Active Directory, Kerberos, ADCS, LDAP & SMB/NTLM Probes */
     register_ad_probes();
+
+    /* 35 Phase 24 (Wave 2B) Internal Network, L2/L3 & Service Protocol Probes */
+    register_net_probes();
 }
