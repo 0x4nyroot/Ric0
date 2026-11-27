@@ -222,6 +222,7 @@ func callDOMSidecarAudit(ctx context.Context, s *Server, targetHost string, para
 		"entry_path":  entryPath,
 		"auth_token":  params["auth_token"],
 		"cookie":      params["cookie"],
+		"probe_id":    params["probe_id"],
 	}
 	rawBody, err := json.Marshal(reqBody)
 	if err != nil {

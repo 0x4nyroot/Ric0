@@ -72,7 +72,8 @@ func resolveLabTargetContainer(targetHost string, cleanPluginID string, persistA
 	}
 	lowerID := strings.ToLower(cleanPluginID)
 	if strings.HasPrefix(lowerID, "appsec_") || strings.Contains(lowerID, "plugin-appsec-") ||
-		strings.HasPrefix(lowerID, "weblogic_") || strings.Contains(lowerID, "plugin-weblogic-") {
+		strings.HasPrefix(lowerID, "weblogic_") || strings.Contains(lowerID, "plugin-weblogic-") ||
+		strings.HasPrefix(lowerID, "client_") || strings.Contains(lowerID, "plugin-client-") {
 		return nil
 	}
 	if persistArgs != nil {
@@ -300,6 +301,10 @@ func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*C
 	timeoutSec := parseTimeoutArg(args["timeout_seconds"], 30)
 
 	if foundInCatalog && catEntry.ExecutionLayer == "cp_dom_sidecar" {
+		if mergedParams == nil {
+			mergedParams = make(map[string]any)
+		}
+		mergedParams["probe_id"] = cleanPluginID
 		domRes, dErr := callDOMSidecarAudit(ctx, s, targetHost, mergedParams, timeoutSec)
 		if dErr != nil {
 			return errorResult(dErr.Error()), nil
