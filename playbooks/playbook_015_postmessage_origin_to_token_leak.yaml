@@ -1,0 +1,29 @@
+schema_version: "1.0"
+playbook_id: "playbook_015"
+name: "PostMessage Origin Verification to Web Storage and Fragment Token Leak Audit"
+wave: "Dalga 1B (Faz 22)"
+domain_family: "client"
+safety_tier: "safe_readonly"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "pm_origin"
+    probe_id: "client_004"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: 8080
+  - id: "pm_wildcard"
+    depends_on: ["pm_origin"]
+    probe_id: "client_005"
+    params:
+      target_path: "/"
+  - id: "storage_jwt"
+    depends_on: ["pm_wildcard"]
+    probe_id: "client_012"
+    params:
+      target_path: "/"
+  - id: "oauth_fragment"
+    depends_on: ["storage_jwt"]
+    probe_id: "client_028"
+    params:
+      target_path: "/oauth/authorize?response_type=token&client_id=canary"
