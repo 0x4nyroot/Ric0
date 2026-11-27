@@ -8,6 +8,9 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -68,15 +71,25 @@ static int probe_net_028_mongodb_wire_unauth_ismaster_execute(rico_probe_ctx_t *
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    static const char k_tcp_payload[] = "RICO_MONGODB_OP_MSG_HELLO\r\n";
-    char tbuf[1024];
-    memset(tbuf, 0, sizeof(tbuf));
-    size_t tlen = 0;
-    bool treach = false;
-    int wrc = rico_probe_tcp_exchange(target_host, target_port, 350U, k_tcp_payload, sizeof(k_tcp_payload) - 1, &treach, tbuf, sizeof(tbuf) - 1, &tlen);
-    if (wrc == RICO_PROBE_OK && treach && tlen > 0 && strncmp(tbuf, "HTTP/1.", 7) != 0) {
-        protocol_code = (int)tlen;
-        if (strstr(tbuf, "\"ismaster\":true") != NULL) {
+    static const uint8_t k_mongo_op_query[58] = {
+        0x3A, 0x00, 0x00, 0x00, /* messageLength = 58 */
+        0x52, 0x49, 0x00, 0x1C, /* requestID */
+        0x00, 0x00, 0x00, 0x00, /* responseTo = 0 */
+        0xD4, 0x07, 0x00, 0x00, /* opCode = OP_QUERY (2004) */
+        0x00, 0x00, 0x00, 0x00, /* flags = 0 */
+        'a','d','m','i','n','.','$','c','m','d',0x00, /* fullCollectionName */
+        0x00, 0x00, 0x00, 0x00, /* numberToSkip = 0 */
+        0x01, 0x00, 0x00, 0x00, /* numberToReturn = 1 */
+        0x13, 0x00, 0x00, 0x00, 0x10, 'i','s','M','a','s','t','e','r', 0x00, 0x01, 0x00, 0x00, 0x00, 0x00 /* BSON {"isMaster": 1} */
+    };
+    char mbuf[512];
+    memset(mbuf, 0, sizeof(mbuf));
+    size_t mlen = 0;
+    bool mreach = false;
+    int wrc = rico_probe_tcp_exchange(target_host, target_port, 350U, k_mongo_op_query, sizeof(k_mongo_op_query), &mreach, mbuf, sizeof(mbuf) - 1, &mlen);
+    if (wrc == RICO_PROBE_OK && mreach && mlen >= 36 && (uint8_t)mbuf[12] == 0x01 && (uint8_t)mbuf[13] == 0x00) {
+        protocol_code = 2004;
+        if (memmem(mbuf, mlen, "ismaster", 8) != NULL || memmem(mbuf, mlen, "maxBsonObjectSize", 17) != NULL) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
             confidence_score = 0.99;
         } else {
