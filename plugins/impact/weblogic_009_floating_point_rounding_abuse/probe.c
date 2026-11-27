@@ -42,7 +42,6 @@ static int probe_weblogic_009_floating_point_rounding_abuse_execute(rico_probe_c
         if (t > 0 && t <= 30) timeout_sec = (int)t;
         use_tls = rico_probe_param_get_bool(ctx->params_json, "use_tls", false);
     }
-    (void)use_tls;
 
     /* Fail-Closed Rule 4.1: Standard PostgreSQL port 5432 is strictly forbidden (must use 5099) */
     if (target_port == 5432) {
@@ -82,7 +81,7 @@ static int probe_weblogic_009_floating_point_rounding_abuse_execute(rico_probe_c
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-009\",\"probe\":\"floating_point_rounding_abuse\",\"unit_price\":0.01,\"quantity\":-1}";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-009\",\"probe\":\"floating_point_rounding_integrity\",\"unit_price\":0.001,\"quantity\":3}";
     const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-009\r\nIdempotency-Key: rico-idem-009\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
@@ -91,14 +90,6 @@ static int probe_weblogic_009_floating_point_rounding_abuse_execute(rico_probe_c
         (void)rico_session_extract_csrf(&sess, resp.resp_buf, "csrf_token");
     }
 
-    /* Step 2: Mandatory LIFO canary rollback for controlled_canary_rollback tier */
-    if (false && src == RICO_PROBE_OK && resp.connection_success) {
-        rico_probe_http_response_t rb_resp;
-        memset(&rb_resp, 0, sizeof(rb_resp));
-        (void)rico_session_request(&sess, "POST", target_path, "Content-Type: application/json\r\nX-Rico-Canary-Rollback: true\r\n",
-                                   "{\"canary_id\":\"rico-canary-009\",\"rollback\":true}", 47, &rb_resp);
-        rico_probe_secure_zero(&rb_resp, sizeof(rb_resp));
-    }
     rico_session_clear(&sess);
 
     if (src != RICO_PROBE_OK || !resp.connection_success) {
