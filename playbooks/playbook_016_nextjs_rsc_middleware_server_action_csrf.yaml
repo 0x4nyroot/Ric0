@@ -1,0 +1,29 @@
+schema_version: "1.0"
+playbook_id: "playbook_016"
+name: "Next.js RSC Flight Leak, Middleware Subrequest and Server Action Fetch Metadata CSRF"
+wave: "Dalga 1B (Faz 22)"
+domain_family: "client"
+safety_tier: "safe_readonly"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "rsc_flight"
+    probe_id: "client_011"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: 8080
+  - id: "mw_subrequest"
+    depends_on: ["rsc_flight"]
+    probe_id: "appsec_369_nextjs_middleware_subrequest_bypass"
+    params:
+      target_path: "/admin"
+  - id: "server_action"
+    depends_on: ["mw_subrequest"]
+    probe_id: "appsec_370_nextjs_server_action_csrf_origin_audit"
+    params:
+      target_path: "/"
+  - id: "sec_fetch_csrf"
+    depends_on: ["server_action"]
+    probe_id: "client_024"
+    params:
+      target_path: "/api/v1/account/action"
