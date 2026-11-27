@@ -68,11 +68,16 @@ static int probe_ad_050_winrm_https_channel_binding_execute(rico_probe_ctx_t *ct
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    if (use_tls) {
-        rico_tls_probe_result_t tres;
-        memset(&tres, 0, sizeof(tres));
-        if (rico_tls_probe_suite(target_host, target_port, (uint32_t)timeout_sec * 1000U, 0x0303U, NULL, 0, &tres) == RICO_PROBE_OK && tres.tcp_reachable) {
-            protocol_code = (int)tres.negotiated_version;
+    rico_tls_probe_result_t tres;
+    memset(&tres, 0, sizeof(tres));
+    if (rico_tls_probe_suite(target_host, target_port, 350U, 0x0303U, NULL, 0, &tres) == RICO_PROBE_OK && tres.tls_handshake_ok) {
+        protocol_code = (int)tres.negotiated_version;
+        if (tres.weak_cipher_accepted) {
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+            confidence_score = 0.99;
+        } else {
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
+            confidence_score = 0.99;
         }
     }
 
