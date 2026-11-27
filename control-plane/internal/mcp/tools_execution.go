@@ -75,7 +75,10 @@ func resolveLabTargetContainer(targetHost string, cleanPluginID string, persistA
 		strings.HasPrefix(lowerID, "weblogic_") || strings.Contains(lowerID, "plugin-weblogic-") ||
 		strings.HasPrefix(lowerID, "client_") || strings.Contains(lowerID, "plugin-client-") ||
 		strings.HasPrefix(lowerID, "ad_") || strings.Contains(lowerID, "plugin-ad-") ||
-		strings.HasPrefix(lowerID, "net_") || strings.Contains(lowerID, "plugin-net-") {
+		strings.HasPrefix(lowerID, "net_") || strings.Contains(lowerID, "plugin-net-") ||
+		strings.HasPrefix(lowerID, "cloud_") || strings.Contains(lowerID, "plugin-cloud-") ||
+		strings.HasPrefix(lowerID, "k8s_") || strings.Contains(lowerID, "plugin-k8s-") ||
+		strings.HasPrefix(lowerID, "cicd_") || strings.Contains(lowerID, "plugin-cicd-") {
 		return nil
 	}
 	if persistArgs != nil {
