@@ -8,6 +8,9 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -68,16 +71,24 @@ static int probe_net_032_ikev2_ipsec_weak_transform_audit_execute(rico_probe_ctx
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    static const uint8_t k_udp_pkt[16] = { 0x30, 0x0E, 0x02, 0x01, 0x01, 0x04, 0x06, 'p', 'u', 'b', 'l', 'i', 'c', 0xA0, 0x01, 0x00 };
+    static const uint8_t k_ike_sa_init[48] = {
+        0x52, 0x49, 0x43, 0x4F, 0x30, 0x30, 0x33, 0x32, /* Initiator SPI */
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /* Responder SPI */
+        0x21, 0x20, 0x22, 0x08,                         /* NextPayload=SA(33), v2.0, IKE_SA_INIT(34), Initiator */
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x30, /* MessageID=0, Length=48 */
+        0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x10, /* SA Payload + Proposal #1 (IKE) */
+        0x01, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x08, /* Transform ENCR_3DES (3) */
+        0x01, 0x00, 0x00, 0x03
+    };
     uint8_t uresp[256];
     size_t ulen = 0;
     bool ureplied = false;
-    int wrc = rico_probe_udp_exchange(target_host, target_port, 350U, k_udp_pkt, sizeof(k_udp_pkt), &ureplied, uresp, sizeof(uresp), &ulen);
-    if (wrc == RICO_PROBE_OK && ureplied && ulen >= 4) {
-        protocol_code = (int)uresp[0];
-        if (uresp[0] == 0x30 || uresp[0] == 0x17 || uresp[0] == 0x06) {
+    int wrc = rico_probe_udp_exchange(target_host, target_port, 350U, k_ike_sa_init, sizeof(k_ike_sa_init), &ureplied, uresp, sizeof(uresp), &ulen);
+    if (wrc == RICO_PROBE_OK && ureplied && ulen >= 28) {
+        protocol_code = (int)uresp[18];
+        if ((uresp[18] == 0x22U || uresp[18] == 0x04U) && uresp[16] == 0x21U) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
-            confidence_score = 0.98;
+            confidence_score = 0.99;
         } else {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
             confidence_score = 0.98;
