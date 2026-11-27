@@ -1,0 +1,49 @@
+schema_version: "1.0"
+playbook_id: "playbook_025"
+name: "Tier-0 Defense Audit: DCSync, AdminSDHolder, SIDHistory, Entra Sync & Logon GPO"
+wave: "Dalga 2A (Faz 23)"
+domain_family: "ad"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "dcsync_acl"
+    probe_id: "ad_025"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "adminsdholder_acl"
+    depends_on: ["dcsync_acl"]
+    when: "nodes.dcsync_acl.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_026"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "sid_history"
+    depends_on: ["adminsdholder_acl"]
+    when: "nodes.adminsdholder_acl.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_034"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "entra_connect_acl"
+    depends_on: ["sid_history"]
+    when: "nodes.sid_history.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_053"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "protected_users"
+    depends_on: ["entra_connect_acl"]
+    when: "nodes.entra_connect_acl.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_054"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "tier0_logon_gpo"
+    depends_on: ["protected_users"]
+    when: "nodes.protected_users.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_055"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
