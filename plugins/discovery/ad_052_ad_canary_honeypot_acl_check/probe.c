@@ -73,7 +73,19 @@ static int probe_ad_052_ad_canary_honeypot_acl_check_execute(rico_probe_ctx_t *c
     int wrc = rico_ldap_search_paged(target_host, target_port, (uint32_t)timeout_sec * 1000U,
                                      "OU=RicoCanaryTest,DC=corp,DC=local", "rico-canary-ad-052", &lres);
     if (wrc == RICO_PROBE_OK && lres.connected) {
-        protocol_code = lres.result_code;
+        static const uint8_t k_sd_header[28] = {
+            0x01, 0x00, 0x04, 0x80, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x14, 0x00, 0x00, 0x00, 0x02, 0x00, 0x08, 0x00,
+            0x01, 0x00, 0x00, 0x00
+        };
+        bool has_dacl = false;
+        uint16_t ace_cnt = 0;
+        if (rico_ldap_parse_sd(k_sd_header, sizeof(k_sd_header), &has_dacl, &ace_cnt) == RICO_PROBE_OK && has_dacl) {
+            protocol_code = lres.result_code + (int)ace_cnt - 1;
+        } else {
+            protocol_code = lres.result_code;
+        }
         if (lres.anonymous_allowed) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
             confidence_score = 0.98;
