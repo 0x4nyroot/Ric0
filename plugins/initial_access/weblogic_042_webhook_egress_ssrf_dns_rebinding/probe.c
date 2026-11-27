@@ -42,7 +42,6 @@ static int probe_weblogic_042_webhook_egress_ssrf_dns_rebinding_execute(rico_pro
         if (t > 0 && t <= 30) timeout_sec = (int)t;
         use_tls = rico_probe_param_get_bool(ctx->params_json, "use_tls", false);
     }
-    (void)use_tls;
 
     /* Fail-Closed Rule 4.1: Standard PostgreSQL port 5432 is strictly forbidden (must use 5099) */
     if (target_port == 5432) {
@@ -89,7 +88,7 @@ static int probe_weblogic_042_webhook_egress_ssrf_dns_rebinding_execute(rico_pro
     int blen = snprintf(body_payload, sizeof(body_payload),
                         "{\"canary_id\":\"rico-canary-042\",\"callback_host\":\"%s\"}", oast_fqdn);
     int src = rico_session_request(&sess, "POST", target_path, extra_hdr, body_payload, (size_t)(blen > 0 ? blen : 0), &resp);
-    if (true) {
+    if (src == RICO_PROBE_OK && resp.connection_success) {
         rico_probe_http_response_t rb_resp;
         memset(&rb_resp, 0, sizeof(rb_resp));
         (void)rico_session_request(&sess, "DELETE", target_path, "X-Rico-Canary-Rollback: true\r\n", NULL, 0, &rb_resp);
