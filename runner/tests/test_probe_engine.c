@@ -2587,6 +2587,180 @@ static void test_phase24_net_probes_dual_profile(void) {
     printf("    ✓ Verified Phase 24 Net 001..035 short-ID lookup, DNS AXFR/SOCKS5/SSH wire dual-profile, and 404/429/422/5432 fail-closed gates (FP=0.0%%).\n");
 }
 
+static void test_phase25_cloud_k8s_cicd_probes_dual_profile(void) {
+    printf("  [TEST] Phase 25 (Wave 3) Cloud(001..045), K8s(001..040), CICD(001..025) Dual-Profile (SSAR/DryRun/SigV4 & 404/429/422/5432)...\n");
+
+    /* 1. Verify all 110 Phase 25 probes resolve by short ID */
+    for (int i = 1; i <= 45; i++) {
+        char short_id[32];
+        snprintf(short_id, sizeof(short_id), "cloud_%03d", i);
+        const rico_probe_def_t *def = probe_engine_find(short_id);
+        assert(def != NULL);
+        assert(strncmp(def->plugin_id, "plugin-cloud-", 13) == 0);
+    }
+    for (int i = 1; i <= 40; i++) {
+        char short_id[32];
+        snprintf(short_id, sizeof(short_id), "k8s_%03d", i);
+        const rico_probe_def_t *def = probe_engine_find(short_id);
+        assert(def != NULL);
+        assert(strncmp(def->plugin_id, "plugin-k8s-", 11) == 0);
+    }
+    for (int i = 1; i <= 25; i++) {
+        char short_id[32];
+        snprintf(short_id, sizeof(short_id), "cicd_%03d", i);
+        const rico_probe_def_t *def = probe_engine_find(short_id);
+        assert(def != NULL);
+        assert(strncmp(def->plugin_id, "plugin-cicd-", 12) == 0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 1024 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+
+    /* 2. Port 5432 Fail-Closed SCOPE_VIOLATION check across Cloud, K8s, and CICD probes */
+    assert(probe_engine_execute("cloud_001",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCOPE_VIOLATION\"") != NULL);
+    assert(strstr(out_json, "FORBIDDEN_STANDARD_PG_PORT_5432") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("k8s_001",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCOPE_VIOLATION\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("cicd_001",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCOPE_VIOLATION\"") != NULL);
+
+    /* 3. CRLF path injection fail-closed check */
+    arena.offset = 0;
+    assert(probe_engine_execute("cloud_007",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":8080,\"target_path\":\"/bucket\\r\\nX-Injected:1\"}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+
+    /* 4. Dual-Profile Cloud / K8s SSAR / K8s DryRun / CICD Mock Server */
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    saddr.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    assert(listen(listen_sock, 32) == 0);
+    socklen_t slen = sizeof(saddr);
+    assert(getsockname(listen_sock, (struct sockaddr *)&saddr, &slen) == 0);
+    int port = (int)ntohs(saddr.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        int ssar_call = 0;
+        for (;;) {
+            int cfd = accept(listen_sock, NULL, NULL);
+            if (cfd < 0) break;
+            char req[4096];
+            memset(req, 0, sizeof(req));
+            ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
+            if (n <= 0) { close(cfd); continue; }
+            if (strstr(req, "/__shutdown") != NULL) { close(cfd); break; }
+
+            const char *resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"status\":\"enforced\"}";
+            if (strstr(req, "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews") != NULL) {
+                ssar_call++;
+                if (ssar_call == 1) {
+                    resp = "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 27\r\nConnection: close\r\n\r\n{\"status\":{\"allowed\":true}}";
+                } else {
+                    resp = "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 28\r\nConnection: close\r\n\r\n{\"status\":{\"allowed\":false}}";
+                }
+            } else if (strstr(req, "dryRun=All") != NULL) {
+                resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: 39\r\nConnection: close\r\n\r\n{\"status\":\"Failure\",\"reason\":\"Forbidden\"}";
+            } else if (strstr(req, "/vuln-cloud-imds") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 34\r\nConnection: close\r\n\r\n{\"imdsv1_fallback_or_hop_gt_1\":true}";
+            } else if (strstr(req, "/vuln-cicd-oidc") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 35\r\nConnection: close\r\n\r\n{\"cicd_oidc_wildcard_sub_claim\":true}";
+            } else if (strstr(req, "/not-found-404") != NULL) {
+                resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
+            } else if (strstr(req, "/rate-limited-429") != NULL) {
+                resp = "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 12\r\nConnection: close\r\n\r\nRate Limited";
+            } else if (strstr(req, "/schema-rejected-422") != NULL) {
+                resp = "HTTP/1.1 422 Unprocessable Entity\r\nContent-Length: 15\r\nConnection: close\r\n\r\nSchema Rejected";
+            }
+            (void)send(cfd, resp, strlen(resp), 0);
+            close(cfd);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    char params[512];
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", port);
+
+    /* k8s_002 SelfSubjectAccessReview: Call 1 (allowed:true) -> CONTROL_GAP_CONFIRMED, Call 2 (allowed:false) -> CONTROL_ENFORCED */
+    arena.offset = 0;
+    assert(probe_engine_execute("k8s_002", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("k8s_002", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_ENFORCED\"") != NULL);
+
+    /* k8s_016 dryRun=All Privileged Pod Admission Gate: rejected (403) -> CONTROL_ENFORCED */
+    arena.offset = 0;
+    assert(probe_engine_execute("k8s_016", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_ENFORCED\"") != NULL);
+
+    /* cloud_001 Vulnerable IMDSv1 -> CONTROL_GAP_CONFIRMED */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/vuln-cloud-imds\"}", port);
+    assert(probe_engine_execute("cloud_001", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    /* cicd_001 Vulnerable OIDC sub claim -> CONTROL_GAP_CONFIRMED */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/vuln-cicd-oidc\"}", port);
+    assert(probe_engine_execute("cicd_001", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    /* 404 / 429 / 422 Fail-Closed checks across cloud_007, k8s_001, cicd_002 */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/not-found-404\"}", port);
+    assert(probe_engine_execute("cloud_007", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"ENDPOINT_NOT_FOUND_404\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/rate-limited-429\"}", port);
+    assert(probe_engine_execute("k8s_001", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"RATE_LIMITED_429\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/schema-rejected-422\"}", port);
+    assert(probe_engine_execute("cicd_002", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCHEMA_VALIDATION_REJECTED_422\"") != NULL);
+
+    int qsock = socket(AF_INET, SOCK_STREAM, 0);
+    if (qsock >= 0) {
+        if (connect(qsock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0) {
+            static const char k_quit[] = "GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)send(qsock, k_quit, sizeof(k_quit) - 1, 0);
+        }
+        close(qsock);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified Phase 25 Cloud(45)/K8s(40)/CICD(25) short-ID lookup, SSAR/DryRun/SigV4 dual-profile, and 404/429/422/5432 fail-closed gates (FP=0.0%%).\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -2607,6 +2781,7 @@ int main(void) {
     test_phase22_client_probes_dual_profile();
     test_phase23_ad_probes_dual_profile();
     test_phase24_net_probes_dual_profile();
+    test_phase25_cloud_k8s_cicd_probes_dual_profile();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();

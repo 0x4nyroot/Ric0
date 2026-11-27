@@ -229,3 +229,27 @@ func TestPlaybook_LoadPhase24Dalga2BCatalog(t *testing.T) {
 		t.Fatalf("expected exactly 6 Dalga 2B Net playbooks (playbook_029..034), got %d", netCount)
 	}
 }
+
+func TestPlaybook_LoadPhase25Dalga3Catalog(t *testing.T) {
+	pbs, err := LoadPlaybooksFromDir("../../../playbooks")
+	if err != nil {
+		t.Fatalf("LoadPlaybooksFromDir failed: %v", err)
+	}
+	if len(pbs) < 46 {
+		t.Fatalf("expected at least 46 playbooks (Dalga 1A..3), got %d", len(pbs))
+	}
+	cloudCount, k8sCount, cicdCount := 0, 0, 0
+	for _, pb := range pbs {
+		switch pb.DomainFamily {
+		case "cloud":
+			cloudCount++
+		case "k8s":
+			k8sCount++
+		case "cicd":
+			cicdCount++
+		}
+	}
+	if cloudCount != 5 || k8sCount != 4 || cicdCount != 3 {
+		t.Fatalf("expected Dalga 3 playbooks (5 cloud, 4 k8s, 3 cicd), got (%d, %d, %d)", cloudCount, k8sCount, cicdCount)
+	}
+}
