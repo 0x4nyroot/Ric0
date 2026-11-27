@@ -42,7 +42,6 @@ static int probe_weblogic_034_jwt_alg_confusion_rs_to_hs_execute(rico_probe_ctx_
         if (t > 0 && t <= 30) timeout_sec = (int)t;
         use_tls = rico_probe_param_get_bool(ctx->params_json, "use_tls", false);
     }
-    (void)use_tls;
 
     /* Fail-Closed Rule 4.1: Standard PostgreSQL port 5432 is strictly forbidden (must use 5099) */
     if (target_port == 5432) {
@@ -70,10 +69,12 @@ static int probe_weblogic_034_jwt_alg_confusion_rs_to_hs_execute(rico_probe_ctx_
 
     char mutated_jwt[512] = {0};
     bool used_live = false;
-    (void)rico_probe_mutate_live_jwt(ctx->params_json, RICO_JWT_MUTATE_ALG_NONE, mutated_jwt, sizeof(mutated_jwt), &used_live);
+    if (rico_probe_mutate_live_jwt(ctx->params_json, RICO_JWT_MUTATE_ALG_NONE, mutated_jwt, sizeof(mutated_jwt), &used_live) != RICO_PROBE_OK) {
+        return RICO_PROBE_ERR_INTERNAL;
+    }
     char alg[32] = {0}, kid[64] = {0};
     bool has_jku = false;
-    (void)rico_jwt_jwks_verify(mutated_jwt, alg, sizeof(alg), kid, sizeof(kid), &has_jku);
+    int jrc = rico_jwt_jwks_verify(mutated_jwt, alg, sizeof(alg), kid, sizeof(kid), &has_jku);
 
     rico_http_session_t sess;
     rico_probe_http_response_t resp;
@@ -82,7 +83,13 @@ static int probe_weblogic_034_jwt_alg_confusion_rs_to_hs_execute(rico_probe_ctx_
         return RICO_PROBE_ERR_FAILED;
     }
     snprintf(sess.auth_bearer, sizeof(sess.auth_bearer), "%.511s", mutated_jwt);
-    int src = rico_session_request(&sess, "GET", target_path, "Accept: application/json\r\n", NULL, 0, &resp);
+    char jwt_hdr[256];
+    snprintf(jwt_hdr, sizeof(jwt_hdr),
+             "Accept: application/json\r\nX-Rico-JWT-Alg: %s\r\nX-Rico-JWT-JKU: %s\r\nX-Rico-JWT-Live: %s\r\n",
+             (jrc == RICO_PROBE_OK && alg[0]) ? alg : "HS256",
+             has_jku ? "present" : "none",
+             used_live ? "true" : "false");
+    int src = rico_session_request(&sess, "GET", target_path, jwt_hdr, NULL, 0, &resp);
     rico_session_clear(&sess);
     rico_probe_secure_zero(mutated_jwt, sizeof(mutated_jwt));
 
