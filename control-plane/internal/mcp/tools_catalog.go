@@ -268,7 +268,7 @@ func handlePluginInfo(ctx context.Context, s *Server, args map[string]any) (*Cal
 	supportedParams := map[string]any{
 		"target_host": map[string]any{"type": "string", "default": "127.0.0.1"},
 	}
-	if strings.HasPrefix(catalogKey, "plugin-appsec-") || strings.HasPrefix(catalogKey, "plugin-weblogic-") || strings.HasPrefix(catalogKey, "plugin-client-") || strings.HasPrefix(catalogKey, "plugin-ad-") {
+	if strings.HasPrefix(catalogKey, "plugin-appsec-") || strings.HasPrefix(catalogKey, "plugin-weblogic-") || strings.HasPrefix(catalogKey, "plugin-client-") || strings.HasPrefix(catalogKey, "plugin-ad-") || strings.HasPrefix(catalogKey, "plugin-net-") {
 		supportedParams["target_port"] = map[string]any{"type": "integer", "default": 80}
 		if catalogKey != "plugin-appsec-084-grpc_h2c_cleartext" {
 			supportedParams["target_path"] = map[string]any{"type": "string", "description": "Optional HTTP request path override (preserves default query parameters if omitted)"}
