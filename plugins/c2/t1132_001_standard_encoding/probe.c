@@ -92,13 +92,15 @@ static int probe_t1132_001_execute(rico_probe_ctx_t *ctx) {
 
     /* 4. Optional Kernel Sysctl & Directory Scan Telemetry */
     int sysctl_val = -1;
-    if (""[0] != '\0') {
-        (void)rico_probe_read_sysctl_int("", &sysctl_val);
+    char sysctl_path[256] = {0};
+    if (ctx->params_json && rico_probe_param_get_str(ctx->params_json, "sysctl_path", sysctl_path, sizeof(sysctl_path), "") == RICO_PROBE_OK && sysctl_path[0] != '\0') {
+        (void)rico_probe_read_sysctl_int(sysctl_path, &sysctl_val);
     }
 
     int dir_files = 0, dir_writable = 0;
-    if (""[0] != '\0') {
-        (void)rico_probe_scan_dir_directive("", NULL, &dir_files, &dir_writable, NULL, NULL, 0);
+    char scan_dir[256] = {0};
+    if (ctx->params_json && rico_probe_param_get_str(ctx->params_json, "scan_dir", scan_dir, sizeof(scan_dir), "") == RICO_PROBE_OK && scan_dir[0] != '\0') {
+        (void)rico_probe_scan_dir_directive(scan_dir, NULL, &dir_files, &dir_writable, NULL, NULL, 0);
     }
 
     /* 5. Optional Non-Blocking Wire / Service Protocol Exchange */
