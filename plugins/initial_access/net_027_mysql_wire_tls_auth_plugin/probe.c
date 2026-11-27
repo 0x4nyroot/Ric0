@@ -8,6 +8,9 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -68,18 +71,20 @@ static int probe_net_027_mysql_wire_tls_auth_plugin_execute(rico_probe_ctx_t *ct
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    static const uint16_t k_suites[2] = { 0x0005U, 0x1301U };
-    rico_tls_probe_result_t tres;
-    memset(&tres, 0, sizeof(tres));
-    int wrc = rico_tls_probe_suite(target_host, target_port, (uint32_t)timeout_sec * 1000U, 0x0303U, k_suites, 2U, &tres);
-    if (wrc == RICO_PROBE_OK && tres.tls_handshake_ok) {
-        protocol_code = (int)tres.negotiated_cipher;
-        if (tres.weak_cipher_accepted) {
+    static const uint8_t k_mysql_quit[5] = { 0x01, 0x00, 0x00, 0x00, 0x01 };
+    char my_buf[512];
+    memset(my_buf, 0, sizeof(my_buf));
+    size_t my_len = 0;
+    bool my_reach = false;
+    int wrc = rico_probe_tcp_exchange(target_host, target_port, 350U, k_mysql_quit, sizeof(k_mysql_quit), &my_reach, my_buf, sizeof(my_buf) - 1, &my_len);
+    if (wrc == RICO_PROBE_OK && my_reach && my_len >= 32 && (uint8_t)my_buf[4] == 0x0A) {
+        protocol_code = 10;
+        if (strstr(my_buf + 5, "mysql_native_password") != NULL) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
             confidence_score = 0.99;
         } else {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
-            confidence_score = 0.99;
+            confidence_score = 0.98;
         }
     }
 
