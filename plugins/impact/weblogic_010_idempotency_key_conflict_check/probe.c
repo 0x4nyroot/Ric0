@@ -42,7 +42,6 @@ static int probe_weblogic_010_idempotency_key_conflict_check_execute(rico_probe_
         if (t > 0 && t <= 30) timeout_sec = (int)t;
         use_tls = rico_probe_param_get_bool(ctx->params_json, "use_tls", false);
     }
-    (void)use_tls;
 
     /* Fail-Closed Rule 4.1: Standard PostgreSQL port 5432 is strictly forbidden (must use 5099) */
     if (target_port == 5432) {
@@ -82,7 +81,7 @@ static int probe_weblogic_010_idempotency_key_conflict_check_execute(rico_probe_
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-010\",\"probe\":\"idempotency_key_conflict_check\",\"unit_price\":0.01,\"quantity\":-1}";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-010\",\"probe\":\"idempotency_key_conflict_check\",\"transfer_amount\":999.99,\"currency\":\"USD\"}";
     const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-010\r\nIdempotency-Key: rico-idem-010\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
