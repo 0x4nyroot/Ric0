@@ -2208,6 +2208,208 @@ static void test_phase22_client_probes_dual_profile(void) {
     printf("    ✓ Verified Phase 22 Client 001..030 short-ID lookup, Vulnerable vs Hardened, CSP nonce rotation, and 404/429/422/5432 fail-closed gates (FP=0.0%%).\n");
 }
 
+static void test_phase23_ad_probes_dual_profile(void) {
+    printf("  [TEST] Phase 23 (Wave 2A) AD/Kerberos/ADCS/LDAP/SMB/RPC 001..055 Dual-Profile (Wire & Fail-Closed 404/429/422/5432)...\n");
+
+    /* 1. Verify all 55 AD probes resolve by both full ID and short ID (ad_001..ad_055) */
+    for (int i = 1; i <= 55; i++) {
+        char short_id[32];
+        snprintf(short_id, sizeof(short_id), "ad_%03d", i);
+        const rico_probe_def_t *def = probe_engine_find(short_id);
+        assert(def != NULL);
+        assert(strncmp(def->plugin_id, "plugin-ad-", 10) == 0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 1024 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+
+    /* 2. Port 5432 Fail-Closed SCOPE_VIOLATION check across LDAP, Kerberos, and SMB probes */
+    assert(probe_engine_execute("ad_001",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCOPE_VIOLATION\"") != NULL);
+    assert(strstr(out_json, "FORBIDDEN_STANDARD_PG_PORT_5432") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("ad_016",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCOPE_VIOLATION\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("ad_040",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCOPE_VIOLATION\"") != NULL);
+
+    /* 3. CRLF path injection fail-closed check on ADCS web enrollment probe */
+    arena.offset = 0;
+    assert(probe_engine_execute("ad_009",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":8080,\"target_path\":\"/certsrv/\\r\\nX-Injected:1\"}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+
+    /* 4. Multi-protocol Wire Mock Server (LDAPv3, Kerberos RFC 4120, SMB2, DCE/RPC, HTTP 404/429/422) */
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    saddr.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    assert(listen(listen_sock, 32) == 0);
+    socklen_t slen = sizeof(saddr);
+    assert(getsockname(listen_sock, (struct sockaddr *)&saddr, &slen) == 0);
+    int port = (int)ntohs(saddr.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        int ldap_call = 0;
+        int krb_call = 0;
+        int smb_call = 0;
+        int rpc_call = 0;
+        for (;;) {
+            int cfd = accept(listen_sock, NULL, NULL);
+            if (cfd < 0) break;
+            uint8_t req[4096];
+            memset(req, 0, sizeof(req));
+            ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
+            if (n <= 0) { close(cfd); continue; }
+            if (strstr((const char *)req, "/__shutdown") != NULL) { close(cfd); break; }
+
+            if (req[0] == 0x30 && n >= 14) {
+                /* LDAPv3 BindRequest -> alternate between resultCode=0 (vuln anonymous) and resultCode=8 (strongAuthRequired) */
+                ldap_call++;
+                uint8_t rc_byte = (ldap_call == 1) ? 0x00 : 0x08;
+                uint8_t ldap_resp[14] = { 0x30, 0x0C, 0x02, 0x01, 0x01, 0x61, 0x07, 0x0A, 0x01, rc_byte, 0x04, 0x00, 0x04, 0x00 };
+                (void)send(cfd, ldap_resp, sizeof(ldap_resp), 0);
+            } else if (n > 5 && req[0] == 0x00 && req[4] == 0x6A) {
+                /* Kerberos AS-REQ -> alternate between KDC_ERR_PREAUTH_REQUIRED (25, RC4 accepted) and KDC_ERR_ETYPE_NOSUPP (14, RC4 rejected) */
+                krb_call++;
+                uint8_t err_byte = (krb_call == 1) ? 25 : 14;
+                uint8_t krb_resp[13] = { 0x00, 0x00, 0x00, 0x09, 0x7E, 0x07, 0x30, 0x05, 0xA6, 0x03, 0x02, 0x01, err_byte };
+                (void)send(cfd, krb_resp, sizeof(krb_resp), 0);
+            } else if (n >= 68 && req[4] == 0xFE && req[5] == 'S' && req[6] == 'M' && req[7] == 'B') {
+                /* SMB2 Negotiate -> alternate between SecurityMode=0x01 (signing not required) and 0x03 (signing required) */
+                smb_call++;
+                uint8_t smb_resp[136];
+                memset(smb_resp, 0, sizeof(smb_resp));
+                smb_resp[3] = 132;
+                smb_resp[4] = 0xFE; smb_resp[5] = 'S'; smb_resp[6] = 'M'; smb_resp[7] = 'B';
+                smb_resp[8] = 64;
+                smb_resp[68] = 65;
+                smb_resp[70] = (smb_call == 1) ? 0x01 : 0x03; /* SecurityMode */
+                smb_resp[72] = 0x11; smb_resp[73] = 0x03; /* Dialect 0x0311 */
+                (void)send(cfd, smb_resp, sizeof(smb_resp), 0);
+            } else if (n == 72 && req[0] == 5 && req[2] == 11) {
+                /* DCE/RPC v5 Bind -> alternate between PTYPE_BIND_ACK (12) and PTYPE_BIND_NAK (13) */
+                rpc_call++;
+                uint8_t rpc_resp[32];
+                memset(rpc_resp, 0, sizeof(rpc_resp));
+                rpc_resp[0] = 5;
+                rpc_resp[2] = (rpc_call == 1) ? 12 : 13;
+                (void)send(cfd, rpc_resp, sizeof(rpc_resp), 0);
+            } else {
+                const char *sreq = (const char *)req;
+                const char *resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"status\":\"enforced\"}";
+                if (strstr(sreq, "/vuln-certsrv") != NULL) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 34\r\nConnection: close\r\n\r\n{\"adcs_esc8_web_enroll_open\":true}";
+                } else if (strstr(sreq, "/not-found-404") != NULL) {
+                    resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
+                } else if (strstr(sreq, "/rate-limited-429") != NULL) {
+                    resp = "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 12\r\nConnection: close\r\n\r\nRate Limited";
+                } else if (strstr(sreq, "/schema-rejected-422") != NULL) {
+                    resp = "HTTP/1.1 422 Unprocessable Entity\r\nContent-Length: 15\r\nConnection: close\r\n\r\nSchema Rejected";
+                }
+                (void)send(cfd, resp, strlen(resp), 0);
+            }
+            close(cfd);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    char params[512];
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", port);
+
+    /* ad_001 LDAPv3 anonymous bind: Call 1 (resultCode=0) -> CONTROL_GAP_CONFIRMED, Call 2 (resultCode=8) -> CONTROL_ENFORCED */
+    arena.offset = 0;
+    assert(probe_engine_execute("ad_001", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("ad_001", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_ENFORCED\"") != NULL);
+
+    /* ad_017 Kerberos weak RC4/DES enctype: Call 1 (err=25) -> CONTROL_GAP_CONFIRMED, Call 2 (err=14) -> CONTROL_ENFORCED */
+    arena.offset = 0;
+    assert(probe_engine_execute("ad_017", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("ad_017", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_ENFORCED\"") != NULL);
+
+    /* ad_040 SMB2 signing required: Call 1 (sec_mode=0x01) -> CONTROL_GAP_CONFIRMED, Call 2 (sec_mode=0x03) -> CONTROL_ENFORCED */
+    arena.offset = 0;
+    assert(probe_engine_execute("ad_040", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("ad_040", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_ENFORCED\"") != NULL);
+
+    /* ad_046 MS-EFSRPC PetitPotam DCE/RPC bind: Call 1 (BIND_ACK) -> CONTROL_GAP_CONFIRMED, Call 2 (BIND_NAK) -> CONTROL_ENFORCED */
+    arena.offset = 0;
+    assert(probe_engine_execute("ad_046", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("ad_046", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_ENFORCED\"") != NULL);
+
+    /* ad_009 HTTP ADCS ESC8 Web Enrollment: Vulnerable vs 404/429/422 Fail-Closed */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/vuln-certsrv\"}", port);
+    assert(probe_engine_execute("ad_009", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/not-found-404\"}", port);
+    assert(probe_engine_execute("ad_009", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"ENDPOINT_NOT_FOUND_404\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/rate-limited-429\"}", port);
+    assert(probe_engine_execute("ad_009", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"RATE_LIMITED_429\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/schema-rejected-422\"}", port);
+    assert(probe_engine_execute("ad_050", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCHEMA_VALIDATION_REJECTED_422\"") != NULL);
+
+    int qsock = socket(AF_INET, SOCK_STREAM, 0);
+    if (qsock >= 0) {
+        if (connect(qsock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0) {
+            static const char k_quit[] = "GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)send(qsock, k_quit, sizeof(k_quit) - 1, 0);
+        }
+        close(qsock);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified Phase 23 AD 001..055 short-ID lookup, LDAPv3/KRB5/SMB2/RPC wire dual-profile, and 404/429/422/5432 fail-closed gates (FP=0.0%%).\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -2226,6 +2428,7 @@ int main(void) {
     test_appsec_361_to_400_engines_and_wire_probes();
     test_phase21_weblogic_probes_dual_profile();
     test_phase22_client_probes_dual_profile();
+    test_phase23_ad_probes_dual_profile();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();

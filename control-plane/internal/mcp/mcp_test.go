@@ -924,7 +924,7 @@ func TestMCP_PluginInfo_HonestAndFailClosed(t *testing.T) {
 	}
 
 	// 2. Catalog reports real counts without fabricated scale claims
-	catReq := `{"jsonrpc":"2.0","id":1401,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":1000}}}`
+	catReq := `{"jsonrpc":"2.0","id":1401,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":2500}}}`
 	catBytes, _ := s.HandleMessage(ctx, []byte(catReq))
 	var catResp Response
 	_ = json.Unmarshal(catBytes, &catResp)
