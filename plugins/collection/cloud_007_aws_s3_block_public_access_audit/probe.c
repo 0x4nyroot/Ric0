@@ -69,19 +69,24 @@ static int probe_cloud_007_aws_s3_block_public_access_audit_execute(rico_probe_c
 
     char sigv4_hdr[512];
     memset(sigv4_hdr, 0, sizeof(sigv4_hdr));
-    (void)rico_aws_sigv4_sign("AKIAIOSFODNN7CANARY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYCANARYKEY",
-                              "us-east-1", "s3", "20261127T120000Z", "GET", "/", "",
-                              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                              sigv4_hdr, sizeof(sigv4_hdr));
+    char req_hdrs[768];
+    if (rico_aws_sigv4_sign("AKIAIOSFODNN7CANARY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYCANARYKEY",
+                            "us-east-1", "s3", "20261127T120000Z", "GET", "/", "",
+                            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                            sigv4_hdr, sizeof(sigv4_hdr)) == RICO_PROBE_OK) {
+        snprintf(req_hdrs, sizeof(req_hdrs),
+                 "Authorization: %s\r\nX-Amz-Date: 20261127T120000Z\r\nX-Rico-Validation-Probe: cloud_007\r\n",
+                 sigv4_hdr);
+    } else {
+        snprintf(req_hdrs, sizeof(req_hdrs), "X-Rico-Validation-Probe: cloud_007\r\n");
+    }
     rico_probe_secure_zero(sigv4_hdr, sizeof(sigv4_hdr));
-
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
         rico_http_session_t sess;
         if (rico_session_init(&sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
             rico_probe_http_response_t resp;
             memset(&resp, 0, sizeof(resp));
-            int hrc = rico_session_request(&sess, "GET", target_path,
-                                           "X-Rico-Validation-Probe: cloud_007\r\n", NULL, 0, &resp);
+            int hrc = rico_session_request(&sess, "GET", target_path, req_hdrs, NULL, 0, &resp);
             rico_session_clear(&sess);
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
@@ -98,10 +103,12 @@ static int probe_cloud_007_aws_s3_block_public_access_audit_execute(rico_probe_c
                         confidence_score = 0.97;
                     }
                 }
+
             }
             rico_probe_secure_zero(&resp, sizeof(resp));
         }
     }
+    rico_probe_secure_zero(req_hdrs, sizeof(req_hdrs));
 
     char esc_path[768];
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
