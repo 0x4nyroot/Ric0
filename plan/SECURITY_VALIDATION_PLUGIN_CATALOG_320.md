@@ -12,7 +12,7 @@
 | :---: | :--- | :---: | :---: | :--- | :--- |
 | 1 | `weblogic_001..060` | **60** | Faz 21 (**Tamamlandı**) | Katman A (Saf C11) | `safe_readonly` (35) + `controlled_canary_rollback` (25) |
 | 2 | `ad_001..055` | **55** | Faz 23 (**Tamamlandı**) | Katman A (Saf C11) | `safe_readonly` (52) + `controlled_canary_rollback` (3) |
-| 3 | `net_001..035` | **35** | Faz 24 | Katman A (Saf C11) | `safe_readonly` (33) + `controlled_canary_rollback` (2) |
+| 3 | `net_001..035` | **35** | Faz 24 (**Tamamlandı**) | Katman A (Saf C11) | `safe_readonly` (33) + `controlled_canary_rollback` (2) |
 | 4 | `cloud_001..045` | **45** | Faz 25 | Katman A (Saf C11) | `safe_readonly` (35) + `controlled_canary_rollback` (10) |
 | 5 | `k8s_001..040` | **40** | Faz 25 | Katman A (Saf C11) | `safe_readonly` (30) + `controlled_canary_rollback` (10) |
 | 6 | `cicd_001..025` | **25** | Faz 25 | Katman A (Saf C11) | `safe_readonly` (21) + `controlled_canary_rollback` (4) |
