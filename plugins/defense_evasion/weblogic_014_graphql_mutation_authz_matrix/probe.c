@@ -42,7 +42,6 @@ static int probe_weblogic_014_graphql_mutation_authz_matrix_execute(rico_probe_c
         if (t > 0 && t <= 30) timeout_sec = (int)t;
         use_tls = rico_probe_param_get_bool(ctx->params_json, "use_tls", false);
     }
-    (void)use_tls;
 
     /* Fail-Closed Rule 4.1: Standard PostgreSQL port 5432 is strictly forbidden (must use 5099) */
     if (target_port == 5432) {
@@ -109,10 +108,10 @@ static int probe_weblogic_014_graphql_mutation_authz_matrix_execute(rico_probe_c
             if (rico_session_request(&v_sess, "GET", target_path, "X-Tenant-Id: tenant-b-canary\r\n", NULL, 0, &v_resp) == RICO_PROBE_OK) {
                 http_status = v_resp.http_status;
             }
-            if (true) {
+            if (v_resp.connection_success) {
                 rico_probe_http_response_t rb_resp;
                 memset(&rb_resp, 0, sizeof(rb_resp));
-                (void)rico_session_request(&v_sess, "POST", target_path, "X-Rico-Canary-Rollback: true\r\n", "{\"rollback\":true}", 16, &rb_resp);
+                (void)rico_session_request(&v_sess, "POST", target_path, "X-Rico-Canary-Rollback: true\r\n", "{\"rollback\":true}", 17, &rb_resp);
                 rico_probe_secure_zero(&rb_resp, sizeof(rb_resp));
             }
             rico_session_clear(&v_sess);
