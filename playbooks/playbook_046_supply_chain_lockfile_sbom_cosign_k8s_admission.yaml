@@ -1,0 +1,49 @@
+schema_version: "1.0"
+playbook_id: "playbook_046"
+name: "Software Supply Chain Integrity (Dependency Scope + Lockfile + SBOM + Cosign + K8s Gate)"
+wave: "Dalga 3 (Faz 25)"
+domain_family: "cicd"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "dep_confusion_chk"
+    probe_id: "cicd_013"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "lockfile_integrity"
+    depends_on: ["dep_confusion_chk"]
+    when: "nodes.dep_confusion_chk.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cicd_014"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "cosign_attestation"
+    depends_on: ["lockfile_integrity"]
+    when: "nodes.lockfile_integrity.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cicd_009"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "sbom_provenance"
+    depends_on: ["cosign_attestation"]
+    when: "nodes.cosign_attestation.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cicd_010"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "canary_unsigned_blk"
+    depends_on: ["sbom_provenance"]
+    when: "nodes.sbom_provenance.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cicd_025"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "k8s_registry_gate"
+    depends_on: ["canary_unsigned_blk"]
+    when: "nodes.canary_unsigned_blk.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_020"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
