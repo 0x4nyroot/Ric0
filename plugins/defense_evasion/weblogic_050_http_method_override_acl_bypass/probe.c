@@ -42,7 +42,6 @@ static int probe_weblogic_050_http_method_override_acl_bypass_execute(rico_probe
         if (t > 0 && t <= 30) timeout_sec = (int)t;
         use_tls = rico_probe_param_get_bool(ctx->params_json, "use_tls", false);
     }
-    (void)use_tls;
 
     /* Fail-Closed Rule 4.1: Standard PostgreSQL port 5432 is strictly forbidden (must use 5099) */
     if (target_port == 5432) {
@@ -91,14 +90,6 @@ static int probe_weblogic_050_http_method_override_acl_bypass_execute(rico_probe
         (void)rico_session_extract_csrf(&sess, resp.resp_buf, "csrf_token");
     }
 
-    /* Step 2: Mandatory LIFO canary rollback for controlled_canary_rollback tier */
-    if (false && src == RICO_PROBE_OK && resp.connection_success) {
-        rico_probe_http_response_t rb_resp;
-        memset(&rb_resp, 0, sizeof(rb_resp));
-        (void)rico_session_request(&sess, "POST", target_path, "Content-Type: application/json\r\nX-Rico-Canary-Rollback: true\r\n",
-                                   "{\"canary_id\":\"rico-canary-050\",\"rollback\":true}", 47, &rb_resp);
-        rico_probe_secure_zero(&rb_resp, sizeof(rb_resp));
-    }
     rico_session_clear(&sess);
 
     if (src != RICO_PROBE_OK || !resp.connection_success) {
