@@ -535,6 +535,9 @@ static const rico_probe_def_t s_probe_t1082 = {
 /* 60 Phase 21 (Wave 1A) Web Business Logic, State Machine & Modern AuthZ Probes */
 #include "probe_catalog_weblogic.inc"
 
+/* 30 Phase 22 (Wave 1B) Client-Side, SPA, DOM, PostMessage & CSP Probes */
+#include "probe_catalog_client.inc"
+
 void rico_probe_catalog_register_all(void) {
     probe_engine_register(&s_probe_t1082);
     probe_engine_register(&g_probe_t1190_waf_sqli);
@@ -933,4 +936,7 @@ void rico_probe_catalog_register_all(void) {
 
     /* 60 Phase 21 (Wave 1A) WebLogic Probes */
     register_weblogic_probes();
+
+    /* 30 Phase 22 (Wave 1B) Client-Side, SPA, DOM, PostMessage & CSP Probes */
+    register_client_probes();
 }
