@@ -92,14 +92,10 @@ static int probe_t1083_001_execute(rico_probe_ctx_t *ctx) {
 
     /* 4. Optional Kernel Sysctl & Directory Scan Telemetry */
     int sysctl_val = -1;
-    if ("/proc/sys/fs/suid_dumpable"[0] != '\0') {
-        (void)rico_probe_read_sysctl_int("/proc/sys/fs/suid_dumpable", &sysctl_val);
-    }
+    (void)rico_probe_read_sysctl_int("/proc/sys/fs/suid_dumpable", &sysctl_val);
 
     int dir_files = 0, dir_writable = 0;
-    if ("/usr/bin"[0] != '\0') {
-        (void)rico_probe_scan_dir_directive("/usr/bin", NULL, &dir_files, &dir_writable, NULL, NULL, 0);
-    }
+    (void)rico_probe_scan_dir_directive("/usr/bin", NULL, &dir_files, &dir_writable, NULL, NULL, 0);
 
     /* 5. Optional Non-Blocking Wire / Service Protocol Exchange */
     bool wire_probed = false, wire_reachable = false;
