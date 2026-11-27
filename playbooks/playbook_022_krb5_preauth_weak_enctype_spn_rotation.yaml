@@ -1,0 +1,42 @@
+schema_version: "1.0"
+playbook_id: "playbook_022"
+name: "Kerberos Pre-Auth, Weak Enctype, SPN Exposure & krbtgt Rotation Chain"
+wave: "Dalga 2A (Faz 23)"
+domain_family: "ad"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "krb5_preauth"
+    probe_id: "ad_016"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "krb5_enctypes"
+    depends_on: ["krb5_preauth"]
+    when: "nodes.krb5_preauth.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_017"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "krb5_fast"
+    depends_on: ["krb5_enctypes"]
+    when: "nodes.krb5_enctypes.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_018"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "krb5_spn_exposure"
+    depends_on: ["krb5_fast"]
+    when: "nodes.krb5_fast.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_019"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "krbtgt_rotation"
+    depends_on: ["krb5_spn_exposure"]
+    when: "nodes.krb5_spn_exposure.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_035"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
