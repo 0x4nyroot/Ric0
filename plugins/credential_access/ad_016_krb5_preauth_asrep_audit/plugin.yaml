@@ -1,0 +1,74 @@
+schema_version: "3.1"
+metadata:
+  id: "plugin-ad-016-krb5_preauth_asrep_audit"
+  name: "Kerberos v5 DONT_REQ_PREAUTH (AS-REP) RFC 4120 Wire Enforcement Audit"
+  version: "1.0.0"
+  author: "Rric00 Security Lab"
+  description: "Validates Kerberos pre-authentication enforcement via RFC 4120 AS-REQ without PA-ENC-TIMESTAMP."
+  category: "Kerberos v5 Security"
+  domain_family: "ad"
+  execution_layer: "native_c_probe"
+mitre_attack:
+  tactic: "TA0006 - Credential Access"
+  technique_id: "T1558"
+  subtechnique_id: "T1558.004"
+  matrix: "Enterprise"
+requirements:
+  target_os:
+    - "linux"
+    - "darwin"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+safety_contract:
+  timeout_seconds: 20
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+  safety_tier: "safe_readonly"
+  requires_scope_flag: ""
+  dry_run_supported: true
+parameters:
+  target_host:
+    type: "string"
+    description: "In-scope Active Directory DC, ADCS CA, KDC, or SMB/RPC target IP or hostname"
+    default: "127.0.0.1"
+    required: false
+  target_port:
+    type: "integer"
+    description: "Target service port (389/636 LDAP, 88 KRB5, 445 SMB, 135 RPC, 5986 WinRM; port 5432 forbidden)"
+    default: 389
+    required: false
+  target_path:
+    type: "string"
+    description: "Optional HTTP/RPC endpoint path override (e.g. /certsrv/ or /wsman)"
+    default: "/"
+    required: false
+  api_prefix:
+    type: "string"
+    description: "Optional API prefix rewrite parameter"
+    default: ""
+    required: false
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Active Directory / Kerberos / ADCS / SMB / RPC wire audit with zero residue; wipes all in-memory session buffers."
+evidence_contract:
+  expected_keys:
+    - "target_host"
+    - "target_port"
+    - "target_path"
+    - "http_status"
+    - "protocol_code"
+    - "verdict"
+    - "probe_id"
+    - "confidence_score"
+    - "remediation_ref"
+  sha256_hashing: true
+  fp_fn_calibrated: true
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_ad_016_krb5_preauth_asrep_audit"
+  source: "probe.c"
