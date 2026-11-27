@@ -1,0 +1,49 @@
+schema_version: "1.0"
+playbook_id: "playbook_037"
+name: "AWS Serverless & Container Posture (Lambda / ECR / API GW / Cognito / EKS IRSA)"
+wave: "Dalga 3 (Faz 25)"
+domain_family: "cloud"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "lambda_env_entropy"
+    probe_id: "cloud_012"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "lambda_url_auth"
+    depends_on: ["lambda_env_entropy"]
+    when: "nodes.lambda_env_entropy.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_013"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "ecr_immutable_tags"
+    depends_on: ["lambda_url_auth"]
+    when: "nodes.lambda_url_auth.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_015"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "apigw_route_auth"
+    depends_on: ["ecr_immutable_tags"]
+    when: "nodes.ecr_immutable_tags.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_018"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "cognito_unauth_role"
+    depends_on: ["apigw_route_auth"]
+    when: "nodes.apigw_route_auth.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_019"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "eks_irsa_sub_scope"
+    depends_on: ["cognito_unauth_role"]
+    when: "nodes.cognito_unauth_role.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_023"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
