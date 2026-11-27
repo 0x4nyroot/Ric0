@@ -8,6 +8,9 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -68,15 +71,24 @@ static int probe_net_030_bgp_ttl_gtsm_and_rpki_audit_execute(rico_probe_ctx_t *c
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    static const char k_tcp_payload[] = "RICO_BGP_OPEN_PROBE\r\n";
-    char tbuf[1024];
-    memset(tbuf, 0, sizeof(tbuf));
-    size_t tlen = 0;
-    bool treach = false;
-    int wrc = rico_probe_tcp_exchange(target_host, target_port, 350U, k_tcp_payload, sizeof(k_tcp_payload) - 1, &treach, tbuf, sizeof(tbuf) - 1, &tlen);
-    if (wrc == RICO_PROBE_OK && treach && tlen > 0 && strncmp(tbuf, "HTTP/1.", 7) != 0) {
-        protocol_code = (int)tlen;
-        if (strstr(tbuf, "BGP_UNAUTH_OPEN_ACCEPTED") != NULL) {
+    static const uint8_t k_bgp_open[29] = {
+        0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF, /* 16-byte Marker */
+        0x00, 0x1D, /* Length = 29 */
+        0x01,       /* Type = OPEN (1) */
+        0x04,       /* Version = BGP-4 */
+        0xFD, 0xE9, /* My Autonomous System = 65001 */
+        0x00, 0xB4, /* Hold Time = 180 */
+        0x7F, 0x00, 0x00, 0x01, /* BGP Identifier = 127.0.0.1 */
+        0x00        /* Opt Parm Len = 0 */
+    };
+    char bbuf[256];
+    memset(bbuf, 0, sizeof(bbuf));
+    size_t blen = 0;
+    bool breach = false;
+    int wrc = rico_probe_tcp_exchange(target_host, target_port, 350U, k_bgp_open, sizeof(k_bgp_open), &breach, bbuf, sizeof(bbuf), &blen);
+    if (wrc == RICO_PROBE_OK && breach && blen >= 19 && (uint8_t)bbuf[0] == 0xFF && (uint8_t)bbuf[15] == 0xFF) {
+        protocol_code = (int)(uint8_t)bbuf[18];
+        if ((uint8_t)bbuf[18] == 0x01U || (uint8_t)bbuf[18] == 0x04U) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
             confidence_score = 0.99;
         } else {
