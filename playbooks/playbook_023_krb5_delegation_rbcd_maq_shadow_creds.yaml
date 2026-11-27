@@ -1,0 +1,42 @@
+schema_version: "1.0"
+playbook_id: "playbook_023"
+name: "Kerberos Delegation (Unconstrained / Constrained / RBCD), MAQ & Shadow Credentials"
+wave: "Dalga 2A (Faz 23)"
+domain_family: "ad"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "unconstrained_deleg"
+    probe_id: "ad_021"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "constrained_s4u"
+    depends_on: ["unconstrained_deleg"]
+    when: "nodes.unconstrained_deleg.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_022"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "rbcd_acl"
+    depends_on: ["constrained_s4u"]
+    when: "nodes.constrained_s4u.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_023"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "machine_acct_quota"
+    depends_on: ["rbcd_acl"]
+    when: "nodes.rbcd_acl.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_024"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "shadow_creds_acl"
+    depends_on: ["machine_acct_quota"]
+    when: "nodes.machine_acct_quota.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_036"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
