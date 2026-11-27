@@ -160,3 +160,28 @@ func TestPlaybook_LoadPhase21Dalga1ACatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestPlaybook_LoadPhase22Dalga1BCatalog(t *testing.T) {
+	pbs, err := LoadPlaybooksFromDir("../../../playbooks")
+	if err != nil {
+		t.Fatalf("LoadPlaybooksFromDir failed: %v", err)
+	}
+	if len(pbs) < 18 {
+		t.Fatalf("expected at least 18 playbooks (Dalga 1A + Dalga 1B), got %d", len(pbs))
+	}
+	clientCount := 0
+	for _, pb := range pbs {
+		if pb.DomainFamily == "client" {
+			clientCount++
+			if pb.SafetyTier != "safe_readonly" {
+				t.Errorf("client playbook %s expected safety_tier 'safe_readonly', got %q", pb.PlaybookID, pb.SafetyTier)
+			}
+			if len(pb.Nodes) < 4 {
+				t.Errorf("client playbook %s expected at least 4 DAG nodes, got %d", pb.PlaybookID, len(pb.Nodes))
+			}
+		}
+	}
+	if clientCount != 6 {
+		t.Fatalf("expected exactly 6 Dalga 1B client playbooks (playbook_013..018), got %d", clientCount)
+	}
+}

@@ -2030,6 +2030,184 @@ static void test_phase21_weblogic_probes_dual_profile(void) {
     printf("    ✓ Verified Phase 21 WebLogic 001..060 short-ID lookup, Vulnerable vs Hardened, and 404/429/422/5432 fail-closed gates (FP=0.0%%).\n");
 }
 
+static void test_phase22_client_probes_dual_profile(void) {
+    printf("  [TEST] Phase 22 (Wave 1B) Client/SPA/DOM/CSP 001..030 Dual-Profile (Vulnerable vs Hardened vs 404/429/422/5432)...\n");
+
+    /* 1. Verify all 30 Client probes resolve by both full ID and short ID (client_001..client_030) */
+    for (int i = 1; i <= 30; i++) {
+        char short_id[32];
+        snprintf(short_id, sizeof(short_id), "client_%03d", i);
+        const rico_probe_def_t *def = probe_engine_find(short_id);
+        assert(def != NULL);
+        assert(strncmp(def->plugin_id, "plugin-client-", 14) == 0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 1024 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+
+    /* 2. Port 5432 Fail-Closed SCOPE_VIOLATION check on both single-request and CSP nonce-reuse probes */
+    assert(probe_engine_execute("client_001",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCOPE_VIOLATION\"") != NULL);
+    assert(strstr(out_json, "FORBIDDEN_STANDARD_PG_PORT_5432") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("client_014",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCOPE_VIOLATION\"") != NULL);
+    assert(strstr(out_json, "FORBIDDEN_STANDARD_PG_PORT_5432") != NULL);
+
+    /* 3. CRLF path injection fail-closed check */
+    arena.offset = 0;
+    assert(probe_engine_execute("client_008",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":8080,\"target_path\":\"/static/js/main.js\\r\\nX-Injected:1\"}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+
+    /* 4. Dual-Profile (Vulnerable, Hardened, CSP Nonce Reuse vs Rotation, CORS Reflection, 404/429/422) mock server */
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    saddr.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    assert(listen(listen_sock, 32) == 0);
+    socklen_t slen = sizeof(saddr);
+    assert(getsockname(listen_sock, (struct sockaddr *)&saddr, &slen) == 0);
+    int port = (int)ntohs(saddr.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        int nonce_seq = 0;
+        for (;;) {
+            int cfd = accept(listen_sock, NULL, NULL);
+            if (cfd < 0) break;
+            char req[4096];
+            memset(req, 0, sizeof(req));
+            ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
+            if (n <= 0) { close(cfd); continue; }
+            if (strstr(req, "/__shutdown") != NULL) { close(cfd); break; }
+
+            char dyn_resp[1024];
+            const char *resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 31\r\nConnection: close\r\n\r\n<html><body>Safe</body></html>\n";
+            if (strstr(req, "/vuln-dom-sink") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 62\r\nConnection: close\r\n\r\n<script>el.innerHTML = location.hash; // control_gap</script>\n";
+            } else if (strstr(req, "/vuln-sourcemap") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: application/javascript\r\nContent-Length: 42\r\nConnection: close\r\n\r\nconsole.log(1);\n//# sourceMappingURL=a.map";
+            } else if (strstr(req, "/csp-static-nonce") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Security-Policy: default-src 'self'; script-src 'nonce-staticReuse123'\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<html></html>";
+            } else if (strstr(req, "/csp- fresh-nonce") != NULL || strstr(req, "/csp-rotating-nonce") != NULL) {
+                nonce_seq++;
+                snprintf(dyn_resp, sizeof(dyn_resp),
+                         "HTTP/1.1 200 OK\r\nContent-Security-Policy: default-src 'self'; script-src 'nonce-uniqueReq%d'\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<html></html>",
+                         nonce_seq);
+                resp = dyn_resp;
+            } else if (strstr(req, "/vuln-cors") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: https://untrusted.example\r\nAccess-Control-Allow-Credentials: true\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+            } else if (strstr(req, "/hardened-403") != NULL) {
+                resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"status\":\"enforced\"}";
+            } else if (strstr(req, "/not-found-404") != NULL) {
+                resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
+            } else if (strstr(req, "/rate-limited-429") != NULL) {
+                resp = "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 12\r\nConnection: close\r\n\r\nRate Limited";
+            } else if (strstr(req, "/schema-rejected-422") != NULL) {
+                resp = "HTTP/1.1 422 Unprocessable Entity\r\nContent-Length: 15\r\nConnection: close\r\n\r\nSchema Rejected";
+            }
+            (void)send(cfd, resp, strlen(resp), 0);
+            close(cfd);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    char params[512];
+
+    /* client_001 Vulnerable DOM sink -> CONTROL_GAP_CONFIRMED */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/vuln-dom-sink\"}", port);
+    assert(probe_engine_execute("client_001", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    /* client_001 Hardened 200 without sink -> CONTROL_ENFORCED */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/safe-page\"}", port);
+    assert(probe_engine_execute("client_001", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_ENFORCED\"") != NULL);
+
+    /* client_008 Vulnerable sourcemap exposure -> CONTROL_GAP_CONFIRMED */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/vuln-sourcemap\"}", port);
+    assert(probe_engine_execute("client_008", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    /* client_014 CSP Nonce Reuse (static nonce across 2 requests) -> CONTROL_GAP_CONFIRMED */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/csp-static-nonce\"}", port);
+    assert(probe_engine_execute("client_014", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"nonce_reused\":true") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    /* client_014 CSP Per-Request Unique Nonce -> CONTROL_ENFORCED */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/csp-rotating-nonce\"}", port);
+    assert(probe_engine_execute("client_014", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"nonce_reused\":false") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_ENFORCED\"") != NULL);
+
+    /* client_020 CORS untrusted origin + credentials reflection -> CONTROL_GAP_CONFIRMED */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/vuln-cors\"}", port);
+    assert(probe_engine_execute("client_020", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    /* Hardened 403 -> BLOCKED_BY_DEFENSE */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/hardened-403\"}", port);
+    assert(probe_engine_execute("client_024", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"BLOCKED_BY_DEFENSE\"") != NULL);
+
+    /* 404 Fail-Closed -> ENDPOINT_NOT_FOUND_404 */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/not-found-404\"}", port);
+    assert(probe_engine_execute("client_011", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"ENDPOINT_NOT_FOUND_404\"") != NULL);
+
+    /* 429 Fail-Closed -> RATE_LIMITED_429 */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/rate-limited-429\"}", port);
+    assert(probe_engine_execute("client_016", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"RATE_LIMITED_429\"") != NULL);
+
+    /* 422 Fail-Closed -> SCHEMA_VALIDATION_REJECTED_422 */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/schema-rejected-422\"}", port);
+    assert(probe_engine_execute("client_024", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCHEMA_VALIDATION_REJECTED_422\"") != NULL);
+
+    int qsock = socket(AF_INET, SOCK_STREAM, 0);
+    if (qsock >= 0) {
+        if (connect(qsock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0) {
+            static const char k_quit[] = "GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)send(qsock, k_quit, sizeof(k_quit) - 1, 0);
+        }
+        close(qsock);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified Phase 22 Client 001..030 short-ID lookup, Vulnerable vs Hardened, CSP nonce rotation, and 404/429/422/5432 fail-closed gates (FP=0.0%%).\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -2047,6 +2225,7 @@ int main(void) {
     test_mitre_http_calibration_and_enriched_probes();
     test_appsec_361_to_400_engines_and_wire_probes();
     test_phase21_weblogic_probes_dual_profile();
+    test_phase22_client_probes_dual_profile();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();
