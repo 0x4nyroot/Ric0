@@ -1,0 +1,42 @@
+schema_version: "1.0"
+playbook_id: "playbook_035"
+name: "SSRF/IMDSv1 Hop Check to AWS IAM PassRole Escalation Graph & S3 PublicAccessBlock"
+wave: "Dalga 3 (Faz 25)"
+domain_family: "cloud"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "imds_hop_check"
+    probe_id: "cloud_001"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "ec2_userdata_scan"
+    depends_on: ["imds_hop_check"]
+    when: "nodes.imds_hop_check.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_017"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "iam_passrole_graph"
+    depends_on: ["ec2_userdata_scan"]
+    when: "nodes.ec2_userdata_scan.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_002"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "iam_self_attach"
+    depends_on: ["iam_passrole_graph"]
+    when: "nodes.iam_passrole_graph.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_004"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "s3_public_block"
+    depends_on: ["iam_self_attach"]
+    when: "nodes.iam_self_attach.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_007"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
