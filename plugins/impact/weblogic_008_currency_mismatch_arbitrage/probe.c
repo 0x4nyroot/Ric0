@@ -42,7 +42,6 @@ static int probe_weblogic_008_currency_mismatch_arbitrage_execute(rico_probe_ctx
         if (t > 0 && t <= 30) timeout_sec = (int)t;
         use_tls = rico_probe_param_get_bool(ctx->params_json, "use_tls", false);
     }
-    (void)use_tls;
 
     /* Fail-Closed Rule 4.1: Standard PostgreSQL port 5432 is strictly forbidden (must use 5099) */
     if (target_port == 5432) {
@@ -82,7 +81,7 @@ static int probe_weblogic_008_currency_mismatch_arbitrage_execute(rico_probe_ctx
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-008\",\"probe\":\"currency_mismatch_arbitrage\",\"unit_price\":0.01,\"quantity\":-1}";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-008\",\"probe\":\"currency_mismatch_arbitrage\",\"intent_currency\":\"USD\",\"settlement_currency\":\"TRY\",\"amount\":100.00}";
     const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-008\r\nIdempotency-Key: rico-idem-008\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
