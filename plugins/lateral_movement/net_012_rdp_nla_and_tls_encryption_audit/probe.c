@@ -8,6 +8,9 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -68,13 +71,22 @@ static int probe_net_012_rdp_nla_and_tls_encryption_audit_execute(rico_probe_ctx
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    static const uint16_t k_suites[2] = { 0x0005U, 0x1301U };
-    rico_tls_probe_result_t tres;
-    memset(&tres, 0, sizeof(tres));
-    int wrc = rico_tls_probe_suite(target_host, target_port, (uint32_t)timeout_sec * 1000U, 0x0303U, k_suites, 2U, &tres);
-    if (wrc == RICO_PROBE_OK && tres.tls_handshake_ok) {
-        protocol_code = (int)tres.negotiated_cipher;
-        if (tres.weak_cipher_accepted) {
+    static const uint8_t k_rdp_x224_cr[19] = {
+        0x03, 0x00, 0x00, 0x13, /* TPKT v3, len=19 */
+        0x0E, 0xE0, 0x00, 0x00, 0x00, 0x00, 0x00, /* X.224 Connection Request (0xE0) */
+        0x01, 0x00, 0x08, 0x00, 0x03, 0x00, 0x00, 0x00 /* RDP_NEG_REQ: PROTOCOL_SSL(1) | PROTOCOL_HYBRID(2) */
+    };
+    char rbuf[256];
+    memset(rbuf, 0, sizeof(rbuf));
+    size_t rlen = 0;
+    bool rreach = false;
+    int wrc = rico_probe_tcp_exchange(target_host, target_port, 350U, k_rdp_x224_cr, sizeof(k_rdp_x224_cr), &rreach, rbuf, sizeof(rbuf), &rlen);
+    if (wrc == RICO_PROBE_OK && rreach && rlen >= 19 && (uint8_t)rbuf[0] == 0x03 && (uint8_t)rbuf[5] == 0xD0) {
+        uint8_t neg_type = (uint8_t)rbuf[11];
+        uint32_t sel_proto = (uint32_t)(uint8_t)rbuf[15];
+        protocol_code = (int)sel_proto;
+        if (neg_type == 0x02U && (sel_proto & 0x02U) == 0) {
+            /* RDP_NEG_RSP selected Classic RDP (0) or TLS-only without NLA/CredSSP (2) */
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
             confidence_score = 0.99;
         } else {
