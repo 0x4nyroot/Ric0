@@ -90,7 +90,7 @@ static int probe_weblogic_012_multi_role_bfla_matrix_execute(rico_probe_ctx_t *c
     const char *endpoints[1] = { target_path };
     rico_authz_matrix_result_t mres;
     memset(&mres, 0, sizeof(mres));
-    int mrc = rico_authz_matrix_run(target_host, target_port, use_tls, (uint32_t)timeout_sec, roles, endpoints, 1, &mres);
+    int mrc = rico_authz_matrix_run_with_key(target_host, target_port, use_tls, (uint32_t)timeout_sec, roles, endpoints, 1, "\"bfla_unprivileged_access\":true", &mres);
     rico_probe_secure_zero(roles, sizeof(roles));
 
     http_status = mres.statuses[1][0] != 0 ? mres.statuses[1][0] : mres.statuses[0][0];
@@ -99,33 +99,23 @@ static int probe_weblogic_012_multi_role_bfla_matrix_execute(rico_probe_ctx_t *c
         snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
     } else if (mres.fail_closed_triggered) {
         snprintf(verdict, sizeof(verdict), "%s", mres.verdict);
+    } else if (mres.gap_detected) {
+        snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+        confidence_score = 0.98;
+    } else if (mres.all_roles_unauth_401) {
+        snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_AUTH_REQUIRED_401);
+        confidence_score = 1.00;
+    } else if (strcmp(mres.verdict, RICO_VERDICT_BLOCKED_BY_DEFENSE) == 0) {
+        snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
+        confidence_score = 0.99;
     } else {
-        /* Inspect actual endpoint body for positive empirical BOLA/BFLA gap indicator to guarantee 0.0% FP on generic 200 mocks */
-        rico_http_session_t v_sess;
-        rico_probe_http_response_t v_resp;
-        memset(&v_resp, 0, sizeof(v_resp));
-        if (rico_session_init(&v_sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
-            if (rico_session_request(&v_sess, "GET", target_path, "X-Tenant-Id: tenant-b-canary\r\n", NULL, 0, &v_resp) == RICO_PROBE_OK) {
-                http_status = v_resp.http_status;
-            }
-            rico_session_clear(&v_sess);
-        }
-        if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(v_resp.resp_buf, "\"bfla_unprivileged_access\":true"))) {
-                snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
-                confidence_score = 0.98;
-            } else if (http_status == 401 || http_status == 403 || http_status == 405) {
-                snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
-                confidence_score = 0.99;
-            } else {
-                snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
-                confidence_score = 0.95;
-            }
-        }
-        rico_probe_secure_zero(&v_resp, sizeof(v_resp));
+        snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
+        confidence_score = 0.95;
     }
 
+    char esc_host[256];
     char esc_path[768];
+    rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
     char telemetry[1792];
@@ -135,12 +125,13 @@ static int probe_weblogic_012_multi_role_bfla_matrix_execute(rico_probe_ctx_t *c
              "\"sdk_module\":\"rico_authz_matrix\",\"safety_tier\":\"safe_readonly\","
              "\"confidence_score\":%.2f,\"remediation_ref\":\"OWASP-ASVS-v4.0-WEBLOGIC-012\","
              "\"status\":\"EVALUATED\"}",
-             target_host, target_port, esc_path, http_status, verdict, confidence_score);
+             esc_host, target_port, esc_path, http_status, verdict, confidence_score);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Four-Role Administrative Function BFLA Authorization Matrix evaluated: %s", verdict);
     rico_probe_secure_zero(telemetry, sizeof(telemetry));
     rico_probe_secure_zero(esc_path, sizeof(esc_path));
+    rico_probe_secure_zero(esc_host, sizeof(esc_host));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
