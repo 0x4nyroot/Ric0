@@ -79,8 +79,15 @@ static int probe_k8s_001_k8s_anon_apiserver_access_audit_execute(rico_probe_ctx_
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+                    static const char *const k_k8s_api_markers[] = {
+                        "\"k8s_anonymous_apiserver_allowed\":true",
+                        "\"kind\":\"NamespaceList\"",
+                        "\"kind\":\"APIVersions\"",
+                        "\"kind\":\"APIResourceList\""
+                    };
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"k8s_anonymous_apiserver_allowed\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"k8s_anonymous_apiserver_allowed\":true") ||
+                         rico_v4_body_contains_any(resp.resp_buf, k_k8s_api_markers, 4U))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.99;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

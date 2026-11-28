@@ -102,6 +102,15 @@ static int probe_k8s_032_k8s_container_runtime_sock_chk_execute(rico_probe_ctx_t
             rico_probe_secure_zero(&resp, sizeof(resp));
         }
     }
+    if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
+        if (p_exists && (pst == RICO_PATH_WRITABLE || !p_blocked)) {
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+            confidence_score = 0.98;
+        } else {
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
+            confidence_score = 0.97;
+        }
+    }
     rico_probe_secure_zero(req_hdrs, sizeof(req_hdrs));
 
     char esc_path[768];

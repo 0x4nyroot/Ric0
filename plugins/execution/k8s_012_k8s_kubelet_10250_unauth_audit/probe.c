@@ -79,8 +79,14 @@ static int probe_k8s_012_k8s_kubelet_10250_unauth_audit_execute(rico_probe_ctx_t
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+                    static const char *const k_kubelet_markers[] = {
+                        "\"kubelet_10250_anonymous_allowed\":true",
+                        "\"kind\":\"PodList\"",
+                        "\"items\":["
+                    };
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"kubelet_10250_anonymous_allowed\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"kubelet_10250_anonymous_allowed\":true") ||
+                         rico_v4_body_contains_any(resp.resp_buf, k_kubelet_markers, 3U))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.99;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {
