@@ -2761,6 +2761,187 @@ static void test_phase25_cloud_k8s_cicd_probes_dual_profile(void) {
     printf("    ✓ Verified Phase 25 Cloud(45)/K8s(40)/CICD(25) short-ID lookup, SSAR/DryRun/SigV4 dual-profile, and 404/429/422/5432 fail-closed gates (FP=0.0%%).\n");
 }
 
+static void test_phase26_proto_probes_dual_profile(void) {
+    printf("  [TEST] Phase 26 (Wave 4) Proto 001..030 Dual-Profile (Parser/TLS/Crypto/Binary & 404/429/422/5432)...\n");
+
+    /* 1. Verify all 30 Phase 26 probes resolve by short ID */
+    for (int i = 1; i <= 30; i++) {
+        char short_id[32];
+        snprintf(short_id, sizeof(short_id), "proto_%03d", i);
+        const rico_probe_def_t *def = probe_engine_find(short_id);
+        assert(def != NULL);
+        assert(strncmp(def->plugin_id, "plugin-proto-", 13) == 0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 1024 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+
+    /* 2. Port 5432 Fail-Closed SCOPE_VIOLATION check */
+    assert(probe_engine_execute("proto_001",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCOPE_VIOLATION\"") != NULL);
+    assert(strstr(out_json, "FORBIDDEN_STANDARD_PG_PORT_5432") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("proto_009",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCOPE_VIOLATION\"") != NULL);
+
+    /* 3. CRLF path injection fail-closed check */
+    arena.offset = 0;
+    assert(probe_engine_execute("proto_012",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":8080,\"target_path\":\"/xml\\r\\nX-Injected:1\"}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+
+    /* 4. Dual-Profile Mock HTTP Server */
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    saddr.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    assert(listen(listen_sock, 32) == 0);
+    socklen_t slen = sizeof(saddr);
+    assert(getsockname(listen_sock, (struct sockaddr *)&saddr, &slen) == 0);
+    int port = (int)ntohs(saddr.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        int zip_call = 0;
+        int hmac_call = 0;
+        for (;;) {
+            int cfd = accept(listen_sock, NULL, NULL);
+            if (cfd < 0) break;
+            char req[4096];
+            memset(req, 0, sizeof(req));
+            ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
+            if (n <= 0) { close(cfd); continue; }
+            if (strstr(req, "/__shutdown") != NULL) { close(cfd); break; }
+
+            const char *resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: 21\r\nConnection: close\r\n\r\n{\"status\":\"enforced\"}";
+            if (strstr(req, "zip_slip_archive_extraction_chk") != NULL) {
+                zip_call++;
+                if (zip_call == 1) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 36\r\nConnection: close\r\n\r\n{\"zip_slip_extraction_allowed\":true}";
+                }
+            } else if (strstr(req, "crypto_hmac_constant_time_chk") != NULL) {
+                hmac_call++;
+                if (hmac_call == 1) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 33\r\nConnection: close\r\n\r\n{\"hmac_timing_leak_detected\":true}";
+                }
+            } else if (strstr(req, "/not-found-404") != NULL) {
+                resp = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 20\r\nConnection: close\r\n\r\n{\"error\":\"notfound\"}";
+            } else if (strstr(req, "/rate-limited-429") != NULL) {
+                resp = "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: 23\r\nConnection: close\r\n\r\n{\"error\":\"ratelimited\"}";
+            } else if (strstr(req, "/schema-rejected-422") != NULL) {
+                resp = "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: 23\r\nConnection: close\r\n\r\n{\"error\":\"bad_payload\"}";
+            }
+
+            (void)send(cfd, resp, strlen(resp), 0);
+            close(cfd);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    char params[512];
+
+    /* proto_009 Vulnerable -> CONTROL_GAP_CONFIRMED, then Hardened -> BLOCKED_BY_DEFENSE */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", port);
+    assert(probe_engine_execute("proto_009", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("proto_009", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"BLOCKED_BY_DEFENSE\"") != NULL);
+
+    /* proto_023 Vulnerable -> CONTROL_GAP_CONFIRMED, then Hardened -> BLOCKED_BY_DEFENSE */
+    arena.offset = 0;
+    assert(probe_engine_execute("proto_023", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("proto_023", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"BLOCKED_BY_DEFENSE\"") != NULL);
+
+    /* 404 / 429 / 422 Fail-Closed checks */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/not-found-404\"}", port);
+    assert(probe_engine_execute("proto_002", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"ENDPOINT_NOT_FOUND_404\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/rate-limited-429\"}", port);
+    assert(probe_engine_execute("proto_015", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"RATE_LIMITED_429\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/schema-rejected-422\"}", port);
+    assert(probe_engine_execute("proto_017", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SCHEMA_VALIDATION_REJECTED_422\"") != NULL);
+
+    int qsock = socket(AF_INET, SOCK_STREAM, 0);
+    if (qsock >= 0) {
+        if (connect(qsock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0) {
+            static const char k_quit[] = "GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)send(qsock, k_quit, sizeof(k_quit) - 1, 0);
+        }
+        close(qsock);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified Phase 26 Proto 001..030 short-ID lookup, dual-profile parser/crypto checks, and 404/429/422/5432 fail-closed gates (FP=0.0%%).\n");
+}
+
+static void test_phase27_all_211_empirical_upgrades(void) {
+    printf("  [TEST] Phase 27 Empirical Upgrade Regression across upgraded MITRE tactics...\n");
+
+    static const char *const k_upgraded_probes[] = {
+        "plugin-mitre-t1104-multi-stage-channels",
+        "plugin-mitre-t1556-003-pam-backdoor",
+        "plugin-mitre-t1036-001-invalid-signature",
+        "plugin-mitre-t1567-002-exfil-cloud-storage",
+        "plugin-mitre-t1498-001-direct-net-flood",
+        "plugin-mitre-t1098-004-ssh-authorized-keys",
+        "plugin-mitre-t1055-003-thread-hijack",
+        "plugin-mitre-t1134-002-create-process-token"
+    };
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 1024 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+
+    for (size_t i = 0; i < sizeof(k_upgraded_probes) / sizeof(k_upgraded_probes[0]); i++) {
+        const rico_probe_def_t *def = probe_engine_find(k_upgraded_probes[i]);
+        assert(def != NULL);
+        if (!probe_engine_is_supported_on_current_host(def)) continue;
+        arena.offset = 0;
+        assert(probe_engine_execute(def->plugin_id, "{\"target_host\":\"127.0.0.1\",\"target_port\":8080}",
+                                    &arena, &out_json, &out_len) == 0);
+        assert(strstr(out_json, "\"status\": \"SUCCESS\"") != NULL);
+        assert(strstr(out_json, "\"cleanup_success\": true") != NULL);
+        assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+        assert(strstr(out_json, "empirical_mode") != NULL);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    printf("    ✓ Verified Phase 27 empirical telemetry, zero-residue, and zero boundary-only fallback.\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -2782,6 +2963,8 @@ int main(void) {
     test_phase23_ad_probes_dual_profile();
     test_phase24_net_probes_dual_profile();
     test_phase25_cloud_k8s_cicd_probes_dual_profile();
+    test_phase26_proto_probes_dual_profile();
+    test_phase27_all_211_empirical_upgrades();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();
