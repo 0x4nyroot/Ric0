@@ -42,6 +42,26 @@ async function runTests() {
       res.end('<html><body><p>Hardened SPA</p></body></html>');
       return;
     }
+    if (req.url === '/runtime-dom-xss') {
+      res.writeHead(200, {
+        'Content-Type': 'text/html',
+        'Content-Security-Policy': "default-src 'self' 'unsafe-inline'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'",
+        'X-Frame-Options': 'DENY',
+        'Cross-Origin-Resource-Policy': 'same-origin'
+      });
+      // Obfuscated dynamic sink: only executed JS renders <img onerror=...> via innerHTML
+      res.end(`
+        <html><body>
+        <div id="mount"></div>
+        <script>
+          const raw = atob("PGltZyBzcmM9eCBvbmVycm9yPSJ3aW5kb3cuX194c3NfZmlyZWQ9MSIgLz4=");
+          const el = document.getElementById('mount');
+          el['inner'+'HTML'] = raw;
+        </script>
+        </body></html>
+      `);
+      return;
+    }
     res.writeHead(200, {
       'Content-Type': 'text/html',
       'Content-Security-Policy': "script-src 'nonce-abc123' https://cdnjs.cloudflare.com",
@@ -136,7 +156,15 @@ async function runTests() {
     assert.strictEqual(rBundle.json.findings[0].probe_id, 'client_010');
     assert.ok(rBundle.json.evidence.hidden_routes.includes('/api/v1/internal/billing'));
 
-    console.log('✓ All Phase 22 DOM/JS Sidecar 30-probe tests passed.');
+    // 7. Headless Chrome CDP runtime execution detects dynamically-decoded DOM XSS
+    const rRuntime = await postAudit({ target_host: '127.0.0.1', target_port: spaPort, entry_path: '/runtime-dom-xss', probe_id: 'client_001' });
+    assert.strictEqual(rRuntime.status, 200);
+    assert.strictEqual(rRuntime.json.headless_executed, true);
+    assert.strictEqual(rRuntime.json.headless_engine, 'chrome-cdp');
+    assert.strictEqual(rRuntime.json.verdict, 'CONTROL_GAP_CONFIRMED');
+    assert.ok(rRuntime.json.runtime_sinks_observed >= 1);
+
+    console.log('✓ All Phase 22 DOM/JS Sidecar 30-probe + Headless Chrome CDP tests passed.');
   } finally {
     sidecar.close();
     spaServer.close();

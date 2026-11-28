@@ -4,6 +4,278 @@ const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
 const { URL } = require('url');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+
+const CHROME_CANDIDATES = [
+  process.env.RICO_CHROME_BIN,
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+].filter(Boolean);
+
+function findChromeBinary() {
+  for (const cand of CHROME_CANDIDATES) {
+    try {
+      if (fs.existsSync(cand)) return cand;
+    } catch (_) {}
+  }
+  return null;
+}
+
+const RUNTIME_DOM_HOOK_SCRIPT = `(() => {
+  try {
+    const sinks = [];
+    const pushSink = (kind, detail) => {
+      if (sinks.length < 64) {
+        sinks.push({ kind, detail: String(detail || '').slice(0, 240) });
+      }
+    };
+    window.__rico_sinks = sinks;
+
+    const ihDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+    if (ihDesc && ihDesc.set) {
+      Object.defineProperty(Element.prototype, 'innerHTML', {
+        configurable: true,
+        get: ihDesc.get,
+        set: function(val) {
+          const s = String(val || '');
+          if (s.length > 0 && /<script|onerror\\s*=|onload\\s*=|javascript:|<svg|<img/i.test(s)) {
+            pushSink('runtime_dom_xss_innerhtml', s);
+          } else if (s.length > 0) {
+            pushSink('runtime_innerhtml_write', s);
+          }
+          return ihDesc.set.call(this, val);
+        }
+      });
+    }
+
+    const ohDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'outerHTML');
+    if (ohDesc && ohDesc.set) {
+      Object.defineProperty(Element.prototype, 'outerHTML', {
+        configurable: true,
+        get: ohDesc.get,
+        set: function(val) {
+          const s = String(val || '');
+          if (s.length > 0 && /<script|onerror\\s*=|onload\\s*=|javascript:/i.test(s)) {
+            pushSink('runtime_dom_xss_outerhtml', s);
+          }
+          return ohDesc.set.call(this, val);
+        }
+      });
+    }
+
+    const origWrite = document.write.bind(document);
+    document.write = function(...args) {
+      pushSink('runtime_document_write', args.join(''));
+      return origWrite(...args);
+    };
+
+    const origEval = window.eval;
+    window.eval = function(code) {
+      pushSink('runtime_eval_call', code);
+      return origEval.call(window, code);
+    };
+
+    const origSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(k, v) {
+      const ks = String(k || '');
+      const vs = String(v || '');
+      if (/token|jwt|auth|secret|session/i.test(ks) || /^eyJ[A-Za-z0-9_-]+\\./.test(vs)) {
+        pushSink('runtime_storage_sensitive_token', ks);
+      }
+      return origSetItem.call(this, k, v);
+    };
+
+    const origAddEvt = window.addEventListener.bind(window);
+    window.addEventListener = function(type, fn, opts) {
+      if (type === 'message' && typeof fn === 'function') {
+        const src = fn.toString();
+        if (!/origin/i.test(src)) {
+          pushSink('runtime_postmessage_no_origin', src.slice(0, 120));
+        }
+      }
+      return origAddEvt(type, fn, opts);
+    };
+  } catch (_) {}
+})();`;
+
+function connectCdp(wsUrl, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const WS = globalThis.WebSocket;
+    if (typeof WS !== 'function') {
+      reject(new Error('WebSocket global unavailable'));
+      return;
+    }
+    const ws = new WS(wsUrl);
+    let nextId = 1;
+    const pending = new Map();
+    const listeners = new Map();
+    const timer = setTimeout(() => {
+      try { ws.close(); } catch (_) {}
+      reject(new Error('CDP connect timeout'));
+    }, timeoutMs);
+
+    ws.addEventListener('open', () => {
+      clearTimeout(timer);
+      resolve({
+        call(method, params = {}, sessionId = undefined) {
+          return new Promise((res, rej) => {
+            const id = nextId++;
+            const t = setTimeout(() => {
+              pending.delete(id);
+              rej(new Error(`CDP timeout: ${method}`));
+            }, timeoutMs);
+            pending.set(id, { res, rej, t });
+            const msg = sessionId ? { id, method, params, sessionId } : { id, method, params };
+            ws.send(JSON.stringify(msg));
+          });
+        },
+        on(method, fn) {
+          if (!listeners.has(method)) listeners.set(method, []);
+          listeners.get(method).push(fn);
+        },
+        close() {
+          for (const [, entry] of pending) {
+            clearTimeout(entry.t);
+            entry.rej(new Error('CDP closed'));
+          }
+          pending.clear();
+          try { ws.close(); } catch (_) {}
+        }
+      });
+    });
+
+    ws.addEventListener('error', (err) => {
+      clearTimeout(timer);
+      reject(new Error(err && err.message ? err.message : 'CDP WebSocket error'));
+    });
+
+    ws.addEventListener('message', (evt) => {
+      let msg;
+      try {
+        msg = JSON.parse(typeof evt.data === 'string' ? evt.data : evt.data.toString());
+      } catch (_) { return; }
+      if (msg.id && pending.has(msg.id)) {
+        const entry = pending.get(msg.id);
+        pending.delete(msg.id);
+        clearTimeout(entry.t);
+        if (msg.error) entry.rej(new Error(msg.error.message || 'CDP error'));
+        else entry.res(msg.result || {});
+      } else if (msg.method && listeners.has(msg.method)) {
+        for (const fn of listeners.get(msg.method)) {
+          try { fn(msg.params || {}, msg.sessionId); } catch (_) {}
+        }
+      }
+    });
+  });
+}
+
+async function runHeadlessChromeAudit(targetUrl, authHeader, cookieHeader, timeoutMs) {
+  const chromeBin = findChromeBinary();
+  if (!chromeBin || typeof globalThis.WebSocket !== 'function') {
+    return null;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rico-chrome-'));
+  const proc = spawn(chromeBin, [
+    '--headless=new',
+    '--no-sandbox',
+    '--disable-gpu',
+    '--disable-dev-shm-usage',
+    '--disable-background-networking',
+    '--disable-extensions',
+    '--no-first-run',
+    '--mute-audio',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${tmpDir}`,
+    'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+
+  let cdp = null;
+  let targetId = null;
+  try {
+    const wsUrl = await new Promise((resolve, reject) => {
+      let stderrBuf = '';
+      const t = setTimeout(() => reject(new Error('Chrome DevTools startup timeout')), Math.min(timeoutMs, 5000));
+      proc.stderr.on('data', (chunk) => {
+        stderrBuf += chunk.toString('utf8');
+        const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) {
+          clearTimeout(t);
+          resolve(m[1]);
+        }
+      });
+      proc.once('exit', (code) => {
+        clearTimeout(t);
+        reject(new Error(`Chrome exited early (${code})`));
+      });
+    });
+
+    cdp = await connectCdp(wsUrl, Math.min(timeoutMs, 5000));
+    const created = await cdp.call('Target.createTarget', { url: 'about:blank' });
+    targetId = created.targetId;
+    const attached = await cdp.call('Target.attachToTarget', { targetId, flatten: true });
+    const sid = attached.sessionId;
+
+    const runtimeDialogs = [];
+    cdp.on('Page.javascriptDialogOpening', (params) => {
+      runtimeDialogs.push(params.message || params.type || 'dialog');
+      cdp.call('Page.handleJavaScriptDialog', { accept: true }, sid).catch(() => {});
+    });
+
+    await cdp.call('Page.enable', {}, sid);
+    await cdp.call('Runtime.enable', {}, sid);
+    await cdp.call('Network.enable', {}, sid);
+
+    const extraHeaders = {};
+    if (authHeader) extraHeaders['Authorization'] = authHeader;
+    if (cookieHeader) extraHeaders['Cookie'] = cookieHeader;
+    if (Object.keys(extraHeaders).length > 0) {
+      await cdp.call('Network.setExtraHTTPHeaders', { headers: extraHeaders }, sid);
+    }
+
+    await cdp.call('Page.addScriptToEvaluateOnNewDocument', { source: RUNTIME_DOM_HOOK_SCRIPT }, sid);
+
+    let loadResolve;
+    const loadDone = new Promise((res) => { loadResolve = res; });
+    cdp.on('Page.loadEventFired', () => loadResolve());
+    await cdp.call('Page.navigate', { url: targetUrl }, sid);
+
+    await Promise.race([
+      loadDone,
+      new Promise((res) => setTimeout(res, Math.min(timeoutMs, 3500))),
+    ]);
+    await new Promise((res) => setTimeout(res, 300));
+
+    const evalRes = await cdp.call('Runtime.evaluate', {
+      expression: 'JSON.stringify({ html: document.documentElement ? document.documentElement.outerHTML : "", sinks: window.__rico_sinks || [] })',
+      returnByValue: true,
+    }, sid);
+
+    let renderedHtml = '';
+    let sinks = [];
+    if (evalRes && evalRes.result && typeof evalRes.result.value === 'string') {
+      try {
+        const parsed = JSON.parse(evalRes.result.value);
+        renderedHtml = parsed.html || '';
+        sinks = Array.isArray(parsed.sinks) ? parsed.sinks : [];
+      } catch (_) {}
+    }
+    return { renderedHtml, sinks, runtimeDialogs };
+  } finally {
+    if (cdp) {
+      if (targetId) {
+        await cdp.call('Target.closeTarget', { targetId }).catch(() => {});
+      }
+      cdp.close();
+    }
+    try { proc.kill('SIGKILL'); } catch (_) {}
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+  }
+}
 
 function hasCtrlOrCRLF(val) {
   return typeof val === 'string' && /[\r\n\x00-\x1f]/.test(val);
@@ -274,7 +546,49 @@ function createSidecarServer() {
           }
 
           const bundleText = await fetchSameOriginScripts(fetched.body, targetUrl, authHdr, payload.cookie || '', 4000);
-          const { findings, hiddenRoutes } = analyzeContent(fetched.body + bundleText, fetched.headers, probeId, targetUrl);
+          let headless = null;
+          if (payload.use_headless !== false) {
+            try {
+              headless = await runHeadlessChromeAudit(targetUrl, authHdr, payload.cookie || '', 8000);
+            } catch (_) {
+              headless = null;
+            }
+          }
+          const corpus = fetched.body + bundleText + (headless ? ('\n' + headless.renderedHtml) : '');
+          const { findings, hiddenRoutes } = analyzeContent(corpus, fetched.headers, probeId, targetUrl);
+          const runtimeSinks = headless ? headless.sinks : [];
+          const runtimeDialogs = headless ? headless.runtimeDialogs : [];
+          if (!probeId || probeId === 'client_001' || probeId === 'client_002') {
+            for (const s of runtimeSinks) {
+              if (s.kind === 'runtime_dom_xss_innerhtml' || s.kind === 'runtime_dom_xss_outerhtml') {
+                findings.push({ probe_id: probeId || 'client_001', control: s.kind, detail: s.detail });
+              }
+            }
+            for (const d of runtimeDialogs) {
+              findings.push({ probe_id: probeId || 'client_001', control: 'runtime_xss_dialog_executed', detail: d });
+            }
+          }
+          if (!probeId || probeId === 'client_003' || probeId === 'client_004') {
+            for (const s of runtimeSinks) {
+              if (s.kind === 'runtime_eval_call' || s.kind === 'runtime_document_write') {
+                findings.push({ probe_id: probeId || 'client_004', control: s.kind, detail: s.detail });
+              }
+            }
+          }
+          if (!probeId || probeId === 'client_014' || probeId === 'client_015') {
+            for (const s of runtimeSinks) {
+              if (s.kind === 'runtime_storage_sensitive_token') {
+                findings.push({ probe_id: probeId || 'client_014', control: s.kind, detail: s.detail });
+              }
+            }
+          }
+          if (!probeId || probeId === 'client_017') {
+            for (const s of runtimeSinks) {
+              if (s.kind === 'runtime_postmessage_no_origin') {
+                findings.push({ probe_id: 'client_017', control: s.kind, detail: s.detail });
+              }
+            }
+          }
           const digest = crypto.createHash('sha256').update(JSON.stringify(findings)).digest('hex');
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({
@@ -282,11 +596,16 @@ function createSidecarServer() {
             verdict: findings.length > 0 ? 'CONTROL_GAP_CONFIRMED' : 'CONTROL_ENFORCED',
             http_status: fetched.http_status,
             target_url: targetUrl,
+            headless_executed: Boolean(headless),
+            headless_engine: headless ? 'chrome-cdp' : 'static-fallback',
+            runtime_sinks_observed: runtimeSinks.length,
             findings_count: findings.length,
             findings,
             evidence: {
               hidden_routes: hiddenRoutes,
-              primary_route: hiddenRoutes.length > 0 ? hiddenRoutes[0] : '/api/v1/admin/users'
+              primary_route: hiddenRoutes.length > 0 ? hiddenRoutes[0] : '/api/v1/admin/users',
+              runtime_sinks: runtimeSinks,
+              runtime_dialogs: runtimeDialogs,
             },
             sha256_digest: digest,
             cleanup_verified: true,
