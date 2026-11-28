@@ -3017,6 +3017,22 @@ static void test_realistic_web_backend_regression(void) {
                 }
             } else if (strstr(sreq, "/nextjs-public") != NULL) {
                 resp = "HTTP/1.1 200 OK\r\nContent-Length: 25\r\nConnection: close\r\n\r\n<html>__NEXT_DATA__</html>";
+            } else if (strstr(sreq, "/auth/login") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: sid=preflight-cookie-99; HttpOnly\r\nContent-Length: 35\r\nConnection: close\r\n\r\n{\"access_token\":\"preflight-jwt-99\"}";
+            } else if (strstr(sreq, "/auth/csrf") != NULL) {
+                if (strstr(sreq, "sid=preflight-cookie-99") != NULL) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 31\r\nConnection: close\r\n\r\n{\"csrf_token\":\"csrf-secret-99\"}";
+                } else {
+                    resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
+                }
+            } else if (strstr(sreq, "/api/v1/profile-protected") != NULL) {
+                if (strstr(sreq, "Authorization: Bearer preflight-jwt-99") != NULL &&
+                    strstr(sreq, "Cookie: sid=preflight-cookie-99") != NULL &&
+                    strstr(sreq, "X-CSRF-Token: csrf-secret-99") != NULL) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 36\r\nConnection: close\r\n\r\n{\"role\":\"admin\",\"is_admin\":true}";
+                } else {
+                    resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
+                }
             } else if (strstr(sreq, "Transfer-Encoding: chunked") != NULL && strstr(sreq, "__rric00_smuggle_404") != NULL) {
                 resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nOK"
                        "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
@@ -3032,7 +3048,7 @@ static void test_realistic_web_backend_regression(void) {
     assert(arena_init_dynamic(&arena, 1024 * 1024));
     char *out_json = NULL;
     size_t out_len = 0;
-    char params[512];
+    char params[1024];
 
     /* 1. weblogic_012 without token -> AUTH_CONTEXT_REQUIRED_401 (no false BLOCKED_BY_DEFENSE) */
     arena.offset = 0;
@@ -3090,6 +3106,16 @@ static void test_realistic_web_backend_regression(void) {
     arena.offset = 0;
     assert(probe_engine_execute("plugin-appsec-393-http2_continuation_frame_flood_guard", params, &arena, &out_json, &out_len) == 0);
     assert(strstr(out_json, "\"verdict\":\"H2_GOAWAY_OR_HEADER_LIMIT_ENFORCED\"") != NULL);
+
+    /* 10. Pre-flight multi-step Login -> CSRF -> Protected Endpoint via appsec_039 */
+    arena.offset = 0;
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/api/v1/profile-protected\","
+             "\"login_path\":\"/auth/login\",\"login_body\":\"{\\\"user\\\":\\\"a\\\"}\",\"csrf_path\":\"/auth/csrf\"}",
+             port);
+    assert(probe_engine_execute("plugin-appsec-039-api_mass_assignment", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"http_status\":200") != NULL || strstr(out_json, "\"http_status\": 200") != NULL);
+    assert(strstr(out_json, "VULNERABLE") != NULL || strstr(out_json, "MASS_ASSIGNMENT") != NULL);
 
     int qsock = socket(AF_INET, SOCK_STREAM, 0);
     if (qsock >= 0) {
