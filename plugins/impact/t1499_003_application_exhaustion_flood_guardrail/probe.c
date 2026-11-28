@@ -34,42 +34,76 @@ static int probe_t1499_003_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1499_003_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1499.003", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\SubSystems",
-        "/etc/security/limits.conf", "/proc/sys/fs/file-max");
-#else
-    bool p1_exists = false;
-    bool p1_blocked = true;
+    char reg_val[256] = {0};
+    (void)rico_probe_read_reg_str(RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\SubSystems", "", reg_val, sizeof(reg_val));
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/security/limits.conf", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/proc/sys/fs/file-max", &p2_exists, &p2_blocked);
-
-    long file_max = 0;
-    char s_buf[64];
-    size_t s_len = 0;
-    if (rico_probe_read_text_bounded("/proc/sys/fs/file-max", s_buf, sizeof(s_buf), &s_len) == 0 && s_len > 0) {
-        file_max = atol(s_buf);
-    }
-    rico_probe_secure_zero(s_buf, sizeof(s_buf));
-
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
+    const char *verdict = (reg_val[0] != '\0' && p1_blocked && p2_blocked)
+        ? "CONTROL_ENFORCED"
+        : rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1499.003\",\"limits_conf_status\":\"%s\",\"fs_file_max\":%ld,"
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "{\"technique_id\":\"%s\",\"reg_present\":%s,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), file_max,
+             "T1499.003", reg_val[0] != '\0' ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
-
+    rico_probe_secure_zero(reg_val, sizeof(reg_val));
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1499.003 Application exhaustion limits.conf/file-max audit: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "%s native registry & path audit: %s", "T1499.003", verdict);
+    return RICO_PROBE_OK;
+#else
+    char target_host[128] = "127.0.0.1";
+    int target_port = 443;
+    if (ctx->params_json && ctx->params_json[0] != '\0') {
+        rico_probe_param_get_str(ctx->params_json, "target_host", target_host, sizeof(target_host), "127.0.0.1");
+        int64_t tp = rico_probe_param_get_int(ctx->params_json, "target_port", 443);
+        if (tp > 0 && tp <= 65535) target_port = (int)tp;
+    }
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/security/limits.conf", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/proc/sys/fs/file-max", &p2_exists, &p2_blocked);
+    const char *const k_tokens[6] = { "deny", "block", "reject", "drop", "tls", "https" };
+    bool token_matched = false;
+    size_t bytes_scanned = 0;
+    char matched_tok[64] = {0};
+    if (p1_exists) (void)rico_probe_scan_file_tokens("/etc/security/limits.conf", k_tokens, 6, &token_matched, &bytes_scanned, matched_tok, sizeof(matched_tok));
+    if (!token_matched && p2_exists) (void)rico_probe_scan_file_tokens("/proc/sys/fs/file-max", k_tokens, 6, &token_matched, &bytes_scanned, matched_tok, sizeof(matched_tok));
+    int sysctl_val = -1;
+    (void)rico_probe_read_sysctl_int("/proc/sys/net/ipv4/ip_forward", &sysctl_val);
+    bool tcp_open = false;
+    char rx_buf[128] = {0};
+    size_t rx_len = 0;
+    if (target_port != 5432) {
+        static const uint8_t k_probe_req[] = "HEAD / HTTP/1.0\r\nHost: localhost\r\n\r\n";
+        (void)rico_probe_tcp_exchange(target_host, target_port, 250, k_probe_req, sizeof(k_probe_req) - 1U, &tcp_open, rx_buf, sizeof(rx_buf), &rx_len);
+    }
+    rico_probe_secure_zero(rx_buf, sizeof(rx_buf));
+    const char *verdict = (token_matched || (p1_blocked && p2_blocked && !tcp_open))
+        ? "CONTROL_ENFORCED"
+        : rico_probe_boundary_verdict(st1, st2);
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"%s\",\"empirical_mode\":\"network_and_policy\","
+             "\"target_host\":\"%s\",\"target_port\":%d,\"tcp_reachable\":%s,"
+             "\"token_matched\":%s,\"bytes_scanned\":%zu,\"sysctl_val\":%d,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "T1499.003", target_host, target_port, tcp_open ? "true" : "false",
+             token_matched ? "true" : "false", bytes_scanned, sysctl_val,
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "%s empirical validation audited: %s", "T1499.003", verdict);
     return RICO_PROBE_OK;
 #endif
 }
