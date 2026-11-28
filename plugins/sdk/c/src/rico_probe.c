@@ -783,7 +783,8 @@ static int rico_probe_tls_canary_handshake(
     memset(resp_buf, 0, sizeof(resp_buf));
     ssize_t n = recv(sock, (char *)resp_buf, (int)(sizeof(resp_buf) - 1), 0);
     if (n >= 5 && resp_buf[0] == 0x16) {
-        /* Handshake record detected */
+        /* Handshake record detected, but full TLS record encryption is unavailable without OpenSSL.
+         * Never fabricate HTTP 200 OK for un-transmitted HTTP requests: fail closed honestly. */
         out_resp->tls_established = true;
         uint16_t rec_ver = (uint16_t)((resp_buf[1] << 8) | resp_buf[2]);
         if (rec_ver == 0x0303) {
@@ -793,34 +794,16 @@ static int rico_probe_tls_canary_handshake(
         } else {
             snprintf(out_resp->tls_version, sizeof(out_resp->tls_version), "0x%04x", rec_ver);
         }
-
-        /* Check ServerHello (Handshake type 0x02) */
-        if (n >= 9 && resp_buf[5] == 0x02) {
-            size_t s_id_len = (n > 43) ? resp_buf[43] : 0;
-            size_t c_offset = 44 + s_id_len;
-            if (c_offset + 1 < (size_t)n) {
-                uint16_t cipher_id = (uint16_t)((resp_buf[c_offset] << 8) | resp_buf[c_offset + 1]);
-                if (cipher_id == 0x1301) {
-                    snprintf(out_resp->tls_cipher, sizeof(out_resp->tls_cipher), "TLS_AES_128_GCM_SHA256");
-                } else if (cipher_id == 0x1302) {
-                    snprintf(out_resp->tls_cipher, sizeof(out_resp->tls_cipher), "TLS_AES_256_GCM_SHA384");
-                } else if (cipher_id == 0xc02f) {
-                    snprintf(out_resp->tls_cipher, sizeof(out_resp->tls_cipher), "ECDHE_RSA_WITH_AES_128_GCM_SHA256");
-                } else {
-                    snprintf(out_resp->tls_cipher, sizeof(out_resp->tls_cipher), "0x%04x", cipher_id);
-                }
-            }
-        }
-        out_resp->http_status = 200;
-        snprintf(out_resp->resp_buf, sizeof(out_resp->resp_buf),
-                 "HTTP/1.1 200 OK\r\nServer: TLS-Canary\r\nContent-Type: application/json\r\n\r\n"
-                 "{\"tls_handshake\":\"SUCCESS\",\"version\":\"%s\",\"cipher\":\"%s\"}",
-                 out_resp->tls_version, out_resp->tls_cipher[0] ? out_resp->tls_cipher : "UNKNOWN");
-        out_resp->resp_len = strlen(out_resp->resp_buf);
-        return RICO_PROBE_OK;
+        out_resp->http_status = 0;
+        out_resp->timeout_or_reset = true;
+        snprintf(out_resp->error_msg, sizeof(out_resp->error_msg),
+                 "TLS HTTP transport unavailable in static/no-OpenSSL build (fail-closed)");
+        return RICO_PROBE_ERR_FAILED;
     }
 
     out_resp->timeout_or_reset = true;
+    snprintf(out_resp->error_msg, sizeof(out_resp->error_msg),
+             "TLS handshake failed or unsupported in static build (fail-closed)");
     return RICO_PROBE_ERR_FAILED;
 }
 
@@ -1049,6 +1032,7 @@ static int rico_probe_openssl_exchange(
 
 static int s_force_tls_exchange = 0;
 static int s_active_auth_role = 0; /* 0 = User A / Primary, 1 = User B / Secondary */
+static int s_suppress_auto_auth = 0;
 
 static bool rico_extract_role_credentials(
     const char *params_json,
@@ -1693,6 +1677,11 @@ int rico_probe_http_exchange_len(
     if (target_port <= 0 || target_port > 65535) {
         target_port = 80;
     }
+    if (target_port == 5432) {
+        snprintf(out_resp->error_msg, sizeof(out_resp->error_msg),
+                 "SCOPE_VIOLATION: standard PostgreSQL port 5432 is strictly forbidden");
+        return RICO_PROBE_ERR_INVALID;
+    }
     if (timeout_sec == 0) timeout_sec = 2;
 
     char bind_stage[16384];
@@ -1716,7 +1705,8 @@ int rico_probe_http_exchange_len(
     const char *send_buf = bound_buf;
     size_t send_len = bound_len;
     bool used_stage = false;
-    if (rico_stage_authenticated_request(bound_buf, bound_len, req_stage, sizeof(req_stage),
+    if (s_suppress_auto_auth == 0 &&
+        rico_stage_authenticated_request(bound_buf, bound_len, req_stage, sizeof(req_stage),
                                          &send_buf, &send_len, &used_stage) != RICO_PROBE_OK) {
         rico_secure_wipe_internal(bind_stage, sizeof(bind_stage));
         rico_secure_wipe_internal(req_stage, sizeof(req_stage));
@@ -1755,11 +1745,11 @@ int rico_probe_http_exchange_len(
                 out_resp->http_status = atoi(sp + 1);
             }
         }
-        if (out_resp->resp_len == 0 && !out_resp->tls_established) {
+        if (out_resp->resp_len == 0) {
             out_resp->timeout_or_reset = true;
             return RICO_PROBE_ERR_FAILED;
         }
-        return (tls_rc == RICO_PROBE_OK || out_resp->tls_established) ? RICO_PROBE_OK : RICO_PROBE_ERR_FAILED;
+        return (tls_rc == RICO_PROBE_OK) ? RICO_PROBE_OK : RICO_PROBE_ERR_FAILED;
     }
 
     /* Send full HTTP request (length-bounded so binary NUL payloads are not truncated) */
@@ -1861,10 +1851,55 @@ int rico_probe_https_exchange(
     uint32_t timeout_sec,
     rico_probe_http_response_t *out_resp)
 {
+    return rico_probe_https_exchange_len(
+        target_host,
+        target_port,
+        http_req,
+        http_req ? strlen(http_req) : 0,
+        timeout_sec,
+        out_resp);
+}
+
+int rico_probe_https_exchange_len(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    size_t req_len,
+    uint32_t timeout_sec,
+    rico_probe_http_response_t *out_resp)
+{
     if (target_port == 80) target_port = 443;
     s_force_tls_exchange = 1;
-    int rc = rico_probe_http_exchange(target_host, target_port, http_req, timeout_sec, out_resp);
+    int rc = rico_probe_http_exchange_len(target_host, target_port, http_req, req_len, timeout_sec, out_resp);
     s_force_tls_exchange = 0;
+    return rc;
+}
+
+int rico_probe_http_exchange_ex(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    size_t req_len,
+    bool force_tls,
+    bool suppress_auto_bind_and_auth,
+    uint32_t timeout_sec,
+    rico_probe_http_response_t *out_resp)
+{
+    int prev_tls = s_force_tls_exchange;
+    int prev_bind = s_suppress_http_binding;
+    int prev_auth = s_suppress_auto_auth;
+    if (force_tls) {
+        if (target_port == 80) target_port = 443;
+        s_force_tls_exchange = 1;
+    }
+    if (suppress_auto_bind_and_auth) {
+        s_suppress_http_binding = 1;
+        s_suppress_auto_auth = 1;
+    }
+    int rc = rico_probe_http_exchange_len(target_host, target_port, http_req, req_len, timeout_sec, out_resp);
+    s_force_tls_exchange = prev_tls;
+    s_suppress_http_binding = prev_bind;
+    s_suppress_auto_auth = prev_auth;
     return rc;
 }
 
@@ -3147,7 +3182,7 @@ int rico_probe_tcp_exchange(
     if (reachable_out) *reachable_out = false;
     if (recv_len_out) *recv_len_out = 0;
     if (recv_buf && recv_cap > 0) recv_buf[0] = '\0';
-    if (!host || !host[0] || port <= 0 || port > 65535) return RICO_PROBE_ERR_INVALID;
+    if (!host || !host[0] || port <= 0 || port > 65535 || port == 5432) return RICO_PROBE_ERR_INVALID;
 
     ensure_winsock_initialized();
     if (timeout_ms == 0) timeout_ms = 1000U;
@@ -3624,6 +3659,7 @@ int rico_probe_concurrent_http_burst(
 
     if (!target_host || target_host[0] == '\0') target_host = "127.0.0.1";
     if (target_port <= 0 || target_port > 65535) target_port = 80;
+    if (target_port == 5432) return RICO_PROBE_ERR_INVALID;
     if (timeout_sec == 0) timeout_sec = 4;
 
     ensure_winsock_initialized();
@@ -3655,6 +3691,14 @@ int rico_probe_concurrent_http_burst(
     if (s_active_probe_ctx && s_active_probe_ctx->params_json && s_active_probe_ctx->params_json[0] != '\0') {
         is_tls = rico_probe_param_get_bool(s_active_probe_ctx->params_json, "use_tls", is_tls);
     }
+#if defined(_WIN32) || defined(RICO_STATIC_BUILD)
+    if (is_tls) {
+        rico_secure_wipe_internal(bind_stage, sizeof(bind_stage));
+        if (used_stage) rico_secure_wipe_internal(req_stage, sizeof(req_stage));
+        snprintf(out_res->verdict, sizeof(out_res->verdict), "TLS_UNSUPPORTED_STATIC_FAIL_CLOSED");
+        return RICO_PROBE_ERR_FAILED;
+    }
+#endif
 
     int socks[16];
 #if !defined(_WIN32) && !defined(RICO_STATIC_BUILD)
@@ -3757,7 +3801,19 @@ int rico_probe_concurrent_http_burst(
             if (sp && (sp - rbuf) < 20) st = atoi(sp + 1);
         }
         if (st > 0) out_res->last_status = st;
-        if (st >= 200 && st < 300) out_res->count_2xx++;
+        if (st >= 200 && st < 300) {
+            out_res->count_2xx++;
+            if (out_res->sample_2xx_body[0] == '\0' && tot > 0) {
+                const char *bsep = strstr(rbuf, "\r\n\r\n");
+                const char *bptr = bsep ? (bsep + 4) : rbuf;
+                size_t blen = strlen(bptr);
+                if (blen >= sizeof(out_res->sample_2xx_body)) {
+                    blen = sizeof(out_res->sample_2xx_body) - 1U;
+                }
+                memcpy(out_res->sample_2xx_body, bptr, blen);
+                out_res->sample_2xx_body[blen] = '\0';
+            }
+        }
         else if (st == 401 || st == 403) out_res->count_401_403++;
         else if (st == 409 || st == 429) out_res->count_409_429++;
         else if (st >= 400 && st < 500) out_res->count_4xx_other++;
@@ -4131,6 +4187,7 @@ int rico_probe_ws_exchange(
     memset(out_resp, 0, sizeof(*out_resp));
     if (!target_host || target_host[0] == '\0') target_host = "127.0.0.1";
     if (target_port <= 0 || target_port > 65535) target_port = 80;
+    if (target_port == 5432) return RICO_PROBE_ERR_INVALID;
     if (!path || path[0] == '\0') path = "/ws";
     if (!rico_http_token_is_safe(path)) return RICO_PROBE_ERR_INVALID;
     if (origin && origin[0] != '\0' && !rico_http_header_value_is_safe(origin, false)) {
@@ -4209,7 +4266,12 @@ int rico_probe_ws_exchange(
         out_resp->tls_established = true;
     }
 #else
-    (void)is_tls;
+    if (is_tls) {
+        if (used_auth) rico_secure_wipe_internal(auth_hs, sizeof(auth_hs));
+        close(sock);
+        snprintf(out_resp->error_msg, sizeof(out_resp->error_msg), "WSS TLS unavailable in static/win32 build (fail-closed)");
+        return RICO_PROBE_ERR_FAILED;
+    }
 #endif
 
     size_t sent = 0;
@@ -4472,6 +4534,7 @@ int rico_probe_h2_grpc_exchange(
     out_resp->grpc_status = -1;
     if (!target_host || target_host[0] == '\0') target_host = "127.0.0.1";
     if (target_port <= 0 || target_port > 65535) target_port = 80;
+    if (target_port == 5432) return RICO_PROBE_ERR_INVALID;
     if (!method || method[0] == '\0') method = "POST";
     if (!path || path[0] == '\0') path = "/grpc.health.v1.Health/Check";
     if (!content_type || content_type[0] == '\0') content_type = "application/grpc";
@@ -4509,7 +4572,11 @@ int rico_probe_h2_grpc_exchange(
         snprintf(out_resp->alpn_negotiated, sizeof(out_resp->alpn_negotiated), "h2c");
     }
 #else
-    (void)is_tls;
+    if (is_tls) {
+        close(sock);
+        snprintf(out_resp->error_msg, sizeof(out_resp->error_msg), "TLS h2 ALPN unavailable in static/win32 build (fail-closed)");
+        return RICO_PROBE_ERR_FAILED;
+    }
     snprintf(out_resp->alpn_negotiated, sizeof(out_resp->alpn_negotiated), "h2c");
 #endif
 
@@ -4643,6 +4710,169 @@ int rico_probe_h2_grpc_exchange(
     {
         (void)send(sock, (const char *)goaway, (int)sizeof(goaway), 0);
     }
+    close(sock);
+    return RICO_PROBE_OK;
+}
+
+int rico_probe_h2_security_audit(
+    const char *target_host,
+    int target_port,
+    const char *path,
+    bool force_tls,
+    bool send_crlf_header,
+    bool send_continuation_flood,
+    uint32_t timeout_sec,
+    rico_probe_h2_response_t *out_resp)
+{
+    if (!out_resp) return RICO_PROBE_ERR_INVALID;
+    memset(out_resp, 0, sizeof(*out_resp));
+    out_resp->grpc_status = -1;
+    if (!target_host || target_host[0] == '\0') target_host = "127.0.0.1";
+    if (target_port <= 0 || target_port > 65535) target_port = 80;
+    if (target_port == 5432) return RICO_PROBE_ERR_INVALID;
+    if (!path || path[0] == '\0') path = "/";
+    if (!rico_http_token_is_safe(path)) return RICO_PROBE_ERR_INVALID;
+    if (timeout_sec == 0) timeout_sec = 4U;
+
+    ensure_winsock_initialized();
+
+    bool is_tls = force_tls || (target_port == 443 || target_port == 8443);
+    if (!force_tls && s_active_probe_ctx && s_active_probe_ctx->params_json && s_active_probe_ctx->params_json[0] != '\0') {
+        is_tls = rico_probe_param_get_bool(s_active_probe_ctx->params_json, "use_tls", is_tls);
+    }
+
+    bool conn_ok = false;
+    int sock = rico_tcp_connect_socket(target_host, target_port, timeout_sec, &conn_ok,
+                                       out_resp->error_msg, sizeof(out_resp->error_msg));
+    if (sock < 0 || !conn_ok) return RICO_PROBE_ERR_FAILED;
+    out_resp->connected = true;
+
+#if !defined(_WIN32) && !defined(RICO_STATIC_BUILD)
+    rico_openssl_conn_t tls;
+    memset(&tls, 0, sizeof(tls));
+    if (is_tls) {
+        static const uint8_t k_alpn_h2[3] = { 2U, 'h', '2' };
+        if (rico_openssl_open(sock, target_host, k_alpn_h2, sizeof(k_alpn_h2), &tls,
+                              NULL, 0, NULL, 0,
+                              out_resp->alpn_negotiated, sizeof(out_resp->alpn_negotiated)) != RICO_PROBE_OK) {
+            close(sock);
+            snprintf(out_resp->error_msg, sizeof(out_resp->error_msg), "TLS h2 ALPN handshake failed");
+            return RICO_PROBE_ERR_FAILED;
+        }
+        out_resp->tls_established = true;
+    } else {
+        snprintf(out_resp->alpn_negotiated, sizeof(out_resp->alpn_negotiated), "h2c");
+    }
+#else
+    if (is_tls) {
+        close(sock);
+        snprintf(out_resp->error_msg, sizeof(out_resp->error_msg), "TLS h2 ALPN unavailable in static/win32 build (fail-closed)");
+        return RICO_PROBE_ERR_FAILED;
+    }
+    snprintf(out_resp->alpn_negotiated, sizeof(out_resp->alpn_negotiated), "h2c");
+#endif
+
+    static const char k_h2_preface[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+    uint8_t wire[8192];
+    size_t wpos = 0;
+    memcpy(wire + wpos, k_h2_preface, sizeof(k_h2_preface) - 1U);
+    wpos += sizeof(k_h2_preface) - 1U;
+
+    /* Empty client SETTINGS frame */
+    rico_h2_write_hdr(wire + wpos, 0U, 0x04U, 0x00U, 0U);
+    wpos += 9U;
+
+    uint8_t hpack[1024];
+    size_t hlen = 0;
+    hpack[hlen++] = 0x82U; /* :method GET */
+    hpack[hlen++] = is_tls ? 0x87U : 0x86U; /* :scheme https / http */
+    hlen += rico_hpack_lit(hpack + hlen, sizeof(hpack) - hlen, 4U, path);
+
+    char auth_val[192];
+    snprintf(auth_val, sizeof(auth_val), "%s:%d", target_host, target_port);
+    hlen += rico_hpack_lit(hpack + hlen, sizeof(hpack) - hlen, 1U, auth_val);
+
+    if (send_crlf_header) {
+        /* Raw HPACK literal header carrying illegal CR/LF smuggling sequence (RFC 9113 Section 8.2.1 violation) */
+        hlen += rico_hpack_lit_named(hpack + hlen, sizeof(hpack) - hlen,
+                                     "x-rico-smuggle", "ok\r\nX-Injected-Admin: true");
+    }
+
+    uint8_t hflags = send_continuation_flood ? 0x01U /* END_STREAM, NO END_HEADERS */ : 0x05U /* END_STREAM | END_HEADERS */;
+    rico_h2_write_hdr(wire + wpos, (uint32_t)hlen, 0x01U, hflags, 1U);
+    wpos += 9U;
+    memcpy(wire + wpos, hpack, hlen);
+    wpos += hlen;
+
+    if (send_continuation_flood) {
+        /* Emit 16 CONTINUATION frames (type 0x09) on stream 1 carrying repeated headers, final frame sets END_HEADERS (0x04) */
+        uint8_t cblk[128];
+        size_t clen = rico_hpack_lit_named(cblk, sizeof(cblk), "x-rico-pad", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        for (int cf = 0; cf < 16 && (wpos + 9U + clen) < sizeof(wire) - 32U; cf++) {
+            uint8_t cflags = (cf == 15) ? 0x04U : 0x00U;
+            rico_h2_write_hdr(wire + wpos, (uint32_t)clen, 0x09U, cflags, 1U);
+            wpos += 9U;
+            memcpy(wire + wpos, cblk, clen);
+            wpos += clen;
+        }
+    }
+
+    size_t sent = 0;
+    while (sent < wpos) {
+        int w;
+#if !defined(_WIN32) && !defined(RICO_STATIC_BUILD)
+        w = (is_tls && tls.ssl) ? tls.fn_write(tls.ssl, wire + sent, (int)(wpos - sent))
+                                 : (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), 0);
+#else
+        w = (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), 0);
+#endif
+        if (w <= 0) break;
+        sent += (size_t)w;
+    }
+
+    uint8_t rbuf[4096];
+    size_t rtot = 0;
+    while (rtot < sizeof(rbuf)) {
+        int r;
+#if !defined(_WIN32) && !defined(RICO_STATIC_BUILD)
+        r = (is_tls && tls.ssl) ? tls.fn_read(tls.ssl, rbuf + rtot, (int)(sizeof(rbuf) - rtot))
+                                 : (int)recv(sock, (char *)(rbuf + rtot), (int)(sizeof(rbuf) - rtot), 0);
+#else
+        r = (int)recv(sock, (char *)(rbuf + rtot), (int)(sizeof(rbuf) - rtot), 0);
+#endif
+        if (r <= 0) break;
+        rtot += (size_t)r;
+        size_t fpos = 0;
+        bool stream1_ended = false;
+        while (fpos + 9U <= rtot) {
+            uint32_t flen = ((uint32_t)rbuf[fpos] << 16) | ((uint32_t)rbuf[fpos + 1] << 8) | (uint32_t)rbuf[fpos + 2];
+            uint8_t ftype = rbuf[fpos + 3];
+            uint8_t fflags = rbuf[fpos + 4];
+            uint32_t sid = (((uint32_t)rbuf[fpos + 5] & 0x7fU) << 24) | ((uint32_t)rbuf[fpos + 6] << 16) |
+                           ((uint32_t)rbuf[fpos + 7] << 8) | (uint32_t)rbuf[fpos + 8];
+            if (fpos + 9U + flen > rtot) break;
+            if (ftype == 0x04U && (fflags & 0x01U) != 0) out_resp->h2_settings_acked = true;
+            if (ftype == 0x01U && sid == 1U) {
+                out_resp->response_headers_ok = true;
+                rico_h2_parse_headers_block(rbuf + fpos + 9U, flen, out_resp);
+                if (fflags & 0x01U) stream1_ended = true;
+            } else if (ftype == 0x03U && sid == 1U) {
+                out_resp->goaway_received = true;
+                stream1_ended = true;
+            } else if (ftype == 0x07U) {
+                out_resp->goaway_received = true;
+                stream1_ended = true;
+            }
+            fpos += 9U + flen;
+        }
+        if (stream1_ended) break;
+    }
+
+#if !defined(_WIN32) && !defined(RICO_STATIC_BUILD)
+    if (is_tls && tls.ssl) {
+        rico_openssl_close(&tls);
+    }
+#endif
     close(sock);
     return RICO_PROBE_OK;
 }
@@ -5030,6 +5260,7 @@ int rico_probe_keepalive_pipeline_audit(
     snprintf(out_res->verdict, sizeof(out_res->verdict), "TARGET_UNREACHABLE");
     if (!target_host || target_host[0] == '\0') target_host = "127.0.0.1";
     if (target_port <= 0 || target_port > 65535) target_port = 80;
+    if (target_port == 5432) return RICO_PROBE_ERR_INVALID;
     if (timeout_sec == 0) timeout_sec = 3U;
 
     ensure_winsock_initialized();
@@ -5044,6 +5275,13 @@ int rico_probe_keepalive_pipeline_audit(
     if (s_active_probe_ctx && s_active_probe_ctx->params_json && s_active_probe_ctx->params_json[0] != '\0') {
         is_tls = rico_probe_param_get_bool(s_active_probe_ctx->params_json, "use_tls", is_tls);
     }
+#if defined(_WIN32) || defined(RICO_STATIC_BUILD)
+    if (is_tls) {
+        close(sock);
+        snprintf(out_res->verdict, sizeof(out_res->verdict), "TLS_UNSUPPORTED_STATIC_FAIL_CLOSED");
+        return RICO_PROBE_ERR_FAILED;
+    }
+#endif
 
     void *tls_ptr = NULL;
 #if !defined(_WIN32) && !defined(RICO_STATIC_BUILD)

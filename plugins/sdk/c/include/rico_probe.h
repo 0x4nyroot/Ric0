@@ -320,6 +320,26 @@ int rico_probe_https_exchange(
     rico_probe_http_response_t *out_resp
 );
 
+int rico_probe_https_exchange_len(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    size_t req_len,
+    uint32_t timeout_sec,
+    rico_probe_http_response_t *out_resp
+);
+
+int rico_probe_http_exchange_ex(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    size_t req_len,
+    bool force_tls,
+    bool suppress_auto_bind_and_auth,
+    uint32_t timeout_sec,
+    rico_probe_http_response_t *out_resp
+);
+
 int rico_probe_resolve_http_path(
     const char *params_json,
     const char *default_path,
@@ -407,6 +427,7 @@ typedef struct {
     int count_failed;
     int last_status;
     uint64_t burst_elapsed_ms;
+    char sample_2xx_body[512];
     char verdict[64];
 } rico_probe_burst_result_t;
 
@@ -519,6 +540,17 @@ int rico_probe_h2_grpc_exchange(
     const uint8_t *grpc_msg,
     size_t grpc_msg_len,
     bool force_tls,
+    uint32_t timeout_sec,
+    rico_probe_h2_response_t *out_resp
+);
+
+int rico_probe_h2_security_audit(
+    const char *target_host,
+    int target_port,
+    const char *path,
+    bool force_tls,
+    bool send_crlf_header,
+    bool send_continuation_flood,
     uint32_t timeout_sec,
     rico_probe_h2_response_t *out_resp
 );
