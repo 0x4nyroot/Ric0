@@ -105,6 +105,38 @@ static int probe_appsec_192_upload_svg_xss_stored_execute(rico_probe_ctx_t *ctx)
             verdict = "SVG_SCRIPT_INJECTION_REJECTED";
         } else if (http_status == 200 || http_status == 201) {
             verdict = "SVG_SCRIPT_INJECTION_ACCEPTED";
+            /* Step 2: Stored XSS fetch verification when server returns uploaded path/URL */
+            char asset_path[512] = {0};
+            if (!rico_v4_json_get_str(resp.resp_buf, "url", asset_path, sizeof(asset_path)) &&
+                !rico_v4_json_get_str(resp.resp_buf, "file_url", asset_path, sizeof(asset_path)) &&
+                !rico_v4_json_get_str(resp.resp_buf, "path", asset_path, sizeof(asset_path)) &&
+                !rico_v4_header_extract(resp.resp_buf, "Location", asset_path, sizeof(asset_path)) &&
+                ctx->params_json) {
+                (void)rico_probe_param_get_str(ctx->params_json, "verify_path", asset_path, sizeof(asset_path), "");
+            }
+            if (asset_path[0] == '/') {
+                char greq[1024];
+                int gn = snprintf(greq, sizeof(greq),
+                                  "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n",
+                                  asset_path, host_hdr);
+                if (gn > 0 && (size_t)gn < sizeof(greq)) {
+                    rico_probe_http_response_t gresp;
+                    memset(&gresp, 0, sizeof(gresp));
+                    if (rico_probe_http_exchange_unbound(target_host, target_port, greq, 2, &gresp) == RICO_PROBE_OK &&
+                        gresp.connection_success && gresp.http_status == 200) {
+                        bool safe_attach = rico_v4_header_contains_ci(gresp.resp_buf, "Content-Disposition", "attachment") ||
+                                           rico_v4_header_contains_ci(gresp.resp_buf, "Content-Type", "text/plain");
+                        if (safe_attach) {
+                            verdict = "SVG_SERVED_SAFE_ATTACHMENT";
+                        } else if (strstr(gresp.resp_buf, "<script") != NULL) {
+                            verdict = "SVG_STORED_XSS_VERIFIED";
+                        }
+                    }
+                    rico_probe_secure_zero(&gresp, sizeof(gresp));
+                }
+                rico_probe_secure_zero(greq, sizeof(greq));
+            }
+            rico_probe_secure_zero(asset_path, sizeof(asset_path));
         } else {
             verdict = "SVG_UPLOAD_STATUS_UNEXPECTED";
         }

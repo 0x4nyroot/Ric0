@@ -101,6 +101,26 @@ static int probe_appsec_112_session_fixation_auth_execute(rico_probe_ctx_t *ctx)
                 }
             } else {
                 verdict = "SESSION_FIXATION_NO_NEW_COOKIE";
+                char verify_path[512] = {0};
+                if (ctx->params_json && rico_probe_param_get_str(ctx->params_json, "verify_path", verify_path, sizeof(verify_path), "") == RICO_PROBE_OK &&
+                    verify_path[0] == '/') {
+                    char vreq[1024];
+                    int vlen = snprintf(vreq, sizeof(vreq),
+                                        "GET %s HTTP/1.1\r\nHost: %s\r\nCookie: sessionid=canary_fixed_preauth_sess_112; sid=canary_fixed_preauth_sess_112\r\nConnection: close\r\n\r\n",
+                                        verify_path, host_hdr);
+                    if (vlen > 0 && (size_t)vlen < sizeof(vreq)) {
+                        rico_probe_http_response_t vresp;
+                        memset(&vresp, 0, sizeof(vresp));
+                        if (rico_probe_http_exchange_unbound(target_host, target_port, vreq, 2, &vresp) == RICO_PROBE_OK &&
+                            vresp.connection_success && vresp.http_status >= 200 && vresp.http_status < 300 &&
+                            !rico_v4_body_is_rejection(vresp.resp_buf)) {
+                            verdict = "SESSION_FIXATION_VULNERABLE";
+                        }
+                        rico_probe_secure_zero(&vresp, sizeof(vresp));
+                    }
+                    rico_probe_secure_zero(vreq, sizeof(vreq));
+                }
+                rico_probe_secure_zero(verify_path, sizeof(verify_path));
             }
         } else {
             verdict = "SESSION_STATUS_UNEXPECTED";

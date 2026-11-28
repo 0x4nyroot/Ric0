@@ -329,6 +329,14 @@ int rico_probe_https_exchange_len(
     rico_probe_http_response_t *out_resp
 );
 
+int rico_probe_http_exchange_unbound(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    uint32_t timeout_sec,
+    rico_probe_http_response_t *out_resp
+);
+
 int rico_probe_http_exchange_ex(
     const char *target_host,
     int target_port,

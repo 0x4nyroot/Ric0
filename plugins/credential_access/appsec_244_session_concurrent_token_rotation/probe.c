@@ -75,7 +75,14 @@ static int probe_appsec_244_session_concurrent_token_rotation_execute(rico_probe
     memset(req_buf, 0, sizeof(req_buf));
 
     const char *extra_hdrs = "Content-Type: application/json\r\n";
-    const char *req_body = "{\"refresh_token\":\"rric00_replayed_refresh_token\"}";
+    char rtok[256] = {0};
+    if (ctx->params_json && ctx->params_json[0] != '\0') {
+        (void)rico_probe_param_get_str(ctx->params_json, "refresh_token", rtok, sizeof(rtok), "");
+    }
+    if (rtok[0] == '\0') snprintf(rtok, sizeof(rtok), "rric00_replayed_refresh_token");
+    char req_body[512];
+    snprintf(req_body, sizeof(req_body), "{\"refresh_token\":\"%s\"}", rtok);
+    rico_probe_secure_zero(rtok, sizeof(rtok));
     n_req = snprintf(req_buf, sizeof(req_buf),
                      "%s %s HTTP/1.1\r\n"
                      "Host: %s:%d\r\n"
@@ -83,56 +90,41 @@ static int probe_appsec_244_session_concurrent_token_rotation_execute(rico_probe
                      "Content-Length: %zu\r\n"
                      "Connection: close\r\n\r\n%s",
                      "POST", target_path, target_host, target_port, extra_hdrs, strlen(req_body), req_body);
+    rico_probe_secure_zero(req_body, sizeof(req_body));
 
     if (n_req <= 0 || (size_t)n_req >= sizeof(req_buf)) {
         rico_probe_secure_zero(req_buf, sizeof(req_buf));
         return RICO_PROBE_ERR_INTERNAL;
     }
 
-    rico_probe_http_response_t resp;
-    memset(&resp, 0, sizeof(resp));
-    int rc = rico_probe_http_exchange(target_host, target_port, req_buf, (uint32_t)timeout_sec, &resp);
+    rico_probe_burst_result_t bres;
+    memset(&bres, 0, sizeof(bres));
+    int rc = rico_probe_concurrent_http_burst(target_host, target_port, req_buf, (size_t)n_req,
+                                              6, (uint32_t)timeout_sec, &bres);
 
     const char *verdict = "EVALUATION_COMPLETE";
-    int http_status = resp.http_status;
+    int http_status = bres.last_status;
+    int c4xx = bres.count_401_403 + bres.count_409_429 + bres.count_4xx_other;
+    int total_resp = bres.count_2xx + c4xx + bres.count_5xx;
 
-    const char *body_sep = strstr(resp.resp_buf, "\r\n\r\n");
-    const char *resp_body = body_sep ? (body_sep + 4) : "";
-    size_t hdr_span = body_sep ? (size_t)(body_sep - resp.resp_buf) : strlen(resp.resp_buf);
-    char resp_hdrs[RICO_PROBE_MAX_DATA_LEN];
-    if (hdr_span >= sizeof(resp_hdrs)) hdr_span = sizeof(resp_hdrs) - 1;
-    memcpy(resp_hdrs, resp.resp_buf, hdr_span);
-    resp_hdrs[hdr_span] = '\0';
-    bool is_echo_mirror = (resp_body[0] != '\0' &&
-                           strstr(resp_body, "Hostname:") != NULL &&
-                           strstr(resp_body, "RemoteAddr:") != NULL &&
-                           (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
-
-    bool has_m1 = (resp_body[0] != '\0' && probe_appsec_244_session_concurrent_token_rotation_ci_str(resp_body, "access_token") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_244_session_concurrent_token_rotation_ci_str(resp_body, "refresh_token") != NULL));
-    bool has_err_word = (resp_body[0] != '\0' && (probe_appsec_244_session_concurrent_token_rotation_ci_str(resp_body, "\"error\"") != NULL || probe_appsec_244_session_concurrent_token_rotation_ci_str(resp_body, "unauthorized") != NULL || probe_appsec_244_session_concurrent_token_rotation_ci_str(resp_body, "AccessDenied") != NULL || probe_appsec_244_session_concurrent_token_rotation_ci_str(resp_body, "forbidden") != NULL));
-    if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
+    if (rc != RICO_PROBE_OK || total_resp == 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
-    } else if (resp.http_status == 404) {
+    } else if (http_status == 404 || strcmp(bres.verdict, "ENDPOINT_NOT_FOUND_404") == 0) {
         verdict = "ENDPOINT_NOT_FOUND_404";
-    } else if (resp.http_status == 429) {
+    } else if (http_status == 429 || strcmp(bres.verdict, "RATE_LIMITED_429") == 0) {
         verdict = "RATE_LIMITED_429";
-    } else if (resp.http_status == 422) {
+    } else if (http_status == 422 || strcmp(bres.verdict, "INVALID_ID_FORMAT_REJECTED_422") == 0) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
-    } else if (resp.http_status == 400 || resp.http_status == 401 || resp.http_status == 403 ||
-               resp.http_status == 405 || resp.http_status == 406 || resp.http_status == 413 ||
-               resp.http_status == 415 || resp.http_status == 426) {
-        verdict = "AUTH_OR_VALIDATION_REJECTED";
-    } else if (is_echo_mirror) {
-        verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_AUTH_CONTEXT";
-    } else if (has_err_word && !has_m1) {
-        verdict = "APPLICATION_ERROR_REJECTED";
-    } else if (resp.http_status >= 500) {
-        verdict = "BACKEND_5XX_HANDLER_ERROR";
-    } else if (has_m1 || has_m2) {
+    } else if (bres.count_2xx >= 2) {
         verdict = "CONTROL_BYPASS_ACCEPTED";
+    } else if (c4xx > 0 || http_status == 400 || http_status == 401 || http_status == 403 ||
+               http_status == 405 || http_status == 406 || http_status == 413 ||
+               http_status == 415 || http_status == 426) {
+        verdict = "AUTH_OR_VALIDATION_REJECTED";
+    } else if (bres.count_5xx > 0 || http_status >= 500) {
+        verdict = "BACKEND_5XX_HANDLER_ERROR";
     } else {
-        verdict = "NO_SENSITIVE_DATA_RETURNED";
+        verdict = "AUTH_OR_VALIDATION_REJECTED";
     }
 
     char escaped_path[512];
@@ -140,19 +132,15 @@ static int probe_appsec_244_session_concurrent_token_rotation_execute(rico_probe
 
     char telemetry[1536];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-244-session_concurrent_token_rotation\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,"
+             "\"burst_2xx\":%d,\"burst_4xx\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-244-session_concurrent_token_rotation\",\"status\":\"EVALUATED\"}",
+             target_host, target_port, escaped_path, http_status, bres.count_2xx, c4xx, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "%s evaluated: %s", "Refresh Token Replay & Single-Use Rotation Enforcement Audit", verdict);
 
     (void)probe_appsec_244_session_concurrent_token_rotation_ci_str;
-    (void)resp_hdrs;
-    (void)resp_body;
-    (void)is_echo_mirror;
-    rico_probe_secure_zero(resp_hdrs, sizeof(resp_hdrs));
     rico_probe_secure_zero(req_buf, sizeof(req_buf));
-    rico_probe_secure_zero(&resp, sizeof(resp));
 
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }

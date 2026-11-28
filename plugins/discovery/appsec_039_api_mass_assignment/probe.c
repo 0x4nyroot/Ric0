@@ -89,11 +89,19 @@ static int probe_appsec_039_api_mass_assignment_execute(rico_probe_ctx_t *ctx) {
             verdict = "RATE_LIMITED_429";
         } else if (http_status == 401 && !rico_probe_has_auth_context(ctx->params_json, false)) {
             verdict = "AUTH_CONTEXT_REQUIRED_401";
-        } else if (http_status == 400 || http_status == 401 || http_status == 403  || http_status == 422 || !strstr(resp.resp_buf, "\"role\":\"administrator\"")) {
-                        verdict = "MASS_ASSIGNMENT_ROLE_IGNORED";
-                    } else {
-                        verdict = "MASS_ASSIGNMENT_VULNERABLE";
-                    }
+        } else if (http_status >= 500) {
+            verdict = "BACKEND_5XX_HANDLER_ERROR";
+        } else {
+            char assigned_role[64] = {0};
+            bool has_role_admin = rico_v4_json_get_str(resp.resp_buf, "role", assigned_role, sizeof(assigned_role)) &&
+                                  strcmp(assigned_role, "administrator") == 0;
+            rico_probe_secure_zero(assigned_role, sizeof(assigned_role));
+            if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 422 || !has_role_admin) {
+                verdict = "MASS_ASSIGNMENT_ROLE_IGNORED";
+            } else {
+                verdict = "MASS_ASSIGNMENT_VULNERABLE";
+            }
+        }
     } else if (resp.timeout_or_reset) {
         verdict = "DEFENSE_CONNECTION_RESET";
         http_status = 0;
