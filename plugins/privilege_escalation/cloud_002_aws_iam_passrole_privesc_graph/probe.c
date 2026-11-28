@@ -70,8 +70,8 @@ static int probe_cloud_002_aws_iam_passrole_privesc_graph_execute(rico_probe_ctx
     char sigv4_hdr[512];
     memset(sigv4_hdr, 0, sizeof(sigv4_hdr));
     char req_hdrs[768];
-    if (rico_aws_sigv4_sign("AKIAIOSFODNN7CANARY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYCANARYKEY",
-                            "us-east-1", "iam", "20261127T120000Z", "GET", "/", "",
+    if (rico_aws_sigv4_sign_url_path("AKIAIOSFODNN7CANARY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYCANARYKEY",
+                            "us-east-1", "iam", "20261127T120000Z", "GET", target_path,
                             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
                             sigv4_hdr, sizeof(sigv4_hdr)) == RICO_PROBE_OK) {
         snprintf(req_hdrs, sizeof(req_hdrs),
