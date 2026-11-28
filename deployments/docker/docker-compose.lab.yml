@@ -102,6 +102,26 @@ services:
       retries: 5
     restart: unless-stopped
 
+  # 4b. Isolated Control-Plane DOM/JS Sidecar (Zero target dependency)
+  rico-dom-sidecar:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.dom_sidecar
+    container_name: rico_lab_dom_sidecar
+    networks:
+      - rric00_lab_net
+    environment:
+      RICO_DOM_SIDECAR_HOST: "0.0.0.0"
+      RICO_DOM_SIDECAR_PORT: "8099"
+    ports:
+      - "127.0.0.1:18099:8099"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8099/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
   # 5. Rric00 Central Control Plane (Go 1.22)
   rico-control-plane:
     build:
@@ -132,6 +152,7 @@ services:
       RICO_LISTEN_ADDR: ":8080"
       RICO_RUNNER_PORT: ":8443"
       RICO_DETECTION_PROVIDER: "simulated"
+      RICO_DOM_SIDECAR_URL: "http://rico-dom-sidecar:8099"
     ports:
       - "127.0.0.1:18080:8080"
       - "127.0.0.1:18443:8443"

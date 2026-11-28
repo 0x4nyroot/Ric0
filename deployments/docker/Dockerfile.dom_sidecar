@@ -1,0 +1,15 @@
+# Isolated Control-Plane DOM / JS Sidecar (Zero target dependency per GEMINI.md)
+FROM node:20-alpine
+
+WORKDIR /app
+COPY services/dom-sidecar/ /app/services/dom-sidecar/
+
+ENV RICO_DOM_SIDECAR_HOST=0.0.0.0 \
+    RICO_DOM_SIDECAR_PORT=8099
+
+EXPOSE 8099
+
+HEALTHCHECK --interval=3s --timeout=3s --retries=5 \
+    CMD wget -q -O- http://127.0.0.1:8099/healthz >/dev/null 2>&1 || exit 1
+
+CMD ["node", "/app/services/dom-sidecar/server.js"]
