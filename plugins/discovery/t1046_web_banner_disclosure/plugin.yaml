@@ -48,3 +48,8 @@ evidence_contract:
     - "x_powered_by"
     - "version_leaked"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1046_banner"
+  source: "probe.c"

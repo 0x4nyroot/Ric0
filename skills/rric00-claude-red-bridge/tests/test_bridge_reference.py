@@ -1,6 +1,4 @@
 import os
-import re
-import pytest
 
 CANONICAL_CLAUDE_RED_PATH = "/home/mehmet/.gemini/config/skills/claude-red"
 
@@ -18,9 +16,9 @@ def test_canonical_reference_path_defined():
     assert resolved == CANONICAL_CLAUDE_RED_PATH or os.environ.get("CLAUDE_RED_PATH") == resolved
 
 
-def test_env_var_override_reference_path(monkeypatch):
+def test_env_var_override_reference_path(monkeypatch, tmp_path):
     """Verify that CLAUDE_RED_PATH environment variable overrides reference path."""
-    custom_path = "/tmp/test/claude-red"
+    custom_path = str(tmp_path / "claude-red")
     monkeypatch.setenv("CLAUDE_RED_PATH", custom_path)
     assert resolve_claude_red_path() == custom_path
 
@@ -32,7 +30,7 @@ def test_bridge_skill_md_references_canonical_path():
     )
     assert os.path.isfile(skill_md_path), f"SKILL.md not found at {skill_md_path}"
 
-    with open(skill_md_path, "r", encoding="utf-8") as f:
+    with open(skill_md_path, encoding="utf-8") as f:
         content = f.read()
 
     assert "claude-red" in content

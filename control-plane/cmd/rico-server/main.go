@@ -6,13 +6,17 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rric00/control-plane/internal/cluster"
+	"github.com/rric00/control-plane/internal/detection"
 	"github.com/rric00/control-plane/internal/evidence"
 	"github.com/rric00/control-plane/internal/jobqueue"
 	"github.com/rric00/control-plane/internal/orchestrator"
@@ -67,26 +71,84 @@ func RunStartupSelfTest(ctx context.Context, pool *pgxpool.Pool, migrationsPath 
 
 func main() {
 	var (
-		dbHost         = flag.String("db-host", "127.0.0.1", "PostgreSQL host")
-		dbPort         = flag.Int("db-port", 5099, "PostgreSQL port (Policy: Strictly 5099)")
-		dbName         = flag.String("db-name", "rric00_evidence_db", "Database name")
-		dbUser         = flag.String("db-user", "rric00_admin", "Database user")
-		dbPass         = flag.String("db-pass", "rric00_secure_pass", "Database password")
-		sslMode        = flag.String("db-sslmode", "", "PostgreSQL SSL mode (default: smart fallback based on host)")
-		migrationsPath = flag.String("migrations-path", "deployments/migrations", "Path to SQL migration files")
+		dbHost          = flag.String("db-host", "127.0.0.1", "PostgreSQL host")
+		dbPort          = flag.Int("db-port", 5099, "PostgreSQL port (Policy: Strictly 5099)")
+		dbName          = flag.String("db-name", "rric00_evidence_db", "Database name")
+		dbUser          = flag.String("db-user", "rric00_admin", "Database user")
+		dbPass          = flag.String("db-pass", "rric00_secure_pass", "Database password")
+		sslMode         = flag.String("db-sslmode", "", "PostgreSQL SSL mode (default: smart fallback based on host)")
+		dbPoolMaxConns  = flag.Int("db-pool-max-conns", 0, "PostgreSQL max pool connections (0 = env/default 25)")
+		dbPoolMinConns  = flag.Int("db-pool-min-conns", 0, "PostgreSQL min idle pool connections")
+		workerPoolSize  = flag.Int("worker-pool-size", 16, "Bounded worker pool concurrency")
+		jobQueueCap     = flag.Int("job-queue-capacity", 1000, "PriorityJobQueue bounded capacity")
+		migrationsPath  = flag.String("migrations-path", "deployments/migrations", "Path to SQL migration files")
 		runMigrations  = flag.Bool("migrate", true, "Execute database migrations on startup")
 		httpAddr       = flag.String("http-addr", ":8080", "HTTP server address for healthcheck and REST API")
 		pluginsPath    = flag.String("plugins-path", "plugins", "Path to plugin catalog directory")
 		wireAddr       = flag.String("wire-addr", ":8443", "TCP address for Wire Protocol v3 runner connections")
 		devMode        = flag.Bool("dev", false, "Run in ephemeral in-memory development mode without PostgreSQL")
+		role           = flag.String("role", "standalone", "Control plane cluster role: standalone, master, or slave")
+		grpcAddr       = flag.String("grpc-addr", "", "Master Cluster mTLS gRPC listen address (defaults to :9443 when --role master)")
+		masterID       = flag.String("master-id", "", "Master Control Plane node identifier")
+		masterAddr     = flag.String("master-addr", "127.0.0.1:9443", "Master gRPC mTLS address (used when --role slave)")
+		zone           = flag.String("zone", "dmz-a", "Regional Slave zone identifier (used when --role slave)")
+		slaveID        = flag.String("slave-id", "", "Slave Control Plane identifier (used when --role slave)")
+		wsReverse      = flag.Bool("ws-reverse", false, "Enable WebSocket reverse gateway in slave mode")
+		wsAddr         = flag.String("ws-addr", ":8444", "WebSocket reverse gateway listen address")
+		mtlsCA         = flag.String("mtls-ca", "", "Path to cluster CA certificate PEM (or RICO_MTLS_CA)")
+		mtlsCert       = flag.String("mtls-cert", "", "Path to node mTLS certificate PEM (or RICO_MTLS_CERT)")
+		mtlsKey        = flag.String("mtls-key", "", "Path to node mTLS private key PEM (or RICO_MTLS_KEY)")
+		mtlsSrvName    = flag.String("mtls-server-name", "", "Expected Master gRPC TLS server name")
+		mtlsAutoDir    = flag.String("mtls-auto-gen-dir", "", "Optional dev directory to auto-generate mTLS PKI")
+		scopeKeyFile   = flag.String("scope-key-file", "", "Persistent Ed25519 master scope signing key path (or RICO_SCOPE_KEY_FILE)")
+		syncScopeKeys  = flag.Bool("sync-scope-keys", true, "Synchronize Master Ed25519 public key into scopes.signing_pubkey on boot")
 	)
 	flag.Parse()
+
+	normalizedRole := strings.ToLower(strings.TrimSpace(*role))
+	if normalizedRole == "" {
+		normalizedRole = "standalone"
+	}
+	if normalizedRole != "standalone" && normalizedRole != "master" && normalizedRole != "slave" {
+		log.Fatalf("[FATAL] invalid --role %q (expected standalone, master, or slave)", *role)
+	}
 
 	log.Println("[INFO] Starting Rric00 Control Plane (Evidence-Driven Security Validation Platform)")
 
 	// Graceful shutdown context
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if normalizedRole == "slave" {
+		tlsCfg := cluster.ResolveTLSConfig(*mtlsCA, *mtlsCert, *mtlsKey, *mtlsSrvName)
+		tlsCfg, err := cluster.ResolveOrInitDevPKI(tlsCfg, *mtlsAutoDir, "slave")
+		if err != nil {
+			log.Fatalf("[FATAL] Slave mTLS configuration failed (fail-closed): %v", err)
+		}
+		node, err := cluster.NewSlaveNode(cluster.SlaveConfig{
+			SlaveID:                *slaveID,
+			Zone:                   *zone,
+			MasterAddr:             *masterAddr,
+			TLS:                    tlsCfg,
+			WireListenAddr:         *wireAddr,
+			EnableWebSocketGateway: *wsReverse,
+			WebSocketListenAddr:    *wsAddr,
+		})
+		if err != nil {
+			log.Fatalf("[FATAL] Failed to initialize Slave Control Plane: %v", err)
+		}
+		if err := node.Start(); err != nil {
+			log.Fatalf("[FATAL] Failed to start Slave Control Plane: %v", err)
+		}
+		log.Printf("[INFO] Regional Slave Control Plane started (zone=%s, wire_addr=%s, wire_pubkey=%s, master=%s)\n",
+			*zone, node.WireListenAddr(), node.WirePubKeyHex(), *masterAddr)
+		<-ctx.Done()
+		log.Println("[INFO] Shutdown signal received. Stopping Slave Control Plane cleanly.")
+		if err := node.Stop(); err != nil {
+			log.Printf("[WARN] Error stopping Slave Control Plane: %v\n", err)
+		}
+		return
+	}
 
 	var (
 		repos      *store.Repositories
@@ -150,6 +212,16 @@ func main() {
 				cfg.Password = *dbPass
 			case "db-sslmode":
 				cfg.SSLMode = *sslMode
+			case "db-pool-max-conns":
+				if *dbPoolMaxConns <= 0 || *dbPoolMaxConns > math.MaxInt32 {
+					log.Fatalf("[FATAL] Invalid --db-pool-max-conns value: %d", *dbPoolMaxConns)
+				}
+				cfg.PoolMaxConns = int32(*dbPoolMaxConns) // #nosec G115 - bounds checked against [1, math.MaxInt32]
+			case "db-pool-min-conns":
+				if *dbPoolMinConns < 0 || *dbPoolMinConns > math.MaxInt32 {
+					log.Fatalf("[FATAL] Invalid --db-pool-min-conns value: %d", *dbPoolMinConns)
+				}
+				cfg.PoolMinConns = int32(*dbPoolMinConns) // #nosec G115 - bounds checked against [0, math.MaxInt32]
 			}
 		})
 
@@ -206,12 +278,20 @@ func main() {
 	gatekeeper := scope.NewGatekeeper()
 	scopeSvc := scope.NewScopeService(repos.Scopes, gatekeeper)
 
-	tokenSigner, err := scope.GenerateTokenSigner()
+	tokenSigner, keySrc, err := scope.ResolveTokenSigner(*scopeKeyFile, *devMode)
 	if err != nil {
-		log.Fatalf("[FATAL] Failed to generate cryptographic scope token signer: %v", err)
+		log.Fatalf("[FATAL] Failed to resolve cryptographic scope token signer: %v", err)
+	}
+	log.Printf("[INFO] Master scope Ed25519 signing key loaded (%s) pubkey=%s\n", keySrc, tokenSigner.PublicKeyHex())
+	if *syncScopeKeys && repos.Scopes != nil {
+		if updated, syncErr := scopeSvc.SyncSigningPubkeys(ctx, tokenSigner.PublicKeyHex()); syncErr != nil {
+			log.Printf("[WARN] Failed synchronizing scopes.signing_pubkey: %v\n", syncErr)
+		} else if updated > 0 {
+			log.Printf("[INFO] Synchronized scopes.signing_pubkey across %d existing scope(s)\n", updated)
+		}
 	}
 
-	jobQueue := jobqueue.NewPriorityJobQueue(1000)
+	jobQueue := jobqueue.NewPriorityJobQueue(*jobQueueCap)
 
 	pubKey, privKey, err := protocol.GenerateEd25519KeyPair()
 	if err != nil {
@@ -242,10 +322,47 @@ func main() {
 		log.Fatalf("[FATAL] Failed to initialize validation orchestrator: %v", err)
 	}
 
+	var masterSrv *cluster.MasterServer
+	effectiveGRPCAddr := strings.TrimSpace(*grpcAddr)
+	if normalizedRole == "master" && effectiveGRPCAddr == "" {
+		effectiveGRPCAddr = ":9443"
+	}
+	if normalizedRole == "master" || effectiveGRPCAddr != "" {
+		tlsCfg := cluster.ResolveTLSConfig(*mtlsCA, *mtlsCert, *mtlsKey, *mtlsSrvName)
+		tlsCfg, err := cluster.ResolveOrInitDevPKI(tlsCfg, *mtlsAutoDir, "master")
+		if err != nil {
+			log.Fatalf("[FATAL] Master mTLS configuration failed (fail-closed): %v", err)
+		}
+		masterSrv, err = cluster.NewMasterServer(cluster.MasterConfig{
+			MasterID:         *masterID,
+			ListenAddr:       effectiveGRPCAddr,
+			TLS:              tlsCfg,
+			Repos:            repos,
+			ScopeSvc:         scopeSvc,
+			LedgerSvc:        ledgerSvc,
+			EvidenceIngester: evidenceIngester,
+			TokenSigner:      tokenSigner,
+			ScopeKeyFile:     *scopeKeyFile,
+			SyncScopeKeys:    *syncScopeKeys,
+			DBPort:           activePort,
+			CheckDB: func(c context.Context) bool {
+				return pinger == nil || pinger.Ping(c) == nil
+			},
+		})
+		if err != nil {
+			log.Fatalf("[FATAL] Failed to initialize Master cluster gRPC server: %v", err)
+		}
+		if err := masterSrv.Start(); err != nil {
+			log.Fatalf("[FATAL] Failed to start Master cluster gRPC server: %v", err)
+		}
+		log.Printf("[INFO] Master Control Plane gRPC mTLS cluster listening on %s (scope_pubkey=%x)\n",
+			masterSrv.Addr(), masterSrv.TokenSigner().PublicKey())
+	}
+
 	// 8. Initialize Bounded WorkerPool with Subnet Rate Limiting (Connecting Queue to Orchestrator)
 	rateLimiter := jobqueue.NewTargetLimiter(50.0, 10.0) // 50 burst capacity, 10 tokens/sec refill
 	workerPool, err := jobqueue.NewWorkerPool(jobqueue.WorkerPoolConfig{
-		NumWorkers: 16,
+		NumWorkers: *workerPoolSize,
 		Queue:      jobQueue,
 		Limiter:    rateLimiter,
 		Handler:    orch,
@@ -255,7 +372,7 @@ func main() {
 		log.Fatalf("[FATAL] Failed to initialize worker pool: %v", err)
 	}
 	workerPool.Start()
-	log.Println("[INFO] Worker pool initialized and started (16 concurrency workers)")
+	log.Printf("[INFO] Worker pool initialized and started (%d concurrency workers, queue_cap=%d)\n", *workerPoolSize, *jobQueueCap)
 
 	// 9. Discover and catalog plugins
 	pluginReg := pluginengine.NewPluginRegistry()
@@ -307,7 +424,16 @@ func main() {
 		pluginAPI := NewPluginAPI(pluginReg, pluginPipeline)
 		pluginAPI.RegisterRoutes(mux)
 
-		detectionAPI := NewDetectionAPI(nil, repos.Detections)
+		detEngine, detErrs := detection.NewEngineFromEnv()
+		for _, detErr := range detErrs {
+			log.Printf("[WARN] Detection provider initialization: %v\n", detErr)
+		}
+		if len(detEngine.Providers()) > 0 {
+			log.Printf("[INFO] Closed-loop detection providers registered: %v\n", detEngine.Providers())
+		} else {
+			log.Printf("[INFO] No closed-loop detection providers configured (fail-closed; set RICO_DETECTION_PROVIDER or provider credentials)\n")
+		}
+		detectionAPI := NewDetectionAPI(detEngine, repos.Detections)
 		detectionAPI.RegisterRoutes(mux)
 
 		httpServer = &http.Server{
@@ -328,6 +454,10 @@ func main() {
 
 	<-ctx.Done()
 	log.Println("[INFO] Received shutdown signal. Closing services gracefully.")
+
+	if masterSrv != nil {
+		masterSrv.Stop()
+	}
 
 	if dispatcher != nil {
 		_ = dispatcher.Stop()

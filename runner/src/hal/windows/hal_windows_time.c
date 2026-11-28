@@ -1,6 +1,16 @@
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
 #include "hal/rico_hal_time.h"
+#if defined(_WIN32)
 #include <windows.h>
+#else
+#include "hal/win32_compat_shim.h"
+#endif
 
 uint64_t rico_hal_get_monotonic_ms(void) {
     LARGE_INTEGER freq, counter;

@@ -43,3 +43,7 @@ graphify-out/
 .graphify/
 .agents/
 
+# Persistent Master Scope Signing Keys
+.rric00/
+
+

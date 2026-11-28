@@ -9,6 +9,7 @@
 #include "protocol.h"
 #include "scope.h"
 #include "hal/rico_hal.h"
+#include "test_http_mock.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -219,6 +220,77 @@ static void test_hal_monotonic_and_memory_zero_leak(void) {
     printf("  ✓ HAL monotonic time & secure zero zero-leak verified.\n");
 }
 
+
+static void test_batch3_catalog_probes_zero_leak(void) {
+    const char *under_vg = getenv("RICO_UNDER_VALGRIND");
+    bool is_vg = (under_vg != NULL && strcmp(under_vg, "1") == 0);
+    printf("[LIFECYCLE] Subsystem 6: Catalog (375 MITRE + 100 AppSec = 475 Native C Probes) %s Audit...\n",
+           is_vg ? "Valgrind Leak" : "Arena/Zero-Residue");
+
+    probe_engine_init();
+    size_t total = probe_engine_count();
+    printf("  -> Auditing %zu registered native C probes (%s)...\n",
+           total, is_vg ? "under Valgrind" : "standalone/ASan build; run 'make valgrind' under Valgrind");
+    assert(total >= 475);
+
+    test_http_mock_t http_mock;
+    assert(test_http_mock_start(&http_mock) == 0);
+    char params[160];
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%u,\"max_clock_skew_sec\":60}",
+             http_mock.port);
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 256 * 1024));
+    runner_register_arena(&arena);
+
+    for (size_t i = 0; i < total; i++) {
+        const rico_probe_def_t *def = probe_engine_get_by_index(i);
+        assert(def != NULL);
+        if (!probe_engine_is_supported_on_current_host(def)) {
+            continue;
+        }
+        arena.offset = 0;
+        char *out_json = NULL;
+        size_t out_len = 0;
+        int rc = probe_engine_execute(def->plugin_id, params, &arena, &out_json, &out_len);
+        assert(rc == 0);
+        assert(out_json != NULL);
+        assert(out_len > 0);
+        assert(strstr(out_json, "\"status\": \"SUCCESS\"") != NULL);
+        assert(strstr(out_json, "\"cleanup_success\": true") != NULL);
+        assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+    }
+
+    /* Multi-cycle stress check on Batch 3, Batch 4 & Batch 5 AD, Kerberos, Cloud, Archive & Obfuscation probes */
+    const char *b5_focus[] = {
+        "T1548.002", "T1547.002", "T1055.008", "T1574.006",
+        "T1134.001", "T1134.003", "T1040", "T1497.003", "T1218.004",
+        "T1558.001", "T1558.004", "T1550.002", "T1001.002", "T1568.002",
+        "T1573.001", "T1041", "T1486", "T1498.001", "T1613",
+        "T1578.004", "T1560.001", "T1560.002", "T1027.003", "T1003.006",
+        "T1074.001", "T1037.005"
+    };
+    for (int cycle = 0; cycle < 3; cycle++) {
+        for (size_t k = 0; k < sizeof(b5_focus) / sizeof(b5_focus[0]); k++) {
+            arena.offset = 0;
+            char *out_json = NULL;
+            size_t out_len = 0;
+            int rc = probe_engine_execute(b5_focus[k], params, &arena, &out_json, &out_len);
+            assert(rc == 0);
+            assert(out_json != NULL);
+            assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+        }
+    }
+
+    assert(runner_cleanup_verify_residual() == 0);
+    arena_destroy_and_wipe(&arena);
+    runner_register_arena(NULL);
+    test_http_mock_stop(&http_mock);
+    printf("  ✓ All %zu native C probes executed with %s and 0 residue.\n",
+           total, is_vg ? "0 bytes leaked (Valgrind)" : "0 arena leaks (lifecycle)");
+}
+
 int main(void) {
     printf("=================================================================\n");
     printf("  Rric00 Phase 12 Valgrind Comprehensive Lifecycle Verification\n");
@@ -229,6 +301,7 @@ int main(void) {
     test_protocol_framing_zero_leak();
     test_native_c_probe_execution_zero_leak();
     test_hal_monotonic_and_memory_zero_leak();
+    test_batch3_catalog_probes_zero_leak();
 
     // Final global residual audit
     int final_cleanup = runner_cleanup_verify_residual();

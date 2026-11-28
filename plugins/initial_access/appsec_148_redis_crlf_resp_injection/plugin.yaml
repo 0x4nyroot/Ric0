@@ -1,0 +1,63 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-appsec-148-redis_crlf_resp_injection"
+  name: "Redis / Memcached CRLF Command Injection via Header Canary"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Validates backend rejection of Redis/RESP protocol injection patterns in cache keys (%0D%0ASET%20canary%201)"
+  category: "Database & Injection Security"
+
+mitre_attack:
+  tactic: "TA0001 - Initial Access"
+  technique_id: "T1190"
+  matrix: "enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+
+parameters:
+  target_host:
+    type: "string"
+    default: "127.0.0.1"
+    description: "Target web server or API host"
+  target_port:
+    type: "integer"
+    default: 80
+    description: "Target HTTP/API service port"
+  target_path:
+    type: "string"
+    default: "/cache/lookup?key=user_123%0D%0ASET%20canary%201%0D%0A"
+    description: "Optional HTTP request path override (overrides api_prefix and default route)"
+  api_prefix:
+    type: "string"
+    default: ""
+    description: "Optional API prefix rewrite (e.g. /api or /v2 to rewrite /api/v1 or /api routes)"
+
+cleanup:
+  mandatory: true
+  action_type: "command"
+  description: "Read-only socket probe. Clears in-memory buffers."
+
+evidence_contract:
+  expected_keys:
+    - "target_path"
+    - "http_status"
+    - "verdict"
+    - "probe_id"
+  sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_appsec_148_redis_crlf_resp_injection"
+  source: "probe.c"

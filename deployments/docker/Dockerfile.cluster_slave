@@ -1,0 +1,32 @@
+# Multi-stage build for Rric00 Stateless Regional Slave Control Plane (Go)
+FROM golang:1.23-alpine AS builder
+
+RUN apk add --no-cache git gcc musl-dev
+
+WORKDIR /src/control-plane
+
+COPY control-plane/go.mod control-plane/go.sum* ./
+RUN go mod download
+
+COPY control-plane/ /src/control-plane/
+
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /bin/rico-server ./cmd/rico-server && \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /bin/rico ./cmd/rico
+
+FROM alpine:3.20
+
+RUN apk add --no-cache ca-certificates netcat-openbsd tzdata
+
+WORKDIR /app
+
+COPY --from=builder /bin/rico-server /app/rico-server
+COPY --from=builder /bin/rico /app/rico
+COPY plugins /app/plugins
+
+EXPOSE 8443 8444
+
+HEALTHCHECK --interval=5s --timeout=3s --retries=10 \
+    CMD nc -z 127.0.0.1 8443 || exit 1
+
+ENTRYPOINT ["/app/rico-server"]
+CMD ["--role=slave", "--wire-addr=:8443", "--ws-reverse=true", "--ws-addr=:8444"]

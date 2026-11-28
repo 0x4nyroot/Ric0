@@ -10,7 +10,9 @@
 #include <stdio.h>
 #include <signal.h>
 
-#if defined(_WIN32)
+#if defined(RICO_WIN32_SHIM_TEST)
+#include "hal/win32_compat_shim.h"
+#elif defined(_WIN32)
 #include <windows.h>
 #include <io.h>
 #include <process.h>
@@ -128,7 +130,7 @@ void runner_setup_watchdog(unsigned int timeout_seconds) {
 #endif
 }
 
-#if defined(__linux__) || !defined(_WIN32)
+#if (defined(__linux__) || !defined(_WIN32)) && !defined(RICO_WIN32_SHIM_TEST)
 static void cleanup_scan_dir_prefix(const char *dir_path, const char *prefix) {
     DIR *d = opendir(dir_path);
     if (!d) return;
@@ -187,14 +189,14 @@ static void cleanup_scan_dir_prefix_win(const wchar_t *dir_path, const wchar_t *
 
 int runner_cleanup_verify_residual(void) {
     int residual_errors = 0;
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(RICO_WIN32_SHIM_TEST)
     pid_t target_pid = g_tracked_child_pid;
 #endif
 
     // 1. Terminate tracked child process if alive and reap all children
     runner_terminate_tracked_child();
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
     if (g_tracked_child_pid != 0) {
         HANDLE h_proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)g_tracked_child_pid);
         if (h_proc != NULL) {

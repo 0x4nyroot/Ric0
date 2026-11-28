@@ -148,3 +148,55 @@ func TestJSONSchemaValidity(t *testing.T) {
 		t.Fatalf("unexpected schema title: %v", raw["title"])
 	}
 }
+
+func TestParseYAMLStrict_V31DualTierValid(t *testing.T) {
+	v31YAML := `
+schema_version: "3.1"
+metadata:
+  id: "plugin-weblogic-001-checkout_price_integrity"
+  name: "Checkout Price and Discount Integrity Validation"
+  version: "1.0.0"
+  author: "Rric00 Security Lab"
+  description: "Validates server-side authoritative price calculation across multi-step cart transitions."
+  category: "Web Business Logic"
+  domain_family: "weblogic"
+  execution_layer: "native_c_probe"
+
+mitre_attack:
+  tactic: "TA0001 - Initial Access"
+  technique_id: "T1190"
+  subtechnique_id: null
+  matrix: "Enterprise"
+
+requirements:
+  target_os: ["linux"]
+  architectures: ["x86_64"]
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 20
+  reversibility: "full"
+  impact_level: "low"
+  requires_network: true
+  safety_tier: "controlled_canary_rollback"
+  requires_scope_flag: "allow_controlled_mutation"
+  dry_run_supported: true
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Cancels canary checkout order and verifies zero residue."
+
+evidence_contract:
+  expected_keys: ["target_path", "http_status", "verdict", "probe_id"]
+  sha256_hashing: true
+  fp_fn_calibrated: true
+`
+	m, err := ValidateYAML([]byte(v31YAML))
+	if err != nil {
+		t.Fatalf("ValidateYAML failed on v3.1 manifest: %v", err)
+	}
+	if m.SchemaVersion != "3.1" || m.Metadata.DomainFamily != "weblogic" || m.SafetyContract.SafetyTier != "controlled_canary_rollback" {
+		t.Fatalf("unexpected v3.1 fields: %+v", m)
+	}
+}

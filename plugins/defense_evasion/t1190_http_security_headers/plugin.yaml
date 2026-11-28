@@ -48,3 +48,8 @@ evidence_contract:
     - "has_x_frame_options"
     - "has_x_content_type_options"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1190_headers"
+  source: "probe.c"

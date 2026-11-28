@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rric00/control-plane/internal/cluster"
 	"github.com/rric00/control-plane/internal/evidence"
 	"github.com/rric00/control-plane/internal/jobqueue"
 	"github.com/rric00/control-plane/internal/orchestrator"
@@ -32,10 +34,25 @@ var (
 	serverDBSSLMode  string
 	serverMigrate    bool
 	serverMigPath    string
-	serverHTTPAddr   string
-	serverWireAddr   string
-	serverPluginPath string
-	serverDevMode    bool
+	serverHTTPAddr      string
+	serverWireAddr      string
+	serverPluginPath    string
+	serverDevMode       bool
+	serverRole          string
+	serverGRPCAddr      string
+	serverMasterID      string
+	serverMasterAddr    string
+	serverZone          string
+	serverSlaveID       string
+	serverWSReverse     bool
+	serverWSAddr        string
+	serverMTLSCA        string
+	serverMTLSCert      string
+	serverMTLSKey       string
+	serverMTLSSrvName   string
+	serverAutoPKIDir    string
+	serverScopeKeyFile  string
+	serverSyncScopeKeys bool
 )
 
 var serverCmd = &cobra.Command{
@@ -64,12 +81,55 @@ func init() {
 	serverStartCmd.Flags().StringVar(&serverWireAddr, "wire-addr", ":8443", "TCP address for Wire Protocol v3 runner connections")
 	serverStartCmd.Flags().StringVar(&serverPluginPath, "plugins-path", "plugins", "Path to plugin catalog directory")
 	serverStartCmd.Flags().BoolVar(&serverDevMode, "dev", false, "Run in ephemeral zero-DB in-memory development mode")
+	serverStartCmd.Flags().StringVar(&serverRole, "role", "standalone", "Control plane cluster role: standalone, master, or slave")
+	serverStartCmd.Flags().StringVar(&serverGRPCAddr, "grpc-addr", "", "Master Cluster mTLS gRPC listen address (defaults to :9443 when --role master)")
+	serverStartCmd.Flags().StringVar(&serverMasterID, "master-id", "", "Master Control Plane node identifier")
+	serverStartCmd.Flags().StringVar(&serverMasterAddr, "master-addr", "127.0.0.1:9443", "Master gRPC mTLS address (used when --role slave)")
+	serverStartCmd.Flags().StringVar(&serverZone, "zone", "dmz-a", "Regional Slave zone identifier (used when --role slave)")
+	serverStartCmd.Flags().StringVar(&serverSlaveID, "slave-id", "", "Slave Control Plane identifier (used when --role slave)")
+	serverStartCmd.Flags().BoolVar(&serverWSReverse, "ws-reverse", false, "Enable WebSocket reverse gateway in slave mode")
+	serverStartCmd.Flags().StringVar(&serverWSAddr, "ws-addr", ":8444", "WebSocket reverse gateway listen address")
+	serverStartCmd.Flags().StringVar(&serverMTLSCA, "mtls-ca", "", "Path to cluster CA certificate PEM (or RICO_MTLS_CA)")
+	serverStartCmd.Flags().StringVar(&serverMTLSCert, "mtls-cert", "", "Path to node mTLS certificate PEM (or RICO_MTLS_CERT)")
+	serverStartCmd.Flags().StringVar(&serverMTLSKey, "mtls-key", "", "Path to node mTLS private key PEM (or RICO_MTLS_KEY)")
+	serverStartCmd.Flags().StringVar(&serverMTLSSrvName, "mtls-server-name", "", "Expected Master gRPC TLS server name")
+	serverStartCmd.Flags().StringVar(&serverAutoPKIDir, "mtls-auto-gen-dir", "", "Optional dev directory to auto-generate mTLS PKI")
+	serverStartCmd.Flags().StringVar(&serverScopeKeyFile, "scope-key-file", "", "Persistent Ed25519 master scope signing key path (or RICO_SCOPE_KEY_FILE)")
+	serverStartCmd.Flags().BoolVar(&serverSyncScopeKeys, "sync-scope-keys", true, "Synchronize Master Ed25519 public key into scopes.signing_pubkey on boot")
 
 	serverCmd.AddCommand(serverStartCmd)
 	rootCmd.AddCommand(serverCmd)
 }
 
 func runServerStart() error {
+	role := strings.ToLower(strings.TrimSpace(serverRole))
+	if role == "" {
+		role = "standalone"
+	}
+	if role != "standalone" && role != "master" && role != "slave" {
+		return fmt.Errorf("invalid --role %q (expected standalone, master, or slave)", serverRole)
+	}
+
+	if role == "slave" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		tlsCfg := cluster.ResolveTLSConfig(serverMTLSCA, serverMTLSCert, serverMTLSKey, serverMTLSSrvName)
+		var err error
+		tlsCfg, err = cluster.ResolveOrInitDevPKI(tlsCfg, serverAutoPKIDir, "slave")
+		if err != nil {
+			return fmt.Errorf("slave mTLS configuration failed (fail-closed): %w", err)
+		}
+		return startAndWaitSlave(ctx, cluster.SlaveConfig{
+			SlaveID:                serverSlaveID,
+			Zone:                   serverZone,
+			MasterAddr:             serverMasterAddr,
+			TLS:                    tlsCfg,
+			WireListenAddr:         serverWireAddr,
+			EnableWebSocketGateway: serverWSReverse,
+			WebSocketListenAddr:    serverWSAddr,
+		})
+	}
+
 	if !quiet {
 		fmt.Println(banner)
 	}
@@ -187,9 +247,17 @@ func runServerStart() error {
 	// 5. Wire Protocol Dispatcher & Orchestrator
 	gatekeeper := scope.NewGatekeeper()
 	scopeSvc := scope.NewScopeService(repos.Scopes, gatekeeper)
-	tokenSigner, err := scope.GenerateTokenSigner()
+	tokenSigner, keySrc, err := scope.ResolveTokenSigner(serverScopeKeyFile, serverDevMode)
 	if err != nil {
-		return fmt.Errorf("failed generating token signer: %w", err)
+		return fmt.Errorf("failed resolving persistent scope signing key: %w", err)
+	}
+	log.Printf("[INFO] Master scope Ed25519 signing key loaded (%s) pubkey=%s\n", keySrc, tokenSigner.PublicKeyHex())
+	if serverSyncScopeKeys && repos.Scopes != nil {
+		if updated, syncErr := scopeSvc.SyncSigningPubkeys(context.Background(), tokenSigner.PublicKeyHex()); syncErr != nil {
+			log.Printf("[WARN] Failed synchronizing scopes.signing_pubkey: %v\n", syncErr)
+		} else if updated > 0 {
+			log.Printf("[INFO] Synchronized scopes.signing_pubkey across %d existing scope(s)\n", updated)
+		}
 	}
 
 	jobQueue := jobqueue.NewPriorityJobQueue(1000)
@@ -219,6 +287,43 @@ func runServerStart() error {
 	})
 	if err != nil {
 		return fmt.Errorf("failed initializing orchestrator: %w", err)
+	}
+
+	var masterSrv *cluster.MasterServer
+	grpcAddr := strings.TrimSpace(serverGRPCAddr)
+	if role == "master" && grpcAddr == "" {
+		grpcAddr = ":9443"
+	}
+	if role == "master" || grpcAddr != "" {
+		tlsCfg := cluster.ResolveTLSConfig(serverMTLSCA, serverMTLSCert, serverMTLSKey, serverMTLSSrvName)
+		tlsCfg, tlsErr := cluster.ResolveOrInitDevPKI(tlsCfg, serverAutoPKIDir, "master")
+		if tlsErr != nil {
+			return fmt.Errorf("master mTLS configuration failed (fail-closed): %w", tlsErr)
+		}
+		masterSrv, err = cluster.NewMasterServer(cluster.MasterConfig{
+			MasterID:         serverMasterID,
+			ListenAddr:       grpcAddr,
+			TLS:              tlsCfg,
+			Repos:            repos,
+			ScopeSvc:         scopeSvc,
+			LedgerSvc:        ledgerSvc,
+			EvidenceIngester: evidenceIngester,
+			TokenSigner:      tokenSigner,
+			ScopeKeyFile:     serverScopeKeyFile,
+			SyncScopeKeys:    serverSyncScopeKeys,
+			DBPort:           port,
+			CheckDB: func(c context.Context) bool {
+				return pinger == nil || pinger(c) == nil
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("failed initializing Master cluster gRPC server: %w", err)
+		}
+		if err := masterSrv.Start(); err != nil {
+			return fmt.Errorf("failed starting Master cluster gRPC server: %w", err)
+		}
+		log.Printf("[INFO] Master Control Plane gRPC mTLS cluster listening on %s (scope_pubkey=%x)\n",
+			masterSrv.Addr(), masterSrv.TokenSigner().PublicKey())
 	}
 
 	// 6. Plugin Catalog Discovery
@@ -275,6 +380,9 @@ func runServerStart() error {
 	<-ctx.Done()
 	log.Println("[INFO] Shutdown signal received. Terminating services gracefully...")
 
+	if masterSrv != nil {
+		masterSrv.Stop()
+	}
 	if dispatcher != nil {
 		_ = dispatcher.Stop()
 	}

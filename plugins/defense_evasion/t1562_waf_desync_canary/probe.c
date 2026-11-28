@@ -12,9 +12,11 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/types.h>
+#if !defined(_WIN32)
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#endif
 
 #include "rico_probe.h"
 
@@ -88,12 +90,13 @@ static int probe_t1562_desync_execute(rico_probe_ctx_t *ctx) {
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"desync_prevented\":%s,\"http_status\":%d,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, desync_prevented ? "true" : "false", http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"desync_prevented\":%s,\"http_status\":%d,\"verdict\":\"%s\",\"status\":\"%s\"}",
+             target_host, target_port, desync_prevented ? "true" : "false", http_status, verdict,
+             (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? "FAILED" : "EVALUATED");
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "HTTP desync defense evaluated: %s", verdict);
-    return RICO_PROBE_OK;
+    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
 static int probe_t1562_desync_gather_evidence(rico_probe_ctx_t *ctx) {
@@ -116,7 +119,7 @@ static int probe_t1562_desync_verify_zero_residue(rico_probe_ctx_t *ctx) {
 const rico_probe_def_t g_probe_t1562_desync = {
     .plugin_id           = "plugin-mitre-t1562-waf-desync",
     .name                = "HTTP Request Smuggling & Desynchronization Defense Canary",
-    .technique_id        = "T1562.001",
+    .technique_id        = "T1562",
     .tactic              = "defense_evasion",
     .description         = "In-memory atomic probe verifying reverse proxy handling of ambiguous Content-Length / Transfer-Encoding headers",
     .version             = "1.0.0",

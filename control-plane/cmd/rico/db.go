@@ -191,12 +191,16 @@ func handleDBStatus() error {
 		if wErr == nil {
 			wCtx, wCancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer wCancel()
-			exists, err := wClient.RawClient().BucketExists(wCtx, wormCfg.Bucket)
-			if err == nil {
+			// Validate genuine S3 / MinIO connectivity by listing buckets or checking health
+			// Note: A foreign HTTP service returning 404 can fool BucketExists into returning exists=false, err=nil.
+			// ListBuckets verifies valid S3 XML response protocol.
+			_, listErr := wClient.RawClient().ListBuckets(wCtx)
+			if listErr == nil {
+				exists, _ := wClient.RawClient().BucketExists(wCtx, wormCfg.Bucket)
 				fmt.Printf("[STATUS] MinIO WORM Vault (Endpoint: %s): Connected (Bucket: %s, Exists: %t, LockMode: COMPLIANCE)\n",
 					wormCfg.Endpoint, wormCfg.Bucket, exists)
 			} else {
-				fmt.Printf("[STATUS] MinIO WORM Vault (Endpoint: %s): Reachable (Bucket check: %v)\n", wormCfg.Endpoint, err)
+				fmt.Printf("[STATUS] MinIO WORM Vault (Endpoint: %s): Disconnected / Invalid S3 Protocol (%v)\n", wormCfg.Endpoint, listErr)
 			}
 		} else {
 			fmt.Printf("[STATUS] MinIO WORM Vault: %v\n", wErr)

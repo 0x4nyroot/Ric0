@@ -12,6 +12,9 @@ type MitreTechniqueCatalogEntry struct {
 	DefaultReversibility string `json:"default_reversibility"`
 	PrivilegesRequired   string `json:"privileges_required"`
 	Phase                string `json:"phase"`
+	DomainFamily         string `json:"domain_family,omitempty"`
+	ExecutionLayer       string `json:"execution_layer,omitempty"`
+	SafetyTier           string `json:"safety_tier,omitempty"`
 }
 
 // Phase14ACatalog contains the 25 new enterprise MITRE ATT&CK validation techniques
@@ -92,7 +95,7 @@ var Phase14ACatalog = map[string]MitreTechniqueCatalogEntry{
 		TechniqueID:          "T1543.001",
 		Tactic:               "TA0004",
 		TacticName:           "TA0004 - Privilege Escalation",
-		Name:                 "Windows Service Binary & DACL Hijack Audit",
+		Name:                 "Launch Agent and User Daemon Persistence Audit Probe",
 		Category:             "Privilege Escalation",
 		DefaultReversibility: "read_only",
 		PrivilegesRequired:   "user",
@@ -1395,24 +1398,168 @@ func GetPhase16Technique(techniqueID string) (MitreTechniqueCatalogEntry, bool) 
 var (
 	unifiedCatalog     map[string]MitreTechniqueCatalogEntry
 	unifiedCatalogOnce sync.Once
+
+	// nativeCExtraTechniques lists the compiled native C probe technique IDs
+	// registered in runner/src/probe_catalog_all.c outside Batch1/2/3/4/5 and AppSecCatalog.
+	nativeCExtraTechniques = map[string]bool{
+		"T1046":     true, // Phase14B: web banner disclosure
+		"T1059":     true, // Baseline HTTP/WSGI probe
+		"T1071.001": true, // Phase14B: host header injection
+		"T1082":     true, // Runner inline sysinfo fallback probe
+		"T1110":     true, // Baseline HTTP login rate limiting
+		"T1190":     true, // Phase16: HTTP WAF/traversal/security header probes
+		"T1505":     true, // Baseline HTTP webshell lifecycle
+		"T1539":     true, // Phase16: session cookie flags
+		"T1552.005": true, // Phase14A: cloud IMDS SSRF
+		"T1557.002": true, // Phase17: HSTS preload / ARP spoofing HTTP audit
+		"T1562":     true, // Baseline HTTP WAF desync canary
+		"T1592.004": true, // Baseline HTTP CORS policy audit
+	}
+
+	// BaselineCatalog registers the 6 compiled baseline native C probes whose
+	// technique IDs are outside Batch1-5 and Phase14/16/17 maps so they are
+	// discoverable through GetUnifiedCatalog, rico_plugin_catalog, and rico_plugin_info.
+	BaselineCatalog = map[string]MitreTechniqueCatalogEntry{
+		"T1082": {
+			TechniqueID:          "T1082",
+			Tactic:               "TA0007",
+			TacticName:           "TA0007 - Discovery",
+			Name:                 "System Information Discovery Validation",
+			Category:             "Discovery",
+			DefaultReversibility: "full",
+			PrivilegesRequired:   "user",
+			Phase:                "Baseline",
+		},
+		"T1059": {
+			TechniqueID:          "T1059",
+			Tactic:               "TA0002",
+			TacticName:           "TA0002 - Execution",
+			Name:                 "Python Web Server Environment & Secret Exposure Audit",
+			Category:             "Execution",
+			DefaultReversibility: "read_only",
+			PrivilegesRequired:   "user",
+			Phase:                "Baseline",
+		},
+		"T1110": {
+			TechniqueID:          "T1110",
+			Tactic:               "TA0006",
+			TacticName:           "TA0006 - Credential Access",
+			Name:                 "Web Authentication Rate Limiting & 429 Throttle Audit",
+			Category:             "Credential Access",
+			DefaultReversibility: "read_only",
+			PrivilegesRequired:   "user",
+			Phase:                "Baseline",
+		},
+		"T1505": {
+			TechniqueID:          "T1505",
+			Tactic:               "TA0003",
+			TacticName:           "TA0003 - Persistence",
+			Name:                 "Web Shell In-Situ Creation & Zero-Residue Rollback Validation",
+			Category:             "Persistence",
+			DefaultReversibility: "full",
+			PrivilegesRequired:   "user",
+			Phase:                "Baseline",
+		},
+		"T1562": {
+			TechniqueID:          "T1562",
+			Tactic:               "TA0005",
+			TacticName:           "TA0005 - Defense Evasion",
+			Name:                 "HTTP Request Smuggling & Desynchronization Defense Canary",
+			Category:             "Defense Evasion",
+			DefaultReversibility: "read_only",
+			PrivilegesRequired:   "user",
+			Phase:                "Baseline",
+		},
+		"T1592.004": {
+			TechniqueID:          "T1592.004",
+			Tactic:               "TA0007",
+			TacticName:           "TA0007 - Discovery",
+			Name:                 "Cross-Origin Resource Sharing (CORS) Misconfiguration Audit",
+			Category:             "Discovery",
+			DefaultReversibility: "read_only",
+			PrivilegesRequired:   "user",
+			Phase:                "Baseline",
+		},
+	}
 )
 
-// GetUnifiedCatalog returns the merged enterprise MITRE ATT&CK catalog (350 techniques)
-// spanning Phase 14A, Phase 14B, Phase 16, and Phase 17.
+// IsNativeCProbe returns true only when id corresponds to a technique or AppSec
+// plugin actually compiled into runner/src/probe_catalog_all.c.
+func IsNativeCProbe(id string) bool {
+	if IsBatch1Technique(id) || IsBatch2Technique(id) || IsBatch3Technique(id) || IsBatch4Technique(id) || IsBatch5Technique(id) || IsBatch6Technique(id) {
+		return true
+	}
+	if _, ok := AppSecCatalog[id]; ok {
+		return true
+	}
+	return nativeCExtraTechniques[id]
+}
+
+// GetUnifiedCatalog returns the merged enterprise catalog spanning compiled
+// Batch 1-6, AppSec (400 probes), Baseline, and Phase 14A/14B/16/17 metadata. Compiled batches take
+// precedence over earlier phase stubs when technique IDs overlap.
 func GetUnifiedCatalog() map[string]MitreTechniqueCatalogEntry {
 	unifiedCatalogOnce.Do(func() {
-		unifiedCatalog = make(map[string]MitreTechniqueCatalogEntry, 350)
-		for k, v := range Phase14ACatalog {
+		unifiedCatalog = make(map[string]MitreTechniqueCatalogEntry, 900)
+		// Insert verified compiled native C catalogs first so later phase stubs
+		// do not shadow Batch metadata or misattribute Phase names.
+		for k, v := range Batch6Catalog {
 			unifiedCatalog[k] = v
 		}
-		for k, v := range Phase14BCatalog {
-			unifiedCatalog[k] = v
+		for k, v := range Batch5Catalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range Batch4Catalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range Batch3Catalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range Batch2Catalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range Batch1Catalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range AppSecCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range BaselineCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
 		}
 		for k, v := range Phase16Catalog {
-			unifiedCatalog[k] = v
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range Phase14BCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range Phase14ACatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
 		}
 		for k, v := range Phase17Catalog {
-			unifiedCatalog[k] = v
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
 		}
 	})
 	return unifiedCatalog
@@ -1425,3 +1572,15 @@ func GetCatalogTechnique(techniqueID string) (MitreTechniqueCatalogEntry, bool) 
 	return entry, ok
 }
 
+// CountNativeCProbes returns the authoritative count of compiled native C probes
+// registered in the unified catalog.
+func CountNativeCProbes() int {
+	catalog := GetUnifiedCatalog()
+	count := 0
+	for id := range catalog {
+		if IsNativeCProbe(id) {
+			count++
+		}
+	}
+	return count
+}

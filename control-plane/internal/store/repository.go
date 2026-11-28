@@ -51,6 +51,8 @@ type ScopeRepository interface {
 	Create(ctx context.Context, scope *Scope) (*Scope, error)
 	GetByID(ctx context.Context, id string) (*Scope, error)
 	GetByWorkspaceID(ctx context.Context, workspaceID string) ([]Scope, error)
+	List(ctx context.Context) ([]Scope, error)
+	UpdateSigningPubkey(ctx context.Context, id string, signingPubkey string) error
 	Delete(ctx context.Context, id string) error
 }
 

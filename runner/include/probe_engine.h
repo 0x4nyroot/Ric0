@@ -11,7 +11,7 @@
 #define PROBE_ENGINE_MAX_REGISTRY 1024
 
 /* Output buffer size allocated from arena for probe execution JSON */
-#define PROBE_ENGINE_MAX_OUTPUT_BYTES (64 * 1024)
+#define PROBE_ENGINE_MAX_OUTPUT_BYTES ((size_t)64U * 1024U)
 
 /**
  * Initializes the C Probe Engine and loads built-in MITRE ATT&CK probes.

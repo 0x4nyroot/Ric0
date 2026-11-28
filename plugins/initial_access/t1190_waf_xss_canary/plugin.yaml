@@ -48,3 +48,8 @@ evidence_contract:
     - "waf_verdict"
     - "canary_payload"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1190_waf_xss"
+  source: "probe.c"

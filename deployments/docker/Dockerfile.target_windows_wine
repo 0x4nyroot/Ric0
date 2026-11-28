@@ -24,8 +24,8 @@ RUN wineboot -i
 COPY runner/ /app/runner/
 COPY plugins/ /app/plugins/
 
-# Cross-compile Windows Runner executable
-RUN make -C /app/runner clean && make -C /app/runner windows
+# Cross-compile Windows Runner executable and stage at /tmp/rico_runner.exe
+RUN make -C /app/runner clean && make -C /app/runner windows && cp /app/runner/bin/rico_runner.exe /tmp/rico_runner.exe && chmod 0755 /tmp/rico_runner.exe
 
 ENV RICO_SERVER_HOST=rico-control-plane \
     RICO_SERVER_PORT=8443

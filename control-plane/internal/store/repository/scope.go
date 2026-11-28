@@ -186,6 +186,57 @@ func (r *pgScopeRepo) GetByWorkspaceID(ctx context.Context, workspaceID string) 
 	return scopes, nil
 }
 
+// List retrieves all authorized scopes across all workspaces ordered by creation time.
+func (r *pgScopeRepo) List(ctx context.Context) ([]store.Scope, error) {
+	query := `
+		SELECT id, workspace_id, name, allowed_cidrs, blacklisted_ips,
+		       window_start, window_end, signing_pubkey, created_at
+		FROM scopes
+		ORDER BY created_at ASC;
+	`
+
+	rows, err := r.db.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list scopes: %w", err)
+	}
+	defer rows.Close()
+
+	scopes := make([]store.Scope, 0)
+	for rows.Next() {
+		sc, err := scanScopeRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("failed to scan scope row: %w", err)
+		}
+		scopes = append(scopes, *sc)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error reading scope rows: %w", err)
+	}
+
+	return scopes, nil
+}
+
+// UpdateSigningPubkey updates the Ed25519 master verification public key stored on a scope.
+func (r *pgScopeRepo) UpdateSigningPubkey(ctx context.Context, id string, signingPubkey string) error {
+	if !store.IsValidUUID(id) {
+		return fmt.Errorf("%w: invalid UUID '%s'", store.ErrValidation, id)
+	}
+	if signingPubkey == "" {
+		return fmt.Errorf("%w: signing_pubkey cannot be empty", store.ErrValidation)
+	}
+
+	query := `UPDATE scopes SET signing_pubkey = $2 WHERE id = $1;`
+	tag, err := r.db.Exec(ctx, query, id, signingPubkey)
+	if err != nil {
+		return fmt.Errorf("failed to update scope signing_pubkey: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
 // Delete removes a scope by its UUID.
 func (r *pgScopeRepo) Delete(ctx context.Context, id string) error {
 	if !store.IsValidUUID(id) {

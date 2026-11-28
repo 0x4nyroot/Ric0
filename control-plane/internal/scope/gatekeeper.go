@@ -32,14 +32,17 @@ func ParsePortRange(s string) (PortRange, error) {
 		if err != nil || p == 0 {
 			return PortRange{}, fmt.Errorf("invalid port '%s'", s)
 		}
-		return PortRange{Start: uint16(p), End: uint16(p)}, nil
+		p16 := uint16(p) // #nosec G115 - ParseUint bitSize=16
+		return PortRange{Start: p16, End: p16}, nil
 	} else if len(parts) == 2 {
 		start, err1 := strconv.ParseUint(strings.TrimSpace(parts[0]), 10, 16)
 		end, err2 := strconv.ParseUint(strings.TrimSpace(parts[1]), 10, 16)
 		if err1 != nil || err2 != nil || start == 0 || end == 0 || start > end {
 			return PortRange{}, fmt.Errorf("invalid port range '%s'", s)
 		}
-		return PortRange{Start: uint16(start), End: uint16(end)}, nil
+		start16 := uint16(start) // #nosec G115 - ParseUint bitSize=16
+		end16 := uint16(end)     // #nosec G115 - ParseUint bitSize=16
+		return PortRange{Start: start16, End: end16}, nil
 	}
 
 	return PortRange{}, fmt.Errorf("invalid port range syntax '%s'", s)
@@ -78,18 +81,19 @@ func ParseTargetSpecification(specStr string) (TargetSpecification, error) {
 			return TargetSpecification{}, fmt.Errorf("invalid port in target specification: '%s'", portStr)
 		}
 
+		portU16 := uint16(portVal) // #nosec G115 - ParseUint bitSize=16
 		parsedIP := net.ParseIP(host)
 		if parsedIP != nil {
 			return TargetSpecification{
 				IP:       host,
-				Port:     uint16(portVal),
+				Port:     portU16,
 				Protocol: proto,
 			}, nil
 		}
 		// Host is domain name
 		return TargetSpecification{
 			Domain:   host,
-			Port:     uint16(portVal),
+			Port:     portU16,
 			Protocol: proto,
 		}, nil
 	}

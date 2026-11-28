@@ -12,11 +12,15 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include "hal/win32_compat_shim.h"
+#endif
 static inline void rico_hal_secure_zero(void *ptr, size_t len) {
     if (ptr && len > 0) {
         SecureZeroMemory(ptr, len);

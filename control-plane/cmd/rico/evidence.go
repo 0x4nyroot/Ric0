@@ -322,7 +322,7 @@ func handleEvidenceExport(args []string) error {
 	}
 
 	if outFile != "" {
-		if err := os.WriteFile(outFile, dossierJSON, 0644); err != nil {
+		if err := os.WriteFile(outFile, dossierJSON, 0o600); err != nil {
 			return fmt.Errorf("failed writing dossier to '%s': %w", outFile, err)
 		}
 		fmt.Printf("✅ Merkle Evidence Dossier exported successfully to: %s\n", outFile)

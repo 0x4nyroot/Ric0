@@ -1,12 +1,22 @@
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
 
 #include "hal/rico_hal_net.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#else
+#include "hal/win32_compat_shim.h"
+#endif
 
 #if defined(_MSC_VER)
 #pragma comment(lib, "ws2_32.lib")
@@ -86,10 +96,10 @@ rico_socket_t rico_hal_socket_connect(const char *ip, uint16_t port, uint32_t ti
             tv.tv_sec = (long)(timeout_ms / 1000);
             tv.tv_usec = (long)((timeout_ms % 1000) * 1000);
 
-            int sr = select(0, NULL, &write_fds, &err_fds, &tv);
+            int sr = select((int)sock + 1, NULL, &write_fds, &err_fds, &tv);
             if (sr > 0 && FD_ISSET(sock, &write_fds) && !FD_ISSET(sock, &err_fds)) {
                 int so_error = 0;
-                int len = sizeof(so_error);
+                socklen_t len = (socklen_t)sizeof(so_error);
                 if (getsockopt(sock, SOL_SOCKET, SO_ERROR, (char *)&so_error, &len) == 0 && so_error == 0) {
                     /* Başarılı bağlantı */
                     break;
@@ -121,7 +131,7 @@ int rico_hal_socket_send(rico_socket_t s, const void *buf, size_t len) {
         tv.tv_sec = 5;
         tv.tv_usec = 0;
 
-        int sr = select(0, NULL, &write_fds, NULL, &tv);
+        int sr = select((int)s + 1, NULL, &write_fds, NULL, &tv);
         if (sr <= 0) {
             return -1; /* Zaman aşımı veya soket hatası */
         }
@@ -159,7 +169,7 @@ int rico_hal_socket_recv(rico_socket_t s, void *buf, size_t len) {
         tv.tv_sec = 5;
         tv.tv_usec = 0;
 
-        int sr = select(0, &read_fds, NULL, NULL, &tv);
+        int sr = select((int)s + 1, &read_fds, NULL, NULL, &tv);
         if (sr <= 0) {
             return -1; /* Zaman aşımı veya soket hatası */
         }

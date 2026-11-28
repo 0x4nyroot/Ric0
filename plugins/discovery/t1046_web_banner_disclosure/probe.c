@@ -12,9 +12,11 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/types.h>
+#if !defined(_WIN32)
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#endif
 
 #include "rico_probe.h"
 
@@ -71,7 +73,7 @@ static int probe_t1046_banner_execute(rico_probe_ctx_t *ctx) {
                     if (srv) {
                         srv += 7;
                         while (*srv == ' ') srv++;
-                        char *eol = strpbrk(srv, "\r\n");
+                        const char *eol = strpbrk(srv, "\r\n");
                         if (eol) {
                             size_t l = (size_t)(eol - srv);
                             if (l >= sizeof(server_banner)) l = sizeof(server_banner) - 1;
@@ -84,7 +86,7 @@ static int probe_t1046_banner_execute(rico_probe_ctx_t *ctx) {
                     if (xpow) {
                         xpow += 13;
                         while (*xpow == ' ') xpow++;
-                        char *eol = strpbrk(xpow, "\r\n");
+                        const char *eol = strpbrk(xpow, "\r\n");
                         if (eol) {
                             size_t l = (size_t)(eol - xpow);
                             if (l >= sizeof(powered_by)) l = sizeof(powered_by) - 1;
@@ -104,12 +106,13 @@ static int probe_t1046_banner_execute(rico_probe_ctx_t *ctx) {
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"server_banner\":\"%s\",\"x_powered_by\":\"%s\",\"version_leaked\":%s,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, server_banner, powered_by, version_leaked ? "true" : "false", verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"server_banner\":\"%s\",\"x_powered_by\":\"%s\",\"version_leaked\":%s,\"verdict\":\"%s\",\"status\":\"%s\"}",
+             target_host, target_port, server_banner, powered_by, version_leaked ? "true" : "false", verdict,
+             (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? "FAILED" : "EVALUATED");
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Server banner exposure evaluated: %s", verdict);
-    return RICO_PROBE_OK;
+    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
 static int probe_t1046_banner_gather_evidence(rico_probe_ctx_t *ctx) {

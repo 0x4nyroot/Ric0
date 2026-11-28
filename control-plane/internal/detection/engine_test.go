@@ -173,3 +173,71 @@ func TestDetectionEngine_ValidationFailures(t *testing.T) {
 		t.Fatal("expected error for missing StartTime, got nil")
 	}
 }
+
+type deterministicStubProvider struct {
+	name  detection.SourceType
+	delay time.Duration
+	recs  []detection.DetectionRecord
+}
+
+func (p *deterministicStubProvider) Name() detection.SourceType { return p.name }
+func (p *deterministicStubProvider) Ping(context.Context) error { return nil }
+func (p *deterministicStubProvider) QueryDetections(ctx context.Context, _ detection.DetectionQuery) ([]detection.DetectionRecord, error) {
+	if p.delay > 0 {
+		time.Sleep(p.delay)
+	}
+	out := make([]detection.DetectionRecord, len(p.recs))
+	copy(out, p.recs)
+	return out, nil
+}
+
+func TestDetectionEngine_CorrelateDeterministicOrderingAndHash(t *testing.T) {
+	now := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+	run := func(delayA, delayB time.Duration) *detection.CorrelationSummary {
+		eng := detection.NewEngine()
+		eng.RegisterProvider(&deterministicStubProvider{
+			name:  detection.SourceCrowdStrike,
+			delay: delayA,
+			recs: []detection.DetectionRecord{
+				{ID: "cs-2", RunID: "run-det-1", Source: detection.SourceCrowdStrike, AlertID: "B-2", Severity: "HIGH", Verdict: detection.VerdictBlocked, LatencyMs: 40, DetectedAt: now},
+				{ID: "cs-1", RunID: "run-det-1", Source: detection.SourceCrowdStrike, AlertID: "A-1", Severity: "MEDIUM", Verdict: detection.VerdictDetected, LatencyMs: 20, DetectedAt: now},
+			},
+		})
+		eng.RegisterProvider(&deterministicStubProvider{
+			name:  detection.SourceDefenderIdentity,
+			delay: delayB,
+			recs: []detection.DetectionRecord{
+				{ID: "mdi-1", RunID: "run-det-1", Source: detection.SourceDefenderIdentity, AlertID: "Z-1", Severity: "CRITICAL", Verdict: detection.VerdictBlocked, LatencyMs: 15, DetectedAt: now},
+			},
+		})
+		sum, err := eng.Correlate(context.Background(), detection.DetectionQuery{
+			RunID:       "run-det-1",
+			TechniqueID: "T1558.003",
+			StartTime:   now.Add(-time.Minute),
+			EndTime:     now,
+		})
+		if err != nil {
+			t.Fatalf("Correlate failed: %v", err)
+		}
+		return sum
+	}
+
+	baseline := run(15*time.Millisecond, 1*time.Millisecond)
+	for i := 0; i < 8; i++ {
+		var cur *detection.CorrelationSummary
+		if i%2 == 0 {
+			cur = run(1*time.Millisecond, 15*time.Millisecond)
+		} else {
+			cur = run(12*time.Millisecond, 2*time.Millisecond)
+		}
+		if cur.DossierHash != baseline.DossierHash {
+			t.Fatalf("iter %d: nondeterministic DossierHash %s != baseline %s", i, cur.DossierHash, baseline.DossierHash)
+		}
+		if len(cur.ProvidersQueried) != 2 || cur.ProvidersQueried[0] != detection.SourceCrowdStrike || cur.ProvidersQueried[1] != detection.SourceDefenderIdentity {
+			t.Fatalf("iter %d: expected sorted ProvidersQueried, got %v", i, cur.ProvidersQueried)
+		}
+		if len(cur.Records) != 3 || cur.Records[0].AlertID != "A-1" || cur.Records[1].AlertID != "B-2" || cur.Records[2].AlertID != "Z-1" {
+			t.Fatalf("iter %d: unexpected record ordering %+v", i, cur.Records)
+		}
+	}
+}

@@ -1,0 +1,274 @@
+#define _POSIX_C_SOURCE 200809L
+#include "rico_probe_v4.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+static bool v4_has_ctrl_or_crlf(const char *s) {
+    if (!s) return false;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if (*p == '\r' || *p == '\n' || (*p < 0x20 && *p != '\t')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool v4_strncaseeq(const char *a, const char *b, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) {
+            return false;
+        }
+        if (a[i] == '\0') return true;
+    }
+    return true;
+}
+
+bool rico_v4_classify_fail_closed_http(
+    int http_status,
+    bool is_rate_limit_probe,
+    bool requires_auth_context,
+    char *verdict_out,
+    size_t verdict_cap)
+{
+    if (!verdict_out || verdict_cap == 0) {
+        return false;
+    }
+    if (http_status == 404) {
+        snprintf(verdict_out, verdict_cap, "%s", RICO_VERDICT_ENDPOINT_NOT_FOUND_404);
+        return true;
+    }
+    if (http_status == 429 && !is_rate_limit_probe) {
+        snprintf(verdict_out, verdict_cap, "%s", RICO_VERDICT_RATE_LIMITED_429);
+        return true;
+    }
+    if (http_status == 422) {
+        snprintf(verdict_out, verdict_cap, "%s", RICO_VERDICT_SCHEMA_REJECTED_422);
+        return true;
+    }
+    if (http_status == 401 && requires_auth_context) {
+        snprintf(verdict_out, verdict_cap, "%s", RICO_VERDICT_AUTH_REQUIRED_401);
+        return true;
+    }
+    return false;
+}
+
+int rico_session_init(
+    rico_http_session_t *sess,
+    const char *target_host,
+    int target_port,
+    bool use_tls,
+    uint32_t timeout_sec)
+{
+    if (!sess || !target_host || target_host[0] == '\0' || target_port <= 0 || target_port > 65535) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    if (target_port == 5432 || v4_has_ctrl_or_crlf(target_host)) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    memset(sess, 0, sizeof(*sess));
+    snprintf(sess->target_host, sizeof(sess->target_host), "%s", target_host);
+    sess->target_port = target_port;
+    sess->use_tls = use_tls;
+    sess->timeout_sec = (timeout_sec == 0 || timeout_sec > 60) ? 10U : timeout_sec;
+    snprintf(sess->csrf_header_name, sizeof(sess->csrf_header_name), "X-CSRF-Token");
+    return RICO_PROBE_OK;
+}
+
+int rico_session_set_cookie(
+    rico_http_session_t *sess,
+    const char *name,
+    const char *value)
+{
+    if (!sess || !name || !value || name[0] == '\0') {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    if (v4_has_ctrl_or_crlf(name) || v4_has_ctrl_or_crlf(value)) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    for (size_t i = 0; i < sess->cookie_count; i++) {
+        if (strcmp(sess->cookies[i].name, name) == 0) {
+            snprintf(sess->cookies[i].value, sizeof(sess->cookies[i].value), "%s", value);
+            return RICO_PROBE_OK;
+        }
+    }
+    if (sess->cookie_count >= RICO_V4_MAX_COOKIES) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    snprintf(sess->cookies[sess->cookie_count].name, RICO_V4_COOKIE_NAME, "%s", name);
+    snprintf(sess->cookies[sess->cookie_count].value, RICO_V4_COOKIE_VAL, "%s", value);
+    sess->cookie_count++;
+    return RICO_PROBE_OK;
+}
+
+static void session_absorb_set_cookies(rico_http_session_t *sess, const char *resp_buf) {
+    if (!sess || !resp_buf) return;
+    const char *line = resp_buf;
+    while (*line) {
+        const char *eol = strstr(line, "\r\n");
+        if (!eol || eol == line) {
+            break;
+        }
+        size_t line_len = (size_t)(eol - line);
+        if (line_len > 11 && v4_strncaseeq(line, "Set-Cookie:", 11)) {
+            const char *val = line + 11;
+            while (val < eol && (*val == ' ' || *val == '\t')) val++;
+            const char *eq = memchr(val, '=', (size_t)(eol - val));
+            if (eq && eq > val) {
+                const char *semi = memchr(eq + 1, ';', (size_t)(eol - (eq + 1)));
+                const char *end_val = semi ? semi : eol;
+                char cname[RICO_V4_COOKIE_NAME];
+                char cval[RICO_V4_COOKIE_VAL];
+                size_t nlen = (size_t)(eq - val);
+                size_t vlen = (size_t)(end_val - (eq + 1));
+                if (nlen > 0 && nlen < sizeof(cname) && vlen < sizeof(cval)) {
+                    memcpy(cname, val, nlen);
+                    cname[nlen] = '\0';
+                    memcpy(cval, eq + 1, vlen);
+                    cval[vlen] = '\0';
+                    (void)rico_session_set_cookie(sess, cname, cval);
+                }
+            }
+        }
+        line = eol + 2;
+    }
+}
+
+int rico_session_extract_csrf(
+    rico_http_session_t *sess,
+    const char *http_resp_buf,
+    const char *token_key)
+{
+    if (!sess || !http_resp_buf) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    const char *key = (token_key && token_key[0] != '\0') ? token_key : "csrf_token";
+    char extracted[RICO_V4_CSRF_MAX];
+    memset(extracted, 0, sizeof(extracted));
+
+    /* Check JSON key pattern: "<key>":"..." */
+    char pattern[128];
+    snprintf(pattern, sizeof(pattern), "\"%s\"", key);
+    const char *pos = strstr(http_resp_buf, pattern);
+    if (pos) {
+        pos += strlen(pattern);
+        while (*pos && (*pos == ' ' || *pos == '\t' || *pos == ':')) pos++;
+        if (*pos == '"') {
+            pos++;
+            const char *end = strchr(pos, '"');
+            if (end && (size_t)(end - pos) > 0 && (size_t)(end - pos) < sizeof(extracted)) {
+                memcpy(extracted, pos, (size_t)(end - pos));
+                extracted[end - pos] = '\0';
+            }
+        }
+    }
+
+    /* Fallback: HTML hidden input value or XSRF cookie */
+    if (extracted[0] == '\0') {
+        for (size_t i = 0; i < sess->cookie_count; i++) {
+            if (strstr(sess->cookies[i].name, "XSRF") || strstr(sess->cookies[i].name, "csrf") ||
+                strcmp(sess->cookies[i].name, key) == 0) {
+                snprintf(extracted, sizeof(extracted), "%s", sess->cookies[i].value);
+                break;
+            }
+        }
+    }
+
+    if (extracted[0] == '\0' || v4_has_ctrl_or_crlf(extracted)) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    snprintf(sess->csrf_token, sizeof(sess->csrf_token), "%s", extracted);
+    return RICO_PROBE_OK;
+}
+
+int rico_session_request(
+    rico_http_session_t *sess,
+    const char *method,
+    const char *path,
+    const char *extra_headers,
+    const char *body,
+    size_t body_len,
+    rico_probe_http_response_t *out_resp)
+{
+    if (!sess || !path || !out_resp) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    if (v4_has_ctrl_or_crlf(path) || (extra_headers && v4_has_ctrl_or_crlf(extra_headers))) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    const char *safe_method = (method && method[0] != '\0') ? method : "GET";
+
+    char cookie_hdr[2048];
+    cookie_hdr[0] = '\0';
+    if (sess->cookie_count > 0) {
+        size_t off = (size_t)snprintf(cookie_hdr, sizeof(cookie_hdr), "Cookie: ");
+        for (size_t i = 0; i < sess->cookie_count && off + 4 < sizeof(cookie_hdr); i++) {
+            int n = snprintf(cookie_hdr + off, sizeof(cookie_hdr) - off, "%s%s=%s",
+                             (i > 0) ? "; " : "", sess->cookies[i].name, sess->cookies[i].value);
+            if (n > 0) off += (size_t)n;
+        }
+        snprintf(cookie_hdr + off, sizeof(cookie_hdr) - off, "\r\n");
+    }
+
+    char auth_hdr[640];
+    auth_hdr[0] = '\0';
+    if (sess->auth_bearer[0] != '\0' && !v4_has_ctrl_or_crlf(sess->auth_bearer)) {
+        snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %s\r\n", sess->auth_bearer);
+    }
+
+    char csrf_hdr[384];
+    csrf_hdr[0] = '\0';
+    if (sess->csrf_token[0] != '\0' && strcmp(safe_method, "GET") != 0 && strcmp(safe_method, "HEAD") != 0) {
+        snprintf(csrf_hdr, sizeof(csrf_hdr), "%s: %s\r\n",
+                 sess->csrf_header_name[0] ? sess->csrf_header_name : "X-CSRF-Token",
+                 sess->csrf_token);
+    }
+
+    char req_buf[8192];
+    int hdr_len = 0;
+    if (body && body_len > 0) {
+        hdr_len = snprintf(req_buf, sizeof(req_buf),
+                           "%s %s HTTP/1.1\r\n"
+                           "Host: %s:%d\r\n"
+                           "%s%s%s%s"
+                           "Content-Length: %zu\r\n"
+                           "Connection: close\r\n\r\n",
+                           safe_method, path, sess->target_host, sess->target_port,
+                           cookie_hdr, auth_hdr, csrf_hdr,
+                           extra_headers ? extra_headers : "", body_len);
+    } else {
+        hdr_len = snprintf(req_buf, sizeof(req_buf),
+                           "%s %s HTTP/1.1\r\n"
+                           "Host: %s:%d\r\n"
+                           "%s%s%s%s"
+                           "Connection: close\r\n\r\n",
+                           safe_method, path, sess->target_host, sess->target_port,
+                           cookie_hdr, auth_hdr, csrf_hdr,
+                           extra_headers ? extra_headers : "");
+    }
+    if (hdr_len <= 0 || (size_t)hdr_len + body_len >= sizeof(req_buf)) {
+        rico_probe_secure_zero(req_buf, sizeof(req_buf));
+        return RICO_PROBE_ERR_INVALID;
+    }
+    if (body && body_len > 0) {
+        memcpy(req_buf + hdr_len, body, body_len);
+    }
+    size_t total_len = (size_t)hdr_len + body_len;
+    req_buf[total_len] = '\0';
+
+    int rc = sess->use_tls
+        ? rico_probe_https_exchange(sess->target_host, sess->target_port, req_buf, sess->timeout_sec, out_resp)
+        : rico_probe_http_exchange_len(sess->target_host, sess->target_port, req_buf, total_len, sess->timeout_sec, out_resp);
+
+    rico_probe_secure_zero(req_buf, sizeof(req_buf));
+    if (rc == RICO_PROBE_OK) {
+        session_absorb_set_cookies(sess, out_resp->resp_buf);
+    }
+    return rc;
+}
+
+void rico_session_clear(rico_http_session_t *sess) {
+    if (!sess) return;
+    rico_probe_secure_zero(sess, sizeof(*sess));
+}

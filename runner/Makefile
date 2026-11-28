@@ -6,14 +6,24 @@ CLANG_BIN ?= clang
 MUSL_CC ?= musl-gcc
 WIN_CC ?= x86_64-w64-mingw32-gcc
 WIN_CFLAGS ?= -Wall -Wextra -Werror -std=c11 -O2 -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
-WIN_LDFLAGS ?= -lws2_32 -liphlpapi
+WIN_LDFLAGS ?= -lws2_32 -liphlpapi -lsecur32 -ladvapi32
 
 CRYPTO_SRC = src/crypto/monocypher.c src/crypto/monocypher-ed25519.c src/crypto.c
 HAL_LINUX_SRC = src/hal/linux/hal_linux_process.c src/hal/linux/hal_linux_net.c src/hal/linux/hal_linux_memory.c src/hal/linux/hal_linux_time.c src/hal/linux/hal_linux_interface.c
 HAL_WINDOWS_SRC = src/hal/windows/hal_windows_process.c src/hal/windows/hal_windows_net.c src/hal/windows/hal_windows_memory.c src/hal/windows/hal_windows_time.c src/hal/windows/hal_windows_interface.c
+WIN_AD_PROBE_SRC = ../plugins/credential_access/t1558_001_golden_ticket_indicator/probe.c \
+	../plugins/credential_access/t1558_002_silver_ticket_indicator/probe.c \
+	../plugins/credential_access/t1558_003_kerberoasting_canary/probe.c \
+	../plugins/credential_access/t1558_004_asrep_roasting_canary/probe.c \
+	../plugins/credential_access/t1003_006_dcsync_dsgetncchanges/probe.c \
+	../plugins/discovery/t1482_domain_trust_discovery/probe.c \
+	../plugins/discovery/t1087_002_domain_accounts/probe.c \
+	../plugins/discovery/t1069_002_domain_groups/probe.c \
+	../plugins/lateral_movement/t1550_002_pass_the_hash_indicator/probe.c \
+	../plugins/lateral_movement/t1550_003_pass_the_ticket_indicator/probe.c
 
-COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/reverse_tunnel.c src/session.c src/executor.c src/probe_engine.c src/rico_probe.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_LINUX_SRC)
-COMMON_WIN_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/reverse_tunnel.c src/session.c src/executor.c src/probe_engine.c src/rico_probe.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_WINDOWS_SRC)
+COMMON_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/reverse_tunnel.c src/session.c src/executor.c src/probe_engine.c src/rico_probe.c src/rico_probe_v4.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_LINUX_SRC)
+COMMON_WIN_SRC = src/arena.c src/cleanup.c src/scope.c src/protocol.c src/handshake.c src/network.c src/reverse_tunnel.c src/session.c src/executor.c src/probe_engine.c src/rico_probe.c src/rico_probe_v4.c src/probe_catalog_all.c $(CRYPTO_SRC) $(HAL_WINDOWS_SRC)
 
 BUILD_DIR ?= build
 OBJ_DIR = $(BUILD_DIR)/obj
@@ -38,7 +48,7 @@ CLANG_CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iincl
 CLANG_ASAN_CFLAGS ?= $(CLANG_CFLAGS) -fsanitize=address -fno-omit-frame-pointer
 CLANG_UBSAN_CFLAGS ?= $(CLANG_CFLAGS) -fsanitize=undefined -fno-omit-frame-pointer
 
-TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_crypto bin/test_handshake bin/test_network bin/test_reverse_tunnel bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience bin/test_probe_engine
+TEST_BINS = bin/test_arena bin/test_protocol bin/test_executor bin/test_crypto bin/test_handshake bin/test_network bin/test_reverse_tunnel bin/test_interop_client bin/test_scope bin/test_scope_phase10 bin/test_scope_security bin/test_hal_linux bin/test_hal_windows_mock bin/test_e2e_lifecycle bin/test_plugin_lifecycle_valgrind bin/test_valgrind_lifecycle bin/test_asan_comprehensive bin/test_crash_resilience bin/test_probe_engine bin/test_sdk_v4
 RUNNER_BIN = bin/rico-runner
 MUSL_BIN = bin/rico_runner_musl
 WIN_BIN = bin/rico_runner.exe
@@ -76,14 +86,15 @@ check_tools: check_toolchain
 musl: check_musl $(MUSL_BIN)
 
 $(MUSL_BIN): src/main.c $(COMMON_SRC) | bin
-	$(MUSL_CC) $(CFLAGS) -static $^ -o $@
+	$(MUSL_CC) $(CFLAGS) -DRICO_STATIC_BUILD -static $^ -o $@
+	strip $@
 
 windows: check_windows_cc $(WIN_BIN) $(WIN_TEST_BIN)
 
 $(WIN_BIN): src/main.c $(COMMON_WIN_SRC) | bin
 	$(WIN_CC) $(WIN_CFLAGS) $^ $(WIN_LDFLAGS) -o $@
 
-$(WIN_TEST_BIN): tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c $(HAL_WINDOWS_SRC) | bin
+$(WIN_TEST_BIN): tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c src/rico_probe.c $(HAL_WINDOWS_SRC) $(WIN_AD_PROBE_SRC) | bin
 	$(WIN_CC) $(WIN_CFLAGS) $^ $(WIN_LDFLAGS) -o $@
 
 test_windows: $(WIN_TEST_BIN)
@@ -95,6 +106,38 @@ $(BUILD_DIR):
 $(OBJ_DIR)/%.o: src/%.c | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(ASAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(ASAN_CFLAGS) -c $< -o $@
+
+$(CLANG_ASAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CLANG_BIN) $(CLANG_ASAN_CFLAGS) -c $< -o $@
+
+$(CLANG_UBSAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CLANG_BIN) $(CLANG_UBSAN_CFLAGS) -c $< -o $@
+
+$(OBJ_DIR)/rico_probe.o: src/rico_probe.c ../plugins/sdk/c/src/rico_probe.c ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(ASAN_OBJ_DIR)/rico_probe.o: src/rico_probe.c ../plugins/sdk/c/src/rico_probe.c ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(ASAN_CFLAGS) -c $< -o $@
+
+$(CLANG_ASAN_OBJ_DIR)/rico_probe.o: src/rico_probe.c ../plugins/sdk/c/src/rico_probe.c ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CLANG_BIN) $(CLANG_ASAN_CFLAGS) -c $< -o $@
+
+$(CLANG_UBSAN_OBJ_DIR)/rico_probe.o: src/rico_probe.c ../plugins/sdk/c/src/rico_probe.c ../plugins/sdk/c/include/rico_probe.h | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CLANG_BIN) $(CLANG_UBSAN_CFLAGS) -c $< -o $@
 
 $(ASAN_OBJ_DIR)/%.o: src/%.c | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
@@ -112,6 +155,12 @@ ASAN_TEST_BINS = $(patsubst bin/%, bin/asan_%, $(TEST_BINS))
 CLANG_ASAN_TEST_BINS = $(patsubst bin/%, bin/clang_asan_%, $(TEST_BINS))
 CLANG_UBSAN_TEST_BINS = $(patsubst bin/%, bin/clang_ubsan_%, $(TEST_BINS))
 
+bin/test_hal_windows_mock: tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c src/rico_probe.c $(HAL_WINDOWS_SRC) $(WIN_AD_PROBE_SRC) | bin
+	$(CC) $(CFLAGS) -DRICO_WIN32_SHIM_TEST $^ $(LDFLAGS) -ldl -lpthread -o $@
+
+bin/asan_test_hal_windows_mock: tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c src/rico_probe.c $(HAL_WINDOWS_SRC) $(WIN_AD_PROBE_SRC) | bin
+	$(CC) $(ASAN_CFLAGS) -DRICO_WIN32_SHIM_TEST $^ $(ASAN_LDFLAGS) -ldl -lpthread -o $@
+
 bin/asan_%: tests/%.c $(ASAN_OBJS) | bin
 	$(CC) $(ASAN_CFLAGS) $< $(ASAN_OBJS) $(ASAN_LDFLAGS) -o $@
 
@@ -128,10 +177,10 @@ bin:
 	mkdir -p bin
 
 $(RUNNER_BIN): src/main.c $(COMMON_OBJS) | bin
-	$(CC) $(CFLAGS) $< $(COMMON_OBJS) -o $@
+	$(CC) $(CFLAGS) $< $(COMMON_OBJS) $(LDFLAGS) -o $@
 
 bin/%: tests/%.c $(COMMON_OBJS) | bin
-	$(CC) $(CFLAGS) $< $(COMMON_OBJS) -o $@
+	$(CC) $(CFLAGS) $< $(COMMON_OBJS) $(LDFLAGS) -o $@
 
 benchmark: bin/benchmark_startup bin/benchmark_memory
 	./bin/benchmark_startup
@@ -150,15 +199,18 @@ test: $(TEST_BINS)
 	./bin/test_scope_phase10
 	./bin/test_scope_security
 	./bin/test_hal_linux
+	./bin/test_hal_windows_mock
 	./bin/test_e2e_lifecycle
 	./bin/test_plugin_lifecycle_valgrind
 	./bin/test_valgrind_lifecycle
 	./bin/test_asan_comprehensive
 	./bin/test_crash_resilience
 	./bin/test_probe_engine
+	./bin/test_sdk_v4
 
-test_asan: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto
-test_asan: clean test
+test_asan: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
+test_asan: LDFLAGS = -fsanitize=address,undefined
+test_asan: clean test $(RUNNER_BIN)
 
 test_asan_strict: check_toolchain $(ASAN_TEST_BINS)
 	@echo "================================================================="
@@ -191,10 +243,12 @@ test_clang_ubsan: check_clang $(CLANG_UBSAN_TEST_BINS)
 	@echo "✓ All test suites passed Clang UBSan gate with zero errors."
 
 test_asan_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -fsanitize=address,undefined -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
+test_asan_full: LDFLAGS = -fsanitize=address,undefined
 test_asan_full: clean bin/test_asan_comprehensive bin/test_valgrind_lifecycle bin/test_probe_engine
 	./bin/test_asan_comprehensive
 	./bin/test_valgrind_lifecycle
 	./bin/test_probe_engine
+	./bin/test_sdk_v4
 	@echo "✓ All AddressSanitizer and UndefinedBehaviorSanitizer checks passed with 0 errors."
 
 test_valgrind_full: CFLAGS = -Wall -Wextra -Werror -pedantic -std=c11 -O1 -g -Iinclude -Iinclude/crypto -I../plugins/sdk/c/include
@@ -266,8 +320,9 @@ lint:
 		-- -I include -I include/crypto
 	@echo "✓ Strict static analysis (cppcheck & clang-tidy) passed with zero warnings."
 
-static: CFLAGS += -static
-static: clean $(RUNNER_BIN)
+static: CC = $(MUSL_CC)
+static: CFLAGS += -DRICO_STATIC_BUILD -static
+static: check_musl clean $(RUNNER_BIN)
 	strip $(RUNNER_BIN)
 
 clean:

@@ -1,4 +1,10 @@
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
 
 #include "hal/rico_hal_interface.h"
 
@@ -6,9 +12,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#if defined(_WIN32)
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
+#else
+#include "hal/win32_compat_shim.h"
+#endif
 
 #if defined(_MSC_VER)
 #pragma comment(lib, "iphlpapi.lib")

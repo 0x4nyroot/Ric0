@@ -1,0 +1,45 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1552-005-cloud-imds-token"
+  name: "Cloud Instance Metadata API Token Probe"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Atomic HTTP probe testing IMDSv2 PUT token issuance and unauthenticated IMDSv1 GET fallback enforcement against target metadata endpoints or local cloud posture"
+  category: "Credential Access"
+
+mitre_attack:
+  tactic: "TA0006 - Credential Access"
+  technique_id: "T1552.005"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+    - "darwin"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "In-situ LIFO cleanup and bounded arena memory wipe."
+
+evidence_contract:
+  expected_keys:
+    - "verdict"
+    - "status"
+  sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1552_005"
+  source: "probe.c"

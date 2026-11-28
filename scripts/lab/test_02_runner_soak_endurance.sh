@@ -19,7 +19,7 @@ log_section "PROD-GRADE TEST 02: RUNNER SOAK & ZERO-LEAK ENDURANCE AUDIT"
 log_info "Building and running native C runner ASan/UBSan endurance suite..."
 cd "$REPO_ROOT/runner"
 make clean >/dev/null 2>&1
-make test
+make all test
 
 log_info "Executing 100-iteration stress cycle on 350-probe catalog..."
 ./bin/test_probe_engine

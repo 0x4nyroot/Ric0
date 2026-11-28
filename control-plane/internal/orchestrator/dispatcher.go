@@ -6,7 +6,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -91,13 +93,32 @@ type WireSession struct {
 	replayWindow *protocol.ReplayWindow
 	writeMu      sync.Mutex
 	readMu       sync.Mutex
+	ipMu         sync.RWMutex
+	busy         atomic.Bool
+	remoteIPStr  string
+	parsedRemote net.IP
+	localIPs     []string
+	parsedLocals []net.IP
 
 	closeOnce sync.Once
 	closed    atomic.Bool
 	closeChan chan struct{}
 }
 
+func extractRemoteIP(conn net.Conn) string {
+	if conn == nil || conn.RemoteAddr() == nil {
+		return ""
+	}
+	raw := conn.RemoteAddr().String()
+	host, _, err := net.SplitHostPort(raw)
+	if err == nil {
+		return host
+	}
+	return raw
+}
+
 func newWireSession(id string, conn net.Conn, codec *protocol.StreamCodec, sessionKey []byte, streamID uint16, readTimeout, writeTimeout time.Duration) *WireSession {
+	remoteIP := extractRemoteIP(conn)
 	s := &WireSession{
 		id:           id,
 		conn:         conn,
@@ -107,6 +128,8 @@ func newWireSession(id string, conn net.Conn, codec *protocol.StreamCodec, sessi
 		readTimeout:  readTimeout,
 		writeTimeout: writeTimeout,
 		replayWindow: protocol.NewReplayWindow(),
+		remoteIPStr:  remoteIP,
+		parsedRemote: net.ParseIP(strings.TrimSpace(remoteIP)),
 		closeChan:    make(chan struct{}),
 	}
 	s.lastHeartbeatAt.Store(time.Now().UnixMicro())
@@ -128,6 +151,94 @@ func (s *WireSession) RemoteAddr() net.Addr {
 	return s.conn.RemoteAddr()
 }
 
+// SetLocalIPs records validated local interface IPs reported by the Runner over encrypted session establishment.
+func (s *WireSession) SetLocalIPs(ips []string) {
+	seen := make(map[string]struct{}, len(ips))
+	clean := make([]string, 0, len(ips))
+	parsedList := make([]net.IP, 0, len(ips))
+	for _, raw := range ips {
+		parsed := net.ParseIP(strings.TrimSpace(raw))
+		if parsed == nil {
+			continue
+		}
+		c := parsed.String()
+		if _, ok := seen[c]; ok {
+			continue
+		}
+		seen[c] = struct{}{}
+		clean = append(clean, c)
+		parsedList = append(parsedList, parsed)
+	}
+	s.ipMu.Lock()
+	s.localIPs = clean
+	s.parsedLocals = parsedList
+	s.ipMu.Unlock()
+}
+
+// LocalIPs returns a copy of the local interface IPs reported by this Runner session.
+func (s *WireSession) LocalIPs() []string {
+	s.ipMu.RLock()
+	defer s.ipMu.RUnlock()
+	if len(s.localIPs) == 0 {
+		return nil
+	}
+	out := make([]string, len(s.localIPs))
+	copy(out, s.localIPs)
+	return out
+}
+
+// HasIP reports whether targetIP matches either the observed TCP peer IP or any reported local NIC IP.
+func (s *WireSession) HasIP(targetIP string) bool {
+	target := strings.TrimSpace(targetIP)
+	if target == "" {
+		return false
+	}
+	return s.hasParsedIP(target, net.ParseIP(target))
+}
+
+func (s *WireSession) hasExactLocalIP(target string, parsedTarget net.IP) bool {
+	s.ipMu.RLock()
+	defer s.ipMu.RUnlock()
+	for i, lip := range s.localIPs {
+		if lip == target {
+			return true
+		}
+		if parsedTarget != nil && i < len(s.parsedLocals) && s.parsedLocals[i] != nil && s.parsedLocals[i].Equal(parsedTarget) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *WireSession) hasRemoteIP(target string, parsedTarget net.IP) bool {
+	if s.remoteIPStr == target {
+		return true
+	}
+	if parsedTarget != nil && s.parsedRemote != nil && s.parsedRemote.Equal(parsedTarget) {
+		return true
+	}
+	return false
+}
+
+func (s *WireSession) hasParsedIP(target string, parsedTarget net.IP) bool {
+	return s.hasExactLocalIP(target, parsedTarget) || s.hasRemoteIP(target, parsedTarget)
+}
+
+// NATDetected reports true when the Runner reported local NIC IPs that do not include the observed TCP peer IP.
+func (s *WireSession) NATDetected() bool {
+	s.ipMu.RLock()
+	defer s.ipMu.RUnlock()
+	if len(s.parsedLocals) == 0 || s.parsedRemote == nil {
+		return false
+	}
+	for _, p := range s.parsedLocals {
+		if p != nil && p.Equal(s.parsedRemote) {
+			return false
+		}
+	}
+	return true
+}
+
 // StreamID, bu oturumun akış kanal numarasını döner.
 func (s *WireSession) StreamID() uint16 {
 	return s.streamID
@@ -136,6 +247,25 @@ func (s *WireSession) StreamID() uint16 {
 // IsClosed, oturumun kapanıp kapanmadığını bildirir.
 func (s *WireSession) IsClosed() bool {
 	return s.closed.Load()
+}
+
+// TryAcquire attempts to reserve the session for a single validation task.
+// Returns false if the session is closed or already occupied.
+func (s *WireSession) TryAcquire() bool {
+	if s.IsClosed() {
+		return false
+	}
+	return s.busy.CompareAndSwap(false, true)
+}
+
+// Release releases the session reservation after a task completes.
+func (s *WireSession) Release() {
+	s.busy.Store(false)
+}
+
+// IsBusy reports whether the session is currently executing a task.
+func (s *WireSession) IsBusy() bool {
+	return s.busy.Load()
 }
 
 // Close, TCP bağlantısını ve oturumu güvenli biçimde sonlandırır.
@@ -365,10 +495,13 @@ func (s *WireSession) ReceiveHeartbeatAck() (time.Duration, error) {
 
 	rtt := time.Duration(0)
 	if len(plaintext) >= 8 {
-		sentMicro := int64(binary.BigEndian.Uint64(plaintext[:8]))
-		nowMicro := time.Now().UnixMicro()
-		if nowMicro >= sentMicro {
-			rtt = time.Duration(nowMicro-sentMicro) * time.Microsecond
+		sentRaw := binary.BigEndian.Uint64(plaintext[:8])
+		if sentRaw <= math.MaxInt64 {
+			sentMicro := int64(sentRaw) // #nosec G115 - bounded by math.MaxInt64
+			nowMicro := time.Now().UnixMicro()
+			if nowMicro >= sentMicro {
+				rtt = time.Duration(nowMicro-sentMicro) * time.Microsecond
+			}
 		}
 	}
 
@@ -529,21 +662,186 @@ func (d *WireDispatcher) GetSession(id string) (*WireSession, bool) {
 	return s, ok
 }
 
-// FindSessionByIP searches for an active WireSession whose remote address matches the given target IP.
+// RemoteIP extracts the IP/host component from the runner's remote address.
+func (s *WireSession) RemoteIP() string {
+	if s.remoteIPStr != "" {
+		return s.remoteIPStr
+	}
+	return extractRemoteIP(s.conn)
+}
+
+// ListSessions returns a snapshot of all currently active WireSessions.
+func (d *WireDispatcher) ListSessions() []*WireSession {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+
+	out := make([]*WireSession, 0, len(d.sessions))
+	for _, s := range d.sessions {
+		if !s.IsClosed() {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// ListenAddr returns the bound Wire v3 TCP listener address, or configured address if not started.
+func (d *WireDispatcher) ListenAddr() string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.listener != nil {
+		return d.listener.Addr().String()
+	}
+	return d.cfg.ListenAddr
+}
+
+// MasterPubKey returns a copy of the 32-byte Ed25519 public key used by this dispatcher's Wire v3 handshakes.
+func (d *WireDispatcher) MasterPubKey() []byte {
+	if len(d.cfg.MasterPrivKey) != protocol.Ed25519PrivKeySize {
+		return nil
+	}
+	pub := make([]byte, 32)
+	copy(pub, d.cfg.MasterPrivKey[32:])
+	return pub
+}
+
+// FindSessionByIP searches for an active WireSession whose reported local NIC or remote address matches targetIP.
+// Prefers exact reported local NIC matches first so multi-worker NAT/proxy deployments disambiguate private IPs.
 func (d *WireDispatcher) FindSessionByIP(targetIP string) (*WireSession, bool) {
+	trimmed := strings.TrimSpace(targetIP)
+	if trimmed == "" {
+		return nil, false
+	}
+	parsed := net.ParseIP(trimmed)
+
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
 	for _, s := range d.sessions {
-		if s.conn == nil || s.conn.RemoteAddr() == nil {
-			continue
-		}
-		host, _, err := net.SplitHostPort(s.conn.RemoteAddr().String())
-		if err == nil && host == targetIP {
+		if !s.IsClosed() && s.hasExactLocalIP(trimmed, parsed) {
 			return s, true
 		}
-		if s.conn.RemoteAddr().String() == targetIP {
+	}
+	for _, s := range d.sessions {
+		if !s.IsClosed() && !s.NATDetected() && s.hasRemoteIP(trimmed, parsed) {
 			return s, true
+		}
+	}
+	for _, s := range d.sessions {
+		if !s.IsClosed() && s.hasRemoteIP(trimmed, parsed) {
+			return s, true
+		}
+	}
+	return nil, false
+}
+
+// FindIdleSessionByIP searches for an active, idle WireSession matching targetIP (reported local NIC or remote peer, or any idle session if targetIP is empty)
+// and atomically reserves it with TryAcquire(). Caller MUST call Release() when done.
+func (d *WireDispatcher) FindIdleSessionByIP(targetIP string) (*WireSession, bool) {
+	trimmed := strings.TrimSpace(targetIP)
+	var parsed net.IP
+	if trimmed != "" {
+		parsed = net.ParseIP(trimmed)
+	}
+
+	d.mu.RLock()
+	if trimmed == "" {
+		for _, s := range d.sessions {
+			if !s.IsClosed() && s.TryAcquire() {
+				d.mu.RUnlock()
+				return s, true
+			}
+		}
+		d.mu.RUnlock()
+		return nil, false
+	}
+
+	// Pass 1: Prefer exact reported local NIC IP match (critical for NAT/Proxy workers sharing peer IP)
+	for _, s := range d.sessions {
+		if !s.IsClosed() && s.hasExactLocalIP(trimmed, parsed) {
+			if s.TryAcquire() {
+				d.mu.RUnlock()
+				return s, true
+			}
+		}
+	}
+	// Pass 2: Prefer non-NAT sessions matching remote peer IP
+	for _, s := range d.sessions {
+		if !s.IsClosed() && !s.NATDetected() && s.hasRemoteIP(trimmed, parsed) {
+			if s.TryAcquire() {
+				d.mu.RUnlock()
+				return s, true
+			}
+		}
+	}
+	// Pass 3: Fallback to any session matching remote peer IP
+	for _, s := range d.sessions {
+		if !s.IsClosed() && s.hasRemoteIP(trimmed, parsed) {
+			if s.TryAcquire() {
+				d.mu.RUnlock()
+				return s, true
+			}
+		}
+	}
+	d.mu.RUnlock()
+
+	return nil, false
+}
+
+// HasSession reports whether a non-closed WireSession exists for sessionID.
+func (d *WireDispatcher) HasSession(sessionID string) bool {
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return false
+	}
+	d.mu.RLock()
+	s, ok := d.sessions[id]
+	active := ok && !s.IsClosed()
+	d.mu.RUnlock()
+	return active
+}
+
+// AcquireSessionByID looks up a specific active WireSession by ID and atomically reserves it with TryAcquire().
+// Caller MUST call Release() when done.
+func (d *WireDispatcher) AcquireSessionByID(sessionID string) (*WireSession, bool) {
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return nil, false
+	}
+	d.mu.RLock()
+	s, ok := d.sessions[id]
+	if ok && !s.IsClosed() && s.TryAcquire() {
+		d.mu.RUnlock()
+		return s, true
+	}
+	d.mu.RUnlock()
+	return nil, false
+}
+
+// WaitForIdleSessionByIP attempts to acquire an idle WireSession matching targetIP, polling up to maxWait
+// if matching sessions exist but are momentarily busy executing an in-flight task.
+// Caller MUST call Release() on the returned session when done.
+func (d *WireDispatcher) WaitForIdleSessionByIP(ctx context.Context, targetIP string, maxWait time.Duration) (*WireSession, bool) {
+	if s, ok := d.FindIdleSessionByIP(targetIP); ok {
+		return s, true
+	}
+	if _, exists := d.FindSessionByIP(targetIP); !exists {
+		return nil, false
+	}
+	if maxWait <= 0 {
+		maxWait = 2 * time.Second
+	}
+	deadline := time.Now().Add(maxWait)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-time.After(15 * time.Millisecond):
+		}
+		if s, ok := d.FindIdleSessionByIP(targetIP); ok {
+			return s, true
+		}
+		if _, exists := d.FindSessionByIP(targetIP); !exists {
+			return nil, false
 		}
 	}
 	return nil, false
@@ -685,6 +983,9 @@ func (d *WireDispatcher) handleIncomingConn(conn net.Conn) {
 
 	sessionID := fmt.Sprintf("runner-%s-%d-%d", conn.RemoteAddr().String(), initFrame.Header.StreamID, time.Now().UnixNano())
 	session := newWireSession(sessionID, conn, codec, handshakeSession.SessionKey(), initFrame.Header.StreamID, d.cfg.ReadTimeout, d.cfg.WriteTimeout)
+	if locs := handshakeSession.ClientLocalIPs(); len(locs) > 0 {
+		session.SetLocalIPs(locs)
+	}
 
 	// Oturumu kaydet
 	d.mu.Lock()

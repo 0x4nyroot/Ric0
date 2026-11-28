@@ -22,8 +22,24 @@ func TestScopeCommand_Help(t *testing.T) {
 	if !strings.Contains(out, "list-revocations") {
 		t.Errorf("expected output to contain 'list-revocations', got: %s", out)
 	}
+	if !strings.Contains(out, "create") || !strings.Contains(out, "sync-key") {
+		t.Errorf("expected output to contain 'create' and 'sync-key', got: %s", out)
+	}
 	if !strings.Contains(out, "revoke") {
 		t.Errorf("expected output to contain 'revoke', got: %s", out)
+	}
+}
+
+func TestScopeCreateAndSyncKey_Help(t *testing.T) {
+	for _, sub := range [][]string{{"scope", "create", "--help"}, {"scope", "list", "--help"}, {"scope", "sync-key", "--help"}} {
+		resetFlags(rootCmd)
+		buf := new(bytes.Buffer)
+		rootCmd.SetOut(buf)
+		rootCmd.SetErr(buf)
+		rootCmd.SetArgs(sub)
+		if err := rootCmd.Execute(); err != nil {
+			t.Fatalf("expected nil error for %v, got: %v", sub, err)
+		}
 	}
 }
 

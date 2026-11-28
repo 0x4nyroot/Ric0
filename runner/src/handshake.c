@@ -135,16 +135,13 @@ int handshake_client_process_resp_frame(handshake_client_ctx_t *ctx,
     return HANDSHAKE_OK;
 }
 
-int handshake_client_create_estab_frame(handshake_client_ctx_t *ctx,
-                                        frame_header_t *hdr_out,
-                                        uint8_t enc_payload_out[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE],
-                                        uint8_t tag_out[RICO_AEAD_TAG_SIZE])
+static int handshake_encrypt_estab_payload(handshake_client_ctx_t *ctx,
+                                         const uint8_t *plaintext,
+                                         size_t plaintext_len,
+                                         frame_header_t *hdr_out,
+                                         uint8_t *enc_payload_out,
+                                         uint8_t tag_out[RICO_AEAD_TAG_SIZE])
 {
-    if (!ctx || !hdr_out || !enc_payload_out || !tag_out) return HANDSHAKE_ERR_NULL_PTR;
-    if (ctx->state != HANDSHAKE_STATE_ESTABLISHED || !ctx->established) {
-        return HANDSHAKE_ERR_INVALID_STATE;
-    }
-
     uint8_t nonce[RICO_AEAD_NONCE_SIZE];
     construct_rfc8439_nonce(nonce, ctx->stream_id, true, ctx->sequence_counter);
 
@@ -157,27 +154,115 @@ int handshake_client_create_estab_frame(handshake_client_ctx_t *ctx,
     hdr_out->stream_id       = (uint16_t)(ctx->stream_id & 0xFFFF);
     hdr_out->padding         = 0;
     hdr_out->sequence_number = ctx->sequence_counter++;
-    hdr_out->payload_length  = RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE;
+    hdr_out->payload_length  = (uint32_t)plaintext_len;
     memcpy(hdr_out->nonce, nonce, RICO_AEAD_NONCE_SIZE);
-
-    uint8_t plaintext[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE] = {0};
-    memcpy(plaintext, RICO_SESSION_ESTAB_TOKEN, sizeof(RICO_SESSION_ESTAB_TOKEN));
 
     uint8_t aad[RICO_AAD_SIZE];
     if (frame_header_serialize_aad(hdr_out, aad, sizeof(aad)) != 0) {
-        crypto_secure_wipe(plaintext, sizeof(plaintext));
         return -1;
     }
 
     if (crypto_aead_encrypt(enc_payload_out, tag_out,
-                            plaintext, sizeof(plaintext),
+                            plaintext, plaintext_len,
                             ctx->session_key, nonce, aad, sizeof(aad)) != 0) {
-        crypto_secure_wipe(plaintext, sizeof(plaintext));
         return -1;
     }
-
-    crypto_secure_wipe(plaintext, sizeof(plaintext));
     return HANDSHAKE_OK;
+}
+
+static bool is_valid_ip_char(char c) {
+    return (c >= '0' && c <= '9') ||
+           (c >= 'a' && c <= 'f') ||
+           (c >= 'A' && c <= 'F') ||
+           c == '.' || c == ':';
+}
+
+int handshake_client_create_estab_frame(handshake_client_ctx_t *ctx,
+                                        frame_header_t *hdr_out,
+                                        uint8_t enc_payload_out[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE],
+                                        uint8_t tag_out[RICO_AEAD_TAG_SIZE])
+{
+    if (!ctx || !hdr_out || !enc_payload_out || !tag_out) return HANDSHAKE_ERR_NULL_PTR;
+    if (ctx->state != HANDSHAKE_STATE_ESTABLISHED || !ctx->established) {
+        return HANDSHAKE_ERR_INVALID_STATE;
+    }
+
+    uint8_t plaintext[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE] = {0};
+    memcpy(plaintext, RICO_SESSION_ESTAB_TOKEN, sizeof(RICO_SESSION_ESTAB_TOKEN));
+
+    int rc = handshake_encrypt_estab_payload(ctx, plaintext, sizeof(plaintext), hdr_out, enc_payload_out, tag_out);
+    crypto_secure_wipe(plaintext, sizeof(plaintext));
+    return rc;
+}
+
+int handshake_client_create_estab_frame_with_ips(handshake_client_ctx_t *ctx,
+                                                 const char local_ips[][64],
+                                                 size_t ip_count,
+                                                 frame_header_t *hdr_out,
+                                                 uint8_t *enc_payload_out,
+                                                 size_t enc_payload_cap,
+                                                 size_t *enc_payload_len_out,
+                                                 uint8_t tag_out[RICO_AEAD_TAG_SIZE])
+{
+    if (!ctx || !hdr_out || !enc_payload_out || !enc_payload_len_out || !tag_out) {
+        return HANDSHAKE_ERR_NULL_PTR;
+    }
+    if (ctx->state != HANDSHAKE_STATE_ESTABLISHED || !ctx->established) {
+        return HANDSHAKE_ERR_INVALID_STATE;
+    }
+    if (!local_ips || ip_count == 0) {
+        if (enc_payload_cap < RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE) {
+            return -1;
+        }
+        *enc_payload_len_out = RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE;
+        return handshake_client_create_estab_frame(ctx, hdr_out, enc_payload_out, tag_out);
+    }
+
+    uint8_t plaintext[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
+    memset(plaintext, 0, sizeof(plaintext));
+    const char *prefix = "RICO_SESSION_OK_V3|{\"local_ips\":[";
+    size_t pos = strlen(prefix);
+    if (pos + 4 >= sizeof(plaintext) || pos + 4 > enc_payload_cap) {
+        return -1;
+    }
+    memcpy(plaintext, prefix, pos + 1);
+
+    size_t emitted = 0;
+    for (size_t i = 0; i < ip_count && i < RICO_HANDSHAKE_MAX_LOCAL_IPS; i++) {
+        char sanitized[64];
+        size_t slen = 0;
+        for (size_t j = 0; j < 63 && local_ips[i][j] != '\0'; j++) {
+            if (!is_valid_ip_char(local_ips[i][j])) {
+                break;
+            }
+            sanitized[slen++] = local_ips[i][j];
+        }
+        sanitized[slen] = '\0';
+        if (slen == 0) continue;
+
+        size_t need = (emitted > 0 ? 1 : 0) + 1 + slen + 1;
+        if (pos + need + 3 >= sizeof(plaintext) || pos + need + 3 > enc_payload_cap) {
+            break;
+        }
+        if (emitted > 0) {
+            plaintext[pos++] = ',';
+        }
+        plaintext[pos++] = '"';
+        memcpy(plaintext + pos, sanitized, slen);
+        pos += slen;
+        plaintext[pos++] = '"';
+        emitted++;
+    }
+
+    plaintext[pos++] = ']';
+    plaintext[pos++] = '}';
+
+    int rc = handshake_encrypt_estab_payload(ctx, plaintext, pos, hdr_out, enc_payload_out, tag_out);
+    crypto_secure_wipe(plaintext, sizeof(plaintext));
+    if (rc == HANDSHAKE_OK) {
+        *enc_payload_len_out = pos;
+    }
+    return rc;
 }
 
 void handshake_client_wipe(handshake_client_ctx_t *ctx) {

@@ -1,4 +1,10 @@
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
 
 #include "hal/rico_hal_process.h"
 #include "hal/rico_hal_time.h"
@@ -8,7 +14,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#if defined(_WIN32)
 #include <windows.h>
+#else
+#include "hal/win32_compat_shim.h"
+#endif
 
 static volatile HANDLE g_hal_active_job = NULL;
 static volatile HANDLE g_hal_active_process = NULL;
@@ -83,7 +93,10 @@ static BOOL WINAPI hal_windows_ctrl_handler(DWORD ctrl_type) {
             if (g_hal_emergency_cleanup_cb) {
                 g_hal_emergency_cleanup_cb();
             }
-            ExitProcess(128 + ctrl_type);
+            ExitProcess((UINT)(128 + ctrl_type));
+#if !defined(_MSC_VER)
+            return TRUE;
+#endif
         default:
             return FALSE;
     }
@@ -126,13 +139,95 @@ static wchar_t *hal_windows_utf8_to_wide(const char *utf8_str) {
     if (!utf8_str) return NULL;
     int len = MultiByteToWideChar(CP_UTF8, 0, utf8_str, -1, NULL, 0);
     if (len <= 0) return NULL;
-    wchar_t *wide_buf = (wchar_t *)malloc(len * sizeof(wchar_t));
+    wchar_t *wide_buf = (wchar_t *)malloc((size_t)len * sizeof(wchar_t));
     if (!wide_buf) return NULL;
     if (MultiByteToWideChar(CP_UTF8, 0, utf8_str, -1, wide_buf, len) <= 0) {
         free(wide_buf);
         return NULL;
     }
     return wide_buf;
+}
+
+static int hal_windows_ascii_strncasecmp(const char *a, const char *b, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        unsigned char ca = (unsigned char)a[i];
+        unsigned char cb = (unsigned char)b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+        if (ca != cb) return (int)ca - (int)cb;
+        if (ca == '\0') return 0;
+    }
+    return 0;
+}
+
+static bool hal_windows_envp_has_key(char *const *envp, const char *key_name) {
+    if (!envp || !key_name) return false;
+    size_t klen = strlen(key_name);
+    for (int i = 0; envp[i] != NULL; i++) {
+        if (hal_windows_ascii_strncasecmp(envp[i], key_name, klen) == 0 && envp[i][klen] == '=') {
+            return true;
+        }
+    }
+    return false;
+}
+
+static wchar_t *hal_windows_build_env_block(char *const *envp, size_t *out_wchar_count) {
+    if (out_wchar_count) *out_wchar_count = 0;
+    if (!envp || !envp[0]) return NULL;
+
+    /* Preserve essential Windows NT environment variables unless overridden in envp */
+    static const char *const k_essential_keys[] = {
+        "SystemRoot", "WINDIR", "PATH", "COMSPEC", "PATHEXT", "TEMP", "TMP"
+    };
+    char *inherited_entries[7] = {NULL};
+    int inherited_count = 0;
+    for (size_t k = 0; k < sizeof(k_essential_keys) / sizeof(k_essential_keys[0]); k++) {
+        const char *kname = k_essential_keys[k];
+        if (hal_windows_envp_has_key(envp, kname)) continue;
+        const char *val = getenv(kname);
+        if (val && val[0] != '\0') {
+            size_t needed = strlen(kname) + 1U + strlen(val) + 1U;
+            char *entry = (char *)malloc(needed);
+            if (!entry) {
+                for (int i = 0; i < inherited_count; i++) free(inherited_entries[i]);
+                return NULL;
+            }
+            snprintf(entry, needed, "%s=%s", kname, val);
+            inherited_entries[inherited_count++] = entry;
+        }
+    }
+
+    size_t total_wchars = 1; /* trailing second NUL */
+    for (int i = 0; i < inherited_count; i++) {
+        int len = MultiByteToWideChar(CP_UTF8, 0, inherited_entries[i], -1, NULL, 0);
+        if (len > 0) total_wchars += (size_t)len;
+    }
+    for (int i = 0; envp[i] != NULL; i++) {
+        int len = MultiByteToWideChar(CP_UTF8, 0, envp[i], -1, NULL, 0);
+        if (len > 0) {
+            total_wchars += (size_t)len;
+        }
+    }
+    wchar_t *block = (wchar_t *)calloc(total_wchars + 1, sizeof(wchar_t));
+    if (!block) {
+        for (int i = 0; i < inherited_count; i++) free(inherited_entries[i]);
+        return NULL;
+    }
+    size_t offset = 0;
+    for (int i = 0; i < inherited_count; i++) {
+        int len = MultiByteToWideChar(CP_UTF8, 0, inherited_entries[i], -1, block + offset, (int)(total_wchars - offset));
+        if (len > 0) offset += (size_t)len;
+        free(inherited_entries[i]);
+    }
+    for (int i = 0; envp[i] != NULL; i++) {
+        int len = MultiByteToWideChar(CP_UTF8, 0, envp[i], -1, block + offset, (int)(total_wchars - offset));
+        if (len > 0) {
+            offset += (size_t)len;
+        }
+    }
+    block[offset] = L'\0';
+    if (out_wchar_count) *out_wchar_count = total_wchars + 1;
+    return block;
 }
 
 int rico_hal_process_spawn_sandboxed(
@@ -219,6 +314,8 @@ int rico_hal_process_spawn_sandboxed(
 
     wchar_t *cmdline_w = hal_windows_utf8_to_wide(cmdline_utf8);
     wchar_t *exe_w = hal_windows_utf8_to_wide(params->executable);
+    size_t env_w_count = 0;
+    wchar_t *env_w = hal_windows_build_env_block(params->envp, &env_w_count);
 
     STARTUPINFOW si;
     memset(&si, 0, sizeof(si));
@@ -232,6 +329,9 @@ int rico_hal_process_spawn_sandboxed(
     memset(&pi, 0, sizeof(pi));
 
     DWORD creation_flags = CREATE_SUSPENDED | CREATE_NO_WINDOW;
+    if (env_w != NULL) {
+        creation_flags |= CREATE_UNICODE_ENVIRONMENT;
+    }
 
     BOOL ok = CreateProcessW(
         exe_w,
@@ -240,7 +340,7 @@ int rico_hal_process_spawn_sandboxed(
         NULL,
         TRUE,
         creation_flags,
-        NULL,
+        env_w,
         NULL,
         &si,
         &pi
@@ -253,13 +353,21 @@ int rico_hal_process_spawn_sandboxed(
         CloseHandle(h_stdin_read);
     }
 
-    if (cmdline_w) free(cmdline_w);
+    if (cmdline_w) {
+        rico_hal_secure_zero(cmdline_w, (wcslen(cmdline_w) + 1) * sizeof(wchar_t));
+        free(cmdline_w);
+    }
     if (exe_w) free(exe_w);
+    if (env_w) {
+        rico_hal_secure_zero(env_w, env_w_count * sizeof(wchar_t));
+        free(env_w);
+    }
 
     if (!ok) {
         snprintf(out_result->error_message, sizeof(out_result->error_message),
-                 "CreateProcessW failed for '%s' (Error: %lu)",
-                 params->executable ? params->executable : cmdline_utf8, GetLastError());
+                 "CreateProcessW failed for '%.128s' (Error: %lu)",
+                 params->executable ? params->executable : cmdline_utf8, (unsigned long)GetLastError());
+        rico_hal_secure_zero(cmdline_utf8, sizeof(cmdline_utf8));
         out_result->execution_failed = true;
         CloseHandle(h_stdout_read);
         CloseHandle(h_stderr_read);
@@ -269,11 +377,12 @@ int rico_hal_process_spawn_sandboxed(
         free(out_result->stderr_buf); out_result->stderr_buf = NULL;
         return -1;
     }
+    rico_hal_secure_zero(cmdline_utf8, sizeof(cmdline_utf8));
 
     /* Alt süreç henüz tek bir komut dahi icra etmeden Job Object'e hapsedilir */
     if (!AssignProcessToJobObject(h_job, pi.hProcess)) {
         snprintf(out_result->error_message, sizeof(out_result->error_message),
-                 "AssignProcessToJobObject failed (Error: %lu)", GetLastError());
+                 "AssignProcessToJobObject failed (Error: %lu)", (unsigned long)GetLastError());
         out_result->execution_failed = true;
         TerminateProcess(pi.hProcess, 1);
         CloseHandle(pi.hThread);
@@ -308,8 +417,9 @@ int rico_hal_process_spawn_sandboxed(
 
     bool stdout_open = true;
     bool stderr_open = true;
+    bool process_exited = false;
 
-    while (stdout_open || stderr_open) {
+    while (!process_exited) {
         uint64_t elapsed = rico_hal_get_monotonic_ms() - start_ms;
         if (elapsed >= timeout_ms) {
             out_result->timed_out = true;
@@ -321,68 +431,85 @@ int rico_hal_process_spawn_sandboxed(
             break;
         }
 
-        /* Stdout tüketimi (PeekNamedPipe ile non-blocking kontrol) */
+        /* Stdout tüketimi (PeekNamedPipe ile non-blocking tam boşaltma) */
         if (stdout_open && h_stdout_read) {
-            DWORD bytes_avail = 0;
-            if (PeekNamedPipe(h_stdout_read, NULL, 0, NULL, &bytes_avail, NULL)) {
-                if (bytes_avail > 0) {
-                    char temp_buf[4096];
-                    DWORD to_read = (bytes_avail > sizeof(temp_buf)) ? (DWORD)sizeof(temp_buf) : bytes_avail;
-                    DWORD bytes_read = 0;
-                    if (ReadFile(h_stdout_read, temp_buf, to_read, &bytes_read, NULL) && bytes_read > 0) {
-                        size_t space = (out_result->stdout_len < max_out) ? (max_out - out_result->stdout_len) : 0;
-                        size_t to_copy = ((size_t)bytes_read < space) ? (size_t)bytes_read : space;
-                        if (to_copy > 0) {
-                            memcpy(out_result->stdout_buf + out_result->stdout_len, temp_buf, to_copy);
-                            out_result->stdout_len += to_copy;
-                        }
-                    }
-                }
-            } else {
-                DWORD err = GetLastError();
-                if (err == ERROR_BROKEN_PIPE || err == ERROR_HANDLE_EOF) {
+            size_t drained = 0;
+            for (;;) {
+                DWORD bytes_avail = 0;
+                if (!PeekNamedPipe(h_stdout_read, NULL, 0, NULL, &bytes_avail, NULL)) {
                     stdout_open = false;
                     CloseHandle(h_stdout_read);
                     h_stdout_read = NULL;
+                    break;
+                }
+                if (bytes_avail == 0) break;
+
+                char temp_buf[16384];
+                DWORD to_read = (bytes_avail > sizeof(temp_buf)) ? (DWORD)sizeof(temp_buf) : bytes_avail;
+                DWORD bytes_read = 0;
+                if (!ReadFile(h_stdout_read, temp_buf, to_read, &bytes_read, NULL) || bytes_read == 0) {
+                    stdout_open = false;
+                    CloseHandle(h_stdout_read);
+                    h_stdout_read = NULL;
+                    break;
+                }
+                size_t space = (out_result->stdout_len < max_out) ? (max_out - out_result->stdout_len) : 0;
+                size_t to_copy = ((size_t)bytes_read < space) ? (size_t)bytes_read : space;
+                if (to_copy > 0) {
+                    memcpy(out_result->stdout_buf + out_result->stdout_len, temp_buf, to_copy);
+                    out_result->stdout_len += to_copy;
+                }
+                drained += (size_t)bytes_read;
+                if (drained >= (256U * 1024U) || (rico_hal_get_monotonic_ms() - start_ms) >= timeout_ms) {
+                    break;
                 }
             }
         }
 
-        /* Stderr tüketimi (PeekNamedPipe ile non-blocking kontrol) */
+        /* Stderr tüketimi (PeekNamedPipe ile non-blocking tam boşaltma) */
         if (stderr_open && h_stderr_read) {
-            DWORD bytes_avail = 0;
-            if (PeekNamedPipe(h_stderr_read, NULL, 0, NULL, &bytes_avail, NULL)) {
-                if (bytes_avail > 0) {
-                    char temp_buf[4096];
-                    DWORD to_read = (bytes_avail > sizeof(temp_buf)) ? (DWORD)sizeof(temp_buf) : bytes_avail;
-                    DWORD bytes_read = 0;
-                    if (ReadFile(h_stderr_read, temp_buf, to_read, &bytes_read, NULL) && bytes_read > 0) {
-                        size_t space = (out_result->stderr_len < max_out) ? (max_out - out_result->stderr_len) : 0;
-                        size_t to_copy = ((size_t)bytes_read < space) ? (size_t)bytes_read : space;
-                        if (to_copy > 0) {
-                            memcpy(out_result->stderr_buf + out_result->stderr_len, temp_buf, to_copy);
-                            out_result->stderr_len += to_copy;
-                        }
-                    }
-                }
-            } else {
-                DWORD err = GetLastError();
-                if (err == ERROR_BROKEN_PIPE || err == ERROR_HANDLE_EOF) {
+            size_t drained = 0;
+            for (;;) {
+                DWORD bytes_avail = 0;
+                if (!PeekNamedPipe(h_stderr_read, NULL, 0, NULL, &bytes_avail, NULL)) {
                     stderr_open = false;
                     CloseHandle(h_stderr_read);
                     h_stderr_read = NULL;
+                    break;
+                }
+                if (bytes_avail == 0) break;
+
+                char temp_buf[16384];
+                DWORD to_read = (bytes_avail > sizeof(temp_buf)) ? (DWORD)sizeof(temp_buf) : bytes_avail;
+                DWORD bytes_read = 0;
+                if (!ReadFile(h_stderr_read, temp_buf, to_read, &bytes_read, NULL) || bytes_read == 0) {
+                    stderr_open = false;
+                    CloseHandle(h_stderr_read);
+                    h_stderr_read = NULL;
+                    break;
+                }
+                size_t space = (out_result->stderr_len < max_out) ? (max_out - out_result->stderr_len) : 0;
+                size_t to_copy = ((size_t)bytes_read < space) ? (size_t)bytes_read : space;
+                if (to_copy > 0) {
+                    memcpy(out_result->stderr_buf + out_result->stderr_len, temp_buf, to_copy);
+                    out_result->stderr_len += to_copy;
+                }
+                drained += (size_t)bytes_read;
+                if (drained >= (256U * 1024U) || (rico_hal_get_monotonic_ms() - start_ms) >= timeout_ms) {
+                    break;
                 }
             }
         }
 
-        /* 50 ms zaman diliminde sürecin tamamlanmasını bekle */
-        DWORD wait_res = WaitForSingleObject(pi.hProcess, 50);
+        /* 10 ms zaman diliminde sürecin tamamlanmasını bekle */
+        DWORD wait_res = WaitForSingleObject(pi.hProcess, 10);
         if (wait_res == WAIT_OBJECT_0) {
+            process_exited = true;
             /* Süreç sonlandı: Borudaki kalan son baytları tamamen boşalt */
             if (stdout_open && h_stdout_read) {
                 DWORD bytes_avail = 0;
                 while (PeekNamedPipe(h_stdout_read, NULL, 0, NULL, &bytes_avail, NULL) && bytes_avail > 0) {
-                    char temp[4096];
+                    char temp[16384];
                     DWORD to_read = (bytes_avail > sizeof(temp)) ? (DWORD)sizeof(temp) : bytes_avail;
                     DWORD bytes_read = 0;
                     if (!ReadFile(h_stdout_read, temp, to_read, &bytes_read, NULL) || bytes_read == 0) break;
@@ -400,7 +527,7 @@ int rico_hal_process_spawn_sandboxed(
             if (stderr_open && h_stderr_read) {
                 DWORD bytes_avail = 0;
                 while (PeekNamedPipe(h_stderr_read, NULL, 0, NULL, &bytes_avail, NULL) && bytes_avail > 0) {
-                    char temp[4096];
+                    char temp[16384];
                     DWORD to_read = (bytes_avail > sizeof(temp)) ? (DWORD)sizeof(temp) : bytes_avail;
                     DWORD bytes_read = 0;
                     if (!ReadFile(h_stderr_read, temp, to_read, &bytes_read, NULL) || bytes_read == 0) break;
@@ -438,4 +565,4 @@ int rico_hal_process_spawn_sandboxed(
     return 0;
 }
 
-#endif /* _WIN32 */
+#endif /* _WIN32 || RICO_WIN32_SHIM_TEST */

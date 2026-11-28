@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/rric00/control-plane/internal/manifest"
 )
 
 func TestPluginCommand_HelpListAndValidate(t *testing.T) {
@@ -75,9 +77,20 @@ func TestPluginCommand_UnifiedCatalogStats(t *testing.T) {
 		t.Fatalf("failed getting unified catalog stats: %v", err)
 	}
 
-	// Catalog is reset clean for writing native C validation plugins from scratch
-	if stats.Total < 0 {
-		t.Errorf("invalid total plugins in catalog: %d", stats.Total)
+	expectedAppSec := len(manifest.GetAppSecCatalog())
+	expectedNative := manifest.CountNativeCProbes()
+
+	if expectedNative < 770 {
+		t.Errorf("expected authoritative native C catalog floor >= 770, got %d", expectedNative)
+	}
+	if stats.Total < expectedNative {
+		t.Errorf("expected at least %d plugins on disk matching native C catalog, got %d", expectedNative, stats.Total)
+	}
+	if expectedAppSec < 400 {
+		t.Errorf("expected authoritative AppSec catalog floor >= 400, got %d", expectedAppSec)
+	}
+	if stats.AppSec != expectedAppSec {
+		t.Errorf("expected %d AppSec plugins on disk matching GetAppSecCatalog(), got %d", expectedAppSec, stats.AppSec)
 	}
 }
 

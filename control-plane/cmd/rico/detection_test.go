@@ -36,21 +36,58 @@ func TestDetectionCommand_SubcommandsRegistered(t *testing.T) {
 }
 
 func TestDetectionCommand_PingExecution(t *testing.T) {
+	t.Cleanup(func() { detectionSource = "" })
+	for _, envKey := range []string{
+		"RICO_DETECTION_PROVIDER",
+		"RICO_WAZUH_URL",
+		"RICO_CROWDSTRIKE_CLIENT_ID",
+		"RICO_DEFENDER_TENANT_ID",
+		"RICO_SPLUNK_URL",
+	} {
+		t.Setenv(envKey, "")
+	}
+
+	// Fail-closed: no provider configured and no --source flag should return an error.
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
 	rootCmd.SetArgs([]string{"detection", "ping"})
+	if err := rootCmd.Execute(); err == nil {
+		t.Fatalf("expected fail-closed error when no detection provider is configured")
+	}
 
+	// Explicit --source simulated must succeed.
+	rootCmd.SetArgs([]string{"detection", "ping", "--source", "simulated"})
 	if err := rootCmd.Execute(); err != nil {
-		t.Fatalf("expected detection ping to succeed, got: %v", err)
+		t.Fatalf("expected detection ping --source simulated to succeed, got: %v", err)
 	}
 }
 
 func TestDetectionCommand_CorrelateExecution(t *testing.T) {
+	t.Cleanup(func() { detectionSource = "" })
+	for _, envKey := range []string{
+		"RICO_DETECTION_PROVIDER",
+		"RICO_WAZUH_URL",
+		"RICO_CROWDSTRIKE_CLIENT_ID",
+		"RICO_DEFENDER_TENANT_ID",
+		"RICO_SPLUNK_URL",
+	} {
+		t.Setenv(envKey, "")
+	}
+
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
-	rootCmd.SetArgs([]string{"detection", "correlate", "--run-id", "00000000-0000-0000-0000-000000000001", "--technique", "T1003.001"})
 
+	// Fail-closed without provider or --source.
+	rootCmd.SetArgs([]string{"detection", "correlate", "--run-id", "00000000-0000-0000-0000-000000000001", "--technique", "T1003.001"})
+	if err := rootCmd.Execute(); err == nil {
+		t.Fatalf("expected fail-closed error when no detection provider is configured")
+	}
+
+	// Env var RICO_DETECTION_PROVIDER=simulated succeeds without --source flag.
+	detectionSource = ""
+	t.Setenv("RICO_DETECTION_PROVIDER", "simulated")
+	rootCmd.SetArgs([]string{"detection", "correlate", "--run-id", "00000000-0000-0000-0000-000000000001", "--technique", "T1003.001"})
 	if err := rootCmd.Execute(); err != nil {
-		t.Fatalf("expected detection correlate to succeed, got: %v", err)
+		t.Fatalf("expected detection correlate with RICO_DETECTION_PROVIDER=simulated to succeed, got: %v", err)
 	}
 }

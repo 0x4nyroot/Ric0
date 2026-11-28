@@ -1,0 +1,44 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1566-001-phishing-attachment"
+  name: "Phishing Attachment Extension Quarantine Audit Probe"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "In-memory atomic probe verifying endpoint quarantine reaction on dangerous dual-extension files with instant zero-residue wipe"
+  category: "Initial Access"
+
+mitre_attack:
+  tactic: "TA0001 - Initial Access"
+  technique_id: "T1566.001"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "full"
+  impact_level: "low"
+  requires_network: false
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "In-situ LIFO unlinking of canary file and bounded memory wipe."
+
+evidence_contract:
+  expected_keys:
+    - "verdict"
+    - "status"
+  sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1566_001"
+  source: "probe.c"

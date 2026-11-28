@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/rric00/control-plane/internal/store/worm"
@@ -11,23 +12,25 @@ import (
 
 // Default database configuration constants complying with GEMINI.md policy.
 const (
-	DefaultDBHost     = "127.0.0.1"
-	DefaultDBPort     = 5099 // Strictly mandatory port 5099
-	DefaultDBName     = "rric00_evidence_db"
-	DefaultDBUser     = "rric00_admin"
-	DefaultDBPassword = "rric00_secure_pass"
-	DefaultDBSSLMode  = "verify-full"
+	DefaultDBHost         = "127.0.0.1"
+	DefaultDBPort         = 5099 // Strictly mandatory port 5099
+	DefaultDBName         = "rric00_evidence_db"
+	DefaultDBUser         = "rric00_admin"
+	DefaultDBPassword     = "rric00_secure_pass"
+	DefaultDBSSLMode      = "verify-full"
+	DefaultDBPoolMaxConns = 25
 )
 
 // DefaultConfig returns the default configuration for PostgreSQL on mandatory port 5099.
 func DefaultConfig() Config {
 	return Config{
-		Host:     DefaultDBHost,
-		Port:     DefaultDBPort,
-		Database: DefaultDBName,
-		User:     DefaultDBUser,
-		Password: DefaultDBPassword,
-		SSLMode:  ResolveDefaultSSLMode(DefaultDBHost),
+		Host:         DefaultDBHost,
+		Port:         DefaultDBPort,
+		Database:     DefaultDBName,
+		User:         DefaultDBUser,
+		Password:     DefaultDBPassword,
+		SSLMode:      ResolveDefaultSSLMode(DefaultDBHost),
+		PoolMaxConns: DefaultDBPoolMaxConns,
 	}
 }
 
@@ -67,6 +70,19 @@ func ValidateConfig(cfg Config) error {
 	}
 	if cfg.User == "" {
 		return fmt.Errorf("user cannot be empty")
+	}
+	if cfg.PoolMaxConns < 0 {
+		return fmt.Errorf("pool_max_conns cannot be negative, got %d", cfg.PoolMaxConns)
+	}
+	if cfg.PoolMinConns < 0 {
+		return fmt.Errorf("pool_min_conns cannot be negative, got %d", cfg.PoolMinConns)
+	}
+	effectiveMax := cfg.PoolMaxConns
+	if effectiveMax == 0 {
+		effectiveMax = DefaultDBPoolMaxConns
+	}
+	if cfg.PoolMinConns > effectiveMax {
+		return fmt.Errorf("pool_min_conns (%d) cannot exceed pool_max_conns (%d)", cfg.PoolMinConns, effectiveMax)
 	}
 	return nil
 }
@@ -108,13 +124,43 @@ func LoadConfigFromEnv() (Config, error) {
 		sslMode = ResolveDefaultSSLMode(host)
 	}
 
+	poolMaxConns := int32(DefaultDBPoolMaxConns)
+	if maxStr := os.Getenv("RICO_DB_POOL_MAX_CONNS"); maxStr != "" {
+		parsedMax, err := strconv.ParseInt(maxStr, 10, 32)
+		if err != nil || parsedMax <= 0 {
+			return Config{}, fmt.Errorf("invalid RICO_DB_POOL_MAX_CONNS value '%s': must be positive integer", maxStr)
+		}
+		poolMaxConns = int32(parsedMax) // #nosec G115 - ParseInt bitSize=32 guarantees int32 bounds
+	}
+
+	var poolMinConns int32
+	if minStr := os.Getenv("RICO_DB_POOL_MIN_CONNS"); minStr != "" {
+		parsedMin, err := strconv.ParseInt(minStr, 10, 32)
+		if err != nil || parsedMin < 0 {
+			return Config{}, fmt.Errorf("invalid RICO_DB_POOL_MIN_CONNS value '%s': must be non-negative integer", minStr)
+		}
+		poolMinConns = int32(parsedMin) // #nosec G115 - ParseInt bitSize=32 guarantees int32 bounds
+	}
+
+	var maxLifetime time.Duration
+	if lifeStr := os.Getenv("RICO_DB_POOL_MAX_CONN_LIFETIME"); lifeStr != "" {
+		d, err := time.ParseDuration(lifeStr)
+		if err != nil || d < 0 {
+			return Config{}, fmt.Errorf("invalid RICO_DB_POOL_MAX_CONN_LIFETIME value '%s'", lifeStr)
+		}
+		maxLifetime = d
+	}
+
 	cfg := Config{
-		Host:     host,
-		Port:     port,
-		User:     user,
-		Password: password,
-		Database: dbName,
-		SSLMode:  sslMode,
+		Host:                host,
+		Port:                port,
+		User:                user,
+		Password:            password,
+		Database:            dbName,
+		SSLMode:             sslMode,
+		PoolMaxConns:        poolMaxConns,
+		PoolMinConns:        poolMinConns,
+		PoolMaxConnLifetime: maxLifetime,
 	}
 
 	if err := ValidateConfig(cfg); err != nil {

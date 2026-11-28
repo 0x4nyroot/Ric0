@@ -1,0 +1,32 @@
+[Unit]
+Description=Rric00 Multi-Tenant MCP Streamable HTTP/SSE Gateway (RBAC + Tenant Isolation)
+After=network-online.target rric00-master.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rric00
+Group=rric00
+WorkingDirectory=/opt/rric00
+EnvironmentFile=/etc/rric00/mcp.env
+Environment=RICO_DB_PORT=5099
+ExecStart=/usr/local/bin/rico-mcp \
+  --root=/opt/rric00 \
+  --transport=http \
+  --http-addr=127.0.0.1:8090 \
+  --master-grpc=${RICO_MASTER_GRPC_ADDR} \
+  --mtls-ca=/etc/rric00/pki/ca.crt \
+  --mtls-cert=/etc/rric00/pki/mcp.crt \
+  --mtls-key=/etc/rric00/pki/mcp.key \
+  --mtls-server-name=${RICO_MTLS_SERVER_NAME} \
+  --mcp-auth-file=/etc/rric00/mcp-auth.json
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

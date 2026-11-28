@@ -63,10 +63,22 @@ int  handshake_client_process_resp_frame(handshake_client_ctx_t *ctx,
                                          const uint8_t *payload,
                                          size_t payload_len);
 
+#define RICO_HANDSHAKE_MAX_LOCAL_IPS 16
+#define RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD 1536
+
 int  handshake_client_create_estab_frame(handshake_client_ctx_t *ctx,
                                          frame_header_t *hdr_out,
                                          uint8_t enc_payload_out[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE],
                                          uint8_t tag_out[RICO_AEAD_TAG_SIZE]);
+
+int  handshake_client_create_estab_frame_with_ips(handshake_client_ctx_t *ctx,
+                                                  const char local_ips[][64],
+                                                  size_t ip_count,
+                                                  frame_header_t *hdr_out,
+                                                  uint8_t *enc_payload_out,
+                                                  size_t enc_payload_cap,
+                                                  size_t *enc_payload_len_out,
+                                                  uint8_t tag_out[RICO_AEAD_TAG_SIZE]);
 
 void handshake_client_wipe(handshake_client_ctx_t *ctx);
 

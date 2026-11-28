@@ -185,6 +185,36 @@ static void test_zero_residue_and_memory_cleanliness(void) {
     printf("    ✓ Zero-residue and arena zero-leak strictly verified.\n");
 }
 
+static void test_dual_tier_controlled_mutation_claims(void) {
+    printf("  [TEST] Dual-tier allow_controlled_mutation & canary prefix parsing...\n");
+
+    uint8_t seed[32] = {0xDD};
+    uint8_t pub[32];
+    uint8_t priv[64];
+    crypto_generate_ed25519_keypair(pub, priv, seed);
+
+    time_t now = 1750000000;
+    time_t valid_until = now + 300;
+
+    char mut_json[512];
+    int n = snprintf(mut_json, sizeof(mut_json),
+                     "{\"task_id\":\"task-mut-01\",\"scope_id\":\"scope-lab\",\"target_ip\":\"127.0.0.1\",\"plugin_id\":\"weblogic_001\",\"issued_at\":%lld,\"valid_until\":%lld,\"nonce\":\"nonce-mut\",\"allow_controlled_mutation\":true,\"allowed_canary_prefix\":\"rico-canary-\"}",
+                     (long long)now, (long long)valid_until);
+    assert(n > 0);
+
+    uint8_t sig[64];
+    crypto_sign_ed25519(sig, priv, (const uint8_t *)mut_json, (size_t)n);
+
+    runner_scope_payload_t payload;
+    int rc = runner_scope_verify_and_parse_at_time((const uint8_t *)mut_json, (size_t)n, sig, pub, now, &payload);
+    assert(rc == RICO_SCOPE_OK);
+    assert(payload.allow_controlled_mutation == true);
+    assert(strcmp(payload.allowed_canary_prefix, "rico-canary-") == 0);
+
+    crypto_secure_wipe(priv, sizeof(priv));
+    printf("    ✓ Dual-tier mutation scope claims verified cleanly.\n");
+}
+
 int main(void) {
     printf("=================================================================\n");
     printf("  Rric00 Phase 10: Runner Scope Security & Revocation Suite\n");
@@ -194,6 +224,7 @@ int main(void) {
     test_host_nic_mismatch_rejection();
     test_in_band_revocation_crl_rejection();
     test_zero_residue_and_memory_cleanliness();
+    test_dual_tier_controlled_mutation_claims();
 
     printf("=================================================================\n");
     printf("  [RESULT] All Phase 10 Runner Security Checks Passed (Zero Leaks)\n");

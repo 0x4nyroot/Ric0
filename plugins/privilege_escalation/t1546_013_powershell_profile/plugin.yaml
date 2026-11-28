@@ -1,0 +1,44 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1546-013-ps-profile"
+  name: "PowerShell Profile Modification Canary Probe"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "In-situ atomic probe auditing system-wide PowerShell profile permissions and staging an ephemeral profile canary with rollback"
+  category: "Privilege Escalation"
+
+mitre_attack:
+  tactic: "TA0004 - Privilege Escalation"
+  technique_id: "T1546.013"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "full"
+  impact_level: "low"
+  requires_network: false
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "In-situ LIFO cleanup and bounded arena memory wipe."
+
+evidence_contract:
+  expected_keys:
+    - "verdict"
+    - "status"
+  sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1546_013"
+  source: "probe.c"

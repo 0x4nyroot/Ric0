@@ -1,0 +1,61 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-appsec-352-redis_config_command_exposure"
+  name: "Redis CONFIG GET & ACL LIST Dangerous Command Restriction Audit"
+  version: "1.0.0"
+  author: "Rric00 Security Lab"
+  description: "Checks read-only via raw RESP TCP whether Redis restricts or renames dangerous admin introspection commands (CONFIG GET requirepass, ACL LIST)."
+  category: "Database & Injection Security"
+mitre_attack:
+  tactic: "TA0007 - Discovery"
+  technique_id: "T1082"
+  matrix: "Enterprise"
+requirements:
+  target_os:
+    - "linux"
+    - "darwin"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+parameters:
+  target_host:
+    type: "string"
+    description: "Target Redis host or IP address"
+    default: "127.0.0.1"
+    required: false
+  target_port:
+    type: "integer"
+    description: "Target Redis TCP port"
+    default: 6379
+    min: 1
+    max: 65535
+    required: false
+  auth_token:
+    type: "string"
+    description: "Optional Redis AUTH password/token to audit authenticated ACL command restrictions"
+    default: ""
+    required: false
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Securely zeros RESP command and response buffers in memory."
+evidence_contract:
+  expected_keys:
+    - "target_host"
+    - "target_port"
+    - "config_exposed"
+    - "acl_exposed"
+    - "verdict"
+    - "probe_id"
+  sha256_hashing: true
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_appsec_352_redis_config_command_exposure"
+  source: "probe.c"

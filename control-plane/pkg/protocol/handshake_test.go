@@ -294,3 +294,31 @@ func TestHandshake_DirectionalSessionKeys(t *testing.T) {
 		t.Fatalf("Directional keys must differ from generic SessionKey")
 	}
 }
+
+func TestHandshake_NATLocalIPsMetadata(t *testing.T) {
+	masterPub, masterPriv, err := protocol.GenerateEd25519KeyPair()
+	if err != nil {
+		t.Fatalf("GenerateEd25519KeyPair: %v", err)
+	}
+
+	serverSession, _ := protocol.NewServerHandshakeSession(masterPriv)
+	clientSession, _ := protocol.NewClientHandshakeSession(masterPub)
+
+	initFrame, _ := clientSession.BuildInitFrame(7)
+	respFrame, _ := serverSession.HandleInit(initFrame)
+	if err := clientSession.HandleResp(respFrame); err != nil {
+		t.Fatalf("HandleResp: %v", err)
+	}
+
+	estabFrame, err := clientSession.BuildEstablishedFrameWithLocalIPs(7, []string{"127.0.0.1", "10.42.0.15", "not-an-ip", "10.42.0.15"})
+	if err != nil {
+		t.Fatalf("BuildEstablishedFrameWithLocalIPs: %v", err)
+	}
+	if err := serverSession.HandleEstablished(estabFrame); err != nil {
+		t.Fatalf("HandleEstablished: %v", err)
+	}
+	locs := serverSession.ClientLocalIPs()
+	if len(locs) != 2 || locs[0] != "127.0.0.1" || locs[1] != "10.42.0.15" {
+		t.Fatalf("expected deduplicated valid local_ips [127.0.0.1 10.42.0.15], got %v", locs)
+	}
+}

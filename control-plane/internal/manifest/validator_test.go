@@ -181,3 +181,32 @@ func TestValidateYAML_E2E(t *testing.T) {
 		t.Fatalf("unexpected plugin ID: %s", m.Metadata.ID)
 	}
 }
+
+func TestValidator_V31DualTierAndDomainConstraints(t *testing.T) {
+	m := validTestManifest()
+	m.SchemaVersion = SchemaVersionV31
+	m.Metadata.DomainFamily = "ad"
+	m.Metadata.ExecutionLayer = "native_c_probe"
+	m.SafetyContract.SafetyTier = "controlled_canary_rollback"
+	m.SafetyContract.RequiresScopeFlag = ""
+
+	if err := Validate(m); !errors.Is(err, ErrInvalidSafetyTier) {
+		t.Fatalf("expected ErrInvalidSafetyTier when controlled_canary_rollback omits allow_controlled_mutation, got: %v", err)
+	}
+
+	m.SafetyContract.RequiresScopeFlag = "allow_controlled_mutation"
+	if err := Validate(m); err != nil {
+		t.Fatalf("expected valid v3.1 controlled_canary_rollback manifest to pass, got: %v", err)
+	}
+
+	m.Metadata.DomainFamily = "unknown_family"
+	if err := Validate(m); !errors.Is(err, ErrInvalidDomainFamily) {
+		t.Fatalf("expected ErrInvalidDomainFamily, got: %v", err)
+	}
+
+	m.Metadata.DomainFamily = "client"
+	m.Metadata.ExecutionLayer = "remote_python"
+	if err := Validate(m); !errors.Is(err, ErrInvalidExecutionLayer) {
+		t.Fatalf("expected ErrInvalidExecutionLayer, got: %v", err)
+	}
+}

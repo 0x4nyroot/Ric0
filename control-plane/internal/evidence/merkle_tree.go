@@ -240,7 +240,10 @@ func GenerateEvidenceDossier(runID string, campaignID string, artifacts []store.
 	}
 
 	rootHash := tree.RootHash()
-	pubKey := privKey.Public().(ed25519.PublicKey)
+	pubKey, ok := privKey.Public().(ed25519.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("unexpected public key type from Ed25519 private key")
+	}
 
 	// Sign Merkle root with Control Plane Master Ed25519 key
 	sig, err := protocol.SignPayload(privKey, []byte(rootHash))

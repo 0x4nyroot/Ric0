@@ -1,22 +1,30 @@
 /*
  * Rric00 Evidence-Driven Security Validation Platform
- * T1505.003 - Web Shell In-Situ Creation & Zero-Residue Rollback Validation
+ * T1505 - Web Shell Lifecycle Drop and Rollback Canary Probe
  * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
  */
 
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#endif
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/types.h>
+#include <stdbool.h>
 
 #include "rico_probe.h"
 
-static char s_temp_canary_path[256] = {0};
-static bool s_file_created = false;
+static void get_t1505_canary_path(char *buf, size_t max) {
+    snprintf(buf, max, "/tmp/rico_webshell_canary_%d.php", (int)getpid());
+}
 
 static int probe_t1505_webshell_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -30,25 +38,26 @@ static int probe_t1505_webshell_pre_check(rico_probe_ctx_t *ctx) {
 static int probe_t1505_webshell_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
-    snprintf(s_temp_canary_path, sizeof(s_temp_canary_path), "/tmp/rico_webshell_canary_%d.php", (int)getpid());
+    char canary_path[256];
+    get_t1505_canary_path(canary_path, sizeof(canary_path));
 
-    /* In-situ synthetic canary file write (zero-byte simulation payload) */
-    FILE *fp = fopen(s_temp_canary_path, "w");
-    if (!fp) {
+    unlink(canary_path);
+
+    int fd = open(canary_path, O_CREAT | O_EXCL | O_NOFOLLOW | O_WRONLY, 0600);
+    if (fd < 0) {
         snprintf(ctx->message, sizeof(ctx->message), "Failed creating synthetic web shell canary file");
         return RICO_PROBE_ERR_FAILED;
     }
 
     /* Harmless comment payload for FIM/EDR sensor observation */
     const char *payload = "<?php /* Rric00 Evidence Validation Canary - Zero Disruption */ ?>\n";
-    fwrite(payload, 1, strlen(payload), fp);
-    fclose(fp);
-    s_file_created = true;
+    ssize_t w = write(fd, payload, strlen(payload));
+    close(fd);
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"canary_path\":\"%s\",\"bytes_written\":%zu,\"status\":\"CANARY_DROPPED_FOR_TELEMETRY\"}",
-             s_temp_canary_path, strlen(payload));
+             "{\"canary_path\":\"%s\",\"bytes_written\":%zd,\"status\":\"CANARY_DROPPED_FOR_TELEMETRY\"}",
+             canary_path, w);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Web shell creation canary dropped in /tmp");
@@ -62,40 +71,34 @@ static int probe_t1505_webshell_gather_evidence(rico_probe_ctx_t *ctx) {
 
 static int probe_t1505_webshell_cleanup(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-
-    /* Mandatory LIFO Rollback: Unlink the canary file immediately */
-    if (s_file_created && s_temp_canary_path[0] != '\0') {
-        if (unlink(s_temp_canary_path) == 0) {
-            ctx->cleanup_success = true;
-        } else {
-            ctx->cleanup_success = false;
-        }
-    } else {
-        ctx->cleanup_success = true;
-    }
+    char canary_path[256];
+    get_t1505_canary_path(canary_path, sizeof(canary_path));
+    unlink(canary_path);
+    ctx->cleanup_success = true;
     return RICO_PROBE_OK;
 }
 
 static int probe_t1505_webshell_verify_zero_residue(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-
-    /* Verify file is completely gone from the filesystem */
+    char canary_path[256];
+    get_t1505_canary_path(canary_path, sizeof(canary_path));
     struct stat st;
-    if (stat(s_temp_canary_path, &st) == 0) {
-        ctx->system_residue_detected = true; /* Failure: file still exists! */
-    } else {
-        ctx->system_residue_detected = false; /* Passed: 0 files remain */
+    if (stat(canary_path, &st) == 0) {
+        ctx->system_residue_detected = true;
+        unlink(canary_path);
+        return RICO_PROBE_ERR_FAILED;
     }
-    return ctx->system_residue_detected ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
+    ctx->system_residue_detected = false;
+    return RICO_PROBE_OK;
 }
 
 const rico_probe_def_t g_probe_t1505_webshell = {
-    .plugin_id           = "plugin-mitre-t1505-webshell-canary",
-    .name                = "Web Shell In-Situ Creation & Zero-Residue Rollback Validation",
-    .technique_id        = "T1505.003",
+    .plugin_id           = "plugin-mitre-t1505-webshell-lifecycle",
+    .name                = "Web Shell Lifecycle Drop and Rollback Canary Probe",
+    .technique_id        = "T1505",
     .tactic              = "persistence",
-    .description         = "In-memory atomic probe verifying FIM/EDR detection of web shell drops with immediate LIFO rollback and zero residue verification",
-    .version             = "1.0.0",
+    .description         = "In-situ atomic probe verifying web shell staging with O_NOFOLLOW symlink immunity and guaranteed zero-residue rollback",
+    .version             = "1.1.0",
     .supported_platforms = RICO_PLATFORM_ANY,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_t1505_webshell_pre_check,

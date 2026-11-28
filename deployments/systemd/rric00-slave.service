@@ -1,0 +1,33 @@
+[Unit]
+Description=Rric00 Regional Slave Control Plane (Stateless Edge Dispatcher + Wire v3 / WS Gateway)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rric00
+Group=rric00
+WorkingDirectory=/opt/rric00
+EnvironmentFile=/etc/rric00/slave.env
+ExecStart=/usr/local/bin/rico-server \
+  --role=slave \
+  --slave-id=${RICO_SLAVE_ID} \
+  --zone=${RICO_ZONE} \
+  --master-addr=${RICO_MASTER_GRPC_ADDR} \
+  --wire-addr=0.0.0.0:8443 \
+  --ws-reverse=true \
+  --ws-addr=0.0.0.0:8444 \
+  --mtls-ca=/etc/rric00/pki/ca.crt \
+  --mtls-cert=/etc/rric00/pki/slave.crt \
+  --mtls-key=/etc/rric00/pki/slave.key \
+  --mtls-server-name=${RICO_MTLS_SERVER_NAME}
+Restart=always
+RestartSec=5s
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

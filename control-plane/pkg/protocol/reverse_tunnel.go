@@ -2,7 +2,9 @@ package protocol
 
 import (
 	"bufio"
-	"crypto/sha1" // #nosec G401 - RFC 6455 explicitly mandates SHA-1 for WebSocket handshake verification
+	"crypto/rand"
+	"crypto/sha1" // #nosec G505 - RFC 6455 explicitly mandates SHA-1 for WebSocket handshake verification
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -16,6 +18,9 @@ import (
 
 // RFC 6455 constant UUID for WebSocket handshake key derivation
 const wsUUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+// ErrInvalidWebSocketFrame is returned when a peer sends a malformed or disallowed RFC 6455 frame.
+var ErrInvalidWebSocketFrame = errors.New("protocol: invalid RFC 6455 WebSocket frame")
 
 /* ============================================================================
  * HTTP CONNECT PROXY SIMULATOR (KURUMSAL PROXY SİMÜLATÖRÜ)
@@ -87,7 +92,7 @@ func (p *HTTPConnectProxySimulator) acceptLoop() {
 }
 
 func (p *HTTPConnectProxySimulator) handleProxyConn(clientConn net.Conn) {
-	defer clientConn.Close()
+	defer func() { _ = clientConn.Close() }()
 
 	reader := bufio.NewReader(clientConn)
 	req, err := http.ReadRequest(reader)
@@ -132,7 +137,7 @@ func (p *HTTPConnectProxySimulator) handleProxyConn(clientConn net.Conn) {
 		_, _ = clientConn.Write([]byte(resp))
 		return
 	}
-	defer targetConn.Close()
+	defer func() { _ = targetConn.Close() }()
 
 	// Acknowledge connection established
 	ack := "HTTP/1.1 200 Connection established\r\nProxy-Agent: Rric00-ProxySimulator\r\n\r\n"
@@ -211,58 +216,123 @@ func (ws *WebSocketConn) Read(p []byte) (int, error) {
 }
 
 func (ws *WebSocketConn) readBinaryFrame() ([]byte, error) {
-	// 1. Read first 2 bytes
-	b1, err := ws.br.ReadByte()
-	if err != nil {
-		return nil, err
-	}
-	b2, err := ws.br.ReadByte()
-	if err != nil {
-		return nil, err
-	}
-
-	isMasked := (b2 & 0x80) != 0
-	lenCode := int(b2 & 0x7F)
-
-	var payloadLen int
-	if lenCode < 126 {
-		payloadLen = lenCode
-	} else if lenCode == 126 {
-		var ext [2]byte
-		if _, err := io.ReadFull(ws.br, ext[:]); err != nil {
+	for {
+		// 1. Read first 2 bytes
+		b1, err := ws.br.ReadByte()
+		if err != nil {
 			return nil, err
 		}
-		payloadLen = int(ext[0])<<8 | int(ext[1])
-	} else {
-		var ext [8]byte
-		if _, err := io.ReadFull(ws.br, ext[:]); err != nil {
+		b2, err := ws.br.ReadByte()
+		if err != nil {
 			return nil, err
 		}
-		for i := 0; i < 8; i++ {
-			payloadLen = (payloadLen << 8) | int(ext[i])
-		}
-	}
 
-	var maskKey [4]byte
-	if isMasked {
-		if _, err := io.ReadFull(ws.br, maskKey[:]); err != nil {
+		fin := (b1 & 0x80) != 0
+		opcode := b1 & 0x0F
+		isMasked := (b2 & 0x80) != 0
+		lenCode := int(b2 & 0x7F)
+
+		var payloadLen64 uint64
+		if lenCode < 126 {
+			payloadLen64 = uint64(lenCode)
+		} else if lenCode == 126 {
+			var ext [2]byte
+			if _, err := io.ReadFull(ws.br, ext[:]); err != nil {
+				return nil, err
+			}
+			payloadLen64 = uint64(ext[0])<<8 | uint64(ext[1])
+		} else {
+			var ext [8]byte
+			if _, err := io.ReadFull(ws.br, ext[:]); err != nil {
+				return nil, err
+			}
+			for i := 0; i < 8; i++ {
+				payloadLen64 = (payloadLen64 << 8) | uint64(ext[i])
+			}
+		}
+
+		// RFC 6455 §5.2 & §5.5 validation: control frames must be unfragmented, known, and <=125 bytes;
+		// data opcodes must be continuation (0x0), text (0x1), or binary (0x2).
+		if opcode >= 0x08 {
+			if (opcode != 0x08 && opcode != 0x09 && opcode != 0x0A) || !fin || payloadLen64 > 125 {
+				return nil, ErrInvalidWebSocketFrame
+			}
+		} else if opcode != 0x00 && opcode != 0x01 && opcode != 0x02 {
+			return nil, ErrInvalidWebSocketFrame
+		}
+
+		if payloadLen64 > uint64(MaxPayloadLength)+1024 {
+			return nil, ErrPayloadTooLarge
+		}
+		payloadLen := int(payloadLen64) // #nosec G115 - bounded by MaxPayloadLength+1024
+
+		var maskKey [4]byte
+		if isMasked {
+			if _, err := io.ReadFull(ws.br, maskKey[:]); err != nil {
+				return nil, err
+			}
+		}
+
+		payload := make([]byte, payloadLen)
+		if _, err := io.ReadFull(ws.br, payload); err != nil {
 			return nil, err
 		}
-	}
 
-	payload := make([]byte, payloadLen)
-	if _, err := io.ReadFull(ws.br, payload); err != nil {
-		return nil, err
-	}
+		if isMasked {
+			for i := 0; i < payloadLen; i++ {
+				payload[i] ^= maskKey[i%4]
+			}
+		}
 
-	if isMasked {
-		for i := 0; i < payloadLen; i++ {
-			payload[i] ^= maskKey[i%4]
+		switch opcode {
+		case 0x08: // RFC 6455 Close frame
+			return nil, io.EOF
+		case 0x09: // RFC 6455 Ping -> reply Pong
+			_ = ws.writeControlFrame(0x0A, payload)
+			continue
+		case 0x0A: // RFC 6455 Pong -> ignore and read next frame
+			continue
+		default:
+			return payload, nil
 		}
 	}
+}
 
-	_ = b1 // opcode 0x02 binary or 0x82 FIN
-	return payload, nil
+func (ws *WebSocketConn) writeControlFrame(opcode byte, payload []byte) error {
+	ws.writeMu.Lock()
+	defer ws.writeMu.Unlock()
+	if len(payload) > 125 {
+		payload = payload[:125]
+	}
+	b1 := byte(0x80) | (opcode & 0x0F)
+	if ws.isClient {
+		var maskKey [4]byte
+		if _, err := rand.Read(maskKey[:]); err != nil {
+			return err
+		}
+		hdr := []byte{b1, byte(0x80 | len(payload)), maskKey[0], maskKey[1], maskKey[2], maskKey[3]}
+		if _, err := ws.Conn.Write(hdr); err != nil {
+			return err
+		}
+		if len(payload) > 0 {
+			masked := make([]byte, len(payload))
+			for i := range payload {
+				masked[i] = payload[i] ^ maskKey[i%4]
+			}
+			_, err := ws.Conn.Write(masked)
+			return err
+		}
+		return nil
+	}
+	hdr := []byte{b1, byte(len(payload))}
+	if _, err := ws.Conn.Write(hdr); err != nil {
+		return err
+	}
+	if len(payload) > 0 {
+		_, err := ws.Conn.Write(payload)
+		return err
+	}
+	return nil
 }
 
 func (ws *WebSocketConn) Write(p []byte) (int, error) {
@@ -274,18 +344,30 @@ func (ws *WebSocketConn) Write(p []byte) (int, error) {
 
 	// Fin=1, Opcode=2 (binary frame)
 	b1 := byte(0x82)
+	maskFlag := byte(0)
+	if ws.isClient {
+		maskFlag = 0x80
+	}
 
 	if lenBytes < 126 {
-		hdr = []byte{b1, byte(lenBytes)}
+		hdr = []byte{b1, maskFlag | byte(lenBytes)}
 	} else if lenBytes <= 65535 {
-		hdr = []byte{b1, 126, byte(lenBytes >> 8), byte(lenBytes & 0xFF)}
+		hdr = []byte{b1, maskFlag | 126, byte(lenBytes >> 8), byte(lenBytes & 0xFF)}
 	} else {
 		hdr = make([]byte, 10)
 		hdr[0] = b1
-		hdr[1] = 127
+		hdr[1] = maskFlag | 127
 		for i := 0; i < 8; i++ {
 			hdr[2+i] = byte((lenBytes >> ((7 - i) * 8)) & 0xFF)
 		}
+	}
+
+	var maskKey [4]byte
+	if ws.isClient {
+		if _, err := rand.Read(maskKey[:]); err != nil {
+			return 0, err
+		}
+		hdr = append(hdr, maskKey[:]...)
 	}
 
 	if _, err := ws.Conn.Write(hdr); err != nil {
@@ -293,7 +375,15 @@ func (ws *WebSocketConn) Write(p []byte) (int, error) {
 	}
 
 	if lenBytes > 0 {
-		if _, err := ws.Conn.Write(p); err != nil {
+		out := p
+		if ws.isClient {
+			masked := make([]byte, lenBytes)
+			for i := 0; i < lenBytes; i++ {
+				masked[i] = p[i] ^ maskKey[i%4]
+			}
+			out = masked
+		}
+		if _, err := ws.Conn.Write(out); err != nil {
 			return 0, err
 		}
 	}
@@ -301,7 +391,7 @@ func (ws *WebSocketConn) Write(p []byte) (int, error) {
 	return lenBytes, nil
 }
 
-// WebSocketGatewayListener upgrades incoming HTTP WebSocket requests to net.Conn streams.
+// WebSocketGatewayListener upgrades incoming HTTP/HTTPS WebSocket requests to net.Conn streams.
 type WebSocketGatewayListener struct {
 	httpServer *http.Server
 	listener   net.Listener
@@ -311,6 +401,12 @@ type WebSocketGatewayListener struct {
 
 // NewWebSocketGatewayListener creates an HTTP listener that accepts WebSocket upgrade requests.
 func NewWebSocketGatewayListener(listenAddr, path string, onConn func(conn net.Conn)) (*WebSocketGatewayListener, error) {
+	return NewWebSocketGatewayListenerWithTLS(listenAddr, path, nil, onConn)
+}
+
+// NewWebSocketGatewayListenerWithTLS creates an HTTP or HTTPS/WSS (when tlsCfg != nil) listener
+// that accepts RFC 6455 WebSocket upgrade requests and hands upgraded binary streams to onConn.
+func NewWebSocketGatewayListenerWithTLS(listenAddr, path string, tlsCfg *tls.Config, onConn func(conn net.Conn)) (*WebSocketGatewayListener, error) {
 	if onConn == nil {
 		return nil, errors.New("onConn handler cannot be nil")
 	}
@@ -318,9 +414,13 @@ func NewWebSocketGatewayListener(listenAddr, path string, onConn func(conn net.C
 		path = "/wire/v3"
 	}
 
-	l, err := net.Listen("tcp", listenAddr)
+	rawL, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		return nil, fmt.Errorf("websocket gateway failed to listen on %s: %w", listenAddr, err)
+	}
+	l := rawL
+	if tlsCfg != nil {
+		l = tls.NewListener(rawL, tlsCfg)
 	}
 
 	gw := &WebSocketGatewayListener{
@@ -333,9 +433,9 @@ func NewWebSocketGatewayListener(listenAddr, path string, onConn func(conn net.C
 	mux.HandleFunc(path, gw.handleUpgrade)
 
 	gw.httpServer = &http.Server{
-		Handler:      mux,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 10 * time.Second,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		TLSNextProto:      make(map[string]func(*http.Server, *tls.Conn, http.Handler)),
 	}
 
 	go func() {
@@ -379,6 +479,9 @@ func (gw *WebSocketGatewayListener) handleUpgrade(w http.ResponseWriter, r *http
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+
+	// Clear any HTTP server header deadline so long-lived soak WebSocket streams persist
+	_ = rawConn.SetDeadline(time.Time{})
 
 	acceptKey := ComputeWebSocketAccept(key)
 	response := fmt.Sprintf("HTTP/1.1 101 Switching Protocols\r\n"+

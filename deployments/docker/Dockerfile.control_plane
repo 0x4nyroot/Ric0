@@ -12,9 +12,20 @@ RUN go mod download
 # Copy full control-plane source code
 COPY control-plane/ /src/control-plane/
 
-# Build static binaries for server and operator CLI
+# Build static binaries for server, operator CLI, and MCP gateway
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /bin/rico-server ./cmd/rico-server && \
-    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /bin/rico ./cmd/rico
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /bin/rico ./cmd/rico && \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /bin/rico-mcp ./cmd/rico-mcp
+
+# Build native C ephemeral runner for Alpine/musl runtime
+FROM alpine:3.20 AS runner-builder
+
+RUN apk add --no-cache gcc musl-dev make
+
+WORKDIR /src
+COPY runner/ /src/runner/
+COPY plugins/ /src/plugins/
+RUN make -C /src/runner clean && make -C /src/runner
 
 # Runtime container
 FROM alpine:3.20
@@ -25,6 +36,8 @@ WORKDIR /app
 
 COPY --from=builder /bin/rico-server /app/rico-server
 COPY --from=builder /bin/rico /app/rico
+COPY --from=builder /bin/rico-mcp /app/rico-mcp
+COPY --from=runner-builder /src/runner/bin/rico-runner /usr/local/bin/rico-runner
 
 # Copy database migrations strictly adhering to PostgreSQL 5099
 COPY deployments/migrations /app/deployments/migrations
@@ -39,7 +52,7 @@ ENV RICO_DB_HOST=rico-postgres \
     RICO_LISTEN_ADDR=:8080 \
     RICO_RUNNER_PORT=:8443
 
-EXPOSE 8080 8443
+EXPOSE 8080 8090 8443 9443
 
 HEALTHCHECK --interval=3s --timeout=3s --retries=10 \
     CMD curl -f http://127.0.0.1:8080/health || exit 1

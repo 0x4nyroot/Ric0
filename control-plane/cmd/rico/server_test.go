@@ -14,6 +14,9 @@ func TestServerCommand_Flags(t *testing.T) {
 		"db-host", "db-port", "db-name", "db-user", "db-pass",
 		"db-sslmode", "migrate", "migrations-path", "http-addr",
 		"wire-addr", "plugins-path", "dev",
+		"role", "grpc-addr", "master-id", "master-addr", "zone",
+		"slave-id", "ws-reverse", "ws-addr",
+		"mtls-ca", "mtls-cert", "mtls-key", "mtls-server-name", "mtls-auto-gen-dir",
 	}
 
 	for _, flagName := range expectedFlags {
@@ -39,5 +42,46 @@ func TestServerStart_PortPolicyEnforcement(t *testing.T) {
 
 	if !strings.Contains(err.Error(), "PostgreSQL port must strictly be 5099") {
 		t.Errorf("expected GEMINI.md port policy error, got: %v", err)
+	}
+}
+
+func TestServerStart_InvalidRole(t *testing.T) {
+	origRole := serverRole
+	defer func() { serverRole = origRole }()
+
+	serverRole = "coordinator-invalid"
+	err := runServerStart()
+	if err == nil {
+		t.Fatal("expected error for invalid --role, got nil")
+	}
+	if !strings.Contains(err.Error(), "invalid --role") {
+		t.Fatalf("unexpected invalid role error: %v", err)
+	}
+}
+
+func TestServerStart_SlaveRequiresMTLS(t *testing.T) {
+	origRole := serverRole
+	origCA, origCert, origKey, origAuto := serverMTLSCA, serverMTLSCert, serverMTLSKey, serverAutoPKIDir
+	defer func() {
+		serverRole = origRole
+		serverMTLSCA, serverMTLSCert, serverMTLSKey, serverAutoPKIDir = origCA, origCert, origKey, origAuto
+	}()
+
+	t.Setenv("RICO_MTLS_CA", "")
+	t.Setenv("RICO_MTLS_CERT", "")
+	t.Setenv("RICO_MTLS_KEY", "")
+
+	serverRole = "slave"
+	serverMTLSCA = ""
+	serverMTLSCert = ""
+	serverMTLSKey = ""
+	serverAutoPKIDir = ""
+
+	err := runServerStart()
+	if err == nil {
+		t.Fatal("expected fail-closed mTLS error when starting slave without certs, got nil")
+	}
+	if !strings.Contains(err.Error(), "fail-closed") {
+		t.Fatalf("unexpected slave mTLS error: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -198,5 +199,88 @@ func TestWebSocketGatewayListener_UpgradeAndStream(t *testing.T) {
 
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for upgraded server connection")
+	}
+}
+
+func TestWebSocketConn_RejectsInvalidOpcodesAndMalformedControlFrames(t *testing.T) {
+	cases := []struct {
+		name  string
+		frame []byte
+	}{
+		{"reserved_data_opcode_0x05", []byte{0x85, 0x02, 'h', 'i'}},
+		{"reserved_ctrl_opcode_0x0B", []byte{0x8B, 0x00}},
+		{"fragmented_ping_fin0", []byte{0x09, 0x02, 'p', 'i'}},
+		{"fragmented_close_fin0", []byte{0x08, 0x02, 0x03, 0xE8}},
+		{"oversized_ping_126B", append([]byte{0x89, 126, 0x00, 126}, bytes.Repeat([]byte{'P'}, 126)...)},
+		{"oversized_close_126B", append([]byte{0x88, 126, 0x00, 126}, bytes.Repeat([]byte{'C'}, 126)...)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, cli := net.Pipe()
+			defer srv.Close()
+			defer cli.Close()
+
+			ws := protocol.NewWebSocketConn(cli, nil, true)
+			go func() {
+				_, _ = srv.Write(tc.frame)
+				_ = srv.Close()
+			}()
+
+			buf := make([]byte, 32)
+			_, err := ws.Read(buf)
+			if !errors.Is(err, protocol.ErrInvalidWebSocketFrame) {
+				t.Fatalf("case %s: expected ErrInvalidWebSocketFrame, got %v", tc.name, err)
+			}
+		})
+	}
+}
+
+func TestWebSocketConn_ClientMaskingUsesDynamicRandomKeys(t *testing.T) {
+	srv, cli := net.Pipe()
+	defer srv.Close()
+	defer cli.Close()
+
+	wsCli := protocol.NewWebSocketConn(cli, nil, true)
+	go func() {
+		for i := 0; i < 4; i++ {
+			_, _ = wsCli.Write([]byte("abcd"))
+		}
+		_ = cli.Close()
+	}()
+
+	seenMasks := make(map[[4]byte]bool)
+	staticMask := [4]byte{0x1A, 0x2B, 0x3C, 0x4D}
+	for i := 0; i < 4; i++ {
+		raw := make([]byte, 10)
+		if _, err := io.ReadFull(srv, raw); err != nil {
+			t.Fatalf("read raw frame %d failed: %v", i, err)
+		}
+		var mk [4]byte
+		copy(mk[:], raw[2:6])
+		if mk == staticMask {
+			t.Fatalf("frame %d used legacy static masking key %x", i, mk)
+		}
+		seenMasks[mk] = true
+	}
+	if len(seenMasks) < 2 {
+		t.Fatalf("expected distinct random client masking keys across frames, got %d unique", len(seenMasks))
+	}
+}
+
+func TestDialEnterpriseEgressTunnel_RejectsCRLFAndMalformedHeaders(t *testing.T) {
+	badConfigs := []protocol.EnterpriseEgressDialConfig{
+		{EntryAddr: "127.0.0.1:1", TargetAddr: "evil.local\r\nX-Inject: 1"},
+		{EntryAddr: "127.0.0.1:1", TargetAddr: "127.0.0.1:1", UseWS: true, WSPath: "/wire/v3\r\nX-Inject: 1"},
+		{EntryAddr: "127.0.0.1:1", TargetAddr: "127.0.0.1:1", UseWS: true, WSPath: "wire/v3"},
+		{EntryAddr: "127.0.0.1:1", TargetAddr: "127.0.0.1:2", ProxyUser: "u\r\n", ProxyPass: "p"},
+		{EntryAddr: "127.0.0.1:1", TargetAddr: "127.0.0.1:2", ProxyUser: "", ProxyPass: "orphan-pass"},
+	}
+	for idx, cfg := range badConfigs {
+		conn, err := protocol.DialEnterpriseEgressTunnel(cfg)
+		if err == nil {
+			_ = conn.Close()
+			t.Fatalf("config #%d unexpectedly succeeded", idx)
+		}
 	}
 }

@@ -60,7 +60,7 @@ func init() {
 	detectionCorrelateCmd.Flags().StringVar(&detectionTargetIP, "target-ip", "127.0.0.1", "Target IP address")
 	detectionCorrelateCmd.Flags().StringVar(&detectionTechnique, "technique", "T1082", "MITRE ATT&CK Technique ID")
 	detectionCorrelateCmd.Flags().StringVar(&detectionTolerance, "tolerance", "2m", "Correlation latency tolerance window (e.g. 30s, 2m, 5m)")
-	detectionCorrelateCmd.Flags().StringVar(&detectionSource, "source", "simulated", "Detection provider (simulated, crowdstrike, defender, splunk)")
+	detectionCmd.PersistentFlags().StringVar(&detectionSource, "source", "", "Detection provider override (wazuh, crowdstrike, defender, splunk, simulated; defaults to env config)")
 
 	detectionListCmd.Flags().StringVar(&detectionRunID, "run-id", "", "Validation Run UUID (required)")
 	_ = detectionListCmd.MarkFlagRequired("run-id")
@@ -73,8 +73,13 @@ func init() {
 }
 
 func handleDetectionPing(ctx context.Context) error {
-	engine := detection.NewEngine()
-	engine.RegisterProvider(detection.NewSimulatedProvider())
+	engine, initErrs := detection.NewEngineFromEnv(detectionSource)
+	for _, err := range initErrs {
+		fmt.Printf("[WARN] Detection provider init: %v\n", err)
+	}
+	if len(engine.Providers()) == 0 {
+		return fmt.Errorf("no EDR/SIEM providers configured (set RICO_DETECTION_PROVIDER / provider env vars, or pass --source simulated)")
+	}
 
 	fmt.Println("[INFO] Probing configured EDR/SIEM provider endpoints...")
 	results := engine.PingAll(ctx)
@@ -95,8 +100,10 @@ func handleDetectionCorrelate(ctx context.Context) error {
 		duration = 2 * time.Minute
 	}
 
-	engine := detection.NewEngine()
-	engine.RegisterProvider(detection.NewSimulatedProvider())
+	engine, initErrs := detection.NewEngineFromEnv(detectionSource)
+	for _, initErr := range initErrs {
+		fmt.Printf("[WARN] Detection provider init: %v\n", initErr)
+	}
 
 	now := time.Now()
 	query := detection.DetectionQuery{

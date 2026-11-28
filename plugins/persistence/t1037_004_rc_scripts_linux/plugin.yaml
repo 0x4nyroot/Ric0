@@ -1,0 +1,43 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1037-004-rc-scripts-linux"
+  name: "Boot or Logon Initialization Scripts: RC Scripts Linux Probe"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Linux-only atomic probe auditing /etc/rc.local, /etc/rc.d/rc.local, /etc/rc2.d write boundaries and non-comment startup commands"
+  category: "Persistence"
+
+mitre_attack:
+  tactic: "TA0003 - Persistence"
+  technique_id: "T1037.004"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "In-situ LIFO cleanup and bounded arena memory wipe."
+
+evidence_contract:
+  expected_keys:
+    - "verdict"
+    - "status"
+  sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1037_004"
+  source: "probe.c"

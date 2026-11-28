@@ -1,0 +1,44 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1564-003-hidden-window"
+  name: "Hidden Window Virtual Framebuffer Audit Probe"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "In-memory atomic probe auditing detached session leader status and virtual Xvfb display lock files (/tmp/.X99-lock)"
+  category: "Defense Evasion"
+
+mitre_attack:
+  tactic: "TA0005 - Defense Evasion"
+  technique_id: "T1564.003"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "In-situ LIFO cleanup and bounded arena memory wipe."
+
+evidence_contract:
+  expected_keys:
+    - "verdict"
+    - "status"
+  sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1564_003"
+  source: "probe.c"

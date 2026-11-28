@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -170,19 +171,7 @@ func (p *CrowdStrikeProvider) QueryDetections(ctx context.Context, query Detecti
 	}
 
 	var detailResult struct {
-		Resources []struct {
-			DetectionID      string    `json:"detection_id"`
-			CreatedTimestamp time.Time `json:"created_timestamp"`
-			SeverityName     string    `json:"max_severity_displayname"`
-			Status           string    `json:"status"`
-			Behaviors        []struct {
-				Tactic             string `json:"tactic"`
-				Technique          string `json:"technique"`
-				PatternDisposition int    `json:"pattern_disposition"`
-				Description        string `json:"description"`
-				RuleName           string `json:"rule_name"`
-			} `json:"behaviors"`
-		} `json:"resources"`
+		Resources []crowdStrikeDetectionResource `json:"resources"`
 	}
 
 	if err := json.NewDecoder(detailResp.Body).Decode(&detailResult); err != nil {
@@ -204,6 +193,9 @@ func (p *CrowdStrikeProvider) QueryDetections(ctx context.Context, query Detecti
 			if (b.PatternDisposition & 0x07) != 0 {
 				verdict = VerdictBlocked
 			}
+		}
+		if query.TechniqueID != "" && !crowdstrikeBehaviorsMatchTechnique(query.TechniqueID, res.Behaviors) {
+			continue
 		}
 
 		detectedAt := res.CreatedTimestamp
@@ -233,4 +225,187 @@ func (p *CrowdStrikeProvider) QueryDetections(ctx context.Context, query Detecti
 	}
 
 	return records, nil
+}
+
+type crowdStrikeBehavior struct {
+	Tactic             string `json:"tactic"`
+	Technique          string `json:"technique"`
+	TechniqueID        string `json:"technique_id"`
+	PatternDisposition int    `json:"pattern_disposition"`
+	Description        string `json:"description"`
+	RuleName           string `json:"rule_name"`
+}
+
+type crowdStrikeDetectionResource struct {
+	DetectionID      string                `json:"detection_id"`
+	CreatedTimestamp time.Time             `json:"created_timestamp"`
+	SeverityName     string                `json:"max_severity_displayname"`
+	Status           string                `json:"status"`
+	Behaviors        []crowdStrikeBehavior `json:"behaviors"`
+}
+
+var mitreIDTokenRe = regexp.MustCompile(`(?i)T\d{4}(?:\.\d{3})?`)
+
+func isASCIIAlnum(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
+}
+
+// extractMITREIDTokens extracts MITRE ATT&CK technique/sub-technique IDs bounded by
+// non-alphanumeric characters (handling underscores like "Falcon_IOA_T1558.003" as well
+// as parentheses, dashes, and comma-separated lists without matching substrings like "AT1558").
+func extractMITREIDTokens(text string) []string {
+	matches := mitreIDTokenRe.FindAllStringIndex(text, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	var out []string
+	for _, m := range matches {
+		start, end := m[0], m[1]
+		if start > 0 && isASCIIAlnum(text[start-1]) {
+			continue
+		}
+		if end < len(text) && isASCIIAlnum(text[end]) {
+			continue
+		}
+		if end+1 < len(text) && text[end] == '.' && text[end+1] >= '0' && text[end+1] <= '9' {
+			continue
+		}
+		out = append(out, strings.ToUpper(text[start:end]))
+	}
+	return out
+}
+
+var mitreTechniqueKeywords = map[string][]string{
+	"T1003":     {"os credential dumping", "credential dumping", "credentialdumping"},
+	"T1003.001": {"lsass memory", "lsass"},
+	"T1003.003": {"ntds", "ntds.dit"},
+	"T1003.006": {"dcsync", "drsuapi", "dsgetncchanges", "replication"},
+	"T1059":     {"command and scripting interpreter"},
+	"T1059.001": {"powershell"},
+	"T1069":     {"permission groups discovery"},
+	"T1069.002": {"domain groups", "permission groups"},
+	"T1082":     {"system information discovery"},
+	"T1087":     {"account discovery"},
+	"T1087.002": {"domain account", "domain accounts"},
+	"T1105":     {"ingress tool transfer"},
+	"T1218":     {"signed binary proxy execution"},
+	"T1482":     {"domain trust discovery", "domain trust"},
+	"T1550":     {"use alternate authentication material"},
+	"T1550.002": {"pass the hash", "passthehash", "overpass the hash"},
+	"T1550.003": {"pass the ticket", "passtheticket"},
+	"T1558":     {"steal or forge kerberos tickets", "kerberos ticket"},
+	"T1558.001": {"golden ticket", "krbtgt"},
+	"T1558.002": {"silver ticket"},
+	"T1558.003": {"kerberoasting", "spn"},
+	"T1558.004": {"as-rep roasting", "asrep", "as-rep"},
+}
+
+func crowdstrikeNameMatchesTechnique(queryTech, text string) bool {
+	q := strings.ToUpper(strings.TrimSpace(queryTech))
+	if q == "" || strings.TrimSpace(text) == "" {
+		return false
+	}
+	low := strings.ToLower(text)
+	// Extract any explicit MITRE IDs embedded inside text (e.g. "Falcon_IOA_T1558.003")
+	if ids := extractMITREIDTokens(text); len(ids) > 0 {
+		if techniqueMatchesList(q, ids) {
+			return true
+		}
+	}
+
+	candidates := []string{q}
+	if dot := strings.IndexByte(q, '.'); dot > 0 {
+		candidates = append(candidates, q[:dot])
+	}
+	for _, key := range candidates {
+		for _, kw := range mitreTechniqueKeywords[key] {
+			if strings.Contains(low, kw) {
+				return true
+			}
+		}
+	}
+
+	// Base technique query (e.g. "T1558") matches any sub-technique keyword (e.g. "T1558.003" -> "kerberoasting")
+	if !strings.Contains(q, ".") {
+		prefix := q + "."
+		for subID, kws := range mitreTechniqueKeywords {
+			if strings.HasPrefix(subID, prefix) {
+				for _, kw := range kws {
+					if strings.Contains(low, kw) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func crowdstrikeBehaviorsMatchTechnique(queryTech string, behaviors []crowdStrikeBehavior) bool {
+	q := strings.ToUpper(strings.TrimSpace(queryTech))
+	if q == "" || len(behaviors) == 0 {
+		return true
+	}
+
+	hasExplicitTechniqueField := false
+	for _, b := range behaviors {
+		if techID := strings.TrimSpace(b.TechniqueID); techID != "" {
+			hasExplicitTechniqueField = true
+			if ids := extractMITREIDTokens(techID); len(ids) > 0 {
+				if techniqueMatchesList(q, ids) {
+					return true
+				}
+			} else if techniqueMatchesList(q, []string{techID}) {
+				return true
+			}
+		}
+		if tech := strings.TrimSpace(b.Technique); tech != "" {
+			hasExplicitTechniqueField = true
+			if ids := extractMITREIDTokens(tech); len(ids) > 0 {
+				if techniqueMatchesList(q, ids) {
+					return true
+				}
+			} else if crowdstrikeNameMatchesTechnique(q, tech) {
+				return true
+			}
+		}
+	}
+	if hasExplicitTechniqueField {
+		return false
+	}
+
+	// Legacy Falcon mocks without technique/technique_id fields (only rule_name / description):
+	// Match if embedded MITRE ID or keyword matches, or if rule/description carries no conflicting MITRE ID or known conflicting technique.
+	var embeddedIDs []string
+	var combinedText strings.Builder
+	for _, b := range behaviors {
+		txt := b.RuleName + " " + b.Description
+		combinedText.WriteString(txt)
+		combinedText.WriteByte(' ')
+		embeddedIDs = append(embeddedIDs, extractMITREIDTokens(txt)...)
+	}
+	if len(embeddedIDs) > 0 {
+		return techniqueMatchesList(q, embeddedIDs)
+	}
+	allTxt := combinedText.String()
+	if crowdstrikeNameMatchesTechnique(q, allTxt) {
+		return true
+	}
+	// Check if rule_name/description matches any OTHER known MITRE technique
+	lowAll := strings.ToLower(allTxt)
+	qBase := q
+	if dot := strings.IndexByte(q, '.'); dot > 0 {
+		qBase = q[:dot]
+	}
+	for techID, kws := range mitreTechniqueKeywords {
+		if techID == q || techID == qBase || strings.HasPrefix(techID, q+".") {
+			continue
+		}
+		for _, kw := range kws {
+			if strings.Contains(lowAll, kw) {
+				return false
+			}
+		}
+	}
+	return true
 }

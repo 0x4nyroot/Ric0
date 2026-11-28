@@ -65,6 +65,27 @@ func (m *mockScopeRepo) GetByWorkspaceID(ctx context.Context, workspaceID string
 	return res, nil
 }
 
+func (m *mockScopeRepo) List(ctx context.Context) ([]store.Scope, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var res []store.Scope
+	for _, sc := range m.scopes {
+		res = append(res, *sc)
+	}
+	return res, nil
+}
+
+func (m *mockScopeRepo) UpdateSigningPubkey(ctx context.Context, id string, signingPubkey string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sc, ok := m.scopes[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	sc.SigningPubkey = signingPubkey
+	return nil
+}
+
 func (m *mockScopeRepo) Delete(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -316,5 +337,95 @@ func TestScopeService_CRUD_Proxies(t *testing.T) {
 	}
 	if svc.Repo() != repo {
 		t.Error("expected repository pointer from Repo accessor")
+	}
+}
+
+func TestScopeService_SyncSigningPubkeys(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockScopeRepo()
+	svc := scope.NewScopeService(repo, nil)
+
+	oldSigner, _ := scope.GenerateTokenSigner()
+	newSigner, _ := scope.GenerateTokenSigner()
+	now := time.Now()
+
+	_, _ = svc.CreateScope(ctx, &store.Scope{
+		ID:            "scope-a",
+		WorkspaceID:   "ws-1",
+		Name:          "Alpha",
+		AllowedCIDRs:  []string{"10.0.0.0/24"},
+		WindowStart:   now.Add(-time.Hour),
+		WindowEnd:     now.Add(time.Hour),
+		SigningPubkey: oldSigner.PublicKeyHex(),
+	})
+	_, _ = svc.CreateScope(ctx, &store.Scope{
+		ID:            "scope-b",
+		WorkspaceID:   "ws-2",
+		Name:          "Beta",
+		AllowedCIDRs:  []string{"10.0.1.0/24"},
+		WindowStart:   now.Add(-time.Hour),
+		WindowEnd:     now.Add(time.Hour),
+		SigningPubkey: newSigner.PublicKeyHex(),
+	})
+
+	updated, err := svc.SyncSigningPubkeys(ctx, newSigner.PublicKeyHex())
+	if err != nil {
+		t.Fatalf("SyncSigningPubkeys failed: %v", err)
+	}
+	if updated != 1 {
+		t.Fatalf("expected exactly 1 stale scope updated, got %d", updated)
+	}
+
+	scA, _ := svc.GetScope(ctx, "scope-a")
+	if scA.SigningPubkey != newSigner.PublicKeyHex() {
+		t.Fatalf("scope-a signing_pubkey not updated: got %s want %s", scA.SigningPubkey, newSigner.PublicKeyHex())
+	}
+
+	if _, err := svc.SyncSigningPubkeys(ctx, "not-a-hex-key"); !errors.Is(err, scope.ErrInvalidPublicKey) {
+		t.Fatalf("expected ErrInvalidPublicKey, got %v", err)
+	}
+}
+
+func TestScopeService_EvaluateRunnerHost_NATScenarios(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockScopeRepo()
+	svc := scope.NewScopeService(repo, nil)
+	signer, _ := scope.GenerateTokenSigner()
+	now := time.Now()
+
+	_, _ = svc.CreateScope(ctx, &store.Scope{
+		ID:             "scope-nat",
+		WorkspaceID:    "ws-nat",
+		Name:           "NAT DMZ",
+		AllowedCIDRs:   []string{"10.42.0.0/24"},
+		BlacklistedIPs: []string{"198.51.100.250"},
+		WindowStart:    now.Add(-time.Hour),
+		WindowEnd:      now.Add(time.Hour),
+		SigningPubkey:  signer.PublicKeyHex(),
+	})
+
+	// Behind SNAT: peer IP 203.0.113.10 differs from runner NIC 10.42.0.15
+	bindIP, natDetected, err := svc.EvaluateRunnerHost(ctx, "scope-nat", "203.0.113.10", []string{"127.0.0.1", "10.42.0.15"}, "", now)
+	if err != nil {
+		t.Fatalf("expected NAT evaluation to bind authorized NIC IP, got error: %v", err)
+	}
+	if bindIP != "10.42.0.15" || !natDetected {
+		t.Fatalf("expected bindIP=10.42.0.15 natDetected=true, got bindIP=%s natDetected=%v", bindIP, natDetected)
+	}
+
+	// Direct connection (non-NAT): peer IP equals local NIC IP
+	bindIP, natDetected, err = svc.EvaluateRunnerHost(ctx, "scope-nat", "10.42.0.15", []string{"127.0.0.1", "10.42.0.15"}, "", now)
+	if err != nil || bindIP != "10.42.0.15" || natDetected {
+		t.Fatalf("expected direct peer bindIP=10.42.0.15 natDetected=false, got (%s, %v, %v)", bindIP, natDetected, err)
+	}
+
+	// Blacklisted NAT gateway peer IP must fail closed even if NIC is in AllowedCIDRs
+	if _, _, err := svc.EvaluateRunnerHost(ctx, "scope-nat", "198.51.100.250", []string{"10.42.0.15"}, "", now); err == nil {
+		t.Fatal("expected SCOPE_VIOLATION when observed NAT peer IP is blacklisted")
+	}
+
+	// Out-of-scope NIC behind in-range peer must still fail closed
+	if _, _, err := svc.EvaluateRunnerHost(ctx, "scope-nat", "10.42.0.1", []string{"192.168.77.5"}, "", now); err == nil {
+		t.Fatal("expected SCOPE_VIOLATION when none of runner local NIC IPs fall inside AllowedCIDRs")
 	}
 }

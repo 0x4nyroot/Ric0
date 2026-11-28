@@ -37,6 +37,7 @@ type StartValidationRequest struct {
 	PluginID     string
 	Priority     jobqueue.Priority
 	Payload      []byte
+	Parameters   map[string]string
 	BundleSHA256 string
 	Timeout      time.Duration
 }
@@ -197,6 +198,7 @@ func (o *Orchestrator) StartValidation(ctx context.Context, req StartValidationR
 		Priority:         req.Priority,
 		SignedScopeToken: tokenBytes,
 		Payload:          req.Payload,
+		Parameters:       req.Parameters,
 		Timeout:          req.Timeout,
 		CreatedAt:        created.CreatedAt,
 	}
@@ -287,9 +289,9 @@ func (o *Orchestrator) ExecuteJob(ctx context.Context, job *jobqueue.ValidationJ
 		return ErrNilDispatcher
 	}
 
-	// 1. Locate active wire session for target IP
-	session, ok := o.dispatcher.FindSessionByIP(job.TargetIP)
-	if !ok {
+	// 1. Locate and exclusively reserve an active idle wire session for target IP (supporting NAT multi-worker isolation)
+	session, acquired := o.dispatcher.WaitForIdleSessionByIP(ctx, job.TargetIP, 2*time.Second)
+	if !acquired || session == nil {
 		o.mu.RLock()
 		pfsm, exists := o.activeFSMs[job.RunID]
 		o.mu.RUnlock()
@@ -298,9 +300,10 @@ func (o *Orchestrator) ExecuteJob(ctx context.Context, job *jobqueue.ValidationJ
 		} else if loaded, err := statemachine.LoadPersistentFSM(ctx, job.RunID, o.runRepo); err == nil {
 			_ = loaded.TransitionTo(ctx, statemachine.StateAborted)
 		}
-		_ = o.runRepo.SetError(ctx, job.RunID, fmt.Sprintf("target %s has no active runner connection", job.TargetIP))
-		return fmt.Errorf("%w: target %s has no active runner connection", ErrNoSessionForTarget, job.TargetIP)
+		_ = o.runRepo.SetError(ctx, job.RunID, fmt.Sprintf("target %s has no active idle runner connection", job.TargetIP))
+		return fmt.Errorf("%w: target %s has no active idle runner connection", ErrNoSessionForTarget, job.TargetIP)
 	}
+	defer session.Release()
 
 	// Get or load FSM
 	o.mu.RLock()
@@ -330,6 +333,7 @@ func (o *Orchestrator) ExecuteJob(ctx context.Context, job *jobqueue.ValidationJ
 		PluginID:         job.PluginID,
 		PayloadType:      "script",
 		PayloadData:      job.Payload,
+		Parameters:       job.Parameters,
 		TimeoutSeconds:   int64(job.Timeout.Seconds()),
 		SignedScopeToken: job.SignedScopeToken,
 	}

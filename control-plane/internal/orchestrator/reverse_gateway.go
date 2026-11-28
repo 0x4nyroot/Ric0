@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -24,6 +25,7 @@ type ReverseGatewayConfig struct {
 	ListenAddr string             // Address to accept inbound reverse dials (e.g. ":8443" or "127.0.0.1:0")
 	Mode       ReverseGatewayMode // Direct TCP or WebSocket
 	WSPath     string             // URI path for WebSocket mode (default: "/wire/v3")
+	TLSConfig  *tls.Config        // Optional TLS 1.3 / mTLS listener configuration (enables WSS or TLS-wrapped Wire v3)
 }
 
 // ReverseConnectionGateway accepts inbound reverse dial connections from runners
@@ -33,7 +35,7 @@ type ReverseConnectionGateway struct {
 	cfg        ReverseGatewayConfig
 	dispatcher *WireDispatcher
 
-	tcpListener *net.TCPListener
+	tcpListener net.Listener
 	wsGateway   *protocol.WebSocketGatewayListener
 
 	ctx    context.Context
@@ -71,7 +73,7 @@ func NewReverseConnectionGateway(cfg ReverseGatewayConfig, dispatcher *WireDispa
 // Start launches the reverse connection listener.
 func (gw *ReverseConnectionGateway) Start() error {
 	if gw.cfg.Mode == ReverseModeWebSocket {
-		wsListener, err := protocol.NewWebSocketGatewayListener(gw.cfg.ListenAddr, gw.cfg.WSPath, func(c net.Conn) {
+		wsListener, err := protocol.NewWebSocketGatewayListenerWithTLS(gw.cfg.ListenAddr, gw.cfg.WSPath, gw.cfg.TLSConfig, func(c net.Conn) {
 			gw.activeConnCount.Add(1)
 			gw.dispatcher.HandleConnection(c)
 		})
@@ -82,14 +84,18 @@ func (gw *ReverseConnectionGateway) Start() error {
 		return nil
 	}
 
-	// Direct TCP mode
+	// Direct TCP (or TLS/mTLS over TCP) mode
 	addr, err := net.ResolveTCPAddr("tcp", gw.cfg.ListenAddr)
 	if err != nil {
 		return err
 	}
-	l, err := net.ListenTCP("tcp", addr)
+	rawL, err := net.ListenTCP("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("failed to start tcp reverse gateway: %w", err)
+	}
+	var l net.Listener = rawL
+	if gw.cfg.TLSConfig != nil {
+		l = tls.NewListener(rawL, gw.cfg.TLSConfig)
 	}
 	gw.tcpListener = l
 

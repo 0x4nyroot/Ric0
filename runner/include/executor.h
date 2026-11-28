@@ -7,6 +7,11 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+#if defined(_MSC_VER) && !defined(RICO_PID_T_DEFINED)
+#define RICO_PID_T_DEFINED
+typedef int pid_t;
+#endif
+
 /* ============================================================================
  * SABİTLER (CONSTANTS)
  * ============================================================================ */

@@ -10,7 +10,6 @@ metadata:
 mitre_attack:
   tactic: "TA0005 - Defense Evasion"
   technique_id: "T1562"
-  subtechnique_id: "T1562.001"
   matrix: "enterprise"
 
 requirements:
@@ -49,3 +48,8 @@ evidence_contract:
     - "desync_prevented"
     - "verdict"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1562_desync"
+  source: "probe.c"

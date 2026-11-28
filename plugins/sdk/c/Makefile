@@ -3,12 +3,21 @@ CFLAGS ?= -Wall -Wextra -Werror -pedantic -std=c11 -O2 -Iinclude
 AR ?= ar
 
 LIB = libricoprobe.a
-SRC = src/rico_probe.c
+SRC = src/rico_probe.c \
+      src/v4/rico_http_session.c \
+      src/v4/rico_authz_matrix.c \
+      src/v4/rico_asn1_ldap.c \
+      src/v4/rico_krb5_wire.c \
+      src/v4/rico_smb2_ntlm.c \
+      src/v4/rico_tls_x509.c \
+      src/v4/rico_cloud_k8s.c \
+      src/v4/rico_doc_builder.c \
+      src/v4/rico_dns_oast.c
 OBJ = $(SRC:.c=.o)
 
 all: $(LIB)
 
-$(OBJ): $(SRC)
+%.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(LIB): $(OBJ)

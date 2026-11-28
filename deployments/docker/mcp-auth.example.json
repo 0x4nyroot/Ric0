@@ -1,0 +1,28 @@
+{
+  "principals": [
+    {
+      "id": "example-acme-viewer",
+      "name": "Example Acme Corp Recon / Auditor Agent (REPLACE TOKEN IN PROD)",
+      "role": "viewer",
+      "workspace_id": "00000000-0000-0000-0000-000000000001",
+      "allowed_scope_ids": ["scope-acme-demo"],
+      "allowed_zones": ["dmz-a"],
+      "token_sha256": "c104e500e9dbd7bea86c4bb0c692c4d37201a9251e9a0ae11118242104f44f56"
+    },
+    {
+      "id": "example-acme-operator",
+      "name": "Example Acme Corp Validation Operator Agent (REPLACE TOKEN IN PROD)",
+      "role": "operator",
+      "workspace_id": "00000000-0000-0000-0000-000000000001",
+      "allowed_scope_ids": ["scope-acme-demo"],
+      "allowed_zones": ["dmz-a"],
+      "token_sha256": "0817d4fab707b725479129f8ff2a272449dc7f327e5627802461c0bdcde7dae4"
+    },
+    {
+      "id": "example-root-admin",
+      "name": "Example Global Platform Administrator (REPLACE TOKEN IN PROD)",
+      "role": "admin",
+      "token_sha256": "57d8d112a4667c530b31013725281c8408f3e76d9aae9544db782331072cb397"
+    }
+  ]
+}

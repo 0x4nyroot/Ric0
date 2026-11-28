@@ -1,0 +1,44 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1053-007-container-hooks"
+  name: "Container Orchestration Lifecycle Hooks Audit Probe"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "In-memory atomic probe auditing OCI runtime hook directories and Kubernetes static pod manifest paths for write protection"
+  category: "Privilege Escalation"
+
+mitre_attack:
+  tactic: "TA0004 - Privilege Escalation"
+  technique_id: "T1053.007"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "linux"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "In-situ LIFO cleanup and bounded arena memory wipe."
+
+evidence_contract:
+  expected_keys:
+    - "verdict"
+    - "status"
+  sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1053_007"
+  source: "probe.c"

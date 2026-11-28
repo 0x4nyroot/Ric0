@@ -63,14 +63,19 @@ jobs:
           cp runner/bin/rico-runner bin/rico-runner
           test -x bin/rico-runner || { echo "Runner binary missing"; exit 1; }
 
-      - name: Build Go Control Plane & Unified CLI
+      - name: Build Go Control Plane, Unified CLI, and MCP Server
         run: |
           cd control-plane
-          go build -o ../bin/rico-server ./cmd/rico-server
-          go build -o ../bin/rico ./cmd/rico
+          GIT_COMMIT=$(git rev-parse --short HEAD || echo unknown)
+          BUILD_DATE=$(date -u +%Y-%m-%d)
+          go vet ./...
+          go build -ldflags "-s -w" -o ../bin/rico-server ./cmd/rico-server
+          go build -ldflags "-s -w -X main.Version=3.0.0 -X main.GitCommit=${GIT_COMMIT} -X main.BuildDate=${BUILD_DATE}" -o ../bin/rico ./cmd/rico
+          go build -ldflags "-s -w" -o ../bin/rico-mcp ./cmd/rico-mcp
           cd ..
           test -x bin/rico-server || { echo "Control plane server missing"; exit 1; }
           test -x bin/rico || { echo "Unified CLI binary missing"; exit 1; }
+          test -x bin/rico-mcp || { echo "MCP server binary missing"; exit 1; }
 
       - name: Verify CLI Version and In-Situ Self-Test
         run: |
@@ -96,9 +101,9 @@ jobs:
         run: |
           ./bin/rico test run --plugin t1082
 
-      - name: Run Python Plugin Regression Suite
+      - name: Run Python Skill & Validator Test Suite
         run: |
-          pytest plugins/tests -v
+          pytest skills/tests skills/rric00-claude-red-bridge/tests skills/rric00-plugin-developer/tests -v
 
       - name: Apply Database Migrations on Port 5099
         env:

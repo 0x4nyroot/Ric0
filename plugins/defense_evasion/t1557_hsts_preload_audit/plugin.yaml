@@ -49,3 +49,8 @@ evidence_contract:
     - "has_includesubdomains"
     - "hsts_max_age"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1557_hsts"
+  source: "probe.c"

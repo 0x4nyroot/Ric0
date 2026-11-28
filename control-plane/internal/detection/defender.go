@@ -178,6 +178,10 @@ func (p *DefenderProvider) QueryDetections(ctx context.Context, query DetectionQ
 			continue
 		}
 
+		if query.TechniqueID != "" && len(alert.MitreTechniques) > 0 && !techniqueMatchesList(query.TechniqueID, alert.MitreTechniques) {
+			continue
+		}
+
 		verdict := VerdictDetected
 		for _, ev := range alert.Evidence {
 			act := strings.ToLower(ev.Action)

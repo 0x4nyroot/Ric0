@@ -2,8 +2,12 @@ package scope
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
+	"strings"
 	"time"
 
 	"github.com/rric00/control-plane/internal/store"
@@ -136,6 +140,163 @@ func (s *ScopeService) GetScopesByWorkspace(ctx context.Context, workspaceID str
 		return nil, ErrNilScopeRepository
 	}
 	return s.repo.GetByWorkspaceID(ctx, workspaceID)
+}
+
+// ListScopes retrieves all registered scopes across all workspaces.
+func (s *ScopeService) ListScopes(ctx context.Context) ([]store.Scope, error) {
+	if s.repo == nil {
+		return nil, ErrNilScopeRepository
+	}
+	return s.repo.List(ctx)
+}
+
+// SyncSigningPubkeys aligns scopes.signing_pubkey in PostgreSQL/store with the active Master Ed25519 public key.
+func (s *ScopeService) SyncSigningPubkeys(ctx context.Context, pubkeyHex string) (int, error) {
+	if s.repo == nil {
+		return 0, ErrNilScopeRepository
+	}
+	normalized := strings.ToLower(strings.TrimSpace(pubkeyHex))
+	raw, err := hex.DecodeString(normalized)
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return 0, fmt.Errorf("%w: invalid Ed25519 public key hex", ErrInvalidPublicKey)
+	}
+	scopes, err := s.repo.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	updated := 0
+	for _, sc := range scopes {
+		if strings.ToLower(strings.TrimSpace(sc.SigningPubkey)) != normalized {
+			if err := s.repo.UpdateSigningPubkey(ctx, sc.ID, normalized); err != nil {
+				return updated, err
+			}
+			updated++
+		}
+	}
+	return updated, nil
+}
+
+// EvaluateRunnerHost validates the executing C Runner host fail-closed while supporting SNAT/NAT/proxy
+// topologies where the TCP peer IP seen by Control Plane differs from the Runner's local NIC IP.
+// It rejects any scope where the observed peer IP is blacklisted, and selects a Runner local NIC IP
+// (or direct peer IP when localIPs is absent) that satisfies the scope's CIDRs, blacklist, and window.
+func (s *ScopeService) EvaluateRunnerHost(
+	ctx context.Context,
+	scopeID string,
+	peerIP string,
+	localIPs []string,
+	preferredIP string,
+	now time.Time,
+) (bindIP string, natDetected bool, err error) {
+	if scopeID == "" {
+		return "", false, fmt.Errorf("SCOPE_VIOLATION: scope ID cannot be empty (fail-closed)")
+	}
+	if s.repo == nil {
+		return "", false, fmt.Errorf("SCOPE_VIOLATION: %w (fail-closed)", ErrNilScopeRepository)
+	}
+
+	scopeModel, err := s.repo.GetByID(ctx, scopeID)
+	if err != nil {
+		return "", false, fmt.Errorf("SCOPE_VIOLATION: failed to lookup scope policy for id %s: %w", scopeID, err)
+	}
+	if scopeModel == nil {
+		return "", false, fmt.Errorf("SCOPE_VIOLATION: scope %s not found (fail-closed)", scopeID)
+	}
+
+	policy := ScopeToPolicy(scopeModel)
+	peer := strings.TrimSpace(peerIP)
+	parsedPeer := net.ParseIP(peer)
+
+	if peer != "" && parsedPeer == nil {
+		return "", false, fmt.Errorf("SCOPE_VIOLATION: invalid observed runner peer IP %q", peerIP)
+	}
+	if parsedPeer != nil {
+		for _, blk := range policy.BlacklistedIPs {
+			if blIP := net.ParseIP(strings.TrimSpace(blk)); blIP != nil && blIP.Equal(parsedPeer) {
+				return "", false, fmt.Errorf("SCOPE_VIOLATION: observed runner peer IP '%s' is explicitly blacklisted", peer)
+			}
+		}
+	}
+
+	if len(localIPs) == 0 {
+		if err := s.gatekeeper.Evaluate(policy, peer, now); err != nil {
+			return "", false, fmt.Errorf("SCOPE_VIOLATION: executing runner IP %s outside scope: %w", peer, err)
+		}
+		return peer, false, nil
+	}
+
+	var normalizedLocals []net.IP
+	seen := make(map[string]struct{}, len(localIPs))
+	peerInLocal := false
+	for _, raw := range localIPs {
+		parsed := net.ParseIP(strings.TrimSpace(raw))
+		if parsed == nil {
+			continue
+		}
+		canon := parsed.String()
+		if _, ok := seen[canon]; ok {
+			continue
+		}
+		seen[canon] = struct{}{}
+		normalizedLocals = append(normalizedLocals, parsed)
+		if parsedPeer != nil && parsed.Equal(parsedPeer) {
+			peerInLocal = true
+		}
+	}
+
+	if len(normalizedLocals) == 0 {
+		return "", false, fmt.Errorf("SCOPE_VIOLATION: runner reported no valid local interface IPs (fail-closed)")
+	}
+
+	var ordered []string
+	added := make(map[string]struct{}, len(normalizedLocals))
+	addCand := func(ip net.IP) {
+		if ip == nil {
+			return
+		}
+		c := ip.String()
+		if _, ok := added[c]; ok {
+			return
+		}
+		added[c] = struct{}{}
+		ordered = append(ordered, c)
+	}
+
+	if pref := net.ParseIP(strings.TrimSpace(preferredIP)); pref != nil {
+		for _, lip := range normalizedLocals {
+			if lip.Equal(pref) {
+				addCand(lip)
+				break
+			}
+		}
+	}
+	if parsedPeer != nil && peerInLocal {
+		addCand(parsedPeer)
+	}
+	for _, lip := range normalizedLocals {
+		if !lip.IsLoopback() {
+			addCand(lip)
+		}
+	}
+	for _, lip := range normalizedLocals {
+		if lip.IsLoopback() {
+			addCand(lip)
+		}
+	}
+
+	var firstErr error
+	for _, cand := range ordered {
+		evalErr := s.gatekeeper.Evaluate(policy, cand, now)
+		if evalErr == nil {
+			isNAT := parsedPeer != nil && !net.ParseIP(cand).Equal(parsedPeer)
+			return cand, isNAT, nil
+		}
+		if firstErr == nil {
+			firstErr = evalErr
+		}
+	}
+
+	return "", !peerInLocal, fmt.Errorf("SCOPE_VIOLATION: no runner local interface IP %v authorized by scope (peer IP %s): %w", ordered, peer, firstErr)
 }
 
 // DeleteScope deletes a scope by ID from the repository.

@@ -24,7 +24,7 @@ requirements:
 
 safety_contract:
   timeout_seconds: 15
-  reversibility: "fully_reversible"
+  reversibility: "full"
   impact_level: "low"
   requires_network: false
 
@@ -48,3 +48,8 @@ evidence_contract:
     - "cleaned_up"
     - "residue_free"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1505_webshell"
+  source: "probe.c"

@@ -1,13 +1,24 @@
 #ifndef RICO_HAL_NET_H
 #define RICO_HAL_NET_H
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
+
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
 
+#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
 #if defined(_WIN32)
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#else
+#include "hal/win32_compat_shim.h"
+#endif
 typedef SOCKET rico_socket_t;
 #define RICO_INVALID_SOCKET INVALID_SOCKET
 #define RICO_SOCKET_ERROR   SOCKET_ERROR

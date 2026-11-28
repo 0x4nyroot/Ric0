@@ -1,0 +1,125 @@
+#define _POSIX_C_SOURCE 200809L
+#include "rico_probe_v4.h"
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static void test_fail_closed_http_classifier(void) {
+    char verdict[64];
+    assert(rico_v4_classify_fail_closed_http(404, false, false, verdict, sizeof(verdict)));
+    assert(strcmp(verdict, RICO_VERDICT_ENDPOINT_NOT_FOUND_404) == 0);
+
+    assert(rico_v4_classify_fail_closed_http(429, false, false, verdict, sizeof(verdict)));
+    assert(strcmp(verdict, RICO_VERDICT_RATE_LIMITED_429) == 0);
+    assert(!rico_v4_classify_fail_closed_http(429, true, false, verdict, sizeof(verdict)));
+
+    assert(rico_v4_classify_fail_closed_http(422, false, false, verdict, sizeof(verdict)));
+    assert(strcmp(verdict, RICO_VERDICT_SCHEMA_REJECTED_422) == 0);
+
+    assert(rico_v4_classify_fail_closed_http(401, false, true, verdict, sizeof(verdict)));
+    assert(strcmp(verdict, RICO_VERDICT_AUTH_REQUIRED_401) == 0);
+}
+
+static void test_session_and_csrf_jar(void) {
+    rico_http_session_t sess;
+    assert(rico_session_init(&sess, "127.0.0.1", 5432, false, 5) == RICO_PROBE_ERR_INVALID);
+    assert(rico_session_init(&sess, "127.0.0.1", 8080, false, 5) == RICO_PROBE_OK);
+    assert(rico_session_set_cookie(&sess, "sid", "abc123") == RICO_PROBE_OK);
+    assert(rico_session_set_cookie(&sess, "bad\r\n", "val") == RICO_PROBE_ERR_INVALID);
+
+    const char *mock_resp = "HTTP/1.1 200 OK\r\nSet-Cookie: XSRF-TOKEN=tok999; Path=/\r\n\r\n{\"csrf_token\":\"csrf_xyz\"}";
+    assert(rico_session_extract_csrf(&sess, mock_resp, "csrf_token") == RICO_PROBE_OK);
+    assert(strcmp(sess.csrf_token, "csrf_xyz") == 0);
+
+    rico_session_clear(&sess);
+    assert(sess.target_port == 0);
+}
+
+static void test_asn1_krb5_smb_ntlm_parsers(void) {
+    /* Valid DER SEQUENCE */
+    const uint8_t der_seq[] = {0x30, 0x03, 0x02, 0x01, 0x05};
+    rico_asn1_tlv_t tlv;
+    assert(rico_asn1_parse_tlv(der_seq, sizeof(der_seq), &tlv) == RICO_PROBE_OK);
+    assert(tlv.tag == 0x30 && tlv.length == 3 && !tlv.non_canonical_der);
+
+    /* Non-canonical BER indefinite length rejected */
+    const uint8_t ber_indef[] = {0x30, 0x80, 0x00, 0x00};
+    assert(rico_asn1_parse_tlv(ber_indef, sizeof(ber_indef), &tlv) == RICO_PROBE_ERR_INVALID);
+
+    /* Kerberos AS-REQ builder + KRB-ERROR parser */
+    int32_t enctypes[2] = {18, 23};
+    uint8_t krb_req[512];
+    size_t krb_len = 0;
+    assert(rico_krb5_build_as_req("CORP.LOCAL", "alice", enctypes, 2, true, krb_req, sizeof(krb_req), &krb_len) == RICO_PROBE_OK);
+    assert(krb_len > 20 && krb_req[4] == 0x6A);
+
+    const uint8_t krb_err[] = {0x7E, 0x07, 0x30, 0x05, 0xA6, 0x03, 0x02, 0x01, 25};
+    int32_t err_code = 0;
+    assert(rico_krb5_parse_err(krb_err, sizeof(krb_err), &err_code) == RICO_PROBE_OK);
+    assert(err_code == 25);
+
+    /* NTLM Type 2 Challenge parser */
+    uint8_t ntlm[56];
+    memset(ntlm, 0, sizeof(ntlm));
+    memcpy(ntlm, "NTLMSSP\0", 8);
+    ntlm[8] = 2;
+    ntlm[20] = 0x05; ntlm[21] = 0x82;
+    ntlm[40] = 4; ntlm[44] = 48;
+    uint32_t flags = 0;
+    bool has_ti = false;
+    assert(rico_ntlm_parse_challenge(ntlm, sizeof(ntlm), &flags, &has_ti) == RICO_PROBE_OK);
+    assert(has_ti == true && (flags & 0x00008205U) == 0x00008205U);
+}
+
+static void test_crypto_cloud_doc_and_oast(void) {
+    /* Shannon entropy */
+    const uint8_t low_ent[16] = {0};
+    assert(rico_crypto_shannon_entropy(low_ent, sizeof(low_ent)) == 0.0);
+    const uint8_t high_ent[16] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+    assert(rico_crypto_shannon_entropy(high_ent, sizeof(high_ent)) > 3.9);
+
+    /* AWS SigV4 deterministic signing */
+    char auth_hdr[512];
+    assert(rico_aws_sigv4_sign(
+        "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "us-east-1", "sts", "20261125T120000Z", "GET", "/", "Action=GetCallerIdentity",
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        auth_hdr, sizeof(auth_hdr)) == RICO_PROBE_OK);
+    assert(strstr(auth_hdr, "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261125/us-east-1/sts/aws4_request") != NULL);
+
+    /* JWT header inspector */
+    char alg[32], kid[64];
+    bool has_jku = false;
+    /* {"alg":"RS256","kid":"key-1","jku":"http://oast.local/jwks"} */
+    const char *jwt = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImtleS0xIiwiamt1IjoiaHR0cDovL29hc3QubG9jYWwvandrcyJ9.e30.sig";
+    assert(rico_jwt_jwks_verify(jwt, alg, sizeof(alg), kid, sizeof(kid), &has_jku) == RICO_PROBE_OK);
+    assert(strcmp(alg, "RS256") == 0 && strcmp(kid, "key-1") == 0 && has_jku == true);
+
+    /* Zip slip canary & XML XXE canary */
+    uint8_t zip_buf[512];
+    size_t zip_len = 0;
+    const uint8_t payload[] = "canary";
+    assert(rico_zip_build_canary("../../rico_canary.txt", payload, 6, zip_buf, sizeof(zip_buf), &zip_len) == RICO_PROBE_OK);
+    assert(zip_len > 60 && zip_buf[0] == 'P' && zip_buf[1] == 'K');
+
+    char xml_buf[512];
+    size_t xml_len = 0;
+    assert(rico_xml_build_safe_canary("http://oast.local/dtd", "canary", xml_buf, sizeof(xml_buf), &xml_len) == RICO_PROBE_OK);
+    assert(strstr(xml_buf, "DOCTYPE canary") != NULL);
+
+    /* OAST FQDN formatting */
+    char fqdn[128];
+    assert(rico_oast_format_token("oast.rico.local", "nonce_01", fqdn, sizeof(fqdn)) == RICO_PROBE_OK);
+    assert(strcmp(fqdn, "nonce_01.oast.rico.local") == 0);
+    assert(rico_oast_format_token("oast.rico.local", "bad;nonce", fqdn, sizeof(fqdn)) == RICO_PROBE_ERR_INVALID);
+}
+
+int main(void) {
+    test_fail_closed_http_classifier();
+    test_session_and_csrf_jar();
+    test_asn1_krb5_smb_ntlm_parsers();
+    test_crypto_cloud_doc_and_oast();
+    printf("✓ All C11 SDK v4 unit tests passed.\n");
+    return 0;
+}

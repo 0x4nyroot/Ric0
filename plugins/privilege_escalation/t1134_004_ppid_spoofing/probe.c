@@ -1,0 +1,116 @@
+/*
+ * Rric00 Evidence-Driven Security Validation Platform
+ * T1134.004 - Parent PID (PPID) Lineage Integrity Audit Probe
+ * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C.
+ */
+
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <errno.h>
+#include <stdbool.h>
+
+#include "rico_probe.h"
+
+static int probe_t1134_004_pre_check(rico_probe_ctx_t *ctx) {
+    if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
+    if (!rico_probe_is_supported_on_current_host(ctx->def)) {
+        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s", ctx->def->plugin_id);
+        return RICO_PROBE_ERR_PRECHECK;
+    }
+    return RICO_PROBE_OK;
+}
+
+static int probe_t1134_004_execute(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+
+#if defined(_WIN32)
+    return rico_probe_exec_boundary_audit(
+        ctx,
+        "T1134.004",
+        RICO_REG_HKLM,
+        "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Process",
+        NULL,
+        NULL
+    );
+#else
+    long sys_ppid = (long)getppid();
+    long status_ppid = -1;
+    long tracer_pid = -1;
+    char sbuf[2048];
+    size_t slen = 0;
+    if (rico_probe_read_text_bounded("/proc/self/status", sbuf, sizeof(sbuf), &slen) == RICO_PROBE_OK) {
+        char tok[32];
+        if (rico_probe_extract_kv_token(sbuf, "PPid:", tok, sizeof(tok))) {
+            status_ppid = atol(tok);
+        }
+        if (rico_probe_extract_kv_token(sbuf, "TracerPid:", tok, sizeof(tok))) {
+            tracer_pid = atol(tok);
+        }
+        rico_probe_secure_zero(tok, sizeof(tok));
+        rico_probe_secure_zero(sbuf, sizeof(sbuf));
+    }
+
+    bool ppid_consistent = (status_ppid == sys_ppid);
+    const char *verdict = ppid_consistent ? "KERNEL_AND_DAC_POSTURE_AUDITED" : "PPID_MISMATCH_DETECTED";
+
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_os\":\"linux\",\"technique_id\":\"T1134.004\",\"getppid\":%ld,\"proc_status_ppid\":%ld,\"tracer_pid\":%ld,\"ppid_consistent\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             sys_ppid,
+             status_ppid,
+             tracer_pid,
+             ppid_consistent ? "true" : "false",
+             verdict);
+
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "T1134.004 PPID integrity audit completed: %s", verdict);
+    return RICO_PROBE_OK;
+#endif
+}
+
+static int probe_t1134_004_gather_evidence(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+    return rico_probe_add_evidence(ctx, "ppid_spoofing_audit", "t1134-004-ppid-audit", ctx->telemetry_json);
+}
+
+static int probe_t1134_004_cleanup(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+
+    ctx->cleanup_success = true;
+    return RICO_PROBE_OK;
+}
+
+static int probe_t1134_004_verify_zero_residue(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+
+    ctx->system_residue_detected = false;
+    return RICO_PROBE_OK;
+}
+
+const rico_probe_def_t g_probe_t1134_004 = {
+    .plugin_id           = "plugin-mitre-t1134-004-ppid-spoofing",
+    .name                = "Parent PID (PPID) Lineage Integrity Audit Probe",
+    .technique_id        = "T1134.004",
+    .tactic              = "privilege_escalation",
+    .description         = "In-memory atomic probe cross-verifying getppid() against /proc/self/status PPid to detect parent process spoofing",
+    .version             = "1.0.0",
+    .supported_platforms = RICO_PLATFORM_ANY,
+    .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
+    .pre_check           = probe_t1134_004_pre_check,
+    .execute             = probe_t1134_004_execute,
+    .gather_evidence     = probe_t1134_004_gather_evidence,
+    .cleanup             = probe_t1134_004_cleanup,
+    .verify_zero_residue = probe_t1134_004_verify_zero_residue,
+};

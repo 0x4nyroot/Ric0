@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -66,6 +67,10 @@ func validateKeyValueDSN(kv string) error {
 
 // NewStrictConnectionPool rejects any connection pool initialization where the port is not strictly 5099.
 func NewStrictConnectionPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	return newStrictConnectionPoolWithTuning(ctx, dsn, 0, 0)
+}
+
+func newStrictConnectionPoolWithTuning(ctx context.Context, dsn string, maxConnLifetime, maxConnIdleTime time.Duration) (*pgxpool.Pool, error) {
 	if err := ValidateDatabaseDSN(dsn); err != nil {
 		return nil, err
 	}
@@ -77,6 +82,13 @@ func NewStrictConnectionPool(ctx context.Context, dsn string) (*pgxpool.Pool, er
 
 	if cfg.ConnConfig.Port != MandatoryDatabasePort {
 		return nil, fmt.Errorf("%w: pgxpool parsed port %d", ErrInvalidDatabasePort, cfg.ConnConfig.Port)
+	}
+
+	if maxConnLifetime > 0 {
+		cfg.MaxConnLifetime = maxConnLifetime
+	}
+	if maxConnIdleTime > 0 {
+		cfg.MaxConnIdleTime = maxConnIdleTime
 	}
 
 	return pgxpool.NewWithConfig(ctx, cfg)

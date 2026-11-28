@@ -3,10 +3,17 @@
 
 #include "probe_engine.h"
 #include "arena.h"
+#include "test_http_mock.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <assert.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
 static int mock_probe_pre_check(rico_probe_ctx_t *ctx) {
     if (ctx && ctx->params_json && strstr(ctx->params_json, "fail_precheck")) {
@@ -93,7 +100,7 @@ static void test_engine_init_and_catalog_count(void) {
     assert(probe_engine_register(&s_mock_probe) == 0);
     size_t count = probe_engine_count();
     printf("    -> Found %zu registered probes in engine catalog\n", count);
-    assert(count >= 1);
+    assert(count >= 770);
     printf("    ✓ Engine loaded successfully.\n");
 }
 
@@ -120,6 +127,51 @@ static void test_probe_lookup(void) {
     assert(p_norm2 != NULL);
     assert(strcmp(p_norm2->plugin_id, "plugin-mock-test-01") == 0);
 
+    /* Canonical technique_id collision avoidance & direct legacy lookup */
+    const rico_probe_def_t *p_t1562 = probe_engine_find("T1562.001");
+    assert(p_t1562 != NULL);
+    assert(strcmp(p_t1562->plugin_id, "plugin-mitre-t1562-001-tamper-guard") == 0);
+
+    const rico_probe_def_t *p_t1110 = probe_engine_find("T1110.001");
+    assert(p_t1110 != NULL);
+    assert(strcmp(p_t1110->plugin_id, "plugin-mitre-t1110-001-pam-tally-audit") == 0);
+
+    const rico_probe_def_t *p_t1059 = probe_engine_find("T1059.006");
+    assert(p_t1059 != NULL);
+    assert(strcmp(p_t1059->plugin_id, "plugin-mitre-t1059-006-python-runtime-audit") == 0);
+
+    const rico_probe_def_t *p_t1190 = probe_engine_find("T1190");
+    assert(p_t1190 != NULL);
+    assert(strncmp(p_t1190->plugin_id, "plugin-mitre-", 13) == 0);
+
+    /* Batch 4 canonical lookup & T1557.002 collision avoidance */
+    const rico_probe_def_t *p_t1557_002 = probe_engine_find("T1557.002");
+    assert(p_t1557_002 != NULL);
+    assert(strcmp(p_t1557_002->plugin_id, "plugin-mitre-t1557-002-arp-poisoning") == 0);
+
+    const rico_probe_def_t *p_t1486 = probe_engine_find("T1486");
+    assert(p_t1486 != NULL);
+    assert(strcmp(p_t1486->plugin_id, "plugin-mitre-t1486-ransomware-file-canary") == 0);
+
+    /* Batch 5 canonical lookup & T1552.005 collision avoidance */
+    const rico_probe_def_t *p_t1552_005 = probe_engine_find("T1552.005");
+    assert(p_t1552_005 != NULL);
+    assert(strcmp(p_t1552_005->plugin_id, "plugin-mitre-t1552-005-cloud-imds-token") == 0);
+
+    const rico_probe_def_t *p_t1557 = probe_engine_find("T1557");
+    assert(p_t1557 != NULL);
+    assert(strcmp(p_t1557->plugin_id, "plugin-mitre-t1557-aitm-canary") == 0);
+
+    const rico_probe_def_t *p_t1003_006 = probe_engine_find("T1003.006");
+    assert(p_t1003_006 != NULL);
+    assert(strcmp(p_t1003_006->plugin_id, "plugin-mitre-t1003-006-dcsync") == 0);
+
+    assert(probe_engine_find("plugin-mitre-t1552-imds-ssrf") != NULL);
+    assert(probe_engine_find("plugin-mitre-t1557-hsts-audit") != NULL);
+    assert(probe_engine_find("plugin-mitre-t1562-waf-desync") != NULL);
+    assert(probe_engine_find("plugin-mitre-t1110-rate-limit") != NULL);
+    assert(probe_engine_find("plugin-mitre-t1059-wsgi-env") != NULL);
+
     /* Fail-closed rejection: Partial substrings MUST NOT match */
     assert(probe_engine_find("plugin") == NULL);
     assert(probe_engine_find("t10") == NULL);
@@ -132,6 +184,11 @@ static void test_probe_lookup(void) {
     const char *decoy_json = "{\"comment\": \"do not use \\\"target_host\\\" here\", \"target_host\": \"192.168.1.55\"}";
     assert(rico_probe_param_get_str(decoy_json, "target_host", buf, sizeof(buf), "default") == RICO_PROBE_OK);
     assert(strcmp(buf, "192.168.1.55") == 0);
+
+    const char *port_json = "{\"target_port\":\"18443\",\"timeout\":-5,\"bad\":\"123abc\"}";
+    assert(rico_probe_param_get_int(port_json, "target_port", 80) == 18443);
+    assert(rico_probe_param_get_int(port_json, "timeout", 30) == -5);
+    assert(rico_probe_param_get_int(port_json, "bad", 99) == 99);
 
     printf("    ✓ Probe lookups and fail-closed rejection verified.\n");
 }
@@ -259,7 +316,7 @@ static void test_probe_engine_filtering(void) {
 static void test_probe_engine_catalog_export(void) {
     printf("  [TEST] Dynamic C Probe Catalog JSON Export...\n");
     memory_arena_t arena;
-    assert(arena_init_dynamic(&arena, 128 * 1024));
+    assert(arena_init_dynamic(&arena, 1024 * 1024));
 
     char *json_out = NULL;
     size_t json_len = 0;
@@ -295,6 +352,14 @@ static void test_all_probes_lifecycle(void) {
     printf("  [TEST] Full lifecycle execution across registered native probes...\n");
     size_t count = probe_engine_count();
 
+    test_http_mock_t http_mock;
+    assert(test_http_mock_start(&http_mock) == 0);
+
+    char params[160];
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%u,\"max_clock_skew_sec\":60}",
+             http_mock.port);
+
     memory_arena_t arena;
     assert(arena_init_dynamic(&arena, 2 * 1024 * 1024));
 
@@ -311,12 +376,12 @@ static void test_all_probes_lifecycle(void) {
         size_t out_len = 0;
 
         bool runnable = probe_engine_is_supported_on_current_host(probe);
-        int rc = probe_engine_execute(probe->plugin_id, "{}", &arena, &out_json, &out_len);
+        int rc = probe_engine_execute(probe->plugin_id, params, &arena, &out_json, &out_len);
         if (runnable) {
             assert(rc == 0);
             assert(out_json != NULL);
             assert(out_len > 0);
-            assert(strstr(out_json, "\"status\":") != NULL);
+            assert(strstr(out_json, "\"status\": \"SUCCESS\"") != NULL);
             assert(strstr(out_json, "\"cleanup_success\": true") != NULL);
             assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
             assert(strstr(out_json, "\"sha256\":") != NULL);
@@ -328,18 +393,1537 @@ static void test_all_probes_lifecycle(void) {
     }
 
     arena_destroy_and_wipe(&arena);
+    test_http_mock_stop(&http_mock);
     printf("    ✓ Verified %zu host-compatible native C probes executed cleanly with zero residue!\n", executed);
+}
+
+static void test_http_unreachable_fail_closed(void) {
+    printf("  [TEST] HTTP probes fail-closed honestly when target port is unreachable...\n");
+    uint16_t closed_port = test_http_get_unused_port();
+    assert(closed_port != 0);
+
+    test_http_mock_t http_mock;
+    assert(test_http_mock_start(&http_mock) == 0);
+
+    const char *http_probes[] = {
+        "T1190.001",
+        "T1190.002",
+        "T1190.003",
+        "plugin-mitre-t1190-waf-sqli",
+        "plugin-mitre-t1190-waf-xss",
+        "plugin-mitre-t1190-path-traversal",
+        "plugin-mitre-t1190-security-headers",
+        "plugin-mitre-t1562-waf-desync",
+        "plugin-mitre-t1110-rate-limit",
+        "plugin-mitre-t1539-cookie-flags",
+        "plugin-mitre-t1071-host-injection",
+        "plugin-mitre-t1046-web-banner",
+        "plugin-mitre-t1592-cors-audit",
+        "plugin-mitre-t1557-hsts-audit",
+        "plugin-appsec-004-waf_norm_double_url"
+    };
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+
+    char bad_params[128];
+    snprintf(bad_params, sizeof(bad_params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%u}", closed_port);
+
+    char good_params[128];
+    snprintf(good_params, sizeof(good_params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%u}", http_mock.port);
+
+    for (size_t i = 0; i < sizeof(http_probes) / sizeof(http_probes[0]); i++) {
+        arena.offset = 0;
+        char *out_json = NULL;
+        size_t out_len = 0;
+        int rc = probe_engine_execute(http_probes[i], bad_params, &arena, &out_json, &out_len);
+        assert(rc == 0);
+        assert(out_json != NULL);
+        assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+        assert(strstr(out_json, "UNREACHABLE") != NULL);
+
+        arena.offset = 0;
+        out_json = NULL;
+        out_len = 0;
+        rc = probe_engine_execute(http_probes[i], good_params, &arena, &out_json, &out_len);
+        assert(rc == 0);
+        assert(out_json != NULL);
+        assert(strstr(out_json, "\"status\": \"SUCCESS\"") != NULL);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    test_http_mock_stop(&http_mock);
+    printf("    ✓ Verified 15 HTTP probes report FAILED when unreachable and SUCCESS against live loopback target.\n");
+}
+
+static void test_appsec_probes_http_verdict(void) {
+    printf("  [TEST] AppSec Native C Probes HTTP Status Parsing & Verdict Fidelity...\n");
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.sin_family = AF_INET;
+    srv.sin_port = 0; /* Ephemeral port */
+    srv.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(bind(listen_sock, (struct sockaddr *)&srv, sizeof(srv)) == 0);
+    assert(listen(listen_sock, 5) == 0);
+
+    socklen_t srv_len = sizeof(srv);
+    assert(getsockname(listen_sock, (struct sockaddr *)&srv, &srv_len) == 0);
+    int test_port = ntohs(srv.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+
+    if (pid == 0) {
+        /* Child: Fake HTTP Server */
+        /* Request 1: 403 Forbidden */
+        int client = accept(listen_sock, NULL, NULL);
+        if (client >= 0) {
+            char buf[512];
+            (void)recv(client, buf, sizeof(buf), 0);
+            const char *resp = "HTTP/1.1 403 Forbidden\r\nServer: TestWAF\r\nContent-Length: 0\r\n\r\n";
+            send(client, resp, strlen(resp), 0);
+            close(client);
+        }
+        /* Request 2: 200 OK */
+        client = accept(listen_sock, NULL, NULL);
+        if (client >= 0) {
+            char buf[512];
+            (void)recv(client, buf, sizeof(buf), 0);
+            const char *resp = "HTTP/1.1 200 OK\r\nServer: TestWAF\r\nContent-Length: 0\r\n\r\n";
+            send(client, resp, strlen(resp), 0);
+            close(client);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    /* Parent: Probe Runner */
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+
+    char params[128];
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", test_port);
+
+    /* Test 1: Expect 403 Forbidden -> WAF_DOUBLE_URL_BLOCKED */
+    char *out_json = NULL;
+    size_t out_len = 0;
+    int rc = probe_engine_execute("plugin-appsec-004-waf_norm_double_url", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"http_status\":403") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"WAF_DOUBLE_URL_BLOCKED\"") != NULL);
+
+    /* Test 2: Expect 200 OK -> DOUBLE_URL_PASSTHROUGH */
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    rc = probe_engine_execute("plugin-appsec-004-waf_norm_double_url", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"http_status\":200") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"DOUBLE_URL_PASSTHROUGH\"") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ HTTP status parsing (403 vs 200) and verdict fidelity empirically verified.\n");
+}
+
+static void test_sdk_resolve_http_path(void) {
+    printf("  [TEST] SDK HTTP Path Resolution (target_path, api_prefix, CRLF rejection)...\n");
+    char buf[512];
+
+    /* 1. Null / empty params -> default_path unchanged */
+    assert(rico_probe_resolve_http_path(NULL, "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/v1/user") == 0);
+
+    assert(rico_probe_resolve_http_path("{}", "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/v1/user") == 0);
+
+    /* 2. Empty api_prefix preserves default_path */
+    assert(rico_probe_resolve_http_path("{\"api_prefix\":\"\"}", "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/v1/user") == 0);
+
+    /* 3. api_prefix rewrites /api/v1 and /api routes cleanly while leaving non-API routes alone */
+    assert(rico_probe_resolve_http_path("{\"api_prefix\":\"/api\"}", "/api/v1/auth/login", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/auth/login") == 0);
+
+    assert(rico_probe_resolve_http_path("{\"api_prefix\":\"/api/\"}", "/api/v1/users/2", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/users/2") == 0);
+
+    assert(rico_probe_resolve_http_path("{\"api_prefix\":\"v2\"}", "/api/user", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/v2/user") == 0);
+
+    assert(rico_probe_resolve_http_path("{\"api_prefix\":\"/\"}", "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/user") == 0);
+
+    assert(rico_probe_resolve_http_path("{\"api_prefix\":\"/api\"}", "/graphql", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/graphql") == 0);
+
+    /* 4. target_path overrides api_prefix and preserves default query parameters when absent */
+    assert(rico_probe_resolve_http_path(
+        "{\"api_prefix\":\"/v2\",\"target_path\":\"api/auth/me\"}",
+        "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/auth/me") == 0);
+
+    assert(rico_probe_resolve_http_path(
+        "{\"target_path\":\"/api/users\"}",
+        "/api/v1/user?id=1&id=9999", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/api/users?id=1&id=9999") == 0);
+
+    assert(rico_probe_resolve_http_path(
+        "{\"target_path\":\"/custom?x=42\"}",
+        "/api/v1/user?id=1&id=9999", buf, sizeof(buf)) == RICO_PROBE_OK);
+    assert(strcmp(buf, "/custom?x=42") == 0);
+
+    /* 5. Fail-closed rejection of control chars / CRLF / whitespace / buffer overflow */
+    assert(rico_probe_resolve_http_path(
+        "{\"target_path\":\"/api/user\\r\\nX-Injected: 1\"}",
+        "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_ERR_INVALID);
+    assert(rico_probe_resolve_http_path(
+        "{\"target_path\":\"/api/user name\"}",
+        "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_ERR_INVALID);
+    assert(rico_probe_resolve_http_path(
+        "{\"api_prefix\":\"/api\\n\"}",
+        "/api/v1/user", buf, sizeof(buf)) == RICO_PROBE_ERR_INVALID);
+
+    char tiny[8];
+    assert(rico_probe_resolve_http_path("{}", "/api/v1/very_long_route", tiny, sizeof(tiny)) == RICO_PROBE_ERR_INVALID);
+
+    printf("    ✓ SDK target_path, api_prefix, query-preservation, and CRLF guards verified.\n");
+}
+
+static void test_appsec_calibration_and_404_fixes(void) {
+    printf("  [TEST] AppSec Calibration (api_prefix/target_path + 404 False-Positive Fixes)...\n");
+
+    const char *probes_404[] = {
+        "plugin-appsec-011-waf_hop_by_hop",
+        "plugin-appsec-048-oauth_redirect_uri",
+        "plugin-appsec-049-oauth_state_missing",
+        "plugin-appsec-050-pkce_enforcement",
+        "plugin-appsec-076-graphql_introspection",
+        "plugin-appsec-077-graphql_field_suggest",
+        "plugin-appsec-078-graphql_query_depth",
+        "plugin-appsec-079-graphql_batch_alias",
+        "plugin-appsec-081-graphql_csrf_get",
+        "plugin-appsec-099-proto_pollution_json"
+    };
+    const size_t n404 = sizeof(probes_404) / sizeof(probes_404[0]);
+
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.sin_family = AF_INET;
+    srv.sin_port = 0;
+    srv.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(bind(listen_sock, (struct sockaddr *)&srv, sizeof(srv)) == 0);
+    assert(listen(listen_sock, 32) == 0);
+
+    socklen_t srv_len = sizeof(srv);
+    assert(getsockname(listen_sock, (struct sockaddr *)&srv, &srv_len) == 0);
+    int test_port = ntohs(srv.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+
+    if (pid == 0) {
+        /* 10 probes hitting 404 + 1 JWT /api/user + 1 login rate-limit 429 on /api/auth/login + 1 /health 200 */
+        for (size_t i = 0; i < n404; i++) {
+            int client = accept(listen_sock, NULL, NULL);
+            if (client >= 0) {
+                char buf[2048];
+                (void)recv(client, buf, sizeof(buf), 0);
+                const char *resp = "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 23\r\nConnection: close\r\n\r\n{\"error\":\"not_found\"}";
+                send(client, resp, strlen(resp), 0);
+                close(client);
+            }
+        }
+        /* Request n404 + 1: Expect GET /api/user -> 401 Unauthorized */
+        {
+            int client = accept(listen_sock, NULL, NULL);
+            if (client >= 0) {
+                char buf[2048] = {0};
+                (void)recv(client, buf, sizeof(buf) - 1, 0);
+                const char *resp = (strncmp(buf, "GET /api/user ", 14) == 0)
+                    ? "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                send(client, resp, strlen(resp), 0);
+                close(client);
+            }
+        }
+        /* Request n404 + 2: Expect POST /api/auth/login -> 429 Too Many Requests (triggers on burst 1) */
+        {
+            int client = accept(listen_sock, NULL, NULL);
+            if (client >= 0) {
+                char buf[2048] = {0};
+                (void)recv(client, buf, sizeof(buf) - 1, 0);
+                const char *resp = (strncmp(buf, "POST /api/auth/login ", 21) == 0)
+                    ? "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                send(client, resp, strlen(resp), 0);
+                close(client);
+            }
+        }
+        /* Request n404 + 3: Expect GET /health -> 200 OK */
+        {
+            int client = accept(listen_sock, NULL, NULL);
+            if (client >= 0) {
+                char buf[2048] = {0};
+                (void)recv(client, buf, sizeof(buf) - 1, 0);
+                const char *resp = (strncmp(buf, "GET /health ", 12) == 0)
+                    ? "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                    : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                send(client, resp, strlen(resp), 0);
+                close(client);
+            }
+        }
+        /* Requests n404 + 4..7: Expect 429 Too Many Requests for 026, 045, 047, 078 */
+        {
+            const char *expected_prefixes[4] = {
+                "GET /api/users/me/points ",
+                "POST /api/auth/login ",
+                "GET /api/users/me/points ",
+                "POST /graphql "
+            };
+            for (size_t k = 0; k < 4; k++) {
+                int client = accept(listen_sock, NULL, NULL);
+                if (client >= 0) {
+                    char buf[2048] = {0};
+                    (void)recv(client, buf, sizeof(buf) - 1, 0);
+                    const char *resp = (strncmp(buf, expected_prefixes[k], strlen(expected_prefixes[k])) == 0)
+                        ? "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"error\":\"rate_limited\"}"
+                        : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    send(client, resp, strlen(resp), 0);
+                    close(client);
+                }
+            }
+        }
+        /* Requests n404 + 8..9: Expect 422 Unprocessable Entity for 035 (/api/users/2) and 040 (/api/users/leaderboard?...) */
+        {
+            const char *expected_422[2] = {
+                "GET /api/users/2 ",
+                "GET /api/users/leaderboard?recipient=user1&recipient=admin "
+            };
+            for (size_t k = 0; k < 2; k++) {
+                int client = accept(listen_sock, NULL, NULL);
+                if (client >= 0) {
+                    char buf[2048] = {0};
+                    (void)recv(client, buf, sizeof(buf) - 1, 0);
+                    const char *resp = (strncmp(buf, expected_422[k], strlen(expected_422[k])) == 0)
+                        ? "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: 29\r\nConnection: close\r\n\r\n{\"error\":\"validation_failed\"}"
+                        : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    send(client, resp, strlen(resp), 0);
+                    close(client);
+                }
+            }
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+
+    char params[256];
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", test_port);
+
+    for (size_t i = 0; i < n404; i++) {
+        arena.offset = 0;
+        char *out_json = NULL;
+        size_t out_len = 0;
+        int rc = probe_engine_execute(probes_404[i], params, &arena, &out_json, &out_len);
+        assert(rc == 0);
+        assert(out_json != NULL);
+        assert(strstr(out_json, "\"http_status\":404") != NULL);
+        assert(strstr(out_json, "\"verdict\":\"ENDPOINT_NOT_FOUND_404\"") != NULL);
+    }
+
+    /* Check api_prefix=/api rewrite on 026 and 041 */
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"api_prefix\":\"/api\"}", test_port);
+    arena.offset = 0;
+    char *out_json = NULL;
+    size_t out_len = 0;
+    int rc = probe_engine_execute("plugin-appsec-026-jwt_none_alg", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"target_path\":\"/api/user\"") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"UNSIGNED_JWT_REJECTED_401\"") != NULL);
+
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    rc = probe_engine_execute("plugin-appsec-041-api_login_rate_limit", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"target_path\":\"/api/auth/login\"") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"RATE_LIMIT_THROTTLED_429\"") != NULL);
+
+    /* Check target_path=/health override on 011 */
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/health\"}", test_port);
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    rc = probe_engine_execute("plugin-appsec-011-waf_hop_by_hop", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"target_path\":\"/health\"") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"HOP_BY_HOP_HANDLED_SAFELY\"") != NULL);
+
+    /* Check HTTP 429 fail-closed verdict -> RATE_LIMITED_429 on 026, 045, 047, 078 */
+    const char *probes_429[4] = {
+        "plugin-appsec-026-jwt_none_alg",
+        "plugin-appsec-045-api_timing_user_enum",
+        "plugin-appsec-047-api_bearer_empty",
+        "plugin-appsec-078-graphql_query_depth"
+    };
+    const char *params_429[4] = {
+        "\"target_path\":\"/api/users/me/points\"",
+        "\"api_prefix\":\"/api\"",
+        "\"target_path\":\"/api/users/me/points\"",
+        ""
+    };
+    for (size_t i = 0; i < 4; i++) {
+        if (params_429[i][0] != '\0') {
+            snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,%s}", test_port, params_429[i]);
+        } else {
+            snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", test_port);
+        }
+        arena.offset = 0;
+        out_json = NULL;
+        out_len = 0;
+        rc = probe_engine_execute(probes_429[i], params, &arena, &out_json, &out_len);
+        assert(rc == 0);
+        assert(out_json != NULL);
+        assert(strstr(out_json, "\"http_status\":429") != NULL);
+        assert(strstr(out_json, "\"verdict\":\"RATE_LIMITED_429\"") != NULL);
+    }
+
+    /* Check HTTP 422 Zod/UUID schema validation rejection on 035 and 040 */
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"api_prefix\":\"/api\"}", test_port);
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    rc = probe_engine_execute("plugin-appsec-035-api_idor_user_profile", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"http_status\":422") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"INVALID_ID_FORMAT_REJECTED_422\"") != NULL);
+
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/api/users/leaderboard\"}", test_port);
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    rc = probe_engine_execute("plugin-appsec-040-api_param_pollution", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(strstr(out_json, "\"http_status\":422") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"HPP_SANITIZED_400\"") != NULL);
+
+    /* Check fail-closed CRLF rejection via probe_engine_execute (engine returns structured JSON with FAILED status) */
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/api/user\\r\\nX-Bad: 1\"}", test_port);
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    rc = probe_engine_execute("plugin-appsec-026-jwt_none_alg", params, &arena, &out_json, &out_len);
+    assert(rc == 0);
+    assert(out_json != NULL);
+    assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+    assert(strstr(out_json, "Invalid target_path or api_prefix parameter") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified 404/429/422 fail-closed verdicts, api_prefix=/api, target_path overrides, and CRLF rejection.\n");
+}
+
+static void test_sdk_audit_and_canary_helpers(void) {
+    printf("  [TEST] SDK Path, Bounded Read, Secure Zero & Canary Helpers...\n");
+    bool exists = true;
+    bool write_blocked = true;
+    rico_probe_path_status_t st = rico_probe_audit_path(
+        "/nonexistent/rric00_sdk_missing_path_987654", &exists, &write_blocked);
+    assert(st == RICO_PATH_MISSING);
+    assert(exists == false);
+    assert(write_blocked == false);
+    assert(strcmp(rico_probe_path_status_str(st), "MISSING") == 0);
+
+    if (geteuid() != 0) {
+        st = rico_probe_audit_path("/etc/passwd", &exists, &write_blocked);
+        assert(st == RICO_PATH_WRITE_BLOCKED);
+        assert(exists == true);
+        assert(write_blocked == true);
+        assert(strcmp(rico_probe_path_status_str(st), "WRITE_BLOCKED") == 0);
+    }
+
+    char tmp_path[128];
+    snprintf(tmp_path, sizeof(tmp_path), "/tmp/rric00_sdk_canary_%ld.tmp", (long)getpid());
+    rico_probe_remove_canary_file(tmp_path);
+
+    bool staged = false;
+    assert(rico_probe_stage_canary_file(tmp_path, "canary-payload", &staged) == RICO_PROBE_OK);
+    assert(staged == true);
+    /* Second stage with O_EXCL must fail without overwriting. */
+    assert(rico_probe_stage_canary_file(tmp_path, "overwrite", &staged) != RICO_PROBE_OK);
+    assert(staged == false);
+
+    st = rico_probe_audit_path(tmp_path, &exists, &write_blocked);
+    assert(st == RICO_PATH_WRITABLE);
+    assert(exists == true);
+    assert(write_blocked == false);
+
+    char small_buf[8];
+    size_t out_len = 0;
+    assert(rico_probe_read_text_bounded(tmp_path, small_buf, sizeof(small_buf), &out_len) == RICO_PROBE_OK);
+    assert(out_len == 7);
+    assert(strcmp(small_buf, "canary-") == 0);
+
+    char full_buf[64];
+    assert(rico_probe_read_text_bounded(tmp_path, full_buf, sizeof(full_buf), &out_len) == RICO_PROBE_OK);
+    assert(out_len == strlen("canary-payload"));
+    assert(strcmp(full_buf, "canary-payload") == 0);
+
+    rico_probe_secure_zero(full_buf, sizeof(full_buf));
+    for (size_t i = 0; i < sizeof(full_buf); i++) {
+        assert(full_buf[i] == 0);
+    }
+
+    rico_probe_remove_canary_file(tmp_path);
+    st = rico_probe_audit_path(tmp_path, &exists, &write_blocked);
+    assert(st == RICO_PATH_MISSING);
+    assert(exists == false);
+
+    printf("    ✓ SDK audit_path, read_text_bounded, secure_zero, and canary helpers verified.\n");
+}
+
+static void test_batch5_and_hardened_probes_telemetry(void) {
+    printf("  [TEST] Batch 5 + Batch 1-4 upgraded probes empirical telemetry & platform gating...\n");
+
+    test_http_mock_t http_mock;
+    assert(test_http_mock_start(&http_mock) == 0);
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 2 * 1024 * 1024));
+
+    char *out_json = NULL;
+    size_t out_len = 0;
+
+#ifdef __linux__
+    /* Windows-only and macOS-only probes must fail-closed with PRECHECK (-7) on Linux */
+    static const char *const k_non_linux_probes[] = {
+        "plugin-mitre-t1218-007-msiexec-proxy",
+        "plugin-mitre-t1559-003-xpc-services",
+        "plugin-mitre-t1647-plist-modification",
+        "plugin-mitre-t1546-003-wmi-subscription"
+    };
+    for (size_t i = 0; i < sizeof(k_non_linux_probes) / sizeof(k_non_linux_probes[0]); i++) {
+        arena.offset = 0;
+        out_json = NULL;
+        out_len = 0;
+        int rc = probe_engine_execute(k_non_linux_probes[i], "{}", &arena, &out_json, &out_len);
+        assert(rc == -7);
+    }
+#endif
+
+    /* T1557 AiTM: real kernel sysctl & ARP neighbor table telemetry */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1557-aitm-canary", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"ip_forward\":") != NULL);
+    assert(strstr(out_json, "\"rp_filter\":") != NULL);
+    assert(strstr(out_json, "\"arp_entries\":") != NULL);
+
+    /* T1556.005 Reversible Encryption: real /etc/login.defs byte & KDF audit */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1556-005-reversible-encryption", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"login_defs_bytes_scanned\":") != NULL);
+    assert(strstr(out_json, "\"strong_kdf_detected\":") != NULL);
+
+    /* T1027.001 Binary Padding & T1027.008 Stripped Payloads: ELF inspection on /proc/self/exe */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1027-001-binary-padding", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"section_end_offset\":") != NULL);
+    assert(strstr(out_json, "\"overlay_bytes\":") != NULL);
+    assert(strstr(out_json, "\"trailing_entropy\":") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1027-008-stripped-payloads", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"elf_parsed\":true") != NULL);
+    assert(strstr(out_json, "\"section_header_count\":") != NULL);
+    assert(strstr(out_json, "\"has_symtab\":") != NULL);
+
+    /* T1027.003 Steganography: ephemeral PNG canary roundtrip + custom PNG with 8 trailing bytes */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1027-003-steganography", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"png_trailing_bytes\":16") != NULL);
+    assert(strstr(out_json, "\"canary_roundtrip_verified\":true") != NULL);
+
+    char stego_tmp[128];
+    snprintf(stego_tmp, sizeof(stego_tmp), "/tmp/rric00_test_t1027_003_%ld.png", (long)getpid());
+    static const unsigned char k_png_with_overlay[] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R',
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00,
+        0x1F, 0x15, 0xC4, 0x89,
+        0x00, 0x00, 0x00, 0x00, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82,
+        'R', 'I', 'C', 'O', 'P', 'A', 'D', '8'
+    };
+    FILE *fp = fopen(stego_tmp, "wb");
+    assert(fp != NULL);
+    assert(fwrite(k_png_with_overlay, 1, sizeof(k_png_with_overlay), fp) == sizeof(k_png_with_overlay));
+    fclose(fp);
+    char stego_params[256];
+    snprintf(stego_params, sizeof(stego_params), "{\"target_path\":\"%s\"}", stego_tmp);
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1027-003-steganography", stego_params, &arena, &out_json, &out_len) == 0);
+    (void)unlink(stego_tmp);
+    assert(strstr(out_json, "\"png_trailing_bytes\":8") != NULL);
+
+    /* T1560.001 & T1074.001: USTAR tar & local staging canary roundtrip with zero residue */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1560-001-archive-utility", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"tar_canary_verified\":true") != NULL);
+    assert(strstr(out_json, "\"ustar_checksum\":") != NULL);
+    assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1074-001-local-data-staging", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"canary_staged\":true") != NULL);
+    assert(strstr(out_json, "\"canary_verified\":true") != NULL);
+    assert(strstr(out_json, "\"cleanup_success\": true") != NULL);
+    assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+
+    /* T1119 & T1570: Honest Batch 1-4 non-simulated probes */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1119-automated-collection", "{\"target_path\":\"/tmp\"}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"directory_opened\":true") != NULL);
+    assert(strstr(out_json, "\"scanned_entries\":") != NULL);
+    assert(strstr(out_json, "SIMULATED") == NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1570-tool-transfer", "{}", &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"write_success\":true") != NULL);
+    assert(strstr(out_json, "\"file_verified\":true") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"STAGE_WRITABLE_VERIFIED\"") != NULL);
+    assert(strstr(out_json, "SIMULATED") == NULL);
+
+    /* Live HTTP probes against local mock server: T1552.005 (IMDSv2 PUT+GET), T1539.001 (Set-Cookie & /login 429), T1001.003 */
+    char live_params[192];
+    snprintf(live_params, sizeof(live_params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%u}", http_mock.port);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1552-005-cloud-imds-token", live_params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"imdsv2_put_status\":200") != NULL);
+    assert(strstr(out_json, "\"imdsv1_unauth_get_status\":200") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1539-001-httponly-cookie", live_params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"set_cookie_count\":1") != NULL);
+    assert(strstr(out_json, "\"httponly_present_count\":1") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"HTTPONLY_COOKIE_FLAG_ENFORCED\"") != NULL);
+
+    char login_params[224];
+    snprintf(login_params, sizeof(login_params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%u,\"target_path\":\"/login\"}", http_mock.port);
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1539-001-httponly-cookie", login_params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"http_status\":429") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"RATE_LIMITED_429\"") != NULL);
+
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-mitre-t1001-003-protocol-impersonation", live_params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"live_probe_attempted\":true") != NULL);
+    assert(strstr(out_json, "\"target_reachable\":true") != NULL);
+    assert(strstr(out_json, "\"tls_server_hello\":false") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"NON_TLS_PLAINTEXT_PROTOCOL_RESPONSE\"") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    test_http_mock_stop(&http_mock);
+    printf("    ✓ Batch 5 + hardened Batch 1-4 probes empirical telemetry, fail-closed gating, and zero residue verified.\n");
+}
+
+static void test_appsec_binary_payload_and_empty_response(void) {
+    printf("  [TEST] AppSec Binary Payload (NUL-byte preservation) & Empty-Response Reset Guard...\n");
+
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.sin_family = AF_INET;
+    srv.sin_port = 0;
+    srv.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(bind(listen_sock, (struct sockaddr *)&srv, sizeof(srv)) == 0);
+    assert(listen(listen_sock, 8) == 0);
+
+    socklen_t srv_len = sizeof(srv);
+    assert(getsockname(listen_sock, (struct sockaddr *)&srv, &srv_len) == 0);
+    int test_port = ntohs(srv.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+
+    if (pid == 0) {
+        /* Req 1: Verify full 20-byte binary gzip payload (with NUL bytes) arrives intact -> 403 */
+        int client = accept(listen_sock, NULL, NULL);
+        if (client >= 0) {
+            char buf[2048];
+            ssize_t total = 0;
+            ssize_t hdr_end = -1;
+            while (total < (ssize_t)sizeof(buf) - 1) {
+                ssize_t n = recv(client, buf + total, (size_t)((ssize_t)sizeof(buf) - 1 - total), 0);
+                if (n <= 0) break;
+                total += n;
+                for (ssize_t i = 0; i <= total - 4; i++) {
+                    if (memcmp(buf + i, "\r\n\r\n", 4) == 0) {
+                        hdr_end = i + 4;
+                        break;
+                    }
+                }
+                if (hdr_end > 0 && total >= hdr_end + 20) break;
+            }
+            const char *resp = (hdr_end > 0 && total == hdr_end + 20 &&
+                                (unsigned char)buf[hdr_end] == 0x1f &&
+                                (unsigned char)buf[hdr_end + 1] == 0x8b &&
+                                (unsigned char)buf[hdr_end + 3] == 0x00)
+                ? "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                : "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            send(client, resp, strlen(resp), 0);
+            close(client);
+        }
+        /* Req 2: Simulate connection reset / empty response (0 bytes returned) */
+        client = accept(listen_sock, NULL, NULL);
+        if (client >= 0) {
+            char buf[1024];
+            (void)recv(client, buf, sizeof(buf), 0);
+            close(client);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+
+    char params[128];
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", test_port);
+
+    char *out_json = NULL;
+    size_t out_len = 0;
+    assert(probe_engine_execute("plugin-appsec-178-waf_content_encoding_gzip_bomb", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"http_status\":403") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"DECOMPRESSION_BOMB_GUARDED_SAFE\"") != NULL);
+
+    arena.offset = 0;
+    out_json = NULL;
+    out_len = 0;
+    assert(probe_engine_execute("plugin-appsec-178-waf_content_encoding_gzip_bomb", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"http_status\":0") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"DEFENSE_CONNECTION_RESET\"") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified full binary NUL-byte HTTP body delivery and fail-closed empty-response guard.\n");
+}
+
+static void test_multiuser_authenticated_bola_flow(void) {
+    printf("  [TEST] Multi-User Authenticated BOLA / IDOR Differential Flow (User A vs User B)...\n");
+
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.sin_family = AF_INET;
+    srv.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    srv.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&srv, sizeof(srv)) == 0);
+    assert(listen(listen_sock, 16) == 0);
+
+    socklen_t slen = sizeof(srv);
+    assert(getsockname(listen_sock, (struct sockaddr *)&srv, &slen) == 0);
+    int test_port = ntohs(srv.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+
+    if (pid == 0) {
+        /* Handle 8 requests covering Enforced 403, BOLA Leak 200, Idempotency 409, Single-User Override */
+        for (int req_i = 0; req_i < 8; req_i++) {
+            int client = accept(listen_sock, NULL, NULL);
+            if (client < 0) continue;
+            char buf[4096];
+            memset(buf, 0, sizeof(buf));
+            ssize_t n = recv(client, buf, sizeof(buf) - 1, 0);
+            if (n > 0) buf[n] = '\0';
+
+            const char *resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            if (req_i == 0) {
+                /* Step 0: User A reads own /api/v1/orders/100 */
+                if (strstr(buf, "GET /api/v1/orders/100 ") && strstr(buf, "Authorization: Bearer tok-user-a")) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{\"owner\":\"userA\"}";
+                }
+            } else if (req_i == 1) {
+                /* Step 1: User B reads own /api/v1/orders/200 */
+                if (strstr(buf, "GET /api/v1/orders/200 ") && strstr(buf, "Authorization: Bearer tok-user-b")) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Length: 40\r\nConnection: close\r\n\r\n{\"owner\":\"userB\",\"secret\":\"bob-invoice\"}";
+                }
+            } else if (req_i == 2) {
+                /* Step 2: User A tries /api/v1/orders/200 -> 403 enforced */
+                if (strstr(buf, "GET /api/v1/orders/200 ") && strstr(buf, "Authorization: Bearer tok-user-a")) {
+                    resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                }
+            } else if (req_i == 3 || req_i == 4) {
+                /* Scenario 2: Vulnerable BOLA /api/v1/users/2 returning identical PII to both Cookie: sid=bob and Cookie: sid=alice */
+                bool ok_cookie = (req_i == 3) ? (strstr(buf, "Cookie: sid=bob") != NULL)
+                                              : (strstr(buf, "Cookie: sid=alice") != NULL);
+                if (strstr(buf, "GET /api/v1/users/2 ") && ok_cookie) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Length: 31\r\nConnection: close\r\n\r\n{\"id\":2,\"email\":\"bob@corp.local\"}";
+                }
+            } else if (req_i == 5) {
+                /* Scenario 3 Step 1: User B idempotency POST */
+                if (strstr(buf, "POST /api/v1/payments ") && strstr(buf, "Authorization: Bearer tok-b") && strstr(buf, "Idempotency-Key: rric00-shared-key-0001")) {
+                    resp = "HTTP/1.1 201 Created\r\nContent-Length: 10\r\nConnection: close\r\n\r\n{\"tx\":901}";
+                }
+            } else if (req_i == 6) {
+                /* Scenario 3 Step 2: User A reuses same Idempotency-Key -> 409 isolated */
+                if (strstr(buf, "POST /api/v1/payments ") && strstr(buf, "Authorization: Bearer tok-a") && strstr(buf, "Idempotency-Key: rric00-shared-key-0001")) {
+                    resp = "HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                }
+            } else if (req_i == 7) {
+                /* Scenario 4: Single-user real auth_token must override hardcoded user-tenant-1-token */
+                if (strstr(buf, "GET /api/v1/tenants/99999/orders ") &&
+                    strstr(buf, "Authorization: Bearer real-alice-jwt") &&
+                    strstr(buf, "user-tenant-1-token") == NULL) {
+                    resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                }
+            }
+            send(client, resp, strlen(resp), 0);
+            close(client);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+    char params[1024];
+    char *out_json = NULL;
+    size_t out_len = 0;
+
+    /* 1. Enforced cross-tenant BOLA (403) */
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,"
+             "\"target_path\":\"/api/v1/orders/100\",\"target_path_b\":\"/api/v1/orders/200\","
+             "\"auth_token\":\"tok-user-a\",\"auth_token_b\":\"tok-user-b\"}",
+             test_port);
+    assert(probe_engine_execute("plugin-appsec-034-api_bola_tenant", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"multi_user_mode\":true") != NULL);
+    assert(strstr(out_json, "\"self_status_a\":200") != NULL);
+    assert(strstr(out_json, "\"owner_status_b\":200") != NULL);
+    assert(strstr(out_json, "\"attacker_status_a\":403") != NULL);
+    assert(strstr(out_json, "\"identical_body_leak\":false") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"CROSS_USER_ACCESS_BLOCKED\"") != NULL);
+
+    /* 2. Confirmed vulnerable BOLA exposure with identical body leak over Cookie A vs Cookie B */
+    arena.offset = 0;
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,"
+             "\"target_path\":\"/api/v1/users/2\","
+             "\"cookie\":\"sid=alice\",\"cookie_b\":\"sid=bob\"}",
+             test_port);
+    assert(probe_engine_execute("plugin-appsec-035-api_idor_user_profile", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"multi_user_mode\":true") != NULL);
+    assert(strstr(out_json, "\"owner_status_b\":200") != NULL);
+    assert(strstr(out_json, "\"attacker_status_a\":200") != NULL);
+    assert(strstr(out_json, "\"identical_body_leak\":true") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"CROSS_USER_BOLA_EXPOSURE_CONFIRMED\"") != NULL);
+
+    /* 3. Cross-user Idempotency-Key scoping (409) */
+    arena.offset = 0;
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,"
+             "\"auth_token\":\"tok-a\",\"auth_token_b\":\"tok-b\"}",
+             test_port);
+    assert(probe_engine_execute("plugin-appsec-255-authz_idempotency_key_cross_user_replay", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"owner_status_b\":201") != NULL);
+    assert(strstr(out_json, "\"attacker_status_a\":409") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"CROSS_USER_CONFLICT_REJECTED_409\"") != NULL);
+
+    /* 4. Single-user auth_token overrides hardcoded dummy token in appsec_034 */
+    arena.offset = 0;
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"auth_token\":\"real-alice-jwt\"}",
+             test_port);
+    assert(probe_engine_execute("plugin-appsec-034-api_bola_tenant", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CROSS_TENANT_BLOCKED_403\"") != NULL);
+
+    /* 5. Fail-closed CRLF rejection in target_path_b */
+    arena.offset = 0;
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,"
+             "\"target_path_b\":\"/api/v1/orders/2\\r\\nX-Evil: 1\","
+             "\"auth_token\":\"tok-a\",\"auth_token_b\":\"tok-b\"}",
+             test_port);
+    assert(probe_engine_execute("plugin-appsec-034-api_bola_tenant", params, &arena, &out_json, &out_len) == 0);
+    assert(out_json != NULL);
+    assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+    assert(strstr(out_json, "Invalid target_path or api_prefix parameter") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified multi-user User A vs User B differential BOLA (403 blocked, 200 leak, 409 idempotency, real auth override, CRLF fail-closed).\n");
+}
+
+static void test_redis_resp_and_caddy_admin_probes(void) {
+    printf("  [TEST] Redis RESP (351/352) & Caddy Admin API (353) Native Protocol Probes...\n");
+
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.sin_family = AF_INET;
+    srv.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    srv.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&srv, sizeof(srv)) == 0);
+    assert(listen(listen_sock, 16) == 0);
+
+    socklen_t slen = sizeof(srv);
+    assert(getsockname(listen_sock, (struct sockaddr *)&srv, &slen) == 0);
+    int test_port = ntohs(srv.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+
+    if (pid == 0) {
+        /* Req 0: appsec_351 unauth -> -NOAUTH */
+        /* Req 1: appsec_351 auth -> +OK +PONG */
+        /* Req 2: appsec_351 unauth open -> +PONG redis_version:7.2.0 */
+        /* Req 3: appsec_352 CONFIG/ACL -> -NOAUTH */
+        /* Req 4: appsec_353 Caddy Admin Origin check -> 403 */
+        /* Req 5: appsec_353 Caddy Admin exposed -> 200 {"apps":{"http":{}}} */
+        for (int i = 0; i < 6; i++) {
+            int client = accept(listen_sock, NULL, NULL);
+            if (client < 0) continue;
+            char buf[2048] = {0};
+            (void)recv(client, buf, sizeof(buf) - 1, 0);
+            const char *resp = "-ERR unknown\r\n";
+            if (i == 0) {
+                resp = "-NOAUTH Authentication required.\r\n";
+            } else if (i == 1) {
+                resp = (strstr(buf, "pass123") != NULL) ? "+OK\r\n+PONG\r\n" : "-WRONGPASS\r\n";
+            } else if (i == 2) {
+                resp = "+PONG\r\n$25\r\n# Server\r\nredis_version:7.2\r\n";
+            } else if (i == 3) {
+                resp = "-NOAUTH Authentication required.\r\n";
+            } else if (i == 4) {
+                resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            } else if (i == 5) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 20\r\nConnection: close\r\n\r\n{\"apps\":{\"http\":{}}}";
+            }
+            send(client, resp, strlen(resp), 0);
+            close(client);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+    char params[512];
+    char *out_json = NULL;
+    size_t out_len = 0;
+
+    /* 1. Redis 351 NOAUTH + valid auth_token */
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"auth_token\":\"pass123\"}", test_port);
+    assert(probe_engine_execute("plugin-appsec-351-redis_resp_unauth_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"REDIS_AUTH_REQUIRED_AND_VERIFIED\"") != NULL);
+
+    /* 2. Redis 351 open unauth */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", test_port);
+    assert(probe_engine_execute("plugin-appsec-351-redis_resp_unauth_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"REDIS_UNAUTH_ACCESS_CRITICAL\"") != NULL);
+
+    /* 3. Redis 352 CONFIG/ACL protected */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-appsec-352-redis_config_command_exposure", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"REDIS_AUTH_REQUIRED_SAFE\"") != NULL);
+
+    /* 4. Caddy 353 Origin protected 403 */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-appsec-353-caddy_admin_api_exposure", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CADDY_ADMIN_ORIGIN_OR_HOST_PROTECTED\"") != NULL);
+
+    /* 5. Caddy 353 exposed 200 */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-appsec-353-caddy_admin_api_exposure", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CADDY_ADMIN_UNAUTH_CONFIG_EXPOSED\"") != NULL);
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified Redis RESP (351/352) and Caddy Admin API (353) probes.\n");
+}
+
+static void c_mock_send_h2_server_reply(int fd, int http_status_ok) {
+    /* Caller loop already read client HTTP/2 preface + SETTINGS + HEADERS/DATA; send SETTINGS + ACK + HEADERS */
+    uint8_t s_hdr[18] = {
+        0, 0, 0, 4, 0, 0, 0, 0, 0,
+        0, 0, 0, 4, 1, 0, 0, 0, 0
+    };
+    (void)send(fd, s_hdr, sizeof(s_hdr), 0);
+
+    /* Server HEADERS (stream 1, END_HEADERS=0x4, END_STREAM=0x1): :status 200 (0x88) + literal grpc-status: 0 */
+    uint8_t hpack_resp[32];
+    size_t hl = 0;
+    hpack_resp[hl++] = http_status_ok ? 0x88U : 0x8dU;
+    static const char k_gs[] = "grpc-status";
+    hpack_resp[hl++] = 0x00U;
+    hpack_resp[hl++] = (uint8_t)(sizeof(k_gs) - 1);
+    memcpy(hpack_resp + hl, k_gs, sizeof(k_gs) - 1);
+    hl += sizeof(k_gs) - 1;
+    hpack_resp[hl++] = 0x01U;
+    hpack_resp[hl++] = '0';
+
+    uint8_t hdr_frame[9];
+    hdr_frame[0] = (uint8_t)((hl >> 16) & 0xffU);
+    hdr_frame[1] = (uint8_t)((hl >> 8) & 0xffU);
+    hdr_frame[2] = (uint8_t)(hl & 0xffU);
+    hdr_frame[3] = 0x01U;
+    hdr_frame[4] = 0x05U; /* END_HEADERS | END_STREAM */
+    hdr_frame[5] = 0; hdr_frame[6] = 0; hdr_frame[7] = 0; hdr_frame[8] = 1;
+    (void)send(fd, hdr_frame, sizeof(hdr_frame), 0);
+    (void)send(fd, hpack_resp, hl, 0);
+}
+
+static void test_dast_binding_race_blind_ws_h2(void) {
+    printf("  [TEST] Dynamic Binding, Concurrent Race (356), Local OAST (357), Blind SQLi Time (358), WS (359), HTTP/2+gRPC (360)...\n");
+
+    /* 1. Direct C SDK dynamic HTTP binding unit checks */
+    const char *orig_req = "GET /api/v1/items?q=1%27%20OR%201%3D1 HTTP/1.1\r\nHost: 127.0.0.1:8081\r\nConnection: close\r\n\r\n";
+    char bound[4096];
+    size_t blen = 0;
+    assert(rico_probe_bind_http_request("{\"param_name\":\"search\"}", orig_req, strlen(orig_req), bound, sizeof(bound), &blen) == RICO_PROBE_OK);
+    assert(strstr(bound, "GET /api/v1/items?search=1%27%20OR%201%3D1 HTTP/1.1") != NULL);
+
+    assert(rico_probe_bind_http_request("{\"http_method\":\"POST\",\"json_field\":\"email\"}", orig_req, strlen(orig_req), bound, sizeof(bound), &blen) == RICO_PROBE_OK);
+    assert(strstr(bound, "POST /api/v1/items HTTP/1.1") != NULL);
+    assert(strstr(bound, "Content-Type: application/json") != NULL);
+    assert(strstr(bound, "{\"email\":\"1' OR 1=1\"}") != NULL);
+
+    /* Multi-field application/x-www-form-urlencoded body_template (including Go JSON \u0026 escaped ampersand) */
+    assert(rico_probe_bind_http_request(
+               "{\"http_method\":\"POST\",\"content_type\":\"application/x-www-form-urlencoded\",\"body_template\":\"csrf_token={{PAYLOAD}}\\u0026username=canary\"}",
+               orig_req, strlen(orig_req), bound, sizeof(bound), &blen) == RICO_PROBE_OK);
+    assert(strstr(bound, "POST /api/v1/items HTTP/1.1") != NULL);
+    assert(strstr(bound, "Content-Type: application/x-www-form-urlencoded") != NULL);
+    assert(strstr(bound, "csrf_token=1%27%20OR%201%3D1&username=canary") != NULL);
+
+    /* Fail-closed CR/LF rejection */
+    assert(rico_probe_bind_http_request("{\"param_name\":\"bad\\r\\nX-Evil:1\"}", orig_req, strlen(orig_req), bound, sizeof(bound), &blen) == RICO_PROBE_ERR_INVALID);
+    assert(rico_probe_bind_http_request("{\"http_method\":\"TRACE\"}", orig_req, strlen(orig_req), bound, sizeof(bound), &blen) == RICO_PROBE_ERR_INVALID);
+
+    /* 2. Fork loopback multi-protocol mock HTTP/OAST/Time/WS/H2 server */
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    saddr.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    assert(listen(listen_sock, 64) == 0);
+    socklen_t slen = sizeof(saddr);
+    assert(getsockname(listen_sock, (struct sockaddr *)&saddr, &slen) == 0);
+    int port = ntohs(saddr.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        int race_seen = 0;
+        for (int i = 0; i < 40; i++) {
+            int cfd = accept(listen_sock, NULL, NULL);
+            if (cfd < 0) break;
+            char req[4096];
+            memset(req, 0, sizeof(req));
+            ssize_t r = recv(cfd, req, sizeof(req) - 1, 0);
+            if (r <= 0) { close(cfd); continue; }
+
+            if (strncmp(req, "PRI * HTTP/2.0", 14) == 0) {
+                c_mock_send_h2_server_reply(cfd, 1);
+                struct timespec ts_h2 = {0, 50000000L};
+                nanosleep(&ts_h2, NULL);
+                close(cfd);
+                continue;
+            }
+            if (strstr(req, "/__shutdown") != NULL) {
+                close(cfd);
+                break;
+            }
+            if (strstr(req, "Upgrade: websocket") != NULL) {
+                if (strstr(req, "Origin: https://blocked.example") != NULL) {
+                    static const char k_403[] = "HTTP/1.1 403 Forbidden\r\nContent-Length: 7\r\nConnection: close\r\n\r\nBlocked";
+                    (void)send(cfd, k_403, sizeof(k_403) - 1, 0);
+                } else {
+                    static const char k_101[] =
+                        "HTTP/1.1 101 Switching Protocols\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
+                    (void)send(cfd, k_101, sizeof(k_101) - 1, 0);
+                    uint8_t ws_in[256];
+                    (void)recv(cfd, ws_in, sizeof(ws_in), 0);
+                    static const uint8_t k_pong[8] = { 0x81U, 0x06U, 'P', 'O', 'N', 'G', '_', '1' };
+                    (void)send(cfd, k_pong, sizeof(k_pong), 0);
+                }
+                close(cfd);
+                continue;
+            }
+            if (strstr(req, "/oast-ssrf") != NULL && strstr(req, "http://127.0.0.1:") != NULL) {
+                const char *cb = strstr(req, "http://127.0.0.1:");
+                int cb_port = atoi(cb + 17);
+                const char *cb_path = strchr(cb + 17, '/');
+                char path_copy[128] = "/cb";
+                if (cb_path) {
+                    size_t pl = 0;
+                    while (cb_path[pl] && cb_path[pl] != ' ' && cb_path[pl] != '&' && cb_path[pl] != '"' && pl + 1 < sizeof(path_copy)) {
+                        path_copy[pl] = cb_path[pl];
+                        pl++;
+                    }
+                    path_copy[pl] = '\0';
+                }
+                if (cb_port > 0) {
+                    int osock = socket(AF_INET, SOCK_STREAM, 0);
+                    if (osock >= 0) {
+                        struct sockaddr_in oaddr;
+                        memset(&oaddr, 0, sizeof(oaddr));
+                        oaddr.sin_family = AF_INET;
+                        oaddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                        oaddr.sin_port = htons((uint16_t)cb_port);
+                        if (connect(osock, (struct sockaddr *)&oaddr, sizeof(oaddr)) == 0) {
+                            char cb_req[512];
+                            int cn = snprintf(cb_req, sizeof(cb_req),
+                                              "GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nUser-Agent: MockSSRF-Client/1.0\r\nConnection: close\r\n\r\n",
+                                              path_copy, cb_port);
+                            if (cn > 0) (void)send(osock, cb_req, (size_t)cn, 0);
+                        }
+                        close(osock);
+                    }
+                }
+                static const char k_200[] = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nfetched";
+                (void)send(cfd, k_200, sizeof(k_200) - 1, 0);
+                close(cfd);
+                continue;
+            }
+            if (strstr(req, "/race-protected") != NULL) {
+                race_seen++;
+                if (race_seen == 1) {
+                    static const char k_ok[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+                    (void)send(cfd, k_ok, sizeof(k_ok) - 1, 0);
+                } else {
+                    static const char k_409[] = "HTTP/1.1 409 Conflict\r\nContent-Length: 8\r\nConnection: close\r\n\r\nConflict";
+                    (void)send(cfd, k_409, sizeof(k_409) - 1, 0);
+                }
+                close(cfd);
+                continue;
+            }
+            if (strstr(req, "/blind-sqli") != NULL && strstr(req, "pg_sleep") != NULL) {
+                struct timespec ts_sq = {0, 600000000L};
+                nanosleep(&ts_sq, NULL);
+                static const char k_ok[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+                (void)send(cfd, k_ok, sizeof(k_ok) - 1, 0);
+                close(cfd);
+                continue;
+            }
+            static const char k_def[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+            (void)send(cfd, k_def, sizeof(k_def) - 1, 0);
+            close(cfd);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+    char params[512];
+
+    /* 356 Race protected */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/race-protected\",\"concurrency\":4}", port);
+    assert(probe_engine_execute("plugin-appsec-356-concurrent_idempotency_race", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"RACE_PROTECTED_IDEMPOTENT\"") != NULL);
+
+    /* 357 Blind SSRF Local Callback confirmed via POST JSON binding! */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/oast-ssrf\",\"http_method\":\"POST\",\"json_field\":\"webhookUrl\",\"wait_ms\":1500}", port);
+    assert(probe_engine_execute("plugin-appsec-357-blind_ssrf_callback_time_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"BLIND_SSRF_CALLBACK_CONFIRMED\"") != NULL);
+    assert(strstr(out_json, "\"callback_received\":true") != NULL);
+    assert(strstr(out_json, "\"nonce_matched\":true") != NULL);
+
+    /* 358 Statistical Blind SQLi latency anomaly with dynamic param_name */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/blind-sqli\",\"param_name\":\"search\",\"samples\":2,\"delay_threshold_ms\":500}", port);
+    assert(probe_engine_execute("plugin-appsec-358-blind_sqli_statistical_time", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"BLIND_TIME_ANOMALY_CONFIRMED\"") != NULL);
+
+    /* 359 RFC 6455 WebSocket accepted + rejected origin */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/ws\"}", port);
+    assert(probe_engine_execute("plugin-appsec-359-websocket_cswsh_frame_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"WS_CSWSH_CROSS_ORIGIN_ACCEPTED\"") != NULL);
+    assert(strstr(out_json, "\"accept_verified\":true") != NULL);
+    assert(strstr(out_json, "PONG_1") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/ws\",\"ws_origin\":\"https://blocked.example\"}", port);
+    assert(probe_engine_execute("plugin-appsec-359-websocket_cswsh_frame_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"WS_ORIGIN_OR_AUTH_REJECTED\"") != NULL);
+
+    /* 360 HTTP/2 h2c + gRPC binary frame */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", port);
+    assert(probe_engine_execute("plugin-appsec-360-http2_grpc_alpn_frame_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"GRPC_UNAUTH_OR_REFLECTION_EXPOSED\"") != NULL);
+
+    /* Wake mock accept() loop cleanly so waitpid exits immediately */
+    int qsock = socket(AF_INET, SOCK_STREAM, 0);
+    if (qsock >= 0) {
+        if (connect(qsock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0) {
+            static const char k_quit[] = "GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)send(qsock, k_quit, sizeof(k_quit) - 1, 0);
+        }
+        close(qsock);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified dynamic binding, Race (356), OAST Callback (357), Time Blind (358), WS (359), H2/gRPC (360).\n");
+}
+
+static void test_mitre_http_calibration_and_enriched_probes(void) {
+    printf("  [TEST] MITRE HTTP 404/429/path Calibration & Enriched Empirical Probes...\n");
+
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_port = 0;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(bind(listen_sock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    assert(listen(listen_sock, 16) == 0);
+
+    socklen_t slen = sizeof(saddr);
+    assert(getsockname(listen_sock, (struct sockaddr *)&saddr, &slen) == 0);
+    int port = (int)ntohs(saddr.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        for (;;) {
+            int cfd = accept(listen_sock, NULL, NULL);
+            if (cfd < 0) break;
+            char req[1024] = {0};
+            ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
+            if (n <= 0) { close(cfd); continue; }
+            if (strstr(req, "/__shutdown") != NULL) { close(cfd); break; }
+            if (strstr(req, "/rate-limit") != NULL) {
+                static const char k_429[] = "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 4\r\nConnection: close\r\n\r\nSLOW";
+                (void)send(cfd, k_429, sizeof(k_429) - 1, 0);
+            } else if (strstr(req, "/missing") != NULL) {
+                static const char k_404[] = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
+                (void)send(cfd, k_404, sizeof(k_404) - 1, 0);
+            } else if (strstr(req, "/blocked") != NULL) {
+                static const char k_403[] = "HTTP/1.1 403 Forbidden\r\nContent-Length: 7\r\nConnection: close\r\n\r\nBlocked";
+                (void)send(cfd, k_403, sizeof(k_403) - 1, 0);
+            } else {
+                static const char k_200[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+                (void)send(cfd, k_200, sizeof(k_200) - 1, 0);
+            }
+            close(cfd);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+    char params[512];
+
+    const char *mitre_http[] = {
+        "T1190.001", "T1190.002", "T1190.003",
+        "T1008", "T1583", "T1584", "T1016.001"
+    };
+    for (size_t i = 0; i < sizeof(mitre_http) / sizeof(mitre_http[0]); i++) {
+        arena.offset = 0;
+        snprintf(params, sizeof(params),
+                 "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/missing\"}", port);
+        assert(probe_engine_execute(mitre_http[i], params, &arena, &out_json, &out_len) == 0);
+        assert(strstr(out_json, "ENDPOINT_NOT_FOUND_404") != NULL);
+
+        arena.offset = 0;
+        snprintf(params, sizeof(params),
+                 "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/rate-limit\"}", port);
+        assert(probe_engine_execute(mitre_http[i], params, &arena, &out_json, &out_len) == 0);
+        assert(strstr(out_json, "RATE_LIMITED_429") != NULL);
+
+        arena.offset = 0;
+        snprintf(params, sizeof(params),
+                 "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/bad\\r\\nInject:1\"}", port);
+        assert(probe_engine_execute(mitre_http[i], params, &arena, &out_json, &out_len) == 0);
+        assert(strstr(out_json, "\"status\": \"FAILED\"") != NULL);
+        assert(strstr(out_json, "invalid HTTP target path") != NULL ||
+               strstr(out_json, "rejected invalid") != NULL);
+    }
+
+    /* Verify T1190.003 accepts 403 as PATH_NORMALIZATION_ENFORCED on custom target_path */
+    arena.offset = 0;
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/blocked\"}", port);
+    assert(probe_engine_execute("T1190.003", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "PATH_NORMALIZATION_ENFORCED") != NULL);
+
+    /* Verify all 19 upgraded empirical probes run cleanly with zero residue */
+    const char *enriched[] = {
+        "T1036.004", "T1070.001", "T1218.002", "T1562.008", "T1564.002",
+        "T1069.003", "T1087.003", "T1217", "T1053.007", "T1078.002",
+        "T1543.001", "T1546.010", "T1547.002", "T1547.003", "T1547.005",
+        "T1547.012", "T1547.014", "T1547.015", "T1548.004", "T1568.002"
+    };
+    for (size_t i = 0; i < sizeof(enriched) / sizeof(enriched[0]); i++) {
+        arena.offset = 0;
+        assert(probe_engine_execute(enriched[i], "{}", &arena, &out_json, &out_len) == 0);
+        assert(strstr(out_json, "\"status\": \"SUCCESS\"") != NULL);
+        assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+    }
+
+    int qsock = socket(AF_INET, SOCK_STREAM, 0);
+    if (qsock >= 0) {
+        if (connect(qsock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0) {
+            static const char k_quit[] = "GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)send(qsock, k_quit, sizeof(k_quit) - 1, 0);
+        }
+        close(qsock);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified MITRE HTTP 404/429/CRLF calibration and 20 enriched/hardened probes.\n");
+}
+
+static void test_appsec_361_to_400_engines_and_wire_probes(void) {
+    printf("  [TEST] AppSec 361..400: Differential Oracle, Live JWT Mutation, Keep-Alive Pipeline & Wire Probes...\n");
+
+    /* 1. Direct unit test of rico_probe_mutate_live_jwt across all 3 modes */
+    const char *sample_jwt =
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+        "eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJ1c2VyIn0."
+        "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+    char mutated[1024];
+    bool used_live = false;
+
+    assert(rico_probe_mutate_live_jwt("{\"auth_token\":\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJ1c2VyIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c\"}",
+                                      RICO_JWT_MUTATE_SIG_CORRUPT, mutated, sizeof(mutated), &used_live) == RICO_PROBE_OK);
+    assert(used_live == true);
+    assert(strcmp(mutated, sample_jwt) != 0);
+    assert(strncmp(mutated, "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJ1c2VyIn0.", 81) == 0);
+
+    assert(rico_probe_mutate_live_jwt("{\"auth_token\":\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJ1c2VyIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c\"}",
+                                      RICO_JWT_MUTATE_ALG_NONE, mutated, sizeof(mutated), &used_live) == RICO_PROBE_OK);
+    assert(used_live == true);
+    assert(mutated[strlen(mutated) - 1] == '.');
+
+    assert(rico_probe_mutate_live_jwt("{\"auth_token\":\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsInJvbGUiOiJ1c2VyIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c\"}",
+                                      RICO_JWT_MUTATE_CLAIM_ADMIN, mutated, sizeof(mutated), &used_live) == RICO_PROBE_OK);
+    assert(used_live == true);
+    assert(strstr(mutated, ".SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c") != NULL);
+
+    /* 2. Fail-closed Port 5432 rejection in appsec_391_postgres_wire_startup_ssl_auth_audit */
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 512 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+    assert(probe_engine_execute("plugin-appsec-391-postgres_wire_startup_ssl_auth_audit",
+                                "{\"target_host\":\"127.0.0.1\",\"target_port\":5432}",
+                                &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "SCOPE_VIOLATION") != NULL);
+    assert(strstr(out_json, "FORBIDDEN_STANDARD_PG_PORT_5432") != NULL);
+
+    /* 3. Ephemeral multi-protocol server for Differential Oracle (361), Live JWT (364), Keep-Alive (367), Memcached (385), Postgres 5099 wire (391) */
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    saddr.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    assert(listen(listen_sock, 32) == 0);
+    socklen_t slen = sizeof(saddr);
+    assert(getsockname(listen_sock, (struct sockaddr *)&saddr, &slen) == 0);
+    int port = (int)ntohs(saddr.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        for (;;) {
+            int cfd = accept(listen_sock, NULL, NULL);
+            if (cfd < 0) break;
+            char req[4096];
+            memset(req, 0, sizeof(req));
+            ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
+            if (n <= 0) { close(cfd); continue; }
+            if (strstr(req, "/__shutdown") != NULL) { close(cfd); break; }
+
+            /* Binary PostgreSQL SSLRequest (8 bytes: 00 00 00 08 04 d2 16 2f) */
+            if (n == 8 && (unsigned char)req[3] == 0x08 && (unsigned char)req[4] == 0x04 && (unsigned char)req[5] == 0xd2) {
+                /* Reply 'S' (SSL supported/required) and close */
+                (void)send(cfd, "S", 1, 0);
+                close(cfd);
+                continue;
+            }
+            /* Memcached ASCII stats */
+            if (strncmp(req, "stats\r\n", 7) == 0) {
+                static const char k_mc[] = "STAT pid 1234\r\nSTAT version 1.6.22\r\nSTAT curr_items 42\r\nEND\r\n";
+                (void)send(cfd, k_mc, sizeof(k_mc) - 1, 0);
+                close(cfd);
+                continue;
+            }
+            /* Keep-alive pipelined requests on same socket (appsec_367) */
+            if (strstr(req, "__rric00_cl0_desync_404") != NULL) {
+                static const char k_pipe[] =
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nOK"
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+                (void)send(cfd, k_pipe, sizeof(k_pipe) - 1, 0);
+                close(cfd);
+                continue;
+            }
+            /* Differential boolean SQLi oracle (appsec_361): base & 1=1 -> items list; 1=2 -> empty */
+            if (strstr(req, "/api/v1/items") != NULL) {
+                if (strstr(req, "%3D'2") != NULL) {
+                    static const char k_false[] =
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{\"items\":[]}";
+                    (void)send(cfd, k_false, sizeof(k_false) - 1, 0);
+                } else {
+                    static const char k_true[] =
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 105\r\nConnection: close\r\n\r\n"
+                        "{\"items\":[{\"id\":1,\"name\":\"alpha\"},{\"id\":2,\"name\":\"beta\"},{\"id\":3,\"name\":\"gamma\"}],\"total_records\":3}";
+                    (void)send(cfd, k_true, sizeof(k_true) - 1, 0);
+                }
+                close(cfd);
+                continue;
+            }
+            /* Live JWT signature corruption test (appsec_364): reject corrupted sig with 401 */
+            if (strstr(req, "/api/v1/auth/me") != NULL) {
+                static const char k_401[] = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
+                (void)send(cfd, k_401, sizeof(k_401) - 1, 0);
+                close(cfd);
+                continue;
+            }
+            static const char k_200[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK";
+            (void)send(cfd, k_200, sizeof(k_200) - 1, 0);
+            close(cfd);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    char params[512];
+
+    /* 361 Differential Boolean SQLi Oracle Confirmed */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", port);
+    assert(probe_engine_execute("plugin-appsec-361-diff_boolean_sqli_tristate_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"DIFFERENTIAL_BOOLEAN_ORACLE_CONFIRMED\"") != NULL);
+    assert(strstr(out_json, "\"differential_confirmed\":true") != NULL);
+
+    /* 364 Live JWT signature corruption with real auth_token */
+    arena.offset = 0;
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"auth_token\":\"%s\"}",
+             port, sample_jwt);
+    assert(probe_engine_execute("plugin-appsec-364-jwt_live_token_sig_corrupt_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"used_live_token\":true") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"MUTATED_JWT_REJECTED_SAFE\"") != NULL);
+
+    /* 367 Keep-alive CL.0 pipeline audit */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", port);
+    assert(probe_engine_execute("plugin-appsec-367-http_keepalive_cl0_connection_desync", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"second_status\":200") != NULL);
+    assert(strstr(out_json, "\"socket_reused\":true") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"KEEPALIVE_FRAMING_ISOLATED_SAFE\"") != NULL);
+
+    /* 385 Memcached ASCII stats exposure */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-appsec-385-memcached_ascii_stats_cachedump_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"MEMCACHED_UNAUTH_STATS_EXPOSED_CRITICAL\"") != NULL);
+
+    /* 391 PostgreSQL wire SSLRequest audit */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-appsec-391-postgres_wire_startup_ssl_auth_audit", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"ssl_supported\":true") != NULL);
+    assert(strstr(out_json, "\"verdict\":\"POSTGRES_HBA_OR_AUTH_ENFORCED_SAFE\"") != NULL);
+
+    int qsock = socket(AF_INET, SOCK_STREAM, 0);
+    if (qsock >= 0) {
+        if (connect(qsock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0) {
+            static const char k_quit[] = "GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)send(qsock, k_quit, sizeof(k_quit) - 1, 0);
+        }
+        close(qsock);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified AppSec 361..400 Differential Oracle, Live JWT Mutation, Keep-Alive Pipeline & Wire Probes.\n");
 }
 
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
+    test_sdk_audit_and_canary_helpers();
     test_engine_init_and_catalog_count();
     test_probe_lookup();
     test_probe_engine_filtering();
     test_probe_engine_catalog_export();
     test_probe_lifecycle_execution();
     test_all_probes_lifecycle();
+    test_batch5_and_hardened_probes_telemetry();
+    test_appsec_binary_payload_and_empty_response();
+    test_multiuser_authenticated_bola_flow();
+    test_redis_resp_and_caddy_admin_probes();
+    test_dast_binding_race_blind_ws_h2();
+    test_mitre_http_calibration_and_enriched_probes();
+    test_appsec_361_to_400_engines_and_wire_probes();
     test_custom_probe_registration_and_errors();
+    test_appsec_probes_http_verdict();
+    test_sdk_resolve_http_path();
+    test_appsec_calibration_and_404_fixes();
+    test_http_unreachable_fail_closed();
     test_back_to_back_stress_and_zero_leak();
     printf("✓ All C Probe Engine and native plugin tests passed successfully.\n");
     return 0;

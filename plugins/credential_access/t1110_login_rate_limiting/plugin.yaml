@@ -10,7 +10,6 @@ metadata:
 mitre_attack:
   tactic: "TA0006 - Credential Access"
   technique_id: "T1110"
-  subtechnique_id: "T1110.001"
   matrix: "enterprise"
 
 requirements:
@@ -49,3 +48,8 @@ evidence_contract:
     - "rate_limit_triggered"
     - "verdict"
   sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1110_ratelimit"
+  source: "probe.c"

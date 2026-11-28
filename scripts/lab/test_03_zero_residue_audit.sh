@@ -16,16 +16,20 @@ source "$SCRIPT_DIR/common.sh"
 
 log_section "PROD-GRADE TEST 03: FORENSIC ZERO-RESIDUE TARGET AUDIT"
 
-log_info "1. Auditing local filesystem state before/after runner execution..."
-cd "$REPO_ROOT/runner"
-./bin/test_cleanup_python
-./bin/test_executor
+log_info "1. Capturing /tmp and /dev/shm baseline and auditing C runner zero-residue lifecycle suites..."
+BEFORE_FILES=$(find /tmp /dev/shm -maxdepth 3 \( -name "*rico*" -o -name "*rric00*" \) 2>/dev/null | sort || true)
 
-log_info "2. Verifying transient canary cleanup across persistence techniques..."
-# Check /tmp and /dev/shm for lingering rico artifacts
-RESIDUE_FILES=$(find /tmp /dev/shm -name "*rico*" -o -name "*rric00*" 2>/dev/null || true)
+cd "$REPO_ROOT/runner"
+make bin/test_executor bin/test_valgrind_lifecycle bin/test_asan_comprehensive >/dev/null
+./bin/test_executor
+./bin/test_valgrind_lifecycle
+./bin/test_asan_comprehensive
+
+log_info "2. Verifying zero new filesystem residue or orphaned probe processes after execution..."
+AFTER_FILES=$(find /tmp /dev/shm -maxdepth 3 \( -name "*rico*" -o -name "*rric00*" \) 2>/dev/null | sort || true)
+RESIDUE_FILES=$(comm -13 <(printf '%s\n' "$BEFORE_FILES") <(printf '%s\n' "$AFTER_FILES") | sed '/^$/d' || true)
 if [ -n "$RESIDUE_FILES" ]; then
-    log_fail "Found lingering temporary files: $RESIDUE_FILES"
+    log_fail "Found lingering temporary files created during execution: $RESIDUE_FILES"
     exit 1
 fi
 

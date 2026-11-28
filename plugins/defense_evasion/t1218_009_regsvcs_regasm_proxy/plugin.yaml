@@ -1,0 +1,43 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-mitre-t1218-009-regsvcs-regasm-proxy"
+  name: "System Binary Proxy Execution: Regsvcs/Regasm Proxy Execution Probe"
+  version: "1.0.0"
+  author: "Rric00 Core Security Engineering"
+  description: "Windows-only atomic probe auditing .NET Framework v4 RegSvcs.exe/RegAsm.exe binaries, AllowStrongNameBypass policy, and AppLocker execution controls"
+  category: "Defense Evasion"
+
+mitre_attack:
+  tactic: "TA0005 - Defense Evasion"
+  technique_id: "T1218.009"
+  matrix: "Enterprise"
+
+requirements:
+  target_os:
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "aarch64"
+  privileges_required: "user"
+
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: false
+
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "In-situ LIFO cleanup and bounded arena memory wipe."
+
+evidence_contract:
+  expected_keys:
+    - "verdict"
+    - "status"
+  sha256_hashing: true
+
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_t1218_009"
+  source: "probe.c"

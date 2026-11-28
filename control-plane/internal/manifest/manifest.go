@@ -15,29 +15,47 @@ var (
 	ErrInvalidManifest      = errors.New("invalid manifest structure")
 )
 
-const SupportedSchemaVersion = "3.0"
+const (
+	SupportedSchemaVersion = "3.0"
+	SchemaVersionV31       = "3.1"
+)
+
+// IsSupportedSchemaVersion reports whether version is a supported manifest schema version.
+func IsSupportedSchemaVersion(version string) bool {
+	return version == SupportedSchemaVersion || version == SchemaVersionV31
+}
 
 // Manifest defines the root contract of an Rric00 validation plugin,
-// matching the specification defined in plan/PLUGIN_SPECIFICATION.md.
+// matching the specification defined in plan/PLUGIN_SPECIFICATION.md and v3.1 extensions.
 type Manifest struct {
 	SchemaVersion    string                     `yaml:"schema_version" json:"schema_version"`
 	Metadata         Metadata                   `yaml:"metadata" json:"metadata"`
 	MitreAttack      MitreAttack                `yaml:"mitre_attack" json:"mitre_attack"`
-	Requirements     Requirements               `yaml:"requirements" json:"requirements"`
+	Requirements     Requirements               `yaml:"requirements,omitempty" json:"requirements,omitempty"`
 	SafetyContract   SafetyContract             `yaml:"safety_contract" json:"safety_contract"`
 	Parameters       map[string]ParameterSchema `yaml:"parameters,omitempty" json:"parameters,omitempty"`
-	Cleanup          Cleanup                    `yaml:"cleanup" json:"cleanup"`
+	Cleanup          Cleanup                    `yaml:"cleanup,omitempty" json:"cleanup,omitempty"`
 	EvidenceContract EvidenceContract           `yaml:"evidence_contract" json:"evidence_contract"`
+	Execution        *ExecutionContract         `yaml:"execution,omitempty" json:"execution,omitempty"`
+}
+
+// ExecutionContract specifies the native C probe execution engine, exported symbol, and source file.
+type ExecutionContract struct {
+	Engine string `yaml:"engine" json:"engine"`
+	Symbol string `yaml:"symbol" json:"symbol"`
+	Source string `yaml:"source" json:"source"`
 }
 
 // Metadata holds identifying information about the plugin.
 type Metadata struct {
-	ID          string `yaml:"id" json:"id"`
-	Name        string `yaml:"name" json:"name"`
-	Version     string `yaml:"version" json:"version"`
-	Author      string `yaml:"author" json:"author"`
-	Description string `yaml:"description" json:"description"`
-	Category    string `yaml:"category" json:"category"`
+	ID             string `yaml:"id" json:"id"`
+	Name           string `yaml:"name" json:"name"`
+	Version        string `yaml:"version" json:"version"`
+	Author         string `yaml:"author" json:"author"`
+	Description    string `yaml:"description" json:"description"`
+	Category       string `yaml:"category" json:"category"`
+	DomainFamily   string `yaml:"domain_family,omitempty" json:"domain_family,omitempty"`
+	ExecutionLayer string `yaml:"execution_layer,omitempty" json:"execution_layer,omitempty"`
 }
 
 // MitreAttack maps the atomic validation plugin to the MITRE ATT&CK framework.
@@ -58,10 +76,13 @@ type Requirements struct {
 
 // SafetyContract declares bounded resource consumption and operational safety limits.
 type SafetyContract struct {
-	TimeoutSeconds  int    `yaml:"timeout_seconds" json:"timeout_seconds"`
-	Reversibility   string `yaml:"reversibility" json:"reversibility"`
-	ImpactLevel     string `yaml:"impact_level" json:"impact_level"`
-	RequiresNetwork bool   `yaml:"requires_network" json:"requires_network"`
+	TimeoutSeconds    int    `yaml:"timeout_seconds" json:"timeout_seconds"`
+	Reversibility     string `yaml:"reversibility" json:"reversibility"`
+	ImpactLevel       string `yaml:"impact_level" json:"impact_level"`
+	RequiresNetwork   bool   `yaml:"requires_network" json:"requires_network"`
+	SafetyTier        string `yaml:"safety_tier,omitempty" json:"safety_tier,omitempty"`
+	RequiresScopeFlag string `yaml:"requires_scope_flag,omitempty" json:"requires_scope_flag,omitempty"`
+	DryRunSupported   bool   `yaml:"dry_run_supported,omitempty" json:"dry_run_supported,omitempty"`
 }
 
 // ParameterSchema describes a configurable parameter accepted by the plugin.
@@ -86,8 +107,9 @@ type Cleanup struct {
 
 // EvidenceContract specifies the expected schema of telemetry/evidence produced by the plugin.
 type EvidenceContract struct {
-	ExpectedKeys  []string `yaml:"expected_keys" json:"expected_keys"`
-	SHA256Hashing bool     `yaml:"sha256_hashing" json:"sha256_hashing"`
+	ExpectedKeys   []string `yaml:"expected_keys" json:"expected_keys"`
+	SHA256Hashing  bool     `yaml:"sha256_hashing" json:"sha256_hashing"`
+	FPFNCalibrated bool     `yaml:"fp_fn_calibrated,omitempty" json:"fp_fn_calibrated,omitempty"`
 }
 
 // ParseYAMLStrict parses a YAML document into a Manifest struct, strictly rejecting any unknown fields.
@@ -104,8 +126,8 @@ func ParseYAMLStrict(data []byte) (*Manifest, error) {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidManifest, err)
 	}
 
-	if m.SchemaVersion != SupportedSchemaVersion {
-		return nil, fmt.Errorf("%w: got '%s', expected '%s'", ErrUnsupportedVersion, m.SchemaVersion, SupportedSchemaVersion)
+	if !IsSupportedSchemaVersion(m.SchemaVersion) {
+		return nil, fmt.Errorf("%w: got '%s', expected '%s' or '%s'", ErrUnsupportedVersion, m.SchemaVersion, SupportedSchemaVersion, SchemaVersionV31)
 	}
 
 	return &m, nil
@@ -122,8 +144,8 @@ func FromJSON(data []byte) (*Manifest, error) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidManifest, err)
 	}
-	if m.SchemaVersion != SupportedSchemaVersion {
-		return nil, fmt.Errorf("%w: got '%s', expected '%s'", ErrUnsupportedVersion, m.SchemaVersion, SupportedSchemaVersion)
+	if !IsSupportedSchemaVersion(m.SchemaVersion) {
+		return nil, fmt.Errorf("%w: got '%s', expected '%s' or '%s'", ErrUnsupportedVersion, m.SchemaVersion, SupportedSchemaVersion, SchemaVersionV31)
 	}
 	return &m, nil
 }

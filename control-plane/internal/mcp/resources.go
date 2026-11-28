@@ -2,9 +2,13 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/rric00/control-plane/internal/manifest"
 )
 
 // ResourceHandler loads and returns resource content.
@@ -59,7 +63,7 @@ func BuiltinResources() []RegisteredResource {
 			Resource: Resource{
 				URI:         "rico://plugins/catalog",
 				Name:        "MITRE ATT&CK C Probe Catalog Overview",
-				Description: "Summary of the 350+ atomic C validation probes catalog across 12 MITRE enterprise tactics.",
+				Description: "Summary of native compiled C validation probes and unified MITRE ATT&CK catalog entries across 12 enterprise tactics.",
 				MimeType:    "text/markdown",
 			},
 			Handler: handleResourcePluginCatalog,
@@ -72,6 +76,24 @@ func BuiltinResources() []RegisteredResource {
 				MimeType:    "text/markdown",
 			},
 			Handler: handleResourceActiveScope,
+		},
+		{
+			Resource: Resource{
+				URI:         "rico://playbooks",
+				Name:        "Attack-Path DAG Playbooks Catalog",
+				Description: "Declarative multi-step DAG validation playbooks (playbook_001..050) with evidence binding and mandatory LIFO rollback.",
+				MimeType:    "application/json",
+			},
+			Handler: handleResourcePlaybooks,
+		},
+		{
+			Resource: Resource{
+				URI:         "rico://oast/interactions/{run_id}",
+				Name:        "Centralized OAST Callback Interactions",
+				Description: "Read-only DNS/HTTP/SMTP OAST callback interactions correlated to a run_id.",
+				MimeType:    "application/json",
+			},
+			Handler: handleResourceOASTInteractions,
 		},
 	}
 }
@@ -133,9 +155,10 @@ func handleResourceClaudeRedBridgeSkill(ctx context.Context, s *Server, uri stri
 }
 
 func handleResourcePluginCatalog(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
-	text := `# 🛡️ Rric00 Native C Validation Probes Catalog
+	totalCount, nativeCount := catalogCounts(manifest.GetUnifiedCatalog())
+	text := fmt.Sprintf(`# 🛡️ Rric00 Native C Validation Probes Catalog
 
-The catalog consists of 350 atomic security validation probes written in pure C adhering to the 5-phase lifecycle:
+The unified catalog contains **%d** native compiled C validation probes (linked into runner/src/probe_catalog_all.c) alongside **%d** total unified MITRE ATT&CK catalog metadata entries, adhering to the 5-phase lifecycle:
 1. pre_check
 2. execute
 3. gather_evidence
@@ -156,8 +179,8 @@ The catalog consists of 350 atomic security validation probes written in pure C 
 - TA0011: Command and Control
 - TA0040: Impact
 
-Each probe links against plugins/sdk/c/include/rico_probe.h and executes in memory within the Ephemeral Runner with bounded arena allocation.
-`
+Each compiled C probe links against plugins/sdk/c/include/rico_probe.h and executes in memory within the Ephemeral Runner with bounded arena allocation.
+`, nativeCount, totalCount)
 	return &ResourceContent{
 		URI:      uri,
 		MimeType: "text/markdown",
@@ -178,5 +201,44 @@ func handleResourceActiveScope(ctx context.Context, s *Server, uri string) (*Res
 		URI:      uri,
 		MimeType: "text/markdown",
 		Text:     text,
+	}, nil
+}
+
+func handleResourcePlaybooks(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
+	pbs, err := loadPlaybooksCatalog(s.projectRoot)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.MarshalIndent(pbs, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return &ResourceContent{
+		URI:      uri,
+		MimeType: "application/json",
+		Text:     string(raw),
+	}, nil
+}
+
+func handleResourceOASTInteractions(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
+	runID := strings.TrimPrefix(uri, "rico://oast/interactions/")
+	if runID == "{run_id}" {
+		runID = ""
+	}
+	var interactions any = []any{}
+	if s.oastSvc != nil {
+		interactions = s.oastSvc.QueryInteractions(runID, "", "")
+	}
+	raw, err := json.MarshalIndent(map[string]any{
+		"run_id":       runID,
+		"interactions": interactions,
+	}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return &ResourceContent{
+		URI:      uri,
+		MimeType: "application/json",
+		Text:     string(raw),
 	}, nil
 }

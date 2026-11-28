@@ -337,6 +337,10 @@ type Plugin struct {
 	ImpactLevel        string    `json:"impact_level"`
 	ManifestYAML       string    `json:"manifest_yaml"`
 	SHA256Checksum     string    `json:"sha256_checksum"`
+	SchemaVersion      string    `json:"schema_version,omitempty"`
+	DomainFamily       string    `json:"domain_family,omitempty"`
+	ExecutionLayer     string    `json:"execution_layer,omitempty"`
+	SafetyTier         string    `json:"safety_tier,omitempty"`
 	IsActive           bool      `json:"is_active"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
@@ -347,8 +351,8 @@ func (p *Plugin) Validate() error {
 	if p.ID == "" {
 		return fmt.Errorf("plugin id cannot be empty")
 	}
-	if len(p.ID) > 64 {
-		return fmt.Errorf("plugin id cannot exceed 64 characters")
+	if len(p.ID) > 128 {
+		return fmt.Errorf("plugin id cannot exceed 128 characters")
 	}
 	if p.Name == "" {
 		return fmt.Errorf("plugin name cannot be empty")

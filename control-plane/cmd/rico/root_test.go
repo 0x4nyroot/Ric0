@@ -11,14 +11,16 @@ import (
 )
 
 func resetFlags(cmd *cobra.Command) {
-	cmd.Flags().VisitAll(func(f *pflag.Flag) {
-		_ = f.Value.Set(f.DefValue)
+	resetFlag := func(f *pflag.Flag) {
+		if sv, ok := f.Value.(pflag.SliceValue); ok && f.DefValue == "[]" {
+			_ = sv.Replace(nil)
+		} else {
+			_ = f.Value.Set(f.DefValue)
+		}
 		f.Changed = false
-	})
-	cmd.PersistentFlags().VisitAll(func(f *pflag.Flag) {
-		_ = f.Value.Set(f.DefValue)
-		f.Changed = false
-	})
+	}
+	cmd.Flags().VisitAll(resetFlag)
+	cmd.PersistentFlags().VisitAll(resetFlag)
 	for _, sub := range cmd.Commands() {
 		resetFlags(sub)
 	}

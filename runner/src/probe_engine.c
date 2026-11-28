@@ -42,8 +42,8 @@ static bool probe_id_normalized_match(const char *probe_id, const char *target) 
 
     /* Normalize underscores and hyphens (fail-closed, full length match) */
     for (size_t i = 0; i < len1; i++) {
-        char c1 = (p_sub[i] == '_') ? '-' : (char)tolower((unsigned char)p_sub[i]);
-        char c2 = (t_sub[i] == '_') ? '-' : (char)tolower((unsigned char)t_sub[i]);
+        int c1 = (p_sub[i] == '_') ? '-' : tolower((unsigned char)p_sub[i]);
+        int c2 = (t_sub[i] == '_') ? '-' : tolower((unsigned char)t_sub[i]);
         if (c1 != c2) return false;
     }
     return true;
@@ -54,7 +54,7 @@ int probe_engine_init(void) {
         return 0;
     }
 
-    memset(s_registry, 0, sizeof(s_registry));
+    memset((void *)s_registry, 0, sizeof(s_registry));
     s_registry_count = 0;
     s_initialized = true;
 
@@ -116,13 +116,37 @@ const rico_probe_def_t *probe_engine_find(const char *id_or_technique) {
         }
     }
 
-    /* 3. Match on technique_id (e.g. "T1082" or "T1071.001") */
+    /* 3. Match on technique_id (e.g. "T1082", "T1071.001") with deterministic canonical MITRE priority */
+    char canonical_prefix[64];
+    static const char kMitreHdr[] = "plugin-mitre-";
+    size_t cp_idx = sizeof(kMitreHdr) - 1;
+    memcpy(canonical_prefix, kMitreHdr, cp_idx);
+    for (size_t j = 0; cp_idx < sizeof(canonical_prefix) - 2 && id_or_technique[j] != '\0'; j++) {
+        char c = id_or_technique[j];
+        if (c == '.' || c == '_') c = '-';
+        else if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
+        canonical_prefix[cp_idx++] = c;
+    }
+    canonical_prefix[cp_idx++] = '-';
+    canonical_prefix[cp_idx] = '\0';
+
+    const rico_probe_def_t *mitre_match = NULL;
+    const rico_probe_def_t *fallback_match = NULL;
     for (size_t i = 0; i < s_registry_count; i++) {
         const rico_probe_def_t *probe = s_registry[i];
         if (probe && probe->technique_id && strcasecmp(probe->technique_id, id_or_technique) == 0) {
-            return probe;
+            if (probe->plugin_id && strncasecmp(probe->plugin_id, canonical_prefix, strlen(canonical_prefix)) == 0) {
+                return probe;
+            }
+            if (!mitre_match && probe->plugin_id && strncmp(probe->plugin_id, "plugin-mitre-", 13) == 0) {
+                mitre_match = probe;
+            } else if (!fallback_match) {
+                fallback_match = probe;
+            }
         }
     }
+    if (mitre_match) return mitre_match;
+    if (fallback_match) return fallback_match;
 
     /* 4. Strict normalized match (handles prefix and underscore/dash variants, no arbitrary strstr) */
     for (size_t i = 0; i < s_registry_count; i++) {
@@ -201,6 +225,34 @@ size_t probe_engine_filter(const probe_engine_filter_t *filter,
     return matched;
 }
 
+static void probe_json_escape(const char *src, char *dst, size_t dst_cap) {
+    if (!dst || dst_cap == 0) return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t j = 0;
+    for (size_t i = 0; src[i] != '\0' && j + 2 < dst_cap; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '"' || c == '\\') {
+            dst[j++] = '\\';
+            dst[j++] = (char)c;
+        } else if (c == '\n') {
+            dst[j++] = '\\';
+            dst[j++] = 'n';
+        } else if (c == '\r') {
+            dst[j++] = '\\';
+            dst[j++] = 'r';
+        } else if (c == '\t') {
+            dst[j++] = '\\';
+            dst[j++] = 't';
+        } else if (c >= 0x20) {
+            dst[j++] = (char)c;
+        }
+    }
+    dst[j] = '\0';
+}
+
 int probe_engine_export_catalog_json(const probe_engine_filter_t *filter,
                                      memory_arena_t *arena,
                                      char **out_json,
@@ -209,12 +261,16 @@ int probe_engine_export_catalog_json(const probe_engine_filter_t *filter,
     if (!arena || !out_json || !out_len) return -1;
     if (!s_initialized) probe_engine_init();
 
-    size_t cap = 64 * 1024;
+    size_t avail = (arena->capacity > arena->offset) ? (arena->capacity - arena->offset) : 0;
+    size_t cap = (avail < ((size_t)512U * 1024U)) ? avail : ((size_t)512U * 1024U);
+    if (cap < 1024) return -2;
+
     char *buf = (char *)arena_alloc(arena, cap);
     if (!buf) return -2;
 
     uint32_t current_plat = rico_probe_get_current_platform();
-    const char *plat_str = (current_plat == RICO_PLATFORM_WINDOWS) ? "windows" : "linux";
+    const char *plat_str = (current_plat == RICO_PLATFORM_WINDOWS) ? "windows" :
+                           (current_plat == RICO_PLATFORM_MACOS)   ? "macos"   : "linux";
     bool is_elevated = rico_probe_is_current_user_elevated();
 
     size_t off = 0;
@@ -256,6 +312,11 @@ int probe_engine_export_catalog_json(const probe_engine_filter_t *filter,
         bool supported_on_host = rico_probe_is_supported_on_current_host(p);
         const char *priv_str = (p->required_privilege == RICO_PRIVILEGE_ELEVATED) ? "elevated" : "unprivileged";
 
+        char esc_name[256];
+        char esc_desc[512];
+        probe_json_escape(p->name, esc_name, sizeof(esc_name));
+        probe_json_escape(p->description, esc_desc, sizeof(esc_desc));
+
         n = snprintf(buf + off, cap - off,
                      "%s{\"plugin_id\":\"%s\","
                      "\"name\":\"%s\","
@@ -268,10 +329,10 @@ int probe_engine_export_catalog_json(const probe_engine_filter_t *filter,
                      "\"supported_on_host\":%s}",
                      (written_probes > 0) ? "," : "",
                      p->plugin_id ? p->plugin_id : "",
-                     p->name ? p->name : "",
+                     esc_name,
                      p->technique_id ? p->technique_id : "",
                      p->tactic ? p->tactic : "",
-                     p->description ? p->description : "",
+                     esc_desc,
                      p->version ? p->version : "1.0.0",
                      p->supported_platforms,
                      priv_str,
@@ -344,7 +405,7 @@ int probe_engine_execute(const char *probe_id,
 }
 
 void probe_engine_shutdown(void) {
-    memset(s_registry, 0, sizeof(s_registry));
+    memset((void *)s_registry, 0, sizeof(s_registry));
     s_registry_count = 0;
     s_initialized = false;
 }

@@ -1,0 +1,41 @@
+[Unit]
+Description=Rric00 Master Control Plane (Global Scope Authority, gRPC Cluster & PG 5099 WORM Ledger)
+Documentation=https://github.com/rric00/Rric00
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rric00
+Group=rric00
+WorkingDirectory=/opt/rric00
+EnvironmentFile=-/etc/rric00/master.env
+Environment=RICO_DB_PORT=5099
+ExecStart=/usr/local/bin/rico-server \
+  --role=master \
+  --master-id=${RICO_MASTER_ID} \
+  --http-addr=127.0.0.1:8080 \
+  --grpc-addr=0.0.0.0:9443 \
+  --wire-addr=127.0.0.1:8443 \
+  --db-host=${RICO_DB_HOST} \
+  --db-port=5099 \
+  --db-name=${RICO_DB_NAME} \
+  --db-user=${RICO_DB_USER} \
+  --migrations-path=/opt/rric00/deployments/migrations \
+  --plugins-path=/opt/rric00/plugins \
+  --mtls-ca=/etc/rric00/pki/ca.crt \
+  --mtls-cert=/etc/rric00/pki/master.crt \
+  --mtls-key=/etc/rric00/pki/master.key \
+  --scope-key-file=/var/lib/rric00/keys/scope_master.key \
+  --sync-scope-keys=true
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/rric00/keys /var/log/rric00
+
+[Install]
+WantedBy=multi-user.target

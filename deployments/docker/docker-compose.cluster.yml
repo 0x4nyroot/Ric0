@@ -1,0 +1,183 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: rric00_cluster_postgres_5099
+    environment:
+      POSTGRES_DB: rric00_evidence_db
+      POSTGRES_USER: rric00_admin
+      POSTGRES_PASSWORD: ${RICO_DB_PASSWORD:-rric00_secure_pass}
+    command: -p 5099
+    ports:
+      - "5099:5099" # Mandatory GEMINI.md policy: strictly PostgreSQL port 5099
+    volumes:
+      - cluster_postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rric00_admin -d rric00_evidence_db -p 5099"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: minio/minio:RELEASE.2024-10-13T13-34-11Z
+    container_name: rric00_cluster_minio_worm
+    environment:
+      MINIO_ROOT_USER: ${RICO_MINIO_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${RICO_MINIO_PASSWORD:-minioadmin}
+      MINIO_STORAGE_USE_HTTPS: "off"
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - cluster_minio_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9000/minio/health/live || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  cluster-pki-init:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.control_plane
+    container_name: rric00_cluster_pki_init
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mkdir -p /etc/rric00/pki /var/lib/rric00/keys
+        if [ ! -f /etc/rric00/pki/ca.crt ]; then
+          /app/rico cluster pki init --out /etc/rric00/pki --org "Rric00 Cluster Authority"
+          /app/rico cluster pki issue --ca-dir /etc/rric00/pki --role master --name master --hosts rico-master,master.rico.internal,localhost,127.0.0.1
+          /app/rico cluster pki issue --ca-dir /etc/rric00/pki --role slave --name slave --zone dmz-a --hosts rico-slave-dmz-a,localhost,127.0.0.1
+          /app/rico cluster pki issue --ca-dir /etc/rric00/pki --role mcp --name mcp --hosts rico-mcp-gateway,localhost,127.0.0.1
+        fi
+    volumes:
+      - cluster_pki:/etc/rric00/pki
+      - master_keys:/var/lib/rric00/keys
+    restart: "no"
+
+  rico-master:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.control_plane
+    container_name: rric00_cluster_master
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      cluster-pki-init:
+        condition: service_completed_successfully
+    environment:
+      RICO_DB_HOST: postgres
+      RICO_DB_PORT: "5099"
+      RICO_DB_NAME: rric00_evidence_db
+      RICO_DB_USER: rric00_admin
+      RICO_DB_PASSWORD: ${RICO_DB_PASSWORD:-rric00_secure_pass}
+      RICO_DB_SSLMODE: disable
+    ports:
+      - "8080:8080"
+      - "9443:9443"
+    volumes:
+      - cluster_pki:/etc/rric00/pki:ro
+      - master_keys:/var/lib/rric00/keys
+    entrypoint: ["/app/rico-server"]
+    command:
+      - "--role=master"
+      - "--master-id=master-primary"
+      - "--http-addr=:8080"
+      - "--grpc-addr=:9443"
+      - "--wire-addr=:8443"
+      - "--db-host=postgres"
+      - "--db-port=5099"
+      - "--migrations-path=/app/deployments/migrations"
+      - "--plugins-path=/app/plugins"
+      - "--mtls-ca=/etc/rric00/pki/ca.crt"
+      - "--mtls-cert=/etc/rric00/pki/master.crt"
+      - "--mtls-key=/etc/rric00/pki/master.key"
+      - "--scope-key-file=/var/lib/rric00/keys/scope_master.key"
+      - "--sync-scope-keys=true"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  rico-slave-dmz-a:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.cluster_slave
+    container_name: rric00_cluster_slave_dmz_a
+    depends_on:
+      rico-master:
+        condition: service_healthy
+      cluster-pki-init:
+        condition: service_completed_successfully
+    ports:
+      - "8443:8443"
+      - "8444:8444"
+    volumes:
+      - cluster_pki:/etc/rric00/pki:ro
+    entrypoint: ["/app/rico-server"]
+    command:
+      - "--role=slave"
+      - "--slave-id=slave-dmz-a"
+      - "--zone=dmz-a"
+      - "--master-addr=rico-master:9443"
+      - "--wire-addr=:8443"
+      - "--ws-reverse=true"
+      - "--ws-addr=:8444"
+      - "--mtls-ca=/etc/rric00/pki/ca.crt"
+      - "--mtls-cert=/etc/rric00/pki/slave.crt"
+      - "--mtls-key=/etc/rric00/pki/slave.key"
+      - "--mtls-server-name=rico-master"
+    restart: unless-stopped
+
+  rico-mcp-gateway:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.control_plane
+    container_name: rric00_cluster_mcp_gateway
+    depends_on:
+      rico-master:
+        condition: service_healthy
+      cluster-pki-init:
+        condition: service_completed_successfully
+    environment:
+      RICO_DB_HOST: postgres
+      RICO_DB_PORT: "5099"
+      RICO_DB_NAME: rric00_evidence_db
+      RICO_DB_USER: rric00_admin
+      RICO_DB_PASSWORD: ${RICO_DB_PASSWORD:-rric00_secure_pass}
+      RICO_DB_SSLMODE: disable
+    ports:
+      - "8090:8090"
+    volumes:
+      - cluster_pki:/etc/rric00/pki:ro
+      - ./mcp-auth.example.json:/etc/rric00/mcp-auth.json:ro
+    entrypoint: ["/app/rico-mcp"]
+    command:
+      - "--root=/app"
+      - "--transport=http"
+      - "--http-addr=:8090"
+      - "--master-grpc=rico-master:9443"
+      - "--mtls-ca=/etc/rric00/pki/ca.crt"
+      - "--mtls-cert=/etc/rric00/pki/mcp.crt"
+      - "--mtls-key=/etc/rric00/pki/mcp.key"
+      - "--mtls-server-name=rico-master"
+      - "--mcp-auth-file=/etc/rric00/mcp-auth.json"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8090/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  cluster_postgres_data:
+  cluster_minio_data:
+  cluster_pki:
+  master_keys:

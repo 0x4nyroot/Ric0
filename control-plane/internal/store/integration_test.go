@@ -50,13 +50,20 @@ func TestIntegration_WorkspaceCRUDAndConstraints(t *testing.T) {
 		t.Fatalf("GetByName mismatch ID: got %s, want %s", byName.ID, ws.ID)
 	}
 
-	// 4. List
+	// 4. List (includes Migration 011 seeded Default Workspace plus the newly created workspace)
 	list, err := repos.Workspaces.List(ctx)
 	if err != nil {
 		t.Fatalf("failed to list workspaces: %v", err)
 	}
-	if len(list) != 1 || list[0].ID != ws.ID {
-		t.Fatalf("unexpected list results: %+v", list)
+	foundWS := false
+	for _, item := range list {
+		if item.ID == ws.ID {
+			foundWS = true
+			break
+		}
+	}
+	if !foundWS || len(list) < 1 {
+		t.Fatalf("expected created workspace %s in list results: %+v", ws.ID, list)
 	}
 
 	// 5. Duplicate key 23505 rejection (UNIQUE name constraint)

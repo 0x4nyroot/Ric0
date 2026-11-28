@@ -1,0 +1,66 @@
+schema_version: "3.0"
+metadata:
+  id: "plugin-appsec-304-cloudevents_ce_source_spoof"
+  name: "CloudEvents Webhook Unsigned ce-source & ce-type Ingestion Guardrail"
+  version: "1.0.0"
+  author: "Rric00 Security Lab"
+  description: "Submits synthetic CloudEvents v1.0 headers claiming internal billing source verifying webhook auth rejects unsigned events."
+  category: "Microservices & Messaging"
+mitre_attack:
+  tactic: "TA0005 - Defense Evasion"
+  technique_id: "T1036"
+  matrix: "Enterprise"
+requirements:
+  target_os:
+    - "linux"
+    - "darwin"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+safety_contract:
+  timeout_seconds: 15
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+parameters:
+  target_host:
+    type: "string"
+    description: "Target backend host or IP address"
+    default: "127.0.0.1"
+    required: false
+  target_port:
+    type: "integer"
+    description: "Target backend HTTP/TLS port"
+    default: 3455
+    min: 1
+    max: 65535
+    required: false
+  target_path:
+    type: "string"
+    description: "Override HTTP request target path (validated against CRLF/control chars)"
+    default: "/api/v1/events/ingest"
+    required: false
+  api_prefix:
+    type: "string"
+    description: "Optional API prefix rewrite (e.g. /api, /v2, or /)"
+    default: ""
+    required: false
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Securely zeros transient HTTP/network buffers with zero disk or state residue."
+evidence_contract:
+  expected_keys:
+    - "target_host"
+    - "target_port"
+    - "target_path"
+    - "http_status"
+    - "verdict"
+    - "probe_id"
+  sha256_hashing: true
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_appsec_304_cloudevents_ce_source_spoof"
+  source: "probe.c"

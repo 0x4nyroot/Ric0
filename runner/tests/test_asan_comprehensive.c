@@ -4,6 +4,8 @@
 #include "cleanup.h"
 #include "crypto.h"
 #include "protocol.h"
+#include "probe_engine.h"
+#include "test_http_mock.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -194,6 +196,66 @@ static void test_cleanup_edge_cases(void) {
     printf("  ✓ Cleanup safety and pristine verification verified.\n");
 }
 
+
+static void test_batch3_probes_asan_safety(void) {
+    printf("[ASAN/UBSAN] Test 5: Batch 5 (375 MITRE + 100 AppSec = 475 Native C Probes) Memory Safety Verification...\n");
+
+    assert(probe_engine_init() == 0);
+    size_t count = probe_engine_count();
+    assert(count >= 475);
+
+    test_http_mock_t http_mock;
+    assert(test_http_mock_start(&http_mock) == 0);
+    char params[160];
+    snprintf(params, sizeof(params),
+             "{\"target_host\":\"127.0.0.1\",\"target_port\":%u,\"max_clock_skew_sec\":60}",
+             http_mock.port);
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 256 * 1024));
+
+    for (size_t i = 0; i < count; i++) {
+        const rico_probe_def_t *def = probe_engine_get_by_index(i);
+        assert(def != NULL);
+        if (!probe_engine_is_supported_on_current_host(def)) {
+            continue;
+        }
+        arena.offset = 0;
+        char *out_json = NULL;
+        size_t out_len = 0;
+        int rc = probe_engine_execute(def->plugin_id, params, &arena, &out_json, &out_len);
+        assert(rc == 0);
+        assert(out_json != NULL);
+        assert(out_len > 0);
+        assert(strstr(out_json, "\"status\": \"SUCCESS\"") != NULL);
+        assert(strstr(out_json, "\"cleanup_success\": true") != NULL);
+        assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+    }
+
+    /* Repeated ASan/UBSan stress on Batch 4 & Batch 5 crypto, canary, and network probes */
+    const char *b5_stress[] = {
+        "T1558.001", "T1550.002", "T1557.002", "T1001.002", "T1568.002",
+        "T1573.001", "T1573.002", "T1041", "T1486", "T1498.001", "T1613",
+        "T1578.004", "T1560.001", "T1560.002", "T1027.003", "T1003.006",
+        "T1074.001", "T1037.005"
+    };
+    for (int iter = 0; iter < 5; iter++) {
+        for (size_t k = 0; k < sizeof(b5_stress) / sizeof(b5_stress[0]); k++) {
+            arena.offset = 0;
+            char *out_json = NULL;
+            size_t out_len = 0;
+            int rc = probe_engine_execute(b5_stress[k], params, &arena, &out_json, &out_len);
+            assert(rc == 0);
+            assert(out_json != NULL);
+            assert(strstr(out_json, "\"system_residue_detected\": false") != NULL);
+        }
+    }
+
+    arena_destroy_and_wipe(&arena);
+    test_http_mock_stop(&http_mock);
+    printf("  ✓ All %zu native C probes passed ASan/UBSan bounds checks with 0 errors.\n", count);
+}
+
 int main(void) {
     printf("=================================================================\n");
     printf("  Rric00 Phase 6 ASan / UBSan Comprehensive Edge Case Verification\n");
@@ -203,6 +265,7 @@ int main(void) {
     test_protocol_framing_edge_cases();
     test_crypto_edge_cases();
     test_cleanup_edge_cases();
+    test_batch3_probes_asan_safety();
 
     printf("=================================================================\n");
     printf("  [RESULT] All Edge Cases Passed ASan & UBSan with 0 Errors!\n");

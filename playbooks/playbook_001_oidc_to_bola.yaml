@@ -1,0 +1,25 @@
+schema_version: "1.0"
+playbook_id: "playbook_001"
+name: "OAuth Redirect/PKCE Check to Multi-Tenant BOLA Validation"
+wave: "Dalga 1A (Faz 21)"
+domain_family: "weblogic"
+safety_tier: "safe_readonly"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "discover_api"
+    probe_id: "appsec_326_well_known_openid_config_audit"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: 80
+  - id: "pkce_check"
+    depends_on: ["discover_api"]
+    when: "nodes.discover_api.verdict == 'CONTROL_GAP_CONFIRMED' || nodes.discover_api.evidence.token_endpoint != ''"
+    probe_id: "weblogic_029"
+    params:
+      target_path: "{{nodes.discover_api.evidence.token_endpoint}}"
+  - id: "bola_matrix"
+    depends_on: ["pkce_check"]
+    probe_id: "weblogic_012"
+    params:
+      api_prefix: "{{scope.api_prefix}}"

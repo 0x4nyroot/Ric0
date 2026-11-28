@@ -12,9 +12,11 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/types.h>
+#if !defined(_WIN32)
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#endif
 
 #include "rico_probe.h"
 
@@ -71,7 +73,7 @@ static int probe_t1557_hsts_execute(rico_probe_ctx_t *ctx) {
                     if (hsts_header) {
                         has_hsts = true;
                         has_subdomains = (strcasestr(hsts_header, "includeSubDomains") != NULL);
-                        char *ma = strstr(hsts_header, "max-age=");
+                        const char *ma = strstr(hsts_header, "max-age=");
                         if (ma) {
                             max_age = atoi(ma + 8);
                         }
@@ -87,12 +89,13 @@ static int probe_t1557_hsts_execute(rico_probe_ctx_t *ctx) {
 
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"has_hsts\":%s,\"has_includesubdomains\":%s,\"hsts_max_age\":%d,\"verdict\":\"%s\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, has_hsts ? "true" : "false", has_subdomains ? "true" : "false", max_age, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"has_hsts\":%s,\"has_includesubdomains\":%s,\"hsts_max_age\":%d,\"verdict\":\"%s\",\"status\":\"%s\"}",
+             target_host, target_port, has_hsts ? "true" : "false", has_subdomains ? "true" : "false", max_age, verdict,
+             (strcmp(verdict, "PORT_UNREACHABLE") == 0) ? "FAILED" : "EVALUATED");
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "HSTS audit evaluated: %s", verdict);
-    return RICO_PROBE_OK;
+    return (strcmp(verdict, "PORT_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
 static int probe_t1557_hsts_gather_evidence(rico_probe_ctx_t *ctx) {

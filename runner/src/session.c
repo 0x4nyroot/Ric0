@@ -8,6 +8,7 @@
 #include "probe_engine.h"
 #include "reverse_tunnel.h"
 #include "hal/rico_hal.h"
+#include "hal/rico_hal_interface.h"
 #include <stdio.h>
 #include <string.h>
 #if defined(__linux__) || !defined(_WIN32)
@@ -323,11 +324,20 @@ static int verify_incoming_task_scope(
 static int runner_session_run_with_fd(rico_socket_t fd,
                                      uint32_t stream_id,
                                      const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                     const uint8_t cp_scope_pubkey[RICO_ED25519_PUBKEY_SIZE],
                                      unsigned int timeout_sec,
-                                     memory_arena_t *arena)
+                                     memory_arena_t *arena,
+                                     bool is_websocket)
 {
-    int timeout_ms = (int)(timeout_sec * 1000);
-    if (timeout_ms <= 0) timeout_ms = RICO_DEFAULT_NET_TIMEOUT_MS;
+    if (!cp_scope_pubkey) {
+        cp_scope_pubkey = cp_master_pubkey;
+    }
+    int timeout_ms = (timeout_sec > 0 && timeout_sec <= 2147483U)
+                         ? (int)(timeout_sec * 1000U)
+                         : RICO_DEFAULT_NET_TIMEOUT_MS;
+
+    rico_ws_stream_t ws;
+    ws_stream_init(&ws, fd, is_websocket);
 
     // 2. Kriptografik El Sıkışma FSM'sini Başlat
     handshake_client_ctx_t hs_ctx;
@@ -345,7 +355,7 @@ static int runner_session_run_with_fd(rico_socket_t fd,
         return -1;
     }
 
-    if (runner_socket_send_frame(fd, &init_hdr, init_payload, NULL) != RICO_NET_OK) {
+    if (ws_stream_send_frame(&ws, &init_hdr, init_payload, NULL) != RICO_NET_OK) {
         runner_socket_close(fd);
         handshake_client_wipe(&hs_ctx);
         return -1;
@@ -354,7 +364,7 @@ static int runner_session_run_with_fd(rico_socket_t fd,
     // 4. FRAME_HANDSHAKE_RESP Çerçevesini Bekle ve Doğrula
     frame_header_t resp_hdr;
     uint8_t resp_payload[RICO_HANDSHAKE_RESP_PAYLOAD_SIZE];
-    if (runner_socket_recv_frame(fd, &resp_hdr, resp_payload, sizeof(resp_payload), NULL, timeout_ms) != RICO_NET_OK) {
+    if (ws_stream_recv_frame(&ws, &resp_hdr, resp_payload, sizeof(resp_payload), NULL, timeout_ms) != RICO_NET_OK) {
         runner_socket_close(fd);
         handshake_client_wipe(&hs_ctx);
         return -1;
@@ -367,17 +377,37 @@ static int runner_session_run_with_fd(rico_socket_t fd,
         return -1;
     }
 
-    // 5. FRAME_SESSION_ESTABLISHED Gönder
+    // 5. FRAME_SESSION_ESTABLISHED Gönder (NAT arkasındaki gerçek arayüz IP'leri dahil)
     frame_header_t estab_hdr;
-    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_PAYLOAD_SIZE];
+    uint8_t enc_estab[RICO_HANDSHAKE_ESTAB_MAX_PAYLOAD];
+    size_t enc_estab_len = 0;
     uint8_t estab_tag[RICO_AEAD_TAG_SIZE];
-    if (handshake_client_create_estab_frame(&hs_ctx, &estab_hdr, enc_estab, estab_tag) != HANDSHAKE_OK) {
+    char local_ips[RICO_HANDSHAKE_MAX_LOCAL_IPS][64];
+    memset(local_ips, 0, sizeof(local_ips));
+    int ip_count = rico_hal_get_interface_ips(local_ips, RICO_HANDSHAKE_MAX_LOCAL_IPS);
+    if (ip_count < 0) {
+        ip_count = 0;
+    }
+    int estab_rc = handshake_client_create_estab_frame_with_ips(
+        &hs_ctx,
+        (const char (*)[64])local_ips,
+        (size_t)ip_count,
+        &estab_hdr,
+        enc_estab,
+        sizeof(enc_estab),
+        &enc_estab_len,
+        estab_tag);
+    crypto_secure_wipe(local_ips, sizeof(local_ips));
+    if (estab_rc != HANDSHAKE_OK || enc_estab_len == 0 || enc_estab_len > sizeof(enc_estab)) {
+        crypto_secure_wipe(enc_estab, sizeof(enc_estab));
         runner_socket_close(fd);
         handshake_client_wipe(&hs_ctx);
         return -1;
     }
 
-    if (runner_socket_send_frame(fd, &estab_hdr, enc_estab, estab_tag) != RICO_NET_OK) {
+    int estab_send_rc = ws_stream_send_frame(&ws, &estab_hdr, enc_estab, estab_tag);
+    crypto_secure_wipe(enc_estab, sizeof(enc_estab));
+    if (estab_send_rc != RICO_NET_OK) {
         runner_socket_close(fd);
         handshake_client_wipe(&hs_ctx);
         return -1;
@@ -403,7 +433,7 @@ static int runner_session_run_with_fd(rico_socket_t fd,
         arena->offset = 0;
 
         frame_t rx_frame;
-        int rc = runner_socket_recv_frame_arena(fd, &rx_frame, arena, timeout_ms);
+        int rc = ws_stream_recv_frame_arena(&ws, &rx_frame, arena, timeout_ms);
         if (rc == RICO_NET_ERR_TIMEOUT) {
             continue; // Zaman aşımı, dinlemeyi sürdür
         }
@@ -495,7 +525,7 @@ static int runner_session_run_with_fd(rico_socket_t fd,
             uint8_t ack_tag[16] = {0};
             if (crypto_aead_encrypt(ack_cipher, ack_tag, (const uint8_t*)ack_json, ack_len,
                                     hs_ctx.session_key, ack_nonce, ack_aad, sizeof(ack_aad)) == 0) {
-                runner_socket_send_frame(fd, &ack_hdr, ack_cipher, ack_tag);
+                ws_stream_send_frame(&ws, &ack_hdr, ack_cipher, ack_tag);
             }
 
             exit_status = RICO_SCOPE_ERR_REVOKED;
@@ -530,7 +560,7 @@ static int runner_session_run_with_fd(rico_socket_t fd,
             frame_header_serialize_aad(&ack_hdr, ack_aad, sizeof(ack_aad));
             uint8_t tag[16] = {0};
             if (crypto_aead_encrypt(NULL, tag, NULL, 0, hs_ctx.session_key, nonce, ack_aad, sizeof(ack_aad)) == 0) {
-                runner_socket_send_frame(fd, &ack_hdr, NULL, tag);
+                ws_stream_send_frame(&ws, &ack_hdr, NULL, tag);
             }
         } else if (rx_frame.header.frame_type == FRAME_TASK_ASSIGN) {
             // task_id'yi gelen JSON'dan ayrıştır (varsa)
@@ -543,7 +573,7 @@ static int runner_session_run_with_fd(rico_socket_t fd,
             runner_scope_payload_t scope_payload;
             memset(&scope_payload, 0, sizeof(scope_payload));
             int scope_res = verify_incoming_task_scope((const char *)decrypted, rx_frame.payload_len,
-                                                       cp_master_pubkey, &session_crl, current_task_id, sizeof(current_task_id),
+                                                       cp_scope_pubkey, &session_crl, current_task_id, sizeof(current_task_id),
                                                        &scope_payload);
             if (scope_res != 0) {
                 fprintf(stderr, "[SECURITY] Scope violation detected on task [%s]: %s (code %d)\n",
@@ -576,7 +606,7 @@ static int runner_session_run_with_fd(rico_socket_t fd,
                 uint8_t ack_tag[16];
                 if (crypto_aead_encrypt(ack_cipher, ack_tag, (const uint8_t*)ack_err, ack_err_len,
                                         hs_ctx.session_key, ack_nonce, ack_aad, sizeof(ack_aad)) == 0) {
-                    runner_socket_send_frame(fd, &task_ack_hdr, ack_cipher, ack_tag);
+                    ws_stream_send_frame(&ws, &task_ack_hdr, ack_cipher, ack_tag);
                 }
                 // Fail-Closed: Yürütmeden bir sonraki çerçeveye geç (Zero residue)
                 continue;
@@ -628,7 +658,7 @@ static int runner_session_run_with_fd(rico_socket_t fd,
                     uint8_t ack_tag[16];
                     if (crypto_aead_encrypt(ack_cipher, ack_tag, (const uint8_t*)ack_err, ack_err_len,
                                             hs_ctx.session_key, ack_nonce, ack_aad, sizeof(ack_aad)) == 0) {
-                        runner_socket_send_frame(fd, &task_ack_hdr, ack_cipher, ack_tag);
+                        ws_stream_send_frame(&ws, &task_ack_hdr, ack_cipher, ack_tag);
                     }
                     continue;
                 }
@@ -662,7 +692,7 @@ static int runner_session_run_with_fd(rico_socket_t fd,
             uint8_t ack_tag[16] = {0};
             if (crypto_aead_encrypt(ack_cipher, ack_tag, (const uint8_t*)ack_ok, ack_ok_len,
                                     hs_ctx.session_key, ack_nonce, ack_aad, sizeof(ack_aad)) == 0) {
-                runner_socket_send_frame(fd, &task_ack_hdr, ack_cipher, ack_tag);
+                ws_stream_send_frame(&ws, &task_ack_hdr, ack_cipher, ack_tag);
             }
 
             // 3. Çalıştırılacak komut, betik veya eklenti paketini RAM üzerinde yürüt
@@ -676,16 +706,10 @@ static int runner_session_run_with_fd(rico_socket_t fd,
                 runner_extract_json_string(p_pid, (const char *)decrypted + rx_frame.payload_len, plugin_id, sizeof(plugin_id));
             }
             if (plugin_id[0] == '\0') {
-                const char *p_tid = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "technique_id");
-                if (p_tid) {
-                    runner_extract_json_string(p_tid, (const char *)decrypted + rx_frame.payload_len, plugin_id, sizeof(plugin_id));
+                const char *p_tech_id = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "technique_id");
+                if (p_tech_id) {
+                    runner_extract_json_string(p_tech_id, (const char *)decrypted + rx_frame.payload_len, plugin_id, sizeof(plugin_id));
                 }
-            }
-
-            char entrypoint[128] = "plugin.py";
-            const char *p_ep = runner_find_json_key((const char *)decrypted, rx_frame.payload_len, "entrypoint");
-            if (p_ep) {
-                runner_extract_json_string(p_ep, (const char *)decrypted + rx_frame.payload_len, entrypoint, sizeof(entrypoint));
             }
 
             char params_buf[4096] = {0};
@@ -857,7 +881,7 @@ static int runner_session_run_with_fd(rico_socket_t fd,
                 uint8_t ev_tag[16];
                 if (crypto_aead_encrypt(ev_cipher, ev_tag, (const uint8_t*)ev_json, ev_len,
                                         hs_ctx.session_key, ev_nonce, ev_aad, sizeof(ev_aad)) == 0) {
-                    runner_socket_send_frame(fd, &ev_hdr, ev_cipher, ev_tag);
+                    ws_stream_send_frame(&ws, &ev_hdr, ev_cipher, ev_tag);
                 }
             }
         } else if (rx_frame.header.frame_type == FRAME_CLEANUP_ORDER) {
@@ -907,7 +931,7 @@ static int runner_session_run_with_fd(rico_socket_t fd,
                 crypto_aead_encrypt(NULL, cln_tag, NULL, 0, hs_ctx.session_key, cln_nonce, cln_aad, sizeof(cln_aad));
             }
 
-            runner_socket_send_frame(fd, &cln_hdr, report_len > 0 ? cln_cipher : NULL, cln_tag);
+            ws_stream_send_frame(&ws, &cln_hdr, report_len > 0 ? cln_cipher : NULL, cln_tag);
         }
     }
 
@@ -922,19 +946,21 @@ static int runner_session_run_with_fd(rico_socket_t fd,
     return exit_status;
 }
 
-int runner_session_run_client(const char *server_host,
-                              uint16_t server_port,
-                              uint32_t stream_id,
-                              const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
-                              unsigned int timeout_sec,
-                              memory_arena_t *arena)
+int runner_session_run_client_with_scope_key(const char *server_host,
+                                             uint16_t server_port,
+                                             uint32_t stream_id,
+                                             const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                             const uint8_t cp_scope_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                             unsigned int timeout_sec,
+                                             memory_arena_t *arena)
 {
     if (!server_host || server_port == 0 || !cp_master_pubkey || !arena) {
         return -1;
     }
 
-    int timeout_ms = (int)(timeout_sec * 1000);
-    if (timeout_ms <= 0) timeout_ms = RICO_DEFAULT_NET_TIMEOUT_MS;
+    int timeout_ms = (timeout_sec > 0 && timeout_sec <= 2147483U)
+                         ? (int)(timeout_sec * 1000U)
+                         : RICO_DEFAULT_NET_TIMEOUT_MS;
 
     rico_socket_t fd = runner_socket_connect(server_host, server_port, timeout_ms);
     if (fd == RICO_INVALID_SOCKET) {
@@ -943,14 +969,29 @@ int runner_session_run_client(const char *server_host,
         return -1;
     }
 
-    return runner_session_run_with_fd(fd, stream_id, cp_master_pubkey, timeout_sec, arena);
+    return runner_session_run_with_fd(fd, stream_id, cp_master_pubkey,
+                                      cp_scope_pubkey ? cp_scope_pubkey : cp_master_pubkey,
+                                      timeout_sec, arena, false);
 }
 
-int runner_session_run_reverse_client(const reverse_tunnel_config_t *tunnel_cfg,
-                                      uint32_t stream_id,
-                                      const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
-                                      unsigned int timeout_sec,
-                                      memory_arena_t *arena)
+int runner_session_run_client(const char *server_host,
+                              uint16_t server_port,
+                              uint32_t stream_id,
+                              const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                              unsigned int timeout_sec,
+                              memory_arena_t *arena)
+{
+    return runner_session_run_client_with_scope_key(server_host, server_port, stream_id,
+                                                    cp_master_pubkey, cp_master_pubkey,
+                                                    timeout_sec, arena);
+}
+
+int runner_session_run_reverse_client_with_scope_key(const reverse_tunnel_config_t *tunnel_cfg,
+                                                     uint32_t stream_id,
+                                                     const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                                     const uint8_t cp_scope_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                                     unsigned int timeout_sec,
+                                                     memory_arena_t *arena)
 {
     if (!tunnel_cfg || !cp_master_pubkey || !arena) {
         return -1;
@@ -962,5 +1003,19 @@ int runner_session_run_reverse_client(const reverse_tunnel_config_t *tunnel_cfg,
         return -1;
     }
 
-    return runner_session_run_with_fd(fd, stream_id, cp_master_pubkey, timeout_sec, arena);
+    return runner_session_run_with_fd(fd, stream_id, cp_master_pubkey,
+                                      cp_scope_pubkey ? cp_scope_pubkey : cp_master_pubkey,
+                                      timeout_sec, arena,
+                                      tunnel_cfg->mode == REVERSE_MODE_WEBSOCKET);
+}
+
+int runner_session_run_reverse_client(const reverse_tunnel_config_t *tunnel_cfg,
+                                      uint32_t stream_id,
+                                      const uint8_t cp_master_pubkey[RICO_ED25519_PUBKEY_SIZE],
+                                      unsigned int timeout_sec,
+                                      memory_arena_t *arena)
+{
+    return runner_session_run_reverse_client_with_scope_key(tunnel_cfg, stream_id,
+                                                            cp_master_pubkey, cp_master_pubkey,
+                                                            timeout_sec, arena);
 }

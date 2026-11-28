@@ -10,23 +10,63 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rric00/control-plane/internal/cluster"
+	"github.com/rric00/control-plane/internal/detection"
+	"github.com/rric00/control-plane/internal/evidence"
+	"github.com/rric00/control-plane/internal/oast"
 	"github.com/rric00/control-plane/internal/scope"
+	"github.com/rric00/control-plane/internal/store"
+	"github.com/rric00/control-plane/internal/store/worm"
+	ricov3 "github.com/rric00/control-plane/pkg/proto/v3"
+	"google.golang.org/grpc"
 )
 
 // ServerOptions configures the MCP server instance.
 type ServerOptions struct {
-	ProjectRoot string
-	Logger      *log.Logger
-	TokenSigner *scope.TokenSigner
+	ProjectRoot     string
+	Logger          *log.Logger
+	TokenSigner     *scope.TokenSigner
+	DBPool          *pgxpool.Pool
+	MasterGRPCAddr  string
+	ClusterTLS      cluster.ClusterTLSConfig
+	ClusterClient   ricov3.MasterClusterServiceClient
+	WORMStorage     worm.WORMStorage
+	DetectionEngine *detection.Engine
+	OASTService     *oast.Service
+	DOMSidecarURL   string
 }
 
 // Server implements the Native Go Model Context Protocol (MCP) server.
 type Server struct {
-	projectRoot string
-	logger      *log.Logger
-	tokenSigner *scope.TokenSigner
+	projectRoot   string
+	logger        *log.Logger
+	tokenSigner   *scope.TokenSigner
+	oastSvc       *oast.Service
+	ownsOASTSvc   bool
+	domSidecarURL string
+
+	dbMu       sync.Mutex
+	dbPool     *pgxpool.Pool
+	ownsDBPool bool
+
+	wormMu          sync.Mutex
+	wormStorage     worm.WORMStorage
+	wormIngester    *evidence.StreamingIngester
+	wormBucketReady bool
+
+	detectionMu     sync.Mutex
+	detectionEngine *detection.Engine
+
+	clusterMu      sync.Mutex
+	masterGRPCAddr string
+	clusterTLS     cluster.ClusterTLSConfig
+	clusterConn    *grpc.ClientConn
+	clusterClient  ricov3.MasterClusterServiceClient
 
 	toolsMu   sync.RWMutex
 	tools     map[string]RegisteredTool
@@ -53,19 +93,54 @@ func NewServer(opts ServerOptions) *Server {
 	signer := opts.TokenSigner
 	if signer == nil {
 		var err error
-		signer, err = scope.GenerateTokenSigner()
+		defaultKeyPath := scope.DefaultScopeKeyFile
+		if root != "" {
+			defaultKeyPath = filepath.Join(root, scope.DefaultScopeKeyFile)
+		}
+		signer, _, err = scope.ResolveTokenSigner(defaultKeyPath, false)
 		if err != nil {
-			logger.Printf("[WARN] Failed to initialize master Ed25519 token signer: %v\n", err)
+			signer, err = scope.GenerateTokenSigner()
+			if err != nil {
+				logger.Printf("[WARN] Failed to initialize master Ed25519 token signer: %v\n", err)
+			}
 		}
 	}
 
+	oastSvc := opts.OASTService
+	ownsOAST := false
+	if oastSvc == nil {
+		if svc, oErr := oast.NewService("", nil); oErr == nil {
+			oastSvc = svc
+			ownsOAST = true
+		}
+	}
+	sidecarURL := strings.TrimSpace(opts.DOMSidecarURL)
+	if sidecarURL == "" {
+		sidecarURL = strings.TrimSpace(os.Getenv("RICO_DOM_SIDECAR_URL"))
+	}
+
 	s := &Server{
-		projectRoot: root,
-		logger:      logger,
-		tokenSigner: signer,
-		tools:       make(map[string]RegisteredTool),
-		resources:   make(map[string]RegisteredResource),
-		prompts:     make(map[string]RegisteredPrompt),
+		projectRoot:     root,
+		logger:          logger,
+		tokenSigner:     signer,
+		oastSvc:         oastSvc,
+		ownsOASTSvc:     ownsOAST,
+		domSidecarURL:   sidecarURL,
+		dbPool:          opts.DBPool,
+		ownsDBPool:      false,
+		wormStorage:     opts.WORMStorage,
+		detectionEngine: opts.DetectionEngine,
+		masterGRPCAddr:  opts.MasterGRPCAddr,
+		clusterTLS:      opts.ClusterTLS,
+		clusterClient:   opts.ClusterClient,
+		tools:           make(map[string]RegisteredTool),
+		resources:       make(map[string]RegisteredResource),
+		prompts:         make(map[string]RegisteredPrompt),
+	}
+	if s.wormStorage != nil {
+		s.wormIngester = evidence.NewStreamingIngester(s.wormStorage, evidence.WORMStorageConfig{
+			BucketName: s.wormStorage.BucketName(),
+		})
 	}
 
 	// Register builtin tools
@@ -89,6 +164,55 @@ func NewServer(opts ServerOptions) *Server {
 // TokenSigner returns the master Ed25519 token signer instance.
 func (s *Server) TokenSigner() *scope.TokenSigner {
 	return s.tokenSigner
+}
+
+// Close releases server-managed resources (DB pool and Master gRPC client connection).
+func (s *Server) Close() {
+	s.dbMu.Lock()
+	if s.ownsDBPool && s.dbPool != nil {
+		s.dbPool.Close()
+		s.dbPool = nil
+		s.ownsDBPool = false
+	}
+	s.dbMu.Unlock()
+
+	s.clusterMu.Lock()
+	if s.clusterConn != nil {
+		_ = s.clusterConn.Close()
+		s.clusterConn = nil
+	}
+	s.clusterMu.Unlock()
+
+	if s.ownsOASTSvc && s.oastSvc != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = s.oastSvc.Stop(ctx)
+	}
+}
+
+// getDBPool loads policy-validated config (strictly Port 5099, ResolveDefaultSSLMode)
+// and reuses a shared pgxpool instead of opening a new pool per MCP tool call.
+func (s *Server) getDBPool(ctx context.Context) (*pgxpool.Pool, store.Config, error) {
+	cfg, err := store.LoadConfigFromEnv()
+	if err != nil {
+		return nil, cfg, err
+	}
+
+	s.dbMu.Lock()
+	defer s.dbMu.Unlock()
+
+	if s.dbPool != nil {
+		return s.dbPool, cfg, nil
+	}
+
+	pool, err := store.NewPostgresPool(ctx, cfg)
+	if err != nil {
+		return nil, cfg, err
+	}
+
+	s.dbPool = pool
+	s.ownsDBPool = true
+	return pool, cfg, nil
 }
 
 // RegisterTool registers a custom or dynamic tool.
@@ -330,6 +454,18 @@ func (s *Server) handleToolsCall(ctx context.Context, req Request) ([]byte, erro
 		return json.Marshal(errResp)
 	}
 
+	if authErr := AuthorizeToolCall(ctx, params.Name); authErr != nil {
+		errResp := ErrorResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Error: JSONRPCError{
+				Code:    -32003,
+				Message: authErr.Error(),
+			},
+		}
+		return json.Marshal(errResp)
+	}
+
 	args := params.Arguments
 	if args == nil {
 		args = make(map[string]any)
@@ -405,6 +541,9 @@ func (s *Server) handleResourcesRead(ctx context.Context, req Request) ([]byte, 
 
 	s.resourcesMu.RLock()
 	regRes, exists := s.resources[params.URI]
+	if !exists && strings.HasPrefix(params.URI, "rico://oast/interactions/") {
+		regRes, exists = s.resources["rico://oast/interactions/{run_id}"]
+	}
 	s.resourcesMu.RUnlock()
 
 	if !exists {

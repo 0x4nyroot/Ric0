@@ -81,6 +81,7 @@ func handlePluginList(args []string) error {
 	phase14BCount := 0
 	phase16Count := 0
 	phase17Count := 0
+	appsecCount := 0
 	baselineCount := 0
 
 	for _, p := range plugins {
@@ -88,7 +89,9 @@ func handlePluginList(args []string) error {
 		if p.Manifest.MitreAttack.SubtechniqueID != nil && *p.Manifest.MitreAttack.SubtechniqueID != "" {
 			tech = *p.Manifest.MitreAttack.SubtechniqueID
 		}
-		if manifest.IsPhase17Plugin(p.Manifest.Metadata.ID) {
+		if manifest.IsAppSecProbe(p.Manifest.Metadata.ID) {
+			appsecCount++
+		} else if manifest.IsPhase17Plugin(p.Manifest.Metadata.ID) {
 			phase17Count++
 		} else if manifest.IsPhase16Technique(tech) {
 			phase16Count++
@@ -102,8 +105,8 @@ func handlePluginList(args []string) error {
 	}
 
 	if summaryOnly {
-		fmt.Printf("[INFO] Unified Plugin Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d, Phase 16: %d, Phase 17: %d)\n",
-			count, baselineCount, phase14ACount, phase14BCount, phase16Count, phase17Count)
+		fmt.Printf("[INFO] Unified Plugin Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d, Phase 16: %d, Phase 17: %d, AppSec: %d)\n",
+			count, baselineCount, phase14ACount, phase14BCount, phase16Count, phase17Count, appsecCount)
 		return nil
 	}
 
@@ -126,8 +129,8 @@ func handlePluginList(args []string) error {
 	}
 	_ = w.Flush()
 	fmt.Println()
-	fmt.Printf("[SUMMARY] Unified Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d, Phase 16: %d, Phase 17: %d) strictly verified.\n",
-		count, baselineCount, phase14ACount, phase14BCount, phase16Count, phase17Count)
+	fmt.Printf("[SUMMARY] Unified Catalog: %d total plugins (Baseline: %d, Phase 14A: %d, Phase 14B: %d, Phase 16: %d, Phase 17: %d, AppSec: %d) strictly verified.\n",
+		count, baselineCount, phase14ACount, phase14BCount, phase16Count, phase17Count, appsecCount)
 	return nil
 }
 
@@ -139,6 +142,7 @@ type UnifiedCatalogStats struct {
 	Phase14B int
 	Phase16  int
 	Phase17  int
+	AppSec   int
 }
 
 // GetUnifiedCatalogStats scans the plugins directory and computes phase statistics.
@@ -157,7 +161,9 @@ func GetUnifiedCatalogStats(pluginsDir string) (UnifiedCatalogStats, error) {
 		if p.Manifest.MitreAttack.SubtechniqueID != nil && *p.Manifest.MitreAttack.SubtechniqueID != "" {
 			tech = *p.Manifest.MitreAttack.SubtechniqueID
 		}
-		if manifest.IsPhase17Plugin(p.Manifest.Metadata.ID) {
+		if manifest.IsAppSecProbe(p.Manifest.Metadata.ID) {
+			stats.AppSec++
+		} else if manifest.IsPhase17Plugin(p.Manifest.Metadata.ID) {
 			stats.Phase17++
 		} else if manifest.IsPhase16Technique(tech) {
 			stats.Phase16++

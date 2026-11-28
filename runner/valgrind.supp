@@ -1,8 +1,10 @@
 # ==============================================================================
 # Rric00 (Rico) — Official Valgrind Suppression Profile (runner/valgrind.supp)
 # Strict Compliance: GEMINI.md (Engineering Honesty & Zero False Assertions)
-# Only standard glibc / ld.so internal reachable structures are suppressed.
-# Absolutely ZERO suppressions are permitted for platform code (src/*, include/*).
+# Only standard glibc / ld.so and system OpenSSL (libcrypto) one-time reachable
+# initialization structures are suppressed.
+# Absolutely ZERO suppressions are permitted for platform code (src/*, include/*)
+# or for definite/indirect/possible leaks.
 # ==============================================================================
 
 {
@@ -75,4 +77,15 @@
    fun:*alloc
    ...
    fun:*nss*
+}
+
+{
+   openssl_libcrypto_init_reachable
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:*alloc
+   fun:CRYPTO_malloc
+   fun:CRYPTO_zalloc
+   ...
+   obj:*libcrypto.so*
 }
