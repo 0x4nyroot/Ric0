@@ -51,6 +51,16 @@ parameters:
     description: "Optional path prefix rewrite"
     default: ""
     required: false
+  use_tls:
+    type: "boolean"
+    description: "Enable TLS/HTTPS transport"
+    default: false
+    required: false
+  auth_token:
+    type: "string"
+    description: "Optional Bearer JWT/API token for authenticated requests"
+    default: ""
+    required: false
 cleanup:
   mandatory: true
   action_type: "in_situ"
