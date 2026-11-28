@@ -17,7 +17,7 @@
 | 5 | `k8s_001..040` | **40** | Faz 25 (**Tamamlandı**) | Katman A (Saf C11) | `safe_readonly` (34) + `controlled_canary_rollback` (6) |
 | 6 | `cicd_001..025` | **25** | Faz 25 (**Tamamlandı**) | Katman A (Saf C11) | `safe_readonly` (21) + `controlled_canary_rollback` (4) |
 | 7 | `client_001..030` | **30** | Faz 22 (**Tamamlandı**) | Katman C (Sidecar) + Katman A | `safe_readonly` (30) |
-| 8 | `proto_001..030` | **30** | Faz 26 | Katman A (Saf C11) | `safe_readonly` (28) + `controlled_canary_rollback` (2) |
+| 8 | `proto_001..030` | **30** | Faz 26 (**Tamamlandı**) | Katman A (Saf C11) | `safe_readonly` (28) + `controlled_canary_rollback` (2) |
 | **TOPLAM** | `8 Alan Ailesi` | **320** | **Faz 21–26** | **Saf C11 + İzole Sidecar** | **256 `safe_readonly` + 64 `controlled_canary_rollback`** |
 
 > **Ortak Fail-Closed & Rico MCP Kuralı (`GEMINI.md` Madde 7.3):**
