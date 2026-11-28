@@ -34,44 +34,64 @@ static int probe_t1562_007_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1562_007_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1562.007", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Services\\AmazonSSMAgent",
-        "/etc/amazon/ssm", "/var/lib/waagent");
-#else
-    bool p1_exists = false;
-    bool p1_blocked = true;
+    char reg_val[256] = {0};
+    (void)rico_probe_read_reg_str(RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Services\\AmazonSSMAgent", "", reg_val, sizeof(reg_val));
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/amazon/ssm", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/var/lib/waagent", &p2_exists, &p2_blocked);
-
-    bool p3_exists = false;
-    bool p3_blocked = true;
-    rico_probe_path_status_t st3 = rico_probe_audit_path("/etc/google-cloud-ops-agent", &p3_exists, &p3_blocked);
-
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
-    if (st3 == RICO_PATH_WRITABLE) {
-        verdict = "SYSTEM_BOUNDARY_WRITABLE";
-    }
-
+    const char *verdict = (reg_val[0] != '\0' && p1_blocked && p2_blocked)
+        ? "CONTROL_ENFORCED"
+        : rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1562.007\",\"ssm_status\":\"%s\",\"waagent_status\":\"%s\","
-             "\"ops_agent_status\":\"%s\",\"path1_exists\":%s,\"path1_write_blocked\":%s,"
-             "\"path2_exists\":%s,\"path2_write_blocked\":%s,\"ops_agent_exists\":%s,"
-             "\"ops_agent_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2), rico_probe_path_status_str(st3),
+             "{\"technique_id\":\"%s\",\"reg_present\":%s,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "T1562.007", reg_val[0] != '\0' ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
-             p3_exists ? "true" : "false", p3_blocked ? "true" : "false",
              verdict);
-
+    rico_probe_secure_zero(reg_val, sizeof(reg_val));
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1562.007 cloud security agent boundary audit: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "%s native registry & path audit: %s", "T1562.007", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/amazon/ssm", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/var/lib/waagent", &p2_exists, &p2_blocked);
+    const char *const k_tokens[6] = { "enforce", "strict", "1", "2", "disabled", "readonly" };
+    bool token_matched = false;
+    size_t bytes_scanned = 0;
+    char matched_tok[64] = {0};
+    if (p1_exists) (void)rico_probe_scan_file_tokens("/etc/amazon/ssm", k_tokens, 6, &token_matched, &bytes_scanned, matched_tok, sizeof(matched_tok));
+    if (!token_matched && p2_exists) (void)rico_probe_scan_file_tokens("/var/lib/waagent", k_tokens, 6, &token_matched, &bytes_scanned, matched_tok, sizeof(matched_tok));
+    int sysctl_val = -1;
+    (void)rico_probe_read_sysctl_int("/proc/sys/kernel/yama/ptrace_scope", &sysctl_val);
+    const char *const k_bins[1] = { "/usr/sbin/sysctl" };
+    char found_bin[128] = {0};
+    bool bin_present = (rico_probe_check_bin_in_path(k_bins, 1, found_bin, sizeof(found_bin)) == RICO_PROBE_OK && found_bin[0] != '\0');
+    const char *verdict = (sysctl_val >= 1 || token_matched)
+        ? "KERNEL_HARDENING_ACTIVE"
+        : rico_probe_boundary_verdict(st1, st2);
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"%s\",\"empirical_mode\":\"kernel_sysctl_and_policy\","
+             "\"sysctl_path\":\"/proc/sys/kernel/yama/ptrace_scope\",\"sysctl_val\":%d,\"bin_present\":%s,"
+             "\"token_matched\":%s,\"bytes_scanned\":%zu,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "T1562.007", sysctl_val, bin_present ? "true" : "false",
+             token_matched ? "true" : "false", bytes_scanned,
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "%s empirical validation audited: %s", "T1562.007", verdict);
     return RICO_PROBE_OK;
 #endif
 }

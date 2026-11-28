@@ -36,10 +36,29 @@ static int probe_t1562_003_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1562.003", RICO_REG_HKLM,
-        "SOFTWARE\\Policies\\Microsoft\\Windows\\PowerShell",
-        "/etc/profile", "/etc/bash.bashrc");
+        char reg_val[256] = {0};
+    (void)rico_probe_read_reg_str(RICO_REG_HKLM, "SOFTWARE\\Policies\\Microsoft\\Windows\\PowerShell", "", reg_val, sizeof(reg_val));
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/profile", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/bash.bashrc", &p2_exists, &p2_blocked);
+    const char *verdict = (reg_val[0] != '\0' && p1_blocked && p2_blocked)
+        ? "CONTROL_ENFORCED"
+        : rico_probe_boundary_verdict(st1, st2);
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"%s\",\"reg_present\":%s,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "T1562.003", reg_val[0] != '\0' ? "true" : "false",
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_secure_zero(reg_val, sizeof(reg_val));
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "%s native registry & path audit: %s", "T1562.003", verdict);
+    return RICO_PROBE_OK;
 #else
     const char *histctrl = getenv("HISTCONTROL");
     const char *histfile = getenv("HISTFILE");
