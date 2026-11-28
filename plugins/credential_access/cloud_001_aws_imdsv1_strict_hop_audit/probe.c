@@ -68,7 +68,7 @@ static int probe_cloud_001_aws_imdsv1_strict_hop_audit_execute(rico_probe_ctx_t 
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
     char req_hdrs[768];
-    snprintf(req_hdrs, sizeof(req_hdrs), "X-aws-ec2-metadata-token-ttl-seconds: 21600\r\nX-Rico-Validation-Probe: cloud_001\r\n");
+    snprintf(req_hdrs, sizeof(req_hdrs), "X-Rico-Validation-Probe: cloud_001\r\n");
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
         rico_http_session_t sess;
         if (rico_session_init(&sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
@@ -79,8 +79,15 @@ static int probe_cloud_001_aws_imdsv1_strict_hop_audit_execute(rico_probe_ctx_t 
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+                    static const char *const k_imds_markers[] = {
+                        "\"imdsv1_fallback_or_hop_gt_1\":true",
+                        "\"AccessKeyId\"",
+                        "\"SecretAccessKey\"",
+                        "\"Code\":\"Success\""
+                    };
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"imdsv1_fallback_or_hop_gt_1\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"imdsv1_fallback_or_hop_gt_1\":true") ||
+                         rico_v4_body_contains_any(resp.resp_buf, k_imds_markers, 4U))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.99;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {
