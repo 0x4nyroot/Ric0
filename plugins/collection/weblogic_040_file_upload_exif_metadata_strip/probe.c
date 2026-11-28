@@ -98,7 +98,13 @@ static int probe_weblogic_040_file_upload_exif_metadata_strip_execute(rico_probe
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"exif_metadata_retained\":true"))) {
+            static const char *const k_exif_markers[] = {
+                "\"exif_metadata_retained\":true",
+                "rico-exif-040"
+            };
+            if (http_status == 200 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"exif_metadata_retained\":true") ||
+                 rico_v4_body_contains_any(resp.resp_buf, k_exif_markers, 2U))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 415) {

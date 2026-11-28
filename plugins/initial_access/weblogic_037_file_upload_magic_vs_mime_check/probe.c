@@ -70,7 +70,7 @@ static int probe_weblogic_037_file_upload_magic_vs_mime_check_execute(rico_probe
     uint8_t doc_buf[1024];
     size_t doc_len = 0;
     const char *content_type_hdr = "Content-Type: multipart/form-data; boundary=RicoBoundaryV4\r\n";
-    static const uint8_t k_file_data[] = "\x89PNG\r\n\x1a\n<!--rico-polyglot-037-->";
+    static const uint8_t k_file_data[] = "<html><body><!--rico-polyglot-037--></body></html>";
     if (rico_multipart_build("RicoBoundaryV4", "file", "rico-canary-037.png", "image/png",
                              k_file_data, sizeof(k_file_data) - 1,
                              doc_buf, sizeof(doc_buf), &doc_len) != RICO_PROBE_OK) {
@@ -98,7 +98,14 @@ static int probe_weblogic_037_file_upload_magic_vs_mime_check_execute(rico_probe
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"mime_mismatch_upload_accepted\":true"))) {
+            static const char *const k_mime_markers[] = {
+                "\"mime_mismatch_upload_accepted\":true",
+                "\"uploaded\":true",
+                "rico-canary-037.png"
+            };
+            if (http_status == 200 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"mime_mismatch_upload_accepted\":true") ||
+                 rico_v4_body_contains_any(resp.resp_buf, k_mime_markers, 3U))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 415) {

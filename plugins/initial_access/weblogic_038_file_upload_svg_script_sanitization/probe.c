@@ -70,7 +70,7 @@ static int probe_weblogic_038_file_upload_svg_script_sanitization_execute(rico_p
     uint8_t doc_buf[1024];
     size_t doc_len = 0;
     const char *content_type_hdr = "Content-Type: multipart/form-data; boundary=RicoBoundaryV4\r\n";
-    static const uint8_t k_file_data[] = "<svg xmlns=\"http://www.w3.org/2000/svg\"><!--rico-canary-038--></svg>";
+    static const uint8_t k_file_data[] = "<svg xmlns=\"http://www.w3.org/2000/svg\" onload=\"void(0)\"><script>/*rico-038*/</script></svg>";
     if (rico_multipart_build("RicoBoundaryV4", "file", "rico-canary-038.svg", "image/svg+xml",
                              k_file_data, sizeof(k_file_data) - 1,
                              doc_buf, sizeof(doc_buf), &doc_len) != RICO_PROBE_OK) {
@@ -98,7 +98,14 @@ static int probe_weblogic_038_file_upload_svg_script_sanitization_execute(rico_p
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"unsanitized_svg_inline\":true"))) {
+            static const char *const k_svg_markers[] = {
+                "\"unsanitized_svg_inline\":true",
+                "<script>/*rico-038*/</script>",
+                "onload=\"void(0)\""
+            };
+            if (http_status == 200 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"unsanitized_svg_inline\":true") ||
+                 rico_v4_body_contains_any(resp.resp_buf, k_svg_markers, 3U))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 415) {
