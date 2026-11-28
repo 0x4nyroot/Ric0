@@ -148,6 +148,25 @@ int rico_ldap_bind(
     return RICO_PROBE_OK;
 }
 
+static size_t asn1_len_bytes(size_t len) {
+    if (len < 128U) return 1U;
+    if (len < 256U) return 2U;
+    return 3U;
+}
+
+static void put_asn1_len(uint8_t *buf, size_t *pos, size_t len) {
+    if (len < 128U) {
+        buf[(*pos)++] = (uint8_t)len;
+    } else if (len < 256U) {
+        buf[(*pos)++] = 0x81U;
+        buf[(*pos)++] = (uint8_t)len;
+    } else {
+        buf[(*pos)++] = 0x82U;
+        buf[(*pos)++] = (uint8_t)((len >> 8) & 0xFFU);
+        buf[(*pos)++] = (uint8_t)(len & 0xFFU);
+    }
+}
+
 static size_t build_ldap_search_request(
     const char *base_dn,
     const char *filter_attr,
@@ -157,7 +176,7 @@ static size_t build_ldap_search_request(
     const char *dn = (base_dn && base_dn[0] != '\0') ? base_dn : "";
     const char *attr = (filter_attr && filter_attr[0] != '\0') ? filter_attr : "objectClass";
     size_t dn_len = strlen(dn);
-    if (dn_len > 96) dn_len = 96;
+    if (dn_len > 220U) dn_len = 220U;
 
     const char *sep = strchr(attr, ':');
     if (!sep) sep = strchr(attr, '=');
@@ -167,10 +186,10 @@ static size_t build_ldap_search_request(
     size_t attr_only_len = strlen(attr);
     if (sep && sep > attr) {
         attr_only_len = (size_t)(sep - attr);
-        if (attr_only_len > 48) attr_only_len = 48;
+        if (attr_only_len > 48U) attr_only_len = 48U;
         const char *val = sep + 1;
         size_t vlen = strlen(val);
-        if (vlen > 48) vlen = 48;
+        if (vlen > 48U) vlen = 48U;
         size_t eq_inner = (2U + attr_only_len) + (2U + vlen);
         filter_tlv[flen++] = 0xA3; /* equalityMatch [3] */
         filter_tlv[flen++] = (uint8_t)eq_inner;
@@ -183,7 +202,7 @@ static size_t build_ldap_search_request(
         memcpy(filter_tlv + flen, val, vlen);
         flen += vlen;
     } else {
-        if (attr_only_len > 64) attr_only_len = 64;
+        if (attr_only_len > 64U) attr_only_len = 64U;
         filter_tlv[flen++] = 0x87; /* present [7] */
         filter_tlv[flen++] = (uint8_t)attr_only_len;
         memcpy(filter_tlv + flen, attr, attr_only_len);
@@ -191,19 +210,24 @@ static size_t build_ldap_search_request(
     }
 
     size_t attrs_seq_inner = 2U + attr_only_len;
-    size_t search_body_len = (2U + dn_len) + 3U + 3U + 3U + 3U + 3U + flen + (2U + attrs_seq_inner);
-    size_t msg_body_len = 3U + (2U + search_body_len);
-    if (search_body_len > 125 || msg_body_len > 126 || 2U + msg_body_len > out_cap) {
+    size_t search_body_len = (1U + asn1_len_bytes(dn_len) + dn_len) +
+                             3U + 3U + 3U + 3U + 3U +
+                             flen +
+                             (1U + asn1_len_bytes(attrs_seq_inner) + attrs_seq_inner);
+    size_t msg_body_len = 3U + (1U + asn1_len_bytes(search_body_len) + search_body_len);
+    size_t total_len = 1U + asn1_len_bytes(msg_body_len) + msg_body_len;
+    if (total_len > out_cap) {
         return 0;
     }
 
     size_t pos = 0;
     out_buf[pos++] = 0x30;
-    out_buf[pos++] = (uint8_t)msg_body_len;
+    put_asn1_len(out_buf, &pos, msg_body_len);
     out_buf[pos++] = 0x02; out_buf[pos++] = 0x01; out_buf[pos++] = 0x02; /* messageID=2 */
     out_buf[pos++] = 0x63; /* SearchRequest (APPLICATION 3) */
-    out_buf[pos++] = (uint8_t)search_body_len;
-    out_buf[pos++] = 0x04; out_buf[pos++] = (uint8_t)dn_len;
+    put_asn1_len(out_buf, &pos, search_body_len);
+    out_buf[pos++] = 0x04;
+    put_asn1_len(out_buf, &pos, dn_len);
     if (dn_len > 0) { memcpy(out_buf + pos, dn, dn_len); pos += dn_len; }
     out_buf[pos++] = 0x0A; out_buf[pos++] = 0x01; out_buf[pos++] = 0x02; /* scope=wholeSubtree(2) */
     out_buf[pos++] = 0x0A; out_buf[pos++] = 0x01; out_buf[pos++] = 0x00; /* derefAliases=never(0) */
@@ -213,12 +237,90 @@ static size_t build_ldap_search_request(
     memcpy(out_buf + pos, filter_tlv, flen);
     pos += flen;
     out_buf[pos++] = 0x30;
-    out_buf[pos++] = (uint8_t)attrs_seq_inner;
+    put_asn1_len(out_buf, &pos, attrs_seq_inner);
     out_buf[pos++] = 0x04;
     out_buf[pos++] = (uint8_t)attr_only_len;
     memcpy(out_buf + pos, attr, attr_only_len);
     pos += attr_only_len;
     return pos;
+}
+
+static bool v4_ascii_eq_ci(const uint8_t *a, size_t alen, const char *b) {
+    size_t blen = strlen(b);
+    if (alen != blen) return false;
+    for (size_t i = 0; i < alen; i++) {
+        uint8_t ca = a[i];
+        uint8_t cb = (uint8_t)b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (uint8_t)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (uint8_t)(cb + ('a' - 'A'));
+        if (ca != cb) return false;
+    }
+    return true;
+}
+
+static void parse_ldap_search_entry(
+    const uint8_t *entry_val,
+    size_t entry_len,
+    rico_ldap_audit_result_t *out_res)
+{
+    rico_asn1_tlv_t dn_tlv, attrs_tlv;
+    if (rico_asn1_parse_tlv(entry_val, entry_len, &dn_tlv) != RICO_PROBE_OK) return;
+    if (dn_tlv.tag == 0x04 && dn_tlv.length > 0 && out_res->matched_attr[0] == '\0') {
+        size_t cp = dn_tlv.length < (sizeof(out_res->matched_attr) - 1U)
+                        ? dn_tlv.length
+                        : (sizeof(out_res->matched_attr) - 1U);
+        for (size_t i = 0; i < cp; i++) {
+            uint8_t c = dn_tlv.value[i];
+            out_res->matched_attr[i] = (c >= 0x20 && c < 0x7F && c != '"' && c != '\\') ? (char)c : '_';
+        }
+        out_res->matched_attr[cp] = '\0';
+        out_res->has_attr_value = true;
+    }
+    if (dn_tlv.total_len >= entry_len) return;
+    if (rico_asn1_parse_tlv(entry_val + dn_tlv.total_len, entry_len - dn_tlv.total_len, &attrs_tlv) != RICO_PROBE_OK ||
+        attrs_tlv.tag != 0x30) {
+        return;
+    }
+    size_t pos = 0;
+    while (pos < attrs_tlv.length) {
+        rico_asn1_tlv_t pattr;
+        if (rico_asn1_parse_tlv(attrs_tlv.value + pos, attrs_tlv.length - pos, &pattr) != RICO_PROBE_OK) break;
+        pos += pattr.total_len;
+        if (pattr.tag != 0x30) continue;
+
+        rico_asn1_tlv_t atype, avals;
+        if (rico_asn1_parse_tlv(pattr.value, pattr.length, &atype) != RICO_PROBE_OK ||
+            atype.total_len >= pattr.length ||
+            rico_asn1_parse_tlv(pattr.value + atype.total_len, pattr.length - atype.total_len, &avals) != RICO_PROBE_OK) {
+            continue;
+        }
+        bool is_sd_attr = v4_ascii_eq_ci(atype.value, atype.length, "nTSecurityDescriptor");
+        size_t vpos = 0;
+        while (vpos < avals.length) {
+            rico_asn1_tlv_t val_tlv;
+            if (rico_asn1_parse_tlv(avals.value + vpos, avals.length - vpos, &val_tlv) != RICO_PROBE_OK) break;
+            vpos += val_tlv.total_len;
+            if (val_tlv.tag != 0x04 || val_tlv.length == 0) continue;
+
+            if ((is_sd_attr || (val_tlv.length >= 20U && val_tlv.value[0] == 0x01 && val_tlv.value[1] == 0x00)) &&
+                out_res->sd_len == 0) {
+                size_t cp = val_tlv.length < sizeof(out_res->sd_bytes) ? val_tlv.length : sizeof(out_res->sd_bytes);
+                memcpy(out_res->sd_bytes, val_tlv.value, cp);
+                out_res->sd_len = cp;
+            }
+            out_res->has_attr_value = true;
+            if (out_res->matched_attr[0] == '\0' && val_tlv.length > 0 && !is_sd_attr) {
+                size_t cp = val_tlv.length < (sizeof(out_res->matched_attr) - 1U)
+                                ? val_tlv.length
+                                : (sizeof(out_res->matched_attr) - 1U);
+                for (size_t i = 0; i < cp; i++) {
+                    uint8_t c = val_tlv.value[i];
+                    out_res->matched_attr[i] = (c >= 0x20 && c < 0x7F && c != '"' && c != '\\') ? (char)c : '_';
+                }
+                out_res->matched_attr[cp] = '\0';
+            }
+        }
+    }
 }
 
 int rico_ldap_search_paged(
@@ -244,7 +346,7 @@ int rico_ldap_search_paged(
         return RICO_PROBE_ERR_INVALID;
     }
 
-    char recv_buf[1024];
+    char recv_buf[2048];
     size_t recv_len = 0;
     bool reachable = false;
     int rc = rico_probe_tcp_exchange(host, port, timeout_ms ? timeout_ms : 2500U,
@@ -257,42 +359,57 @@ int rico_ldap_search_paged(
     }
 
     int ldap_rc = -1;
+    int bind_rc = -1;
     bool saw_search_entry = false;
+    bool parsed_any = false;
     const uint8_t *ubuf = (const uint8_t *)recv_buf;
-    if (parse_ldap_bind_resp(ubuf, recv_len, &ldap_rc) != RICO_PROBE_OK) {
-        /* Also support direct SearchResultEntry (0x64) or SearchResultDone (0x65) PDU */
+    size_t offset = 0;
+    while (offset < recv_len) {
         rico_asn1_tlv_t msg, mid, op;
-        if (rico_asn1_parse_tlv(ubuf, recv_len, &msg) == RICO_PROBE_OK && msg.tag == 0x30 &&
-            rico_asn1_parse_tlv(msg.value, msg.length, &mid) == RICO_PROBE_OK && mid.tag == 0x02 &&
-            mid.total_len < msg.length &&
-            rico_asn1_parse_tlv(msg.value + mid.total_len, msg.length - mid.total_len, &op) == RICO_PROBE_OK) {
-            if (op.tag == 0x64) { /* SearchResultEntry */
-                saw_search_entry = true;
-                ldap_rc = 0;
-            } else if (op.tag == 0x65) { /* SearchResultDone */
-                rico_asn1_tlv_t rcode;
-                if (rico_asn1_parse_tlv(op.value, op.length, &rcode) == RICO_PROBE_OK &&
-                    rcode.tag == 0x0A && rcode.length > 0) {
-                    ldap_rc = (int)rcode.value[0];
-                }
+        if (rico_asn1_parse_tlv(ubuf + offset, recv_len - offset, &msg) != RICO_PROBE_OK || msg.tag != 0x30) {
+            break;
+        }
+        offset += msg.total_len;
+        if (rico_asn1_parse_tlv(msg.value, msg.length, &mid) != RICO_PROBE_OK || mid.tag != 0x02 ||
+            mid.total_len >= msg.length ||
+            rico_asn1_parse_tlv(msg.value + mid.total_len, msg.length - mid.total_len, &op) != RICO_PROBE_OK) {
+            continue;
+        }
+        parsed_any = true;
+        if (op.tag == 0x61) { /* BindResponse */
+            rico_asn1_tlv_t rcode;
+            if (rico_asn1_parse_tlv(op.value, op.length, &rcode) == RICO_PROBE_OK &&
+                rcode.tag == 0x0A && rcode.length > 0) {
+                bind_rc = (int)rcode.value[0];
+                if (ldap_rc < 0) ldap_rc = bind_rc;
+            }
+        } else if (op.tag == 0x64) { /* SearchResultEntry */
+            saw_search_entry = true;
+            ldap_rc = 0;
+            parse_ldap_search_entry(op.value, op.length, out_res);
+        } else if (op.tag == 0x65) { /* SearchResultDone */
+            rico_asn1_tlv_t rcode;
+            if (rico_asn1_parse_tlv(op.value, op.length, &rcode) == RICO_PROBE_OK &&
+                rcode.tag == 0x0A && rcode.length > 0) {
+                ldap_rc = (int)rcode.value[0];
             }
         }
-        if (ldap_rc < 0) {
-            return RICO_PROBE_ERR_FAILED;
-        }
+    }
+    if (!parsed_any || ldap_rc < 0) {
+        return RICO_PROBE_ERR_FAILED;
     }
 
     out_res->result_code = ldap_rc;
-    out_res->signing_required = (ldap_rc == 8);
-    out_res->anonymous_allowed = (ldap_rc == 0 || saw_search_entry);
+    out_res->signing_required = (bind_rc == 8 || ldap_rc == 8);
+    out_res->anonymous_allowed = saw_search_entry || (ldap_rc == 0);
     if (base_dn && base_dn[0] != '\0') {
         snprintf(out_res->root_dse_nc, sizeof(out_res->root_dse_nc), "%s", base_dn);
     }
     snprintf(out_res->diagnostic_msg, sizeof(out_res->diagnostic_msg),
-             "LDAPv3 Search base=%s filter=%s rc=%d",
+             "LDAPv3 Search base=%s filter=%s rc=%d entries=%d sd_len=%zu",
              (base_dn && base_dn[0]) ? base_dn : "RootDSE",
              (filter_attr && filter_attr[0]) ? filter_attr : "objectClass",
-             ldap_rc);
+             ldap_rc, saw_search_entry ? 1 : 0, out_res->sd_len);
     return RICO_PROBE_OK;
 }
 
