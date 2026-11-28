@@ -68,32 +68,30 @@ static int probe_proto_014_yaml_unsafe_tag_deserial_guard_execute(rico_probe_ctx
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    char xml_buf[512];
-    size_t xml_len = 0;
-    char oast_fqdn[256];
-    memset(oast_fqdn, 0, sizeof(oast_fqdn));
-    (void)rico_oast_format_token("oast.rico.local", "proto-canary", oast_fqdn, sizeof(oast_fqdn));
-    if (rico_xml_build_safe_canary(oast_fqdn, "canary", xml_buf, sizeof(xml_buf), &xml_len) == RICO_PROBE_OK && xml_len > 0) {
-        protocol_code = (int)xml_len;
-    }
-    rico_probe_secure_zero(xml_buf, sizeof(xml_buf));
-    rico_probe_secure_zero(oast_fqdn, sizeof(oast_fqdn));
+    static const char k_yaml_canary[] = "canary_probe: !!python/object/apply:builtins.len [\"rico-canary\"]\n";
+    protocol_code = (int)(sizeof(k_yaml_canary) - 1U);
 
-    /* HTTP/Gateway evaluation when target is an HTTP/gRPC/parser/lab responder */
+    /* Transmit harmless custom YAML tag canary to parser endpoint */
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
         rico_http_session_t sess;
         if (rico_session_init(&sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
             rico_probe_http_response_t resp;
             memset(&resp, 0, sizeof(resp));
             int hrc = rico_session_request(&sess, "POST", target_path,
-                                           "X-Rico-Proto-Probe: proto_014\r\nContent-Type: application/json\r\n",
-                                           "{\"canary\":\"rico-proto-canary\"}", 29, &resp);
+                                           "X-Rico-Proto-Probe: proto_014\r\nContent-Type: application/x-yaml\r\n",
+                                           k_yaml_canary, sizeof(k_yaml_canary) - 1U, &resp);
             rico_session_clear(&sess);
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+                    static const char *const k_yaml_markers[] = {
+                        "\"yaml_unsafe_tag_accepted\":true",
+                        "\"yaml_parsed\":true",
+                        "\"canary_probe\":11"
+                    };
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"yaml_unsafe_tag_accepted\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"yaml_unsafe_tag_accepted\":true") ||
+                         rico_v4_body_contains_any(resp.resp_buf, k_yaml_markers, 3U))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.99;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 407 || http_status == 415 || http_status == 425) {
