@@ -39,6 +39,16 @@ parameters:
     default: 80
     description: "Target HTTP/API service port"
 
+  target_path:
+    type: "string"
+    description: "Optional endpoint path override"
+    default: "/"
+    required: false
+  api_prefix:
+    type: "string"
+    description: "Optional API prefix rewrite"
+    default: ""
+    required: false
 cleanup:
   mandatory: true
   action_type: "command"

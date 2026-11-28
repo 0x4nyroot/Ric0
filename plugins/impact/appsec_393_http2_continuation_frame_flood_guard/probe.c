@@ -39,6 +39,18 @@ static int probe_appsec_393_http2_continuation_frame_flood_guard_execute(rico_pr
         if (t > 0 && t <= 30) timeout_sec = (int)t;
     }
 
+    if (target_port == 5432) {
+        char esc_h[256];
+        rico_probe_json_escape(target_host, strlen(target_host), esc_h, sizeof(esc_h));
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-393\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 esc_h);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
+    }
+
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/health", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
         return RICO_PROBE_ERR_FAILED;
@@ -46,9 +58,8 @@ static int probe_appsec_393_http2_continuation_frame_flood_guard_execute(rico_pr
 
     rico_probe_h2_response_t h2;
     memset(&h2, 0, sizeof(h2));
-    int rc = rico_probe_h2_grpc_exchange(target_host, target_port, "GET", target_path,
-                                         "application/json", NULL, 0, false,
-                                         (uint32_t)timeout_sec, &h2);
+    int rc = rico_probe_h2_security_audit(target_host, target_port, target_path, false, false, true,
+                                          (uint32_t)timeout_sec, &h2);
     if (rc == RICO_PROBE_ERR_INVALID) {
         return RICO_PROBE_ERR_FAILED;
     }
@@ -57,7 +68,7 @@ static int probe_appsec_393_http2_continuation_frame_flood_guard_execute(rico_pr
     const char *verdict = "TARGET_UNREACHABLE";
     if (rc != RICO_PROBE_OK || !h2.connected) {
         verdict = "TARGET_UNREACHABLE";
-    } else if (http_status == 0 && !h2.response_headers_ok) {
+    } else if (http_status == 0 && !h2.response_headers_ok && !h2.goaway_received) {
         /* Fallback to HTTP/1.1 exchange when target listener is HTTP/1.1-only so 404/429/422 status codes are captured */
         char h1_req[1024];
         snprintf(h1_req, sizeof(h1_req), "GET %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n",
@@ -73,7 +84,6 @@ static int probe_appsec_393_http2_continuation_frame_flood_guard_execute(rico_pr
         if (http_status == 404) verdict = "ENDPOINT_NOT_FOUND_404";
         else if (http_status == 429) verdict = "RATE_LIMITED_429";
         else if (http_status == 422) verdict = "INVALID_ID_FORMAT_REJECTED_422";
-        else if (h2.goaway_received) verdict = "H2_GOAWAY_FRAME_LIMIT_ENFORCED";
         else verdict = "HTTP1_ONLY_H2_CONTINUATION_NOT_EXPOSED";
     } else if (http_status == 404) {
         verdict = "ENDPOINT_NOT_FOUND_404";
@@ -81,13 +91,17 @@ static int probe_appsec_393_http2_continuation_frame_flood_guard_execute(rico_pr
         verdict = "RATE_LIMITED_429";
     } else if (http_status == 422) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
-    } else if (h2.goaway_received) {
-        verdict = "H2_GOAWAY_FRAME_LIMIT_ENFORCED";
+    } else if (h2.goaway_received || http_status == 400 || http_status == 431) {
+        verdict = "H2_GOAWAY_OR_HEADER_LIMIT_ENFORCED";
+    } else if (http_status >= 200 && http_status < 300) {
+        verdict = "H2_CONTINUATION_BURST_ACCEPTED";
     } else {
         verdict = "H2_HEADER_FRAME_EXCHANGE_EVALUATED";
     }
 
+    char esc_host[256];
     char esc_path[768];
+    rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
     char telemetry[1536];
@@ -95,7 +109,7 @@ static int probe_appsec_393_http2_continuation_frame_flood_guard_execute(rico_pr
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"http_status\":%d,\"h2_settings_acked\":%s,\"goaway_received\":%s,"
              "\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-393-http2_continuation_frame_flood_guard\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, esc_path, http_status,
+             esc_host, target_port, esc_path, http_status,
              h2.h2_settings_acked ? "true" : "false",
              h2.goaway_received ? "true" : "false", verdict);
 
@@ -103,6 +117,7 @@ static int probe_appsec_393_http2_continuation_frame_flood_guard_execute(rico_pr
     snprintf(ctx->message, sizeof(ctx->message), "HTTP/2 Binary Frame Exchange & Header Block Limit Guardrail Audit evaluated: %s", verdict);
     rico_probe_secure_zero(telemetry, sizeof(telemetry));
     rico_probe_secure_zero(esc_path, sizeof(esc_path));
+    rico_probe_secure_zero(esc_host, sizeof(esc_host));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
