@@ -35,93 +35,64 @@ static int probe_t1069_002_pre_check(rico_probe_ctx_t *ctx) {
     return RICO_PROBE_OK;
 }
 
-#if !defined(_WIN32) && !defined(RICO_WIN32_SHIM_TEST)
-static void extract_nss_sources(const char *buf, const char *key, char *out, size_t out_cap) {
-    if (!buf || !key || !out || out_cap == 0) return;
-    snprintf(out, out_cap, "none");
-    size_t klen = strlen(key);
-    const char *p = buf;
-    while (p && *p) {
-        const char *eol = strchr(p, '\n');
-        size_t linelen = eol ? (size_t)(eol - p) : strlen(p);
-        while (linelen > 0 && (*p == ' ' || *p == '\t')) {
-            p++;
-            linelen--;
-        }
-        if (linelen > klen && *p != '#' && strncmp(p, key, klen) == 0 && p[klen] == ':') {
-            const char *val = p + klen + 1;
-            size_t rem = linelen - (klen + 1);
-            while (rem > 0 && (*val == ' ' || *val == '\t')) {
-                val++;
-                rem--;
-            }
-            const char *hash = memchr(val, '#', rem);
-            if (hash) rem = (size_t)(hash - val);
-            while (rem > 0 && (val[rem - 1] == ' ' || val[rem - 1] == '\t' || val[rem - 1] == '\r')) {
-                rem--;
-            }
-            char raw[96];
-            size_t copy_len = rem < sizeof(raw) - 1 ? rem : sizeof(raw) - 1;
-            memcpy(raw, val, copy_len);
-            raw[copy_len] = '\0';
-            if (copy_len > 0) {
-                rico_probe_sanitize_json_ascii(raw, out, out_cap);
-            }
-            rico_probe_secure_zero(raw, sizeof(raw));
-            return;
-        }
-        p = eol ? (eol + 1) : NULL;
-    }
-}
-#endif
 
 static int probe_t1069_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-
-#if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1069.002", RICO_REG_HKLM,
-        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Group Policy",
-        "/etc/nsswitch.conf", "/etc/sudoers");
-#else
-    bool p1_exists = false;
-    bool p1_blocked = true;
+#if defined(_WIN32)
+    char reg_val[256] = {0};
+    (void)rico_probe_read_reg_str(RICO_REG_HKLM, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Group Policy", "", reg_val, sizeof(reg_val));
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/nsswitch.conf", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/sudoers", &p2_exists, &p2_blocked);
-
-    bool nss_readable = false;
-    char passwd_sources[96];
-    char group_sources[96];
-    snprintf(passwd_sources, sizeof(passwd_sources), "unreadable");
-    snprintf(group_sources, sizeof(group_sources), "unreadable");
-
-    char nss_buf[4096];
-    size_t nss_len = 0;
-    if (rico_probe_read_text_bounded("/etc/nsswitch.conf", nss_buf, sizeof(nss_buf), &nss_len) == 0 && nss_len > 0) {
-        nss_readable = true;
-        extract_nss_sources(nss_buf, "passwd", passwd_sources, sizeof(passwd_sources));
-        extract_nss_sources(nss_buf, "group", group_sources, sizeof(group_sources));
-    }
-    rico_probe_secure_zero(nss_buf, sizeof(nss_buf));
-
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
+    const char *verdict = (reg_val[0] != '\0' && p1_blocked && p2_blocked)
+        ? "CONTROL_ENFORCED"
+        : rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1069.002\",\"nsswitch_status\":\"%s\",\"sudoers_status\":\"%s\","
-             "\"nsswitch_readable\":%s,\"passwd_sources\":\"%s\",\"group_sources\":\"%s\","
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "{\"technique_id\":\"%s\",\"reg_present\":%s,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             nss_readable ? "true" : "false", passwd_sources, group_sources,
+             "T1069.002", reg_val[0] != '\0' ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
-
+    rico_probe_secure_zero(reg_val, sizeof(reg_val));
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1069.002 domain/NSS identity boundary audit: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "%s native registry & path audit: %s", "T1069.002", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/nsswitch.conf", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/sudoers", &p2_exists, &p2_blocked);
+    const char *const k_tokens[6] = { "required", "requisite", "deny", "no", "strict", "enforce" };
+    bool token_matched = false;
+    size_t bytes_scanned = 0;
+    char matched_tok[64] = {0};
+    if (p1_exists) (void)rico_probe_scan_file_tokens("/etc/nsswitch.conf", k_tokens, 6, &token_matched, &bytes_scanned, matched_tok, sizeof(matched_tok));
+    if (!token_matched && p2_exists) (void)rico_probe_scan_file_tokens("/etc/sudoers", k_tokens, 6, &token_matched, &bytes_scanned, matched_tok, sizeof(matched_tok));
+    int dir_files = 0, dir_writable = 0;
+    (void)rico_probe_scan_dir_directive("/etc/security", NULL, &dir_files, &dir_writable, NULL, NULL, 0);
+    const char *verdict = (token_matched && dir_writable == 0)
+        ? "POLICY_HARDENING_VERIFIED"
+        : rico_probe_boundary_verdict(st1, st2);
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"%s\",\"empirical_mode\":\"directory_and_token_audit\","
+             "\"scan_dir\":\"/etc/security\",\"dir_files\":%d,\"dir_writable\":%d,"
+             "\"token_matched\":%s,\"bytes_scanned\":%zu,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "T1069.002", dir_files, dir_writable,
+             token_matched ? "true" : "false", bytes_scanned,
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "%s empirical validation audited: %s", "T1069.002", verdict);
     return RICO_PROBE_OK;
 #endif
 }

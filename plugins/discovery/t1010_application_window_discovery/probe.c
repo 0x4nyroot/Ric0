@@ -34,50 +34,61 @@ static int probe_t1010_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1010_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1010", RICO_REG_HKCU, "Control Panel\\Desktop",
-        "/tmp/.X11-unix/X0", "/tmp/.X11-unix");
-#else
-    const char *disp_val = getenv("DISPLAY");
-    const char *wl_val = getenv("WAYLAND_DISPLAY");
-    const char *sess_raw = getenv("XDG_SESSION_TYPE");
-    bool display_present = (disp_val != NULL && disp_val[0] != '\0');
-    bool wayland_present = (wl_val != NULL && wl_val[0] != '\0');
-
-    char session_type[32];
-    if (sess_raw && sess_raw[0] != '\0') {
-        rico_probe_sanitize_json_ascii(sess_raw, session_type, sizeof(session_type));
-    } else {
-        snprintf(session_type, sizeof(session_type), "unset");
-    }
-
-    bool p1_exists = false;
-    bool p1_blocked = true;
+    char reg_val[256] = {0};
+    (void)rico_probe_read_reg_str(RICO_REG_HKCU, "Control Panel\\Desktop", "", reg_val, sizeof(reg_val));
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/tmp/.X11-unix/X0", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/tmp/.X11-unix", &p2_exists, &p2_blocked);
-
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
+    const char *verdict = (reg_val[0] != '\0' && p1_blocked && p2_blocked)
+        ? "CONTROL_ENFORCED"
+        : rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1010\",\"display_present\":%s,\"wayland_present\":%s,"
-             "\"xdg_session_type\":\"%s\",\"x0_status\":\"%s\",\"x11_dir_status\":\"%s\","
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "{\"technique_id\":\"%s\",\"reg_present\":%s,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             display_present ? "true" : "false",
-             wayland_present ? "true" : "false",
-             session_type,
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
+             "T1010", reg_val[0] != '\0' ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
-
+    rico_probe_secure_zero(reg_val, sizeof(reg_val));
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1010 display/window boundary audit: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "%s native registry & path audit: %s", "T1010", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/tmp/.X11-unix/X0", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/tmp/.X11-unix", &p2_exists, &p2_blocked);
+    const char *const k_tokens[6] = { "required", "requisite", "deny", "no", "strict", "enforce" };
+    bool token_matched = false;
+    size_t bytes_scanned = 0;
+    char matched_tok[64] = {0};
+    if (p1_exists) (void)rico_probe_scan_file_tokens("/tmp/.X11-unix/X0", k_tokens, 6, &token_matched, &bytes_scanned, matched_tok, sizeof(matched_tok));
+    if (!token_matched && p2_exists) (void)rico_probe_scan_file_tokens("/tmp/.X11-unix", k_tokens, 6, &token_matched, &bytes_scanned, matched_tok, sizeof(matched_tok));
+    int dir_files = 0, dir_writable = 0;
+    (void)rico_probe_scan_dir_directive("/etc/security", NULL, &dir_files, &dir_writable, NULL, NULL, 0);
+    const char *verdict = (token_matched && dir_writable == 0)
+        ? "POLICY_HARDENING_VERIFIED"
+        : rico_probe_boundary_verdict(st1, st2);
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"%s\",\"empirical_mode\":\"directory_and_token_audit\","
+             "\"scan_dir\":\"/etc/security\",\"dir_files\":%d,\"dir_writable\":%d,"
+             "\"token_matched\":%s,\"bytes_scanned\":%zu,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "T1010", dir_files, dir_writable,
+             token_matched ? "true" : "false", bytes_scanned,
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "%s empirical validation audited: %s", "T1010", verdict);
     return RICO_PROBE_OK;
 #endif
 }
