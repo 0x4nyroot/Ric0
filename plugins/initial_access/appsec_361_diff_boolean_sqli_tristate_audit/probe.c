@@ -41,6 +41,18 @@ static int probe_appsec_361_diff_boolean_sqli_tristate_audit_execute(rico_probe_
         if (t > 0 && t <= 30) timeout_sec = (int)t;
     }
 
+    if (target_port == 5432) {
+        char esc_h[256];
+        rico_probe_json_escape(target_host, strlen(target_host), esc_h, sizeof(esc_h));
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-361\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 esc_h);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
+    }
+
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/items?q=canary1", base_path, sizeof(base_path)) != RICO_PROBE_OK ||
         rico_probe_resolve_http_path(ctx->params_json, "/api/v1/items?q=canary1'%20AND%20'1'%3D'1", true_path, sizeof(true_path)) != RICO_PROBE_OK ||
         rico_probe_resolve_http_path(ctx->params_json, "/api/v1/items?q=canary1'%20AND%20'1'%3D'2", false_path, sizeof(false_path)) != RICO_PROBE_OK) {

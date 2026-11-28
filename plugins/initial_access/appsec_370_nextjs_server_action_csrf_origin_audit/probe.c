@@ -39,6 +39,18 @@ static int probe_appsec_370_nextjs_server_action_csrf_origin_audit_execute(rico_
         if (t > 0 && t <= 30) timeout_sec = (int)t;
     }
 
+    if (target_port == 5432) {
+        char esc_h[256];
+        rico_probe_json_escape(target_host, strlen(target_host), esc_h, sizeof(esc_h));
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-370\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 esc_h);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
+    }
+
     if (rico_probe_resolve_http_path(ctx->params_json, "/app/actions", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
         return RICO_PROBE_ERR_FAILED;
@@ -101,7 +113,9 @@ static int probe_appsec_370_nextjs_server_action_csrf_origin_audit_execute(rico_
     }
     rico_probe_secure_zero(&resp, sizeof(resp));
 
+    char esc_host[256];
     char esc_path[768];
+    rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
     char telemetry[1536];
@@ -109,12 +123,13 @@ static int probe_appsec_370_nextjs_server_action_csrf_origin_audit_execute(rico_
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"http_status\":%d,\"verdict\":\"%s\","
              "\"probe_id\":\"plugin-appsec-370-nextjs_server_action_csrf_origin_audit\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, esc_path, http_status, verdict);
+             esc_host, target_port, esc_path, http_status, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Next.js Server Actions (Next-Action) Cross-Origin CSRF & SSRF Guard Audit evaluated: %s", verdict);
     rico_probe_secure_zero(telemetry, sizeof(telemetry));
     rico_probe_secure_zero(esc_path, sizeof(esc_path));
+    rico_probe_secure_zero(esc_host, sizeof(esc_host));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 

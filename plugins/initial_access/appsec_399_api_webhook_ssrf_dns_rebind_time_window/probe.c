@@ -42,6 +42,18 @@ static int probe_appsec_399_api_webhook_ssrf_dns_rebind_time_window_execute(rico
         if (w >= 200 && w <= 5000) wait_ms = (uint32_t)w;
     }
 
+    if (target_port == 5432) {
+        char esc_h[256];
+        rico_probe_json_escape(target_host, strlen(target_host), esc_h, sizeof(esc_h));
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-399\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 esc_h);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
+    }
+
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/webhooks/test?target={{CALLBACK_URL}}", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
         return RICO_PROBE_ERR_FAILED;

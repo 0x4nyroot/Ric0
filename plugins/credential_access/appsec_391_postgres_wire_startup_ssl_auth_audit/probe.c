@@ -121,7 +121,9 @@ static int probe_appsec_391_postgres_wire_startup_ssl_auth_audit_execute(rico_pr
         rico_probe_secure_zero(&hresp, sizeof(hresp));
     }
 
+    char esc_host[256];
     char esc_path[768];
+    rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
     char telemetry[1536];
@@ -129,13 +131,14 @@ static int probe_appsec_391_postgres_wire_startup_ssl_auth_audit_execute(rico_pr
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"http_status\":%d,\"ssl_supported\":%s,\"verdict\":\"%s\","
              "\"probe_id\":\"plugin-appsec-391-postgres_wire_startup_ssl_auth_audit\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, esc_path, http_status,
+             esc_host, target_port, esc_path, http_status,
              ssl_supported ? "true" : "false", verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "PostgreSQL (Port 5099 Policy) v3.0 Wire SSLRequest & Trust Auth Enforcement Audit evaluated: %s", verdict);
     rico_probe_secure_zero(telemetry, sizeof(telemetry));
     rico_probe_secure_zero(esc_path, sizeof(esc_path));
+    rico_probe_secure_zero(esc_host, sizeof(esc_host));
     return RICO_PROBE_OK;
 }
 
