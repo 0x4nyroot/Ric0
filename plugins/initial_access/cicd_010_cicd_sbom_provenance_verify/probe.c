@@ -68,26 +68,28 @@ static int probe_cicd_010_cicd_sbom_provenance_verify_execute(rico_probe_ctx_t *
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
     char req_hdrs[768];
-    snprintf(req_hdrs, sizeof(req_hdrs), "X-Rico-Validation-Probe: cicd_010\r\n");
-    char sbom_xml[512];
-    size_t sbom_len = 0;
-    if (rico_xml_build_safe_canary("https://sbom.rico.internal/cyclonedx", "bom",
-                                   sbom_xml, sizeof(sbom_xml), &sbom_len) == RICO_PROBE_OK && sbom_len > 0) {
-        snprintf(req_hdrs, sizeof(req_hdrs),
-                 "X-Rico-SBOM-Bytes: %zu\r\nX-Rico-Validation-Probe: cicd_010\r\n", sbom_len);
-    }
+    snprintf(req_hdrs, sizeof(req_hdrs), "X-Rico-Validation-Probe: cicd_010\r\nContent-Type: application/vnd.cyclonedx+json\r\n");
+    static const char k_sbom_canary[] =
+        "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.5\",\"serialNumber\":\"urn:uuid:00000000-0000-4000-8000-000000000010\",\"components\":[]}";
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
         rico_http_session_t sess;
         if (rico_session_init(&sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
             rico_probe_http_response_t resp;
             memset(&resp, 0, sizeof(resp));
-            int hrc = rico_session_request(&sess, "GET", target_path, req_hdrs, NULL, 0, &resp);
+            int hrc = rico_session_request(&sess, "POST", target_path, req_hdrs,
+                                           k_sbom_canary, sizeof(k_sbom_canary) - 1U, &resp);
             rico_session_clear(&sess);
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+                    static const char *const k_sbom_gap_markers[] = {
+                        "\"cicd_missing_sbom_attestation\":true",
+                        "\"unsigned_sbom_accepted\":true",
+                        "\"provenance_verified\":false"
+                    };
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"cicd_missing_sbom_attestation\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"cicd_missing_sbom_attestation\":true") ||
+                         rico_v4_body_contains_any(resp.resp_buf, k_sbom_gap_markers, 3U))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.99;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

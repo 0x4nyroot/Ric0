@@ -79,8 +79,15 @@ static int probe_cicd_017_cicd_jenkins_script_console_acl_execute(rico_probe_ctx
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+                    static const char *const k_jenkins_markers[] = {
+                        "\"jenkins_script_console_or_anon_open\":true",
+                        "Groovy script",
+                        "Script Console",
+                        "Jenkins.instance"
+                    };
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"jenkins_script_console_or_anon_open\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"jenkins_script_console_or_anon_open\":true") ||
+                         rico_v4_body_contains_any(resp.resp_buf, k_jenkins_markers, 4U))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.99;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {
