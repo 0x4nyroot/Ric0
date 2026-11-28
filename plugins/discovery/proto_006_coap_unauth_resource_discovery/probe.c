@@ -68,7 +68,16 @@ static int probe_proto_006_coap_unauth_resource_discovery_execute(rico_probe_ctx
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    /* Wire/Gateway evaluation via SDK v4 session & fail-closed classifier */
+    /* Wire CoAP UDP /.well-known/core unauthenticated discovery check */
+    {
+        bool coap_replied = false;
+        if (rico_coap_probe_wellknown(target_host, target_port, (uint32_t)timeout_sec * 1000U,
+                                      &coap_replied) == RICO_PROBE_OK && coap_replied) {
+            protocol_code = 205;
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+            confidence_score = 0.99;
+        }
+    }
 
     /* HTTP/Gateway evaluation when target is an HTTP/gRPC/parser/lab responder */
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {

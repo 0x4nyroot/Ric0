@@ -68,7 +68,16 @@ static int probe_proto_008_opcua_anonymous_security_none_execute(rico_probe_ctx_
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    /* Wire/Gateway evaluation via SDK v4 session & fail-closed classifier */
+    /* Wire OPC-UA Binary HEL/ACK handshake check */
+    {
+        bool ack_ok = false;
+        if (rico_opcua_probe_hello(target_host, target_port, (uint32_t)timeout_sec * 1000U,
+                                   &ack_ok) == RICO_PROBE_OK && ack_ok) {
+            protocol_code = 1;
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+            confidence_score = 0.98;
+        }
+    }
 
     /* HTTP/Gateway evaluation when target is an HTTP/gRPC/parser/lab responder */
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {

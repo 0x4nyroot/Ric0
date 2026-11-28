@@ -68,7 +68,18 @@ static int probe_proto_005_mqtt_311_5_unauth_wildcard_sub_execute(rico_probe_ctx
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    /* Wire/Gateway evaluation via SDK v4 session & fail-closed classifier */
+    /* Wire MQTT CONNECT anonymous check */
+    {
+        bool mqtt_connack_ok = false;
+        if (rico_mqtt_probe_unauth(target_host, target_port, (uint32_t)timeout_sec * 1000U,
+                                   &mqtt_connack_ok) == RICO_PROBE_OK) {
+            protocol_code = mqtt_connack_ok ? 0 : 5;
+            if (mqtt_connack_ok) {
+                snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+                confidence_score = 0.99;
+            }
+        }
+    }
 
     /* HTTP/Gateway evaluation when target is an HTTP/gRPC/parser/lab responder */
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {

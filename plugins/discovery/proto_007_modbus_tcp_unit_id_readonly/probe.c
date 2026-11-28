@@ -68,7 +68,16 @@ static int probe_proto_007_modbus_tcp_unit_id_readonly_execute(rico_probe_ctx_t 
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    /* Wire/Gateway evaluation via SDK v4 session & fail-closed classifier */
+    /* Wire Modbus/TCP FC03 Read Holding Registers unauthenticated probe */
+    {
+        bool fc03_ok = false;
+        if (rico_modbus_probe_fc03(target_host, target_port, 1U, (uint32_t)timeout_sec * 1000U,
+                                   &fc03_ok) == RICO_PROBE_OK && fc03_ok) {
+            protocol_code = 3;
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+            confidence_score = 0.99;
+        }
+    }
 
     /* HTTP/Gateway evaluation when target is an HTTP/gRPC/parser/lab responder */
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
