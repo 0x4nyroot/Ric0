@@ -1,0 +1,49 @@
+schema_version: "1.0"
+playbook_id: "playbook_048"
+name: "Taşıma & Kripto Dayanıklılık Denetimi (HTTP/3, TLS 0-RTT, mTLS, Padding/HMAC)"
+wave: "Dalga 4 (Faz 26)"
+domain_family: "proto"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "http3_quic_altsvc"
+    probe_id: "proto_001"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "tls13_0rtt_replay"
+    depends_on: ["http3_quic_altsvc"]
+    when: "nodes.http3_quic_altsvc.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_002"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "mtls_revoked_cert"
+    depends_on: ["tls13_0rtt_replay"]
+    when: "nodes.tls13_0rtt_replay.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_003"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "cbc_padding_oracle"
+    depends_on: ["mtls_revoked_cert"]
+    when: "nodes.mtls_revoked_cert.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_022"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "hmac_constant_time"
+    depends_on: ["cbc_padding_oracle"]
+    when: "nodes.cbc_padding_oracle.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_023"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "pkcs1v15_bleichenbacher"
+    depends_on: ["hmac_constant_time"]
+    when: "nodes.hmac_constant_time.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_025"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
