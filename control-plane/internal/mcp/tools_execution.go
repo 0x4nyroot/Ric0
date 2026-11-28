@@ -78,7 +78,8 @@ func resolveLabTargetContainer(targetHost string, cleanPluginID string, persistA
 		strings.HasPrefix(lowerID, "net_") || strings.Contains(lowerID, "plugin-net-") ||
 		strings.HasPrefix(lowerID, "cloud_") || strings.Contains(lowerID, "plugin-cloud-") ||
 		strings.HasPrefix(lowerID, "k8s_") || strings.Contains(lowerID, "plugin-k8s-") ||
-		strings.HasPrefix(lowerID, "cicd_") || strings.Contains(lowerID, "plugin-cicd-") {
+		strings.HasPrefix(lowerID, "cicd_") || strings.Contains(lowerID, "plugin-cicd-") ||
+		strings.HasPrefix(lowerID, "proto_") || strings.Contains(lowerID, "plugin-proto-") {
 		return nil
 	}
 	if persistArgs != nil {

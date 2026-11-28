@@ -179,7 +179,7 @@ The unified catalog contains **%d** native compiled C validation probes (linked 
 - TA0011: Command and Control
 - TA0040: Impact
 
-Each compiled C probe links against plugins/sdk/c/include/rico_probe.h and executes in memory within the Ephemeral Runner with bounded arena allocation.
+Each compiled C probe links against plugins/sdk/c/include/rico_probe.h and plugins/sdk/c/include/rico_probe_v4.h (Schema v3.1, 8 domain families: weblogic, client, ad, net, cloud, k8s, cicd, proto) and executes in memory within the Ephemeral Runner with bounded arena allocation. Multi-step scenarios are orchestrated via 50 DAG playbooks (rico://playbooks).
 `, nativeCount, totalCount)
 	return &ResourceContent{
 		URI:      uri,
