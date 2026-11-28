@@ -149,6 +149,50 @@ int rico_multipart_build(
     return RICO_PROBE_OK;
 }
 
+int rico_tar_build_symlink_canary(
+    const char *link_name,
+    const char *link_target,
+    uint8_t *out_tar,
+    size_t out_cap,
+    size_t *out_len)
+{
+    if (!link_name || link_name[0] == '\0' || !link_target || link_target[0] == '\0' ||
+        !out_tar || out_cap < 1536U || !out_len) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    size_t nlen = strlen(link_name);
+    size_t tlen = strlen(link_target);
+    if (nlen >= 100U || tlen >= 100U) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+
+    memset(out_tar, 0, 1536U);
+    memcpy(out_tar, link_name, nlen);
+    memcpy(out_tar + 100U, "0000777", 7U); /* mode */
+    memcpy(out_tar + 108U, "0000000", 7U); /* uid */
+    memcpy(out_tar + 116U, "0000000", 7U); /* gid */
+    memcpy(out_tar + 124U, "00000000000", 11U); /* size=0 for symlink */
+    memcpy(out_tar + 136U, "00000000000", 11U); /* mtime */
+    memset(out_tar + 148U, ' ', 8U); /* checksum placeholder */
+    out_tar[156] = '2'; /* POSIX ustar SYMTYPE */
+    memcpy(out_tar + 157U, link_target, tlen);
+    memcpy(out_tar + 257U, "ustar", 6U);
+    memcpy(out_tar + 263U, "00", 2U);
+
+    unsigned int cksum = 0;
+    for (size_t i = 0; i < 512U; i++) {
+        cksum += out_tar[i];
+    }
+    char cbuf[8];
+    snprintf(cbuf, sizeof(cbuf), "%06o", cksum & 0777777U);
+    memcpy(out_tar + 148U, cbuf, 6U);
+    out_tar[154] = '\0';
+    out_tar[155] = ' ';
+
+    *out_len = 1536U;
+    return RICO_PROBE_OK;
+}
+
 int rico_pe_elf_audit(
     const uint8_t *bin_buf,
     size_t bin_len,

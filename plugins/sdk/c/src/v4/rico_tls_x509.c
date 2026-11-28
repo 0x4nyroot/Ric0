@@ -201,3 +201,236 @@ int rico_http3_quic_probe(
     *quic_replied_out = replied && recv_len >= 7;
     return rc;
 }
+
+int rico_tls_probe_alpn(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    const char *alpn_proto,
+    bool *alpn_negotiated_out,
+    bool *tls_ok_out)
+{
+    if (!host || host[0] == '\0' || port <= 0 || port > 65535 ||
+        !alpn_proto || alpn_proto[0] == '\0' || !alpn_negotiated_out || !tls_ok_out) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    *alpn_negotiated_out = false;
+    *tls_ok_out = false;
+
+    size_t host_len = strlen(host);
+    if (host_len > 128U) host_len = 128U;
+    size_t proto_len = strlen(alpn_proto);
+    if (proto_len > 32U) proto_len = 32U;
+
+    uint8_t hello[512];
+    memset(hello, 0, sizeof(hello));
+    size_t p = 5 + 4;
+    hello[p++] = 0x03; hello[p++] = 0x03; /* TLS 1.2 compat */
+    for (size_t i = 0; i < 32; i++) hello[p++] = (uint8_t)(0x42U + (i & 0x1FU));
+    hello[p++] = 0; /* session_id_len */
+    hello[p++] = 0x00; hello[p++] = 0x04;
+    hello[p++] = 0x13; hello[p++] = 0x01;
+    hello[p++] = 0xC0; hello[p++] = 0x2F;
+    hello[p++] = 1; hello[p++] = 0;
+
+    size_t sni_ext_len = 5U + host_len;
+    size_t alpn_list_len = 1U + proto_len;
+    size_t alpn_ext_len = 2U + alpn_list_len;
+    size_t exts_len = (4U + sni_ext_len) + (4U + alpn_ext_len);
+    hello[p++] = (uint8_t)(exts_len >> 8);
+    hello[p++] = (uint8_t)(exts_len & 0xFFU);
+
+    hello[p++] = 0x00; hello[p++] = 0x00; /* server_name */
+    hello[p++] = (uint8_t)(sni_ext_len >> 8);
+    hello[p++] = (uint8_t)(sni_ext_len & 0xFFU);
+    size_t list_len = 3U + host_len;
+    hello[p++] = (uint8_t)(list_len >> 8);
+    hello[p++] = (uint8_t)(list_len & 0xFFU);
+    hello[p++] = 0x00;
+    hello[p++] = (uint8_t)(host_len >> 8);
+    hello[p++] = (uint8_t)(host_len & 0xFFU);
+    memcpy(hello + p, host, host_len); p += host_len;
+
+    hello[p++] = 0x00; hello[p++] = 0x10; /* application_layer_protocol_negotiation */
+    hello[p++] = (uint8_t)(alpn_ext_len >> 8);
+    hello[p++] = (uint8_t)(alpn_ext_len & 0xFFU);
+    hello[p++] = (uint8_t)(alpn_list_len >> 8);
+    hello[p++] = (uint8_t)(alpn_list_len & 0xFFU);
+    hello[p++] = (uint8_t)proto_len;
+    memcpy(hello + p, alpn_proto, proto_len); p += proto_len;
+
+    size_t hs_body_len = p - 9U;
+    size_t rec_body_len = p - 5U;
+    hello[0] = 0x16;
+    hello[1] = 0x03; hello[2] = 0x01;
+    hello[3] = (uint8_t)(rec_body_len >> 8);
+    hello[4] = (uint8_t)(rec_body_len & 0xFFU);
+    hello[5] = 0x01;
+    hello[6] = 0x00;
+    hello[7] = (uint8_t)(hs_body_len >> 8);
+    hello[8] = (uint8_t)(hs_body_len & 0xFFU);
+
+    char recv_buf[1024];
+    size_t recv_len = 0;
+    bool reachable = false;
+    int rc = rico_probe_tcp_exchange(host, port, timeout_ms ? timeout_ms : 2500U,
+                                     hello, p, &reachable, recv_buf, sizeof(recv_buf), &recv_len);
+    if (rc != RICO_PROBE_OK || !reachable || recv_len < 44) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    const uint8_t *r = (const uint8_t *)recv_buf;
+    if (r[0] == 0x16 && r[5] == 0x02) {
+        *tls_ok_out = true;
+        size_t sid_len = r[43];
+        size_t ext_len_off = 44U + sid_len + 3U; /* cipher(2)+comp(1) */
+        if (ext_len_off + 2U <= recv_len) {
+            size_t total_ext = ((size_t)r[ext_len_off] << 8) | r[ext_len_off + 1];
+            size_t ep = ext_len_off + 2U;
+            size_t ext_end = ep + total_ext;
+            if (ext_end > recv_len) ext_end = recv_len;
+            while (ep + 4U <= ext_end) {
+                uint16_t etype = ((uint16_t)r[ep] << 8) | r[ep + 1];
+                size_t elen = ((size_t)r[ep + 2] << 8) | r[ep + 3];
+                ep += 4U;
+                if (ep + elen > ext_end) break;
+                if (etype == 0x0010U && elen >= 3U + proto_len &&
+                    r[ep + 2] == (uint8_t)proto_len &&
+                    memcmp(r + ep + 3, alpn_proto, proto_len) == 0) {
+                    *alpn_negotiated_out = true;
+                    break;
+                }
+                ep += elen;
+            }
+        }
+    }
+    return RICO_PROBE_OK;
+}
+
+int rico_mqtt_probe_unauth(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    bool *connack_ok_out)
+{
+    if (!host || host[0] == '\0' || port <= 0 || port > 65535 || !connack_ok_out) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    *connack_ok_out = false;
+    static const uint8_t mqtt_conn[14] = {
+        0x10, 0x0C,
+        0x00, 0x04, 'M', 'Q', 'T', 'T',
+        0x04, 0x02, 0x00, 0x0A,
+        0x00, 0x00
+    };
+    char recv_buf[64];
+    size_t recv_len = 0;
+    bool reachable = false;
+    int rc = rico_probe_tcp_exchange(host, port, timeout_ms ? timeout_ms : 2000U,
+                                     mqtt_conn, sizeof(mqtt_conn), &reachable,
+                                     recv_buf, sizeof(recv_buf), &recv_len);
+    if (rc != RICO_PROBE_OK || !reachable || recv_len < 4) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    const uint8_t *r = (const uint8_t *)recv_buf;
+    if (r[0] == 0x20 && r[1] == 0x02 && r[3] == 0x00) {
+        *connack_ok_out = true;
+    }
+    return RICO_PROBE_OK;
+}
+
+int rico_coap_probe_wellknown(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    bool *replied_out)
+{
+    if (!host || host[0] == '\0' || port <= 0 || port > 65535 || !replied_out) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    *replied_out = false;
+    static const uint8_t coap_req[21] = {
+        0x40, 0x01, 0x52, 0x49,
+        0xBB, '.', 'w', 'e', 'l', 'l', '-', 'k', 'n', 'o', 'w', 'n',
+        0x04, 'c', 'o', 'r', 'e'
+    };
+    uint8_t recv_buf[512];
+    size_t recv_len = 0;
+    bool replied = false;
+    int rc = rico_probe_udp_exchange(host, port, timeout_ms ? timeout_ms : 1500U,
+                                     coap_req, sizeof(coap_req), &replied,
+                                     recv_buf, sizeof(recv_buf), &recv_len);
+    if (rc == RICO_PROBE_OK && replied && recv_len >= 4 && ((recv_buf[0] >> 6) & 0x03U) == 1U) {
+        /* Content code 2.05 = 0x45 */
+        if (recv_buf[1] == 0x45U) {
+            *replied_out = true;
+        }
+    }
+    return rc;
+}
+
+int rico_modbus_probe_fc03(
+    const char *host,
+    int port,
+    uint8_t unit_id,
+    uint32_t timeout_ms,
+    bool *fc03_ok_out)
+{
+    if (!host || host[0] == '\0' || port <= 0 || port > 65535 || !fc03_ok_out) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    *fc03_ok_out = false;
+    uint8_t mbap[12] = {
+        0x52, 0x49, 0x00, 0x00, 0x00, 0x06,
+        unit_id, 0x03, 0x00, 0x00, 0x00, 0x01
+    };
+    char recv_buf[64];
+    size_t recv_len = 0;
+    bool reachable = false;
+    int rc = rico_probe_tcp_exchange(host, port, timeout_ms ? timeout_ms : 2000U,
+                                     mbap, sizeof(mbap), &reachable,
+                                     recv_buf, sizeof(recv_buf), &recv_len);
+    if (rc != RICO_PROBE_OK || !reachable || recv_len < 9) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    const uint8_t *r = (const uint8_t *)recv_buf;
+    if (r[0] == 0x52 && r[1] == 0x49 && r[2] == 0x00 && r[3] == 0x00 && r[7] == 0x03) {
+        *fc03_ok_out = true;
+    }
+    return RICO_PROBE_OK;
+}
+
+int rico_opcua_probe_hello(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    bool *ack_ok_out)
+{
+    if (!host || host[0] == '\0' || port <= 0 || port > 65535 || !ack_ok_out) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    *ack_ok_out = false;
+    /* Minimal OPC UA Binary HEL frame ("HELF" + 32-bit length + 20-byte params + "opc.tcp://rico") */
+    uint8_t hel[46];
+    memset(hel, 0, sizeof(hel));
+    hel[0] = 'H'; hel[1] = 'E'; hel[2] = 'L'; hel[3] = 'F';
+    hel[4] = 46; /* LE32 length */
+    /* protocolVersion=0, receiveBufferSize=65536, sendBufferSize=65536, maxMessageSize=0, maxChunkCount=0 */
+    hel[13] = 0x00; hel[14] = 0x01; /* 65536 LE */
+    hel[17] = 0x00; hel[18] = 0x01;
+    hel[28] = 14; /* endpointUrl len = 14 */
+    memcpy(hel + 32, "opc.tcp://rico", 14U);
+
+    char recv_buf[64];
+    size_t recv_len = 0;
+    bool reachable = false;
+    int rc = rico_probe_tcp_exchange(host, port, timeout_ms ? timeout_ms : 2000U,
+                                     hel, sizeof(hel), &reachable,
+                                     recv_buf, sizeof(recv_buf), &recv_len);
+    if (rc != RICO_PROBE_OK || !reachable || recv_len < 8) {
+        return RICO_PROBE_ERR_FAILED;
+    }
+    if (memcmp(recv_buf, "ACKF", 4) == 0) {
+        *ack_ok_out = true;
+    }
+    return RICO_PROBE_OK;
+}
