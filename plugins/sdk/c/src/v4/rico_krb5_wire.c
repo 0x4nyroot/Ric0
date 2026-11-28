@@ -54,11 +54,11 @@ int rico_krb5_build_as_req(
     req_body[bp++] = 0x03; req_body[bp++] = 0x05; req_body[bp++] = 0x00;
     req_body[bp++] = 0x40; req_body[bp++] = 0x81; req_body[bp++] = 0x00; req_body[bp++] = 0x10;
     /* [1] cname PrincipalName */
-    size_t cname_inner = 5U + 2U + 2U + plen;
+    size_t cname_inner = 11U + plen;
     req_body[bp++] = 0xA1; req_body[bp++] = (uint8_t)(2U + cname_inner);
     req_body[bp++] = 0x30; req_body[bp++] = (uint8_t)cname_inner;
     req_body[bp++] = 0xA0; req_body[bp++] = 0x03; req_body[bp++] = 0x02; req_body[bp++] = 0x01; req_body[bp++] = 0x01;
-    req_body[bp++] = 0xA1; req_body[bp++] = (uint8_t)(2U + 2U + plen);
+    req_body[bp++] = 0xA1; req_body[bp++] = (uint8_t)(4U + plen);
     req_body[bp++] = 0x30; req_body[bp++] = (uint8_t)(2U + plen);
     req_body[bp++] = 0x1B; req_body[bp++] = (uint8_t)plen;
     memcpy(req_body + bp, principal, plen); bp += plen;

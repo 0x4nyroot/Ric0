@@ -354,3 +354,37 @@ int rico_jwt_jwks_verify(
     }
     return RICO_PROBE_OK;
 }
+
+int rico_aws_sigv4_sign_url_path(
+    const char *access_key,
+    const char *secret_key,
+    const char *region,
+    const char *service,
+    const char *amz_date,
+    const char *method,
+    const char *full_path,
+    const char *payload_sha256_hex,
+    char *auth_header_out,
+    size_t auth_cap)
+{
+    if (!full_path || full_path[0] == '\0') {
+        return rico_aws_sigv4_sign(access_key, secret_key, region, service, amz_date,
+                                    method, "/", "", payload_sha256_hex, auth_header_out, auth_cap);
+    }
+    const char *q = strchr(full_path, '?');
+    if (!q) {
+        return rico_aws_sigv4_sign(access_key, secret_key, region, service, amz_date,
+                                    method, full_path, "", payload_sha256_hex, auth_header_out, auth_cap);
+    }
+    char uri[256];
+    size_t ulen = (size_t)(q - full_path);
+    if (ulen == 0) {
+        snprintf(uri, sizeof(uri), "/");
+    } else {
+        if (ulen >= sizeof(uri)) ulen = sizeof(uri) - 1U;
+        memcpy(uri, full_path, ulen);
+        uri[ulen] = '\0';
+    }
+    return rico_aws_sigv4_sign(access_key, secret_key, region, service, amz_date,
+                                method, uri, q + 1, payload_sha256_hex, auth_header_out, auth_cap);
+}
