@@ -70,28 +70,39 @@ static int probe_proto_009_zip_slip_archive_extraction_chk_execute(rico_probe_ct
 
     uint8_t zip_buf[512];
     size_t zip_len = 0;
+    uint8_t mp_buf[1536];
+    size_t mp_len = 0;
     const uint8_t canary_payload[] = "RICO-CANARY-SAFE-PROBE";
     if (rico_zip_build_canary("../../rico_canary.txt", canary_payload, sizeof(canary_payload) - 1U,
                               zip_buf, sizeof(zip_buf), &zip_len) == RICO_PROBE_OK && zip_len > 0) {
         protocol_code = (int)zip_len;
+        (void)rico_multipart_build("RicoZipSlipBnd", "file", "canary.zip", "application/zip",
+                                   zip_buf, zip_len, mp_buf, sizeof(mp_buf), &mp_len);
     }
     rico_probe_secure_zero(zip_buf, sizeof(zip_buf));
 
-    /* HTTP/Gateway evaluation when target is an HTTP/gRPC/parser/lab responder */
-    if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
+    /* Transmit built multipart Zip-Slip archive canary to parser endpoint */
+    if (strcmp(verdict, "TARGET_UNREACHABLE") == 0 && mp_len > 0) {
         rico_http_session_t sess;
         if (rico_session_init(&sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
             rico_probe_http_response_t resp;
             memset(&resp, 0, sizeof(resp));
             int hrc = rico_session_request(&sess, "POST", target_path,
-                                           "X-Rico-Proto-Probe: proto_009\r\nContent-Type: application/json\r\n",
-                                           "{\"canary\":\"rico-proto-canary\"}", 29, &resp);
+                                           "X-Rico-Proto-Probe: proto_009\r\n"
+                                           "Content-Type: multipart/form-data; boundary=RicoZipSlipBnd\r\n",
+                                           (const char *)mp_buf, mp_len, &resp);
             rico_session_clear(&sess);
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+                    static const char *const k_zipslip_markers[] = {
+                        "\"zip_slip_extraction_allowed\":true",
+                        "\"extracted_path\":\"../../rico_canary.txt\"",
+                        "\"extracted_files\""
+                    };
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"zip_slip_extraction_allowed\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"zip_slip_extraction_allowed\":true") ||
+                         rico_v4_body_contains_any(resp.resp_buf, k_zipslip_markers, 3U))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.99;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 407 || http_status == 415 || http_status == 425) {
@@ -106,6 +117,7 @@ static int probe_proto_009_zip_slip_archive_extraction_chk_execute(rico_probe_ct
             rico_probe_secure_zero(&resp, sizeof(resp));
         }
     }
+    rico_probe_secure_zero(mp_buf, sizeof(mp_buf));
 
     char esc_path[768];
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
