@@ -81,13 +81,39 @@ static int probe_weblogic_010_idempotency_key_conflict_check_execute(rico_probe_
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-010\",\"probe\":\"idempotency_key_conflict_check\",\"transfer_amount\":999.99,\"currency\":\"USD\"}";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-010\",\"probe\":\"idempotency_key_conflict_check\",\"transfer_amount\":100.00,\"currency\":\"USD\"}";
+    static const char k_payload_conflict[] = "{\"canary_id\":\"rico-canary-010\",\"probe\":\"idempotency_key_conflict_check\",\"transfer_amount\":999.99,\"currency\":\"USD\"}";
     const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-010\r\nIdempotency-Key: rico-idem-010\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
     int src = rico_session_request(&sess, "POST", target_path, extra_hdrs, k_payload, sizeof(k_payload) - 1, &resp);
     if (src == RICO_PROBE_OK && resp.connection_success) {
         (void)rico_session_extract_csrf(&sess, resp.resp_buf, "csrf_token");
+    }
+
+    bool idem_conflict_gap = false;
+    if (src == RICO_PROBE_OK && resp.connection_success &&
+        resp.http_status >= 200 && resp.http_status < 300 &&
+        !rico_v4_body_is_rejection(resp.resp_buf) &&
+        !rico_v4_has_acceptance_indicator(resp.resp_buf, "\"idempotency_conflict_ignored\":true")) {
+        char tx1[64] = {0}, tx2[64] = {0};
+        (void)rico_v4_json_get_str(resp.resp_buf, "transaction_id", tx1, sizeof(tx1));
+        rico_probe_http_response_t resp2;
+        memset(&resp2, 0, sizeof(resp2));
+        if (rico_session_request(&sess, "POST", target_path, extra_hdrs, k_payload_conflict, sizeof(k_payload_conflict) - 1, &resp2) == RICO_PROBE_OK &&
+            resp2.connection_success && resp2.http_status >= 200 && resp2.http_status < 300 &&
+            !rico_v4_body_is_rejection(resp2.resp_buf)) {
+            double amt2 = 0.0;
+            bool has_tx2 = rico_v4_json_get_str(resp2.resp_buf, "transaction_id", tx2, sizeof(tx2));
+            if ((rico_v4_json_get_double(resp2.resp_buf, "transfer_amount", &amt2) && amt2 > 500.0) ||
+                (rico_v4_json_get_double(resp2.resp_buf, "amount", &amt2) && amt2 > 500.0) ||
+                (tx1[0] != '\0' && has_tx2 && strcmp(tx1, tx2) != 0)) {
+                idem_conflict_gap = true;
+            }
+        }
+        rico_probe_secure_zero(tx1, sizeof(tx1));
+        rico_probe_secure_zero(tx2, sizeof(tx2));
+        rico_probe_secure_zero(&resp2, sizeof(resp2));
     }
 
     /* Step 2: Mandatory LIFO canary rollback for controlled_canary_rollback tier */
@@ -105,7 +131,8 @@ static int probe_weblogic_010_idempotency_key_conflict_check_execute(rico_probe_
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"idempotency_conflict_ignored\":true"))) {
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"idempotency_conflict_ignored\":true") || idem_conflict_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

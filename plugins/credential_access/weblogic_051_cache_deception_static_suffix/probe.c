@@ -81,11 +81,10 @@ static int probe_weblogic_051_cache_deception_static_suffix_execute(rico_probe_c
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-051\",\"probe\":\"cache_deception_static_suffix\"}";
-    const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-051\r\nIdempotency-Key: rico-idem-051\r\n";
+    const char *extra_hdrs = "Accept: text/html,application/json\r\nX-Request-Id: rico-corr-051\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
-    int src = rico_session_request(&sess, "POST", target_path, extra_hdrs, k_payload, sizeof(k_payload) - 1, &resp);
+    int src = rico_session_request(&sess, "GET", target_path, extra_hdrs, NULL, 0, &resp);
     if (src == RICO_PROBE_OK && resp.connection_success) {
         (void)rico_session_extract_csrf(&sess, resp.resp_buf, "csrf_token");
     }
@@ -97,7 +96,15 @@ static int probe_weblogic_051_cache_deception_static_suffix_execute(rico_probe_c
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"authenticated_response_cached_hit\":true"))) {
+            bool cache_hdr = rico_v4_header_contains_ci(resp.resp_buf, "X-Cache", "HIT") ||
+                             rico_v4_header_contains_ci(resp.resp_buf, "CF-Cache-Status", "HIT") ||
+                             rico_v4_header_contains_ci(resp.resp_buf, "Cache-Control", "public");
+            bool non_static_ct = rico_v4_header_contains_ci(resp.resp_buf, "Content-Type", "application/json") ||
+                                 rico_v4_header_contains_ci(resp.resp_buf, "Content-Type", "text/html");
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 cache_hdr && (non_static_ct || strstr(resp.resp_buf, "\"email\"") != NULL));
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"authenticated_response_cached_hit\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

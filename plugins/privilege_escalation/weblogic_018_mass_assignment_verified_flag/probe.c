@@ -105,7 +105,12 @@ static int probe_weblogic_018_mass_assignment_verified_flag_execute(rico_probe_c
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"verified_flag_overridden\":true"))) {
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 (rico_v4_json_has_kv_bool(resp.resp_buf, "email_verified", true) ||
+                                  rico_v4_json_has_kv_bool(resp.resp_buf, "verified", true) ||
+                                  rico_v4_json_has_kv_bool(resp.resp_buf, "is_verified", true)));
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"verified_flag_overridden\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

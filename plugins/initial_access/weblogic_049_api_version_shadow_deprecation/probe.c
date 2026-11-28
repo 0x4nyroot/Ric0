@@ -81,11 +81,10 @@ static int probe_weblogic_049_api_version_shadow_deprecation_execute(rico_probe_
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-049\",\"probe\":\"api_version_shadow_deprecation\"}";
-    const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-049\r\nIdempotency-Key: rico-idem-049\r\n";
+    const char *extra_hdrs = "Accept: application/json\r\nX-Request-Id: rico-corr-049\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
-    int src = rico_session_request(&sess, "POST", target_path, extra_hdrs, k_payload, sizeof(k_payload) - 1, &resp);
+    int src = rico_session_request(&sess, "GET", target_path, extra_hdrs, NULL, 0, &resp);
     if (src == RICO_PROBE_OK && resp.connection_success) {
         (void)rico_session_extract_csrf(&sess, resp.resp_buf, "csrf_token");
     }
@@ -97,10 +96,19 @@ static int probe_weblogic_049_api_version_shadow_deprecation_execute(rico_probe_
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"shadow_api_v0_exposed\":true"))) {
+            const char *bptr = rico_v4_http_body(resp.resp_buf);
+            bool undeprecated = !rico_v4_has_header_ci(resp.resp_buf, "Deprecation") &&
+                                !rico_v4_has_header_ci(resp.resp_buf, "Sunset");
+            bool exposes_records = (bptr != NULL &&
+                                    (strstr(bptr, "\"users\"") != NULL || strstr(bptr, "\"email\"") != NULL ||
+                                     strstr(bptr, "\"username\"") != NULL || strstr(bptr, "[{") != NULL));
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 undeprecated && exposes_records);
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"shadow_api_v0_exposed\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
-            } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {
+            } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409 || http_status == 410) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
                 confidence_score = 0.99;
             } else {

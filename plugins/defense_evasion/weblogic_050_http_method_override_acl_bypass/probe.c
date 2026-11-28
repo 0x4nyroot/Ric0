@@ -97,7 +97,15 @@ static int probe_weblogic_050_http_method_override_acl_bypass_execute(rico_probe
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"method_override_acl_bypassed\":true"))) {
+            char m_buf[32] = {0};
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 (rico_v4_json_has_kv_bool(resp.resp_buf, "deleted", true) ||
+                                  rico_v4_json_has_kv_bool(resp.resp_buf, "override_applied", true) ||
+                                  (rico_v4_json_get_str(resp.resp_buf, "method", m_buf, sizeof(m_buf)) && strcmp(m_buf, "DELETE") == 0) ||
+                                  (rico_v4_json_get_str(resp.resp_buf, "effective_method", m_buf, sizeof(m_buf)) && strcmp(m_buf, "DELETE") == 0)));
+            rico_probe_secure_zero(m_buf, sizeof(m_buf));
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"method_override_acl_bypassed\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

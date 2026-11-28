@@ -81,7 +81,7 @@ static int probe_weblogic_048_graphql_field_cost_complexity_cap_execute(rico_pro
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-048\",\"probe\":\"graphql_field_cost_complexity_cap\"}";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-048\",\"probe\":\"graphql_field_cost_complexity_cap\",\"query\":\"{ a1:__typename a2:__typename a3:__typename a4:__typename a5:__typename a6:__typename a7:__typename a8:__typename a9:__typename a10:__typename a11:__typename a12:__typename a13:__typename a14:__typename a15:__typename }\"}";
     const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-048\r\nIdempotency-Key: rico-idem-048\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
@@ -97,7 +97,11 @@ static int probe_weblogic_048_graphql_field_cost_complexity_cap_execute(rico_pro
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"graphql_cost_limit_unenforced\":true"))) {
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 strstr(resp.resp_buf, "\"data\"") != NULL &&
+                                 strstr(resp.resp_buf, "a15") != NULL);
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"graphql_cost_limit_unenforced\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

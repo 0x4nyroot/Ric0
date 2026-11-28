@@ -105,7 +105,14 @@ static int probe_weblogic_017_mass_assignment_role_escalation_execute(rico_probe
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"role_escalated_to_admin\":true"))) {
+            char role_buf[64] = {0};
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 ((rico_v4_json_get_str(resp.resp_buf, "role", role_buf, sizeof(role_buf)) && strcmp(role_buf, "admin") == 0) ||
+                                  rico_v4_json_has_kv_bool(resp.resp_buf, "is_admin", true) ||
+                                  rico_v4_json_has_kv_bool(resp.resp_buf, "admin", true)));
+            rico_probe_secure_zero(role_buf, sizeof(role_buf));
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"role_escalated_to_admin\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

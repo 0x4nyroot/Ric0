@@ -105,7 +105,16 @@ static int probe_weblogic_006_workflow_step_skip_guard_execute(rico_probe_ctx_t 
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"workflow_step_skipped\":true"))) {
+            char st_buf[64] = {0};
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 (rico_v4_json_has_kv_bool(resp.resp_buf, "confirmed", true) ||
+                                  (rico_v4_json_get_str(resp.resp_buf, "status", st_buf, sizeof(st_buf)) &&
+                                   (strcmp(st_buf, "confirmed") == 0 || strcmp(st_buf, "completed") == 0 || strcmp(st_buf, "paid") == 0)) ||
+                                  (rico_v4_json_get_str(resp.resp_buf, "order_status", st_buf, sizeof(st_buf)) && strcmp(st_buf, "confirmed") == 0) ||
+                                  (rico_v4_json_get_str(resp.resp_buf, "checkout_step", st_buf, sizeof(st_buf)) && strcmp(st_buf, "confirm") == 0)));
+            rico_probe_secure_zero(st_buf, sizeof(st_buf));
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"workflow_step_skipped\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

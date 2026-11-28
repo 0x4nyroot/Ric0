@@ -81,16 +81,10 @@ static int probe_weblogic_019_password_reset_token_entropy_execute(rico_probe_ct
     } else {
         http_status = resp.http_status;
         const char *sample = "rico_default_high_entropy_sample_0123456789abcdefABCDEF";
-        const char *tok_pos = strstr(resp.resp_buf, "\"reset_token\":\"");
         char extracted_tok[128] = {0};
-        if (tok_pos) {
-            tok_pos += 15;
-            const char *end_q = strchr(tok_pos, '"');
-            if (end_q && (size_t)(end_q - tok_pos) > 0 && (size_t)(end_q - tok_pos) < sizeof(extracted_tok)) {
-                memcpy(extracted_tok, tok_pos, (size_t)(end_q - tok_pos));
-                extracted_tok[end_q - tok_pos] = '\0';
-                sample = extracted_tok;
-            }
+        if (rico_v4_json_get_str(resp.resp_buf, "reset_token", extracted_tok, sizeof(extracted_tok)) ||
+            rico_v4_json_get_str(resp.resp_buf, "token", extracted_tok, sizeof(extracted_tok))) {
+            sample = extracted_tok;
         }
         double ent = rico_crypto_shannon_entropy((const uint8_t *)sample, strlen(sample));
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {

@@ -90,6 +90,27 @@ static int probe_weblogic_060_audit_log_correlation_req_id_execute(rico_probe_ct
         (void)rico_session_extract_csrf(&sess, resp.resp_buf, "csrf_token");
     }
 
+    bool forged_reqid_gap = false;
+    if (src == RICO_PROBE_OK && resp.connection_success &&
+        resp.http_status >= 200 && resp.http_status < 300 &&
+        !rico_v4_body_is_rejection(resp.resp_buf) &&
+        !rico_v4_has_acceptance_indicator(resp.resp_buf, "\"unsanitized_req_id_reflected\":true")) {
+        rico_probe_http_response_t resp2;
+        memset(&resp2, 0, sizeof(resp2));
+        if (rico_session_request(&sess, "POST", target_path,
+                                 "Content-Type: application/json\r\nX-Request-Id: rico-corr-060;forged=1;user=admin\r\n",
+                                 k_payload, sizeof(k_payload) - 1, &resp2) == RICO_PROBE_OK &&
+            resp2.connection_success && resp2.http_status >= 200 && resp2.http_status < 300 &&
+            !rico_v4_body_is_rejection(resp2.resp_buf)) {
+            if (rico_v4_header_contains_ci(resp2.resp_buf, "X-Request-Id", "forged=1") ||
+                rico_v4_header_contains_ci(resp2.resp_buf, "X-Correlation-Id", "forged=1") ||
+                strstr(rico_v4_http_body(resp2.resp_buf), "forged=1") != NULL) {
+                forged_reqid_gap = true;
+            }
+        }
+        rico_probe_secure_zero(&resp2, sizeof(resp2));
+    }
+
     rico_session_clear(&sess);
 
     if (src != RICO_PROBE_OK || !resp.connection_success) {
@@ -97,7 +118,8 @@ static int probe_weblogic_060_audit_log_correlation_req_id_execute(rico_probe_ct
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"unsanitized_req_id_reflected\":true"))) {
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"unsanitized_req_id_reflected\":true") || forged_reqid_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

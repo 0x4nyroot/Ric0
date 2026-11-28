@@ -81,6 +81,8 @@ static int probe_weblogic_026_session_invalidation_on_pwd_change_execute(rico_pr
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
+    char saved_bearer[512] = {0};
+    snprintf(saved_bearer, sizeof(saved_bearer), "%s", sess.auth_bearer);
     static const char k_payload[] = "{\"canary_id\":\"rico-canary-026\",\"probe\":\"session_invalidation_on_pwd_change\"}";
     const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-026\r\nIdempotency-Key: rico-idem-026\r\n";
     rico_probe_http_response_t resp;
@@ -89,6 +91,43 @@ static int probe_weblogic_026_session_invalidation_on_pwd_change_execute(rico_pr
     if (src == RICO_PROBE_OK && resp.connection_success) {
         (void)rico_session_extract_csrf(&sess, resp.resp_buf, "csrf_token");
     }
+
+    bool stale_session_gap = false;
+    bool stale_session_revoked = false;
+    char verify_path[512] = {0};
+    if (ctx->params_json && ctx->params_json[0] != '\0') {
+        (void)rico_probe_param_get_str(ctx->params_json, "verify_path", verify_path, sizeof(verify_path), "");
+    }
+    if (src == RICO_PROBE_OK && resp.connection_success &&
+        resp.http_status >= 200 && resp.http_status < 300 &&
+        !rico_v4_body_is_rejection(resp.resp_buf) &&
+        !rico_v4_has_acceptance_indicator(resp.resp_buf, "\"stale_session_still_valid\":true") &&
+        (verify_path[0] != '\0' || saved_bearer[0] != '\0')) {
+        const char *chk_path = (verify_path[0] != '\0') ? verify_path : "/api/v1/auth/me";
+        rico_http_session_t old_sess;
+        if (rico_session_init(&old_sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
+            snprintf(old_sess.auth_bearer, sizeof(old_sess.auth_bearer), "%s", saved_bearer);
+            char cookie_in[256] = {0};
+            if (ctx->params_json && rico_probe_param_get_str(ctx->params_json, "cookie", cookie_in, sizeof(cookie_in), "") == RICO_PROBE_OK && cookie_in[0] != '\0') {
+                (void)rico_session_set_cookie(&old_sess, "rico_session", cookie_in);
+            }
+            rico_probe_secure_zero(cookie_in, sizeof(cookie_in));
+            rico_probe_http_response_t vresp;
+            memset(&vresp, 0, sizeof(vresp));
+            if (rico_session_request(&old_sess, "GET", chk_path, "Accept: application/json\r\n", NULL, 0, &vresp) == RICO_PROBE_OK &&
+                vresp.connection_success) {
+                if (vresp.http_status == 401 || vresp.http_status == 403) {
+                    stale_session_revoked = true;
+                } else if (vresp.http_status >= 200 && vresp.http_status < 300 && !rico_v4_body_is_rejection(vresp.resp_buf)) {
+                    stale_session_gap = true;
+                }
+            }
+            rico_session_clear(&old_sess);
+            rico_probe_secure_zero(&vresp, sizeof(vresp));
+        }
+    }
+    rico_probe_secure_zero(saved_bearer, sizeof(saved_bearer));
+    rico_probe_secure_zero(verify_path, sizeof(verify_path));
 
     /* Step 2: Mandatory LIFO canary rollback for controlled_canary_rollback tier */
     if (src == RICO_PROBE_OK && resp.connection_success) {
@@ -105,7 +144,13 @@ static int probe_weblogic_026_session_invalidation_on_pwd_change_execute(rico_pr
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"stale_session_still_valid\":true"))) {
+            if (stale_session_revoked) {
+                snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
+                confidence_score = 0.99;
+            } else if (http_status >= 200 && http_status < 300 &&
+                       (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"stale_session_still_valid\":true") ||
+                        stale_session_gap ||
+                        rico_v4_json_has_kv_bool(resp.resp_buf, "revoked", false))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

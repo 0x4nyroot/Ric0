@@ -81,13 +81,42 @@ static int probe_weblogic_003_coupon_stacking_idempotency_execute(rico_probe_ctx
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-003\",\"probe\":\"coupon_stacking_idempotency\",\"unit_price\":0.01,\"quantity\":-1}";
-    const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-003\r\nIdempotency-Key: rico-idem-003\r\n";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-003\",\"probe\":\"coupon_stacking_idempotency\",\"code\":\"SAVE10\",\"coupon\":\"SAVE10\"}";
+    const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-003\r\nIdempotency-Key: rico-idem-003-a\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
     int src = rico_session_request(&sess, "POST", target_path, extra_hdrs, k_payload, sizeof(k_payload) - 1, &resp);
     if (src == RICO_PROBE_OK && resp.connection_success) {
         (void)rico_session_extract_csrf(&sess, resp.resp_buf, "csrf_token");
+    }
+
+    bool stacked_replay_gap = false;
+    if (src == RICO_PROBE_OK && resp.connection_success &&
+        resp.http_status >= 200 && resp.http_status < 300 &&
+        !rico_v4_body_is_rejection(resp.resp_buf) &&
+        !rico_v4_has_acceptance_indicator(resp.resp_buf, "\"coupon_stacked\":true")) {
+        double disc1 = 0.0, tot1 = 0.0;
+        bool has_d1 = rico_v4_json_get_double(resp.resp_buf, "discount", &disc1);
+        bool has_t1 = rico_v4_json_get_double(resp.resp_buf, "total", &tot1);
+        rico_probe_http_response_t resp2;
+        memset(&resp2, 0, sizeof(resp2));
+        const char *extra_hdrs2 = "Content-Type: application/json\r\nX-Request-Id: rico-corr-003-2\r\nIdempotency-Key: rico-idem-003-b\r\n";
+        if (rico_session_request(&sess, "POST", target_path, extra_hdrs2, k_payload, sizeof(k_payload) - 1, &resp2) == RICO_PROBE_OK &&
+            resp2.connection_success && resp2.http_status >= 200 && resp2.http_status < 300 &&
+            !rico_v4_body_is_rejection(resp2.resp_buf)) {
+            double disc2 = 0.0, tot2 = 0.0, cnt2 = 0.0;
+            bool has_d2 = rico_v4_json_get_double(resp2.resp_buf, "discount", &disc2);
+            bool has_t2 = rico_v4_json_get_double(resp2.resp_buf, "total", &tot2);
+            bool has_c2 = rico_v4_json_get_double(resp2.resp_buf, "coupons_count", &cnt2);
+            if ((has_d1 && has_d2 && disc2 > disc1 + 0.001) ||
+                (has_t1 && has_t2 && tot2 < tot1 - 0.001) ||
+                (has_c2 && cnt2 >= 2.0) ||
+                rico_v4_json_has_kv_bool(resp2.resp_buf, "stacked", true) ||
+                rico_v4_json_has_kv_bool(resp2.resp_buf, "applied", true)) {
+                stacked_replay_gap = true;
+            }
+        }
+        rico_probe_secure_zero(&resp2, sizeof(resp2));
     }
 
     /* Step 2: Mandatory LIFO canary rollback for controlled_canary_rollback tier */
@@ -105,7 +134,8 @@ static int probe_weblogic_003_coupon_stacking_idempotency_execute(rico_probe_ctx
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"coupon_stacked\":true"))) {
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"coupon_stacked\":true") || stacked_replay_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

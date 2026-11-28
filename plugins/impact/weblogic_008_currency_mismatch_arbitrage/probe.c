@@ -105,7 +105,16 @@ static int probe_weblogic_008_currency_mismatch_arbitrage_execute(rico_probe_ctx
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"currency_arbitrage_accepted\":true"))) {
+            char cur_buf[32] = {0};
+            double amt_val = 0.0;
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 ((rico_v4_json_get_str(resp.resp_buf, "settlement_currency", cur_buf, sizeof(cur_buf)) && strcmp(cur_buf, "TRY") == 0) ||
+                                  (rico_v4_json_get_str(resp.resp_buf, "settled_currency", cur_buf, sizeof(cur_buf)) && strcmp(cur_buf, "TRY") == 0) ||
+                                  (rico_v4_json_get_str(resp.resp_buf, "currency", cur_buf, sizeof(cur_buf)) && strcmp(cur_buf, "TRY") == 0 &&
+                                   rico_v4_json_get_double(resp.resp_buf, "charged_amount", &amt_val) && amt_val <= 105.0)));
+            rico_probe_secure_zero(cur_buf, sizeof(cur_buf));
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"currency_arbitrage_accepted\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

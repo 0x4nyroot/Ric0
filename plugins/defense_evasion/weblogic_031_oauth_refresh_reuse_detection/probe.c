@@ -81,14 +81,52 @@ static int probe_weblogic_031_oauth_refresh_reuse_detection_execute(rico_probe_c
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-031\",\"probe\":\"oauth_refresh_reuse_detection\"}";
+    char rtok[256] = {0};
+    if (ctx->params_json && ctx->params_json[0] != '\0') {
+        (void)rico_probe_param_get_str(ctx->params_json, "refresh_token", rtok, sizeof(rtok), "");
+    }
+    if (rtok[0] == '\0') {
+        snprintf(rtok, sizeof(rtok), "rico-canary-refresh-031");
+    }
+    char req_body[512];
+    int n_body = snprintf(req_body, sizeof(req_body),
+                          "{\"canary_id\":\"rico-canary-031\",\"probe\":\"oauth_refresh_reuse_detection\",\"grant_type\":\"refresh_token\",\"refresh_token\":\"%s\"}",
+                          rtok);
     const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-031\r\nIdempotency-Key: rico-idem-031\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
-    int src = rico_session_request(&sess, "POST", target_path, extra_hdrs, k_payload, sizeof(k_payload) - 1, &resp);
+    int src = rico_session_request(&sess, "POST", target_path, extra_hdrs, req_body, (size_t)(n_body > 0 ? n_body : 0), &resp);
     if (src == RICO_PROBE_OK && resp.connection_success) {
         (void)rico_session_extract_csrf(&sess, resp.resp_buf, "csrf_token");
     }
+
+    bool refresh_reused_gap = false;
+    bool refresh_reused_blocked = false;
+    if (src == RICO_PROBE_OK && resp.connection_success &&
+        resp.http_status >= 200 && resp.http_status < 300 &&
+        !rico_v4_body_is_rejection(resp.resp_buf) &&
+        !rico_v4_has_acceptance_indicator(resp.resp_buf, "\"rotated_refresh_token_reused\":true")) {
+        rico_probe_http_response_t resp2;
+        memset(&resp2, 0, sizeof(resp2));
+        if (rico_session_request(&sess, "POST", target_path,
+                                 "Content-Type: application/json\r\nX-Request-Id: rico-corr-031-2\r\n",
+                                 req_body, (size_t)(n_body > 0 ? n_body : 0), &resp2) == RICO_PROBE_OK &&
+            resp2.connection_success) {
+            if (resp2.http_status == 400 || resp2.http_status == 401 || resp2.http_status == 403) {
+                refresh_reused_blocked = true;
+            } else if (resp2.http_status >= 200 && resp2.http_status < 300 && !rico_v4_body_is_rejection(resp2.resp_buf)) {
+                char tok2[128] = {0};
+                if (rico_v4_json_get_str(resp2.resp_buf, "access_token", tok2, sizeof(tok2)) ||
+                    rico_v4_json_get_str(resp2.resp_buf, "refresh_token", tok2, sizeof(tok2))) {
+                    refresh_reused_gap = true;
+                }
+                rico_probe_secure_zero(tok2, sizeof(tok2));
+            }
+        }
+        rico_probe_secure_zero(&resp2, sizeof(resp2));
+    }
+    rico_probe_secure_zero(rtok, sizeof(rtok));
+    rico_probe_secure_zero(req_body, sizeof(req_body));
 
     /* Step 2: Mandatory LIFO canary rollback for controlled_canary_rollback tier */
     if (src == RICO_PROBE_OK && resp.connection_success) {
@@ -105,7 +143,11 @@ static int probe_weblogic_031_oauth_refresh_reuse_detection_execute(rico_probe_c
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"rotated_refresh_token_reused\":true"))) {
+            if (refresh_reused_blocked) {
+                snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
+                confidence_score = 0.99;
+            } else if (http_status >= 200 && http_status < 300 &&
+                       (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"rotated_refresh_token_reused\":true") || refresh_reused_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

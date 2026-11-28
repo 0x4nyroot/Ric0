@@ -81,7 +81,7 @@ static int probe_weblogic_047_graphql_persisted_query_enforce_execute(rico_probe
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-047\",\"probe\":\"graphql_persisted_query_enforce\"}";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-047\",\"probe\":\"graphql_persisted_query_enforce\",\"query\":\"{ __typename }\"}";
     const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-047\r\nIdempotency-Key: rico-idem-047\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
@@ -97,7 +97,11 @@ static int probe_weblogic_047_graphql_persisted_query_enforce_execute(rico_probe
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"adhoc_graphql_query_allowed\":true"))) {
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 strstr(resp.resp_buf, "\"data\"") != NULL &&
+                                 strstr(resp.resp_buf, "__typename") != NULL);
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"adhoc_graphql_query_allowed\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

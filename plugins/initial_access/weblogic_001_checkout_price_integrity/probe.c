@@ -105,7 +105,15 @@ static int probe_weblogic_001_checkout_price_integrity_execute(rico_probe_ctx_t 
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"client_price_accepted\":true"))) {
+            double p_total = 0.0, p_amt = 0.0, p_unit = 0.0, p_qty = 0.0;
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 ((rico_v4_json_get_double(resp.resp_buf, "total", &p_total) && p_total <= 0.5) ||
+                                  (rico_v4_json_get_double(resp.resp_buf, "amount", &p_amt) && p_amt <= 0.5) ||
+                                  (rico_v4_json_get_double(resp.resp_buf, "unit_price", &p_unit) && p_unit <= 0.02 &&
+                                   (strstr(resp.resp_buf, "\"order\"") != NULL || strstr(resp.resp_buf, "\"cart\"") != NULL || strstr(resp.resp_buf, "\"subtotal\"") != NULL)) ||
+                                  (rico_v4_json_get_double(resp.resp_buf, "quantity", &p_qty) && p_qty < 0.0)));
+            if ((http_status >= 200 && http_status < 300) &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"client_price_accepted\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

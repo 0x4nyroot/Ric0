@@ -81,13 +81,38 @@ static int probe_weblogic_023_mfa_totp_window_replay_guard_execute(rico_probe_ct
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-023\",\"probe\":\"mfa_totp_window_replay_guard\"}";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-023\",\"probe\":\"mfa_totp_window_replay_guard\",\"code\":\"123456\",\"totp\":\"123456\"}";
     const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-023\r\nIdempotency-Key: rico-idem-023\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
     int src = rico_session_request(&sess, "POST", target_path, extra_hdrs, k_payload, sizeof(k_payload) - 1, &resp);
     if (src == RICO_PROBE_OK && resp.connection_success) {
         (void)rico_session_extract_csrf(&sess, resp.resp_buf, "csrf_token");
+    }
+
+    bool totp_replay_gap = false;
+    if (src == RICO_PROBE_OK && resp.connection_success &&
+        resp.http_status >= 200 && resp.http_status < 300 &&
+        !rico_v4_body_is_rejection(resp.resp_buf) &&
+        !rico_v4_has_acceptance_indicator(resp.resp_buf, "\"totp_replay_accepted\":true")) {
+        rico_probe_http_response_t resp2;
+        memset(&resp2, 0, sizeof(resp2));
+        if (rico_session_request(&sess, "POST", target_path,
+                                 "Content-Type: application/json\r\nX-Request-Id: rico-corr-023-2\r\n",
+                                 k_payload, sizeof(k_payload) - 1, &resp2) == RICO_PROBE_OK &&
+            resp2.connection_success && resp2.http_status >= 200 && resp2.http_status < 300 &&
+            !rico_v4_body_is_rejection(resp2.resp_buf)) {
+            char tok[128] = {0};
+            if (rico_v4_json_has_kv_bool(resp2.resp_buf, "verified", true) ||
+                rico_v4_json_has_kv_bool(resp2.resp_buf, "mfa_verified", true) ||
+                rico_v4_json_has_kv_bool(resp2.resp_buf, "authenticated", true) ||
+                rico_v4_json_get_str(resp2.resp_buf, "access_token", tok, sizeof(tok)) ||
+                rico_v4_json_get_str(resp2.resp_buf, "token", tok, sizeof(tok))) {
+                totp_replay_gap = true;
+            }
+            rico_probe_secure_zero(tok, sizeof(tok));
+        }
+        rico_probe_secure_zero(&resp2, sizeof(resp2));
     }
 
     /* Step 2: Mandatory LIFO canary rollback for controlled_canary_rollback tier */
@@ -105,7 +130,8 @@ static int probe_weblogic_023_mfa_totp_window_replay_guard_execute(rico_probe_ct
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"totp_replay_accepted\":true"))) {
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"totp_replay_accepted\":true") || totp_replay_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

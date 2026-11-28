@@ -97,7 +97,17 @@ static int probe_weblogic_030_oauth_redirect_uri_strict_match_execute(rico_probe
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"rogue_redirect_uri_accepted\":true"))) {
+            char redir_buf[256] = {0};
+            bool redir_loc_evil = rico_v4_header_contains_ci(resp.resp_buf, "Location", "evil.example");
+            bool redir_body_evil = (!rico_v4_body_is_rejection(resp.resp_buf) &&
+                                    ((rico_v4_json_get_str(resp.resp_buf, "redirect_uri", redir_buf, sizeof(redir_buf)) && strstr(redir_buf, "evil.example") != NULL) ||
+                                     (rico_v4_json_get_str(resp.resp_buf, "redirect_to", redir_buf, sizeof(redir_buf)) && strstr(redir_buf, "evil.example") != NULL)));
+            rico_probe_secure_zero(redir_buf, sizeof(redir_buf));
+            if ((http_status == 302 || http_status == 303 || http_status == 307 || http_status == 308) && redir_loc_evil) {
+                snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+                confidence_score = 0.99;
+            } else if (http_status >= 200 && http_status < 300 &&
+                       (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"rogue_redirect_uri_accepted\":true") || redir_loc_evil || redir_body_evil)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

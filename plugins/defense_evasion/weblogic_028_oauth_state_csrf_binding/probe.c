@@ -97,7 +97,16 @@ static int probe_weblogic_028_oauth_state_csrf_binding_execute(rico_probe_ctx_t 
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"unverified_oauth_state_accepted\":true"))) {
+            char tok_buf[128] = {0};
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 (rico_v4_json_get_str(resp.resp_buf, "access_token", tok_buf, sizeof(tok_buf)) ||
+                                  rico_v4_json_get_str(resp.resp_buf, "id_token", tok_buf, sizeof(tok_buf)) ||
+                                  rico_v4_json_has_kv_bool(resp.resp_buf, "linked", true) ||
+                                  rico_v4_json_has_kv_bool(resp.resp_buf, "authenticated", true) ||
+                                  rico_v4_header_contains_ci(resp.resp_buf, "Set-Cookie", "session")));
+            rico_probe_secure_zero(tok_buf, sizeof(tok_buf));
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"unverified_oauth_state_accepted\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

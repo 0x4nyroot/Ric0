@@ -105,7 +105,15 @@ static int probe_weblogic_002_negative_quantity_refund_guard_execute(rico_probe_
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"negative_qty_accepted\":true"))) {
+            double q_val = 0.0, t_val = 0.0, r_val = 0.0, c_val = 0.0;
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 ((rico_v4_json_get_double(resp.resp_buf, "quantity", &q_val) && q_val < 0.0) ||
+                                  (rico_v4_json_get_double(resp.resp_buf, "total", &t_val) && t_val < 0.0) ||
+                                  (rico_v4_json_get_double(resp.resp_buf, "refund_amount", &r_val) && r_val > 0.0) ||
+                                  (rico_v4_json_get_double(resp.resp_buf, "credit", &c_val) && c_val > 0.0) ||
+                                  rico_v4_json_has_kv_bool(resp.resp_buf, "refunded", true)));
+            if ((http_status >= 200 && http_status < 300) &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"negative_qty_accepted\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

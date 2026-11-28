@@ -81,7 +81,7 @@ static int probe_weblogic_024_otp_rate_limit_session_rotation_execute(rico_probe
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-024\",\"probe\":\"otp_rate_limit_session_rotation\"}";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-024\",\"probe\":\"otp_rate_limit_session_rotation\",\"otp\":\"000001\"}";
     const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-024\r\nIdempotency-Key: rico-idem-024\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
@@ -90,14 +90,65 @@ static int probe_weblogic_024_otp_rate_limit_session_rotation_execute(rico_probe
         (void)rico_session_extract_csrf(&sess, resp.resp_buf, "csrf_token");
     }
 
+    bool otp_ratelimit_missing = false;
+    bool otp_ratelimit_triggered = false;
+    if (src == RICO_PROBE_OK && resp.connection_success &&
+        resp.http_status != 404 && resp.http_status != 422 && resp.http_status != 429 &&
+        resp.http_status != 403 && resp.http_status != 405 && resp.http_status != 409 &&
+        !rico_v4_has_acceptance_indicator(resp.resp_buf, "\"otp_ratelimit_bypassed\":true") &&
+        strstr(resp.resp_buf, "\"status\":\"enforced\"") == NULL) {
+        bool looks_like_otp_resp = (strstr(resp.resp_buf, "\"otp\"") != NULL ||
+                                    strstr(resp.resp_buf, "attempts") != NULL ||
+                                    rico_v4_json_has_kv_bool(resp.resp_buf, "valid", false) ||
+                                    rico_v4_json_has_kv_bool(resp.resp_buf, "verified", false));
+        if (looks_like_otp_resp) {
+            int unthrottled = 1;
+            for (int attempt = 2; attempt <= 6; attempt++) {
+                rico_probe_http_response_t r2;
+                memset(&r2, 0, sizeof(r2));
+                char p2[160];
+                snprintf(p2, sizeof(p2),
+                         "{\"canary_id\":\"rico-canary-024\",\"probe\":\"otp_rate_limit_session_rotation\",\"otp\":\"%06d\"}",
+                         attempt);
+                sess.cookie_count = 0; /* simulate session/cookie rotation across attempts */
+                int rc2 = rico_session_request(&sess, "POST", target_path,
+                                               "Content-Type: application/json\r\nX-Request-Id: rico-corr-024-r\r\n",
+                                               p2, strlen(p2), &r2);
+                rico_probe_secure_zero(p2, sizeof(p2));
+                if (rc2 == RICO_PROBE_OK && r2.connection_success) {
+                    if (r2.http_status == 429 ||
+                        strstr(r2.resp_buf, "\"locked\":true") != NULL ||
+                        strstr(r2.resp_buf, "\"blocked\":true") != NULL ||
+                        strstr(r2.resp_buf, "rate_limit") != NULL ||
+                        strstr(r2.resp_buf, "too_many") != NULL) {
+                        otp_ratelimit_triggered = true;
+                        rico_probe_secure_zero(&r2, sizeof(r2));
+                        break;
+                    }
+                    if (r2.http_status == 200 || r2.http_status == 400 || r2.http_status == 401) {
+                        unthrottled++;
+                    }
+                }
+                rico_probe_secure_zero(&r2, sizeof(r2));
+            }
+            if (!otp_ratelimit_triggered && unthrottled >= 6) {
+                otp_ratelimit_missing = true;
+            }
+        }
+    }
+
     rico_session_clear(&sess);
 
     if (src != RICO_PROBE_OK || !resp.connection_success) {
         snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
     } else {
         http_status = resp.http_status;
-        if (!rico_v4_classify_fail_closed_http(http_status, true, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"otp_ratelimit_bypassed\":true"))) {
+        if (otp_ratelimit_triggered) {
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
+            confidence_score = 0.99;
+        } else if (!rico_v4_classify_fail_closed_http(http_status, true, false, verdict, sizeof(verdict))) {
+            if ((http_status == 200 && rico_v4_has_acceptance_indicator(resp.resp_buf, "\"otp_ratelimit_bypassed\":true")) ||
+                otp_ratelimit_missing) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409 || http_status == 429) {

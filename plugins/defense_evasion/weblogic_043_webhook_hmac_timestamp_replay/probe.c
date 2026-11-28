@@ -81,8 +81,8 @@ static int probe_weblogic_043_webhook_hmac_timestamp_replay_execute(rico_probe_c
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-043\",\"probe\":\"webhook_hmac_timestamp_replay\"}";
-    const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-043\r\nIdempotency-Key: rico-idem-043\r\n";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-043\",\"probe\":\"webhook_hmac_timestamp_replay\",\"timestamp\":946684800}";
+    const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-043\r\nIdempotency-Key: rico-idem-043\r\nX-Webhook-Timestamp: 946684800\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
     int src = rico_session_request(&sess, "POST", target_path, extra_hdrs, k_payload, sizeof(k_payload) - 1, &resp);
@@ -97,7 +97,15 @@ static int probe_weblogic_043_webhook_hmac_timestamp_replay_execute(rico_probe_c
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"expired_webhook_timestamp_accepted\":true"))) {
+            char ev_buf[64] = {0};
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 (rico_v4_json_has_kv_bool(resp.resp_buf, "processed", true) ||
+                                  rico_v4_json_has_kv_bool(resp.resp_buf, "received", true) ||
+                                  rico_v4_json_has_kv_bool(resp.resp_buf, "accepted", true) ||
+                                  rico_v4_json_get_str(resp.resp_buf, "event_id", ev_buf, sizeof(ev_buf))));
+            rico_probe_secure_zero(ev_buf, sizeof(ev_buf));
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"expired_webhook_timestamp_accepted\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

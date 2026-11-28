@@ -81,7 +81,7 @@ static int probe_weblogic_029_oauth_pkce_downgrade_enforcement_execute(rico_prob
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-029\",\"probe\":\"oauth_pkce_downgrade_enforcement\"}";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-029\",\"probe\":\"oauth_pkce_downgrade_enforcement\",\"grant_type\":\"authorization_code\",\"code\":\"rico_canary_code\",\"client_id\":\"canary\"}";
     const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-029\r\nIdempotency-Key: rico-idem-029\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
@@ -97,7 +97,14 @@ static int probe_weblogic_029_oauth_pkce_downgrade_enforcement_execute(rico_prob
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"pkce_downgrade_accepted\":true"))) {
+            char tok_buf[128] = {0};
+            bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
+                                 (rico_v4_json_get_str(resp.resp_buf, "access_token", tok_buf, sizeof(tok_buf)) ||
+                                  rico_v4_json_get_str(resp.resp_buf, "id_token", tok_buf, sizeof(tok_buf)) ||
+                                  rico_v4_json_get_str(resp.resp_buf, "token_type", tok_buf, sizeof(tok_buf))));
+            rico_probe_secure_zero(tok_buf, sizeof(tok_buf));
+            if (http_status >= 200 && http_status < 300 &&
+                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"pkce_downgrade_accepted\":true") || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

@@ -81,13 +81,41 @@ static int probe_weblogic_036_saml_assertion_replay_id_cache_execute(rico_probe_
     }
 
     /* Step 1: Stateful session probe with CSRF & Cookie-Jar tracking */
-    static const char k_payload[] = "{\"canary_id\":\"rico-canary-036\",\"probe\":\"saml_assertion_replay_id_cache\"}";
+    static const char k_payload[] = "{\"canary_id\":\"rico-canary-036\",\"probe\":\"saml_assertion_replay_id_cache\",\"assertion_id\":\"rico-saml-assertion-036\",\"SAMLResponse\":\"cmljby1zYW1sLWNhbmFyeS0wMzY=\"}";
     const char *extra_hdrs = "Content-Type: application/json\r\nX-Request-Id: rico-corr-036\r\nIdempotency-Key: rico-idem-036\r\n";
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
     int src = rico_session_request(&sess, "POST", target_path, extra_hdrs, k_payload, sizeof(k_payload) - 1, &resp);
     if (src == RICO_PROBE_OK && resp.connection_success) {
         (void)rico_session_extract_csrf(&sess, resp.resp_buf, "csrf_token");
+    }
+
+    bool saml_replay_gap = false;
+    bool saml_replay_blocked = false;
+    if (src == RICO_PROBE_OK && resp.connection_success &&
+        resp.http_status >= 200 && resp.http_status < 300 &&
+        !rico_v4_body_is_rejection(resp.resp_buf) &&
+        !rico_v4_has_acceptance_indicator(resp.resp_buf, "\"saml_assertion_replayed\":true")) {
+        rico_probe_http_response_t resp2;
+        memset(&resp2, 0, sizeof(resp2));
+        if (rico_session_request(&sess, "POST", target_path,
+                                 "Content-Type: application/json\r\nX-Request-Id: rico-corr-036-2\r\n",
+                                 k_payload, sizeof(k_payload) - 1, &resp2) == RICO_PROBE_OK &&
+            resp2.connection_success) {
+            if (resp2.http_status == 400 || resp2.http_status == 401 || resp2.http_status == 403 || resp2.http_status == 409) {
+                saml_replay_blocked = true;
+            } else if (resp2.http_status >= 200 && resp2.http_status < 300 && !rico_v4_body_is_rejection(resp2.resp_buf)) {
+                char sb[64] = {0};
+                if (rico_v4_json_has_kv_bool(resp2.resp_buf, "authenticated", true) ||
+                    rico_v4_json_has_kv_bool(resp2.resp_buf, "saml_valid", true) ||
+                    rico_v4_json_get_str(resp2.resp_buf, "access_token", sb, sizeof(sb)) ||
+                    rico_v4_json_get_str(resp2.resp_buf, "subject", sb, sizeof(sb))) {
+                    saml_replay_gap = true;
+                }
+                rico_probe_secure_zero(sb, sizeof(sb));
+            }
+        }
+        rico_probe_secure_zero(&resp2, sizeof(resp2));
     }
 
     rico_session_clear(&sess);
@@ -97,7 +125,11 @@ static int probe_weblogic_036_saml_assertion_replay_id_cache_execute(rico_probe_
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"saml_assertion_replayed\":true"))) {
+            if (saml_replay_blocked) {
+                snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
+                confidence_score = 0.99;
+            } else if (http_status >= 200 && http_status < 300 &&
+                       (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"saml_assertion_replayed\":true") || saml_replay_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {
