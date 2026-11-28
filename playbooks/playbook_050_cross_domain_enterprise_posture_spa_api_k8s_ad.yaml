@@ -1,0 +1,49 @@
+schema_version: "1.0"
+playbook_id: "playbook_050"
+name: "Uçtan Uca Çapraz Katman Kurumsal Duruş: SPA → API → K8s → Cloud/AD"
+wave: "Dalga 4 (Faz 26)"
+domain_family: "proto"
+safety_tier: "safe_readonly"
+max_duration_seconds: 240
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "spa_postmessage_origin"
+    probe_id: "client_009"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "api_bfla_endpoint"
+    depends_on: ["spa_postmessage_origin"]
+    when: "nodes.spa_postmessage_origin.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "weblogic_012"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "k8s_rbac_wildcard"
+    depends_on: ["api_bfla_endpoint"]
+    when: "nodes.api_bfla_endpoint.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_002"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "cloud_iam_passrole"
+    depends_on: ["k8s_rbac_wildcard"]
+    when: "nodes.k8s_rbac_wildcard.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "cloud_002"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "ad_adcs_esc1_audit"
+    depends_on: ["cloud_iam_passrole"]
+    when: "nodes.cloud_iam_passrole.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_004"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "elf_binary_hardening"
+    depends_on: ["ad_adcs_esc1_audit"]
+    when: "nodes.ad_adcs_esc1_audit.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_019"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
