@@ -83,6 +83,13 @@ static int probe_weblogic_040_file_upload_exif_metadata_strip_execute(rico_probe
     if (rico_session_init(&sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) != RICO_PROBE_OK) {
         return RICO_PROBE_ERR_FAILED;
     }
+    if (ctx->params_json && ctx->params_json[0] != '\0') {
+        rico_probe_param_get_str(ctx->params_json, "auth_token", sess.auth_bearer, sizeof(sess.auth_bearer), "");
+        char cookie_in[256] = {0};
+        if (rico_probe_param_get_str(ctx->params_json, "cookie", cookie_in, sizeof(cookie_in), "") == RICO_PROBE_OK && cookie_in[0] != '\0') {
+            (void)rico_session_set_cookie(&sess, "rico_session", cookie_in);
+        }
+    }
     int src = rico_session_request(&sess, "POST", target_path, content_type_hdr, (const char *)doc_buf, doc_len, &resp);
     if (src == RICO_PROBE_OK && resp.connection_success) {
         rico_probe_http_response_t rb_resp;
@@ -97,7 +104,7 @@ static int probe_weblogic_040_file_upload_exif_metadata_strip_execute(rico_probe
         snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
     } else {
         http_status = resp.http_status;
-        if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+        if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
             static const char *const k_exif_markers[] = {
                 "\"exif_metadata_retained\":true",
                 "rico-exif-040"
@@ -118,7 +125,9 @@ static int probe_weblogic_040_file_upload_exif_metadata_strip_execute(rico_probe
     }
     rico_probe_secure_zero(&resp, sizeof(resp));
 
+    char esc_host[256];
     char esc_path[768];
+    rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
     char telemetry[1792];
@@ -128,12 +137,13 @@ static int probe_weblogic_040_file_upload_exif_metadata_strip_execute(rico_probe
              "\"sdk_module\":\"rico_doc_builder\",\"safety_tier\":\"controlled_canary_rollback\","
              "\"confidence_score\":%.2f,\"remediation_ref\":\"OWASP-ASVS-v4.0-WEBLOGIC-040\","
              "\"status\":\"EVALUATED\"}",
-             target_host, target_port, esc_path, http_status, verdict, confidence_score);
+             esc_host, target_port, esc_path, http_status, verdict, confidence_score);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Uploaded Image EXIF and GPS Metadata Stripping Audit evaluated: %s", verdict);
     rico_probe_secure_zero(telemetry, sizeof(telemetry));
     rico_probe_secure_zero(esc_path, sizeof(esc_path));
+    rico_probe_secure_zero(esc_host, sizeof(esc_host));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 

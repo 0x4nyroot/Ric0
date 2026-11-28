@@ -109,7 +109,9 @@ static int probe_weblogic_033_jwt_jku_x5u_ssrf_whitelist_execute(rico_probe_ctx_
     }
     rico_probe_secure_zero(&resp, sizeof(resp));
 
+    char esc_host[256];
     char esc_path[768];
+    rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
     char telemetry[1792];
@@ -119,12 +121,13 @@ static int probe_weblogic_033_jwt_jku_x5u_ssrf_whitelist_execute(rico_probe_ctx_
              "\"sdk_module\":\"rico_dns_oast\",\"safety_tier\":\"safe_readonly\","
              "\"confidence_score\":%.2f,\"remediation_ref\":\"OWASP-ASVS-v4.0-WEBLOGIC-033\","
              "\"status\":\"EVALUATED\"}",
-             target_host, target_port, esc_path, http_status, verdict, confidence_score);
+             esc_host, target_port, esc_path, http_status, verdict, confidence_score);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "JWT Header jku and x5u Remote Key Fetch OAST Guard evaluated: %s", verdict);
     rico_probe_secure_zero(telemetry, sizeof(telemetry));
     rico_probe_secure_zero(esc_path, sizeof(esc_path));
+    rico_probe_secure_zero(esc_host, sizeof(esc_host));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 

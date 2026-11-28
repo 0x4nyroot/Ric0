@@ -84,7 +84,7 @@ static int probe_weblogic_056_websocket_message_authz_revocation_execute(rico_pr
     http_status = ws.http_status;
     if (wrc != RICO_PROBE_OK) {
         snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
-    } else if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+    } else if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
         if (ws.handshake_ok && ws.accept_verified) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
             confidence_score = 0.98;
@@ -97,7 +97,9 @@ static int probe_weblogic_056_websocket_message_authz_revocation_execute(rico_pr
         }
     }
 
+    char esc_host[256];
     char esc_path[768];
+    rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
     char telemetry[1792];
@@ -107,12 +109,13 @@ static int probe_weblogic_056_websocket_message_authz_revocation_execute(rico_pr
              "\"sdk_module\":\"rico_probe_ws_exchange\",\"safety_tier\":\"controlled_canary_rollback\","
              "\"confidence_score\":%.2f,\"remediation_ref\":\"OWASP-ASVS-v4.0-WEBLOGIC-056\","
              "\"status\":\"EVALUATED\"}",
-             target_host, target_port, esc_path, http_status, verdict, confidence_score);
+             esc_host, target_port, esc_path, http_status, verdict, confidence_score);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "WebSocket Active Channel Post-Revocation Message AuthZ Guard evaluated: %s", verdict);
     rico_probe_secure_zero(telemetry, sizeof(telemetry));
     rico_probe_secure_zero(esc_path, sizeof(esc_path));
+    rico_probe_secure_zero(esc_host, sizeof(esc_host));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
