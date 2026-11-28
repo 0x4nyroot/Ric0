@@ -300,8 +300,8 @@ def validate_tier3_static_guardrails(probe_c_path: str, manifest_yaml_path: str)
         src = f.read()
 
     # 1. SDK header
-    if "rico_probe.h" not in src:
-        errors.append("Missing mandatory inclusion of 'rico_probe.h'")
+    if "rico_probe.h" not in src and "rico_probe_v4.h" not in src:
+        errors.append("Missing mandatory inclusion of 'rico_probe.h' or 'rico_probe_v4.h'")
 
     # 2. Dynamic path resolution
     if "rico_probe_resolve_http_path" not in src:
@@ -341,6 +341,10 @@ def validate_tier3_static_guardrails(probe_c_path: str, manifest_yaml_path: str)
 
 def compile_probe_to_so(probe_c_path: str, out_so_path: str) -> Tuple[bool, str]:
     """Compile a probe into a temporary shared library for behavioral execution."""
+    extra_srcs: List[str] = []
+    with open(probe_c_path, "r", encoding="utf-8") as f:
+        if "rico_probe_v4.h" in f.read():
+            extra_srcs = sorted(glob.glob(os.path.join(WORKSPACE_ROOT, "plugins/sdk/c/src/v4/*.c")))
     cmd = [
         "gcc",
         "-shared",
@@ -354,6 +358,7 @@ def compile_probe_to_so(probe_c_path: str, out_so_path: str) -> Tuple[bool, str]
         f"-I{SDK_INCLUDE_DIR}",
         probe_c_path,
         SDK_SRC_FILE,
+        *extra_srcs,
         "-o",
         out_so_path,
     ]

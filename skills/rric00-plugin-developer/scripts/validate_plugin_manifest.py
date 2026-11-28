@@ -12,7 +12,7 @@ import sys
 from typing import Any
 import yaml
 
-SUPPORTED_SCHEMA_VERSION = "3.0"
+SUPPORTED_SCHEMA_VERSIONS = {"3.0", "3.1"}
 
 ALLOWED_ROOT_KEYS = {
     "schema_version",
@@ -39,6 +39,8 @@ ALLOWED_METADATA_KEYS = {
     "author",
     "description",
     "category",
+    "domain_family",
+    "execution_layer",
 }
 
 ALLOWED_MITRE_KEYS = {
@@ -60,6 +62,9 @@ ALLOWED_SAFETY_KEYS = {
     "reversibility",
     "impact_level",
     "requires_network",
+    "safety_tier",
+    "requires_scope_flag",
+    "dry_run_supported",
 }
 
 ALLOWED_PARAMETER_KEYS = {
@@ -83,6 +88,7 @@ ALLOWED_CLEANUP_KEYS = {
 ALLOWED_EVIDENCE_KEYS = {
     "expected_keys",
     "sha256_hashing",
+    "fp_fn_calibrated",
 }
 
 FORBIDDEN_PYTHON_CALLS = {
@@ -145,8 +151,8 @@ def validate_manifest_file(file_path: str) -> tuple[bool, list[str]]:
 
         # 2. Schema version check
         schema_version = str(data.get("schema_version", ""))
-        if schema_version != SUPPORTED_SCHEMA_VERSION:
-            errors.append(f"Unsupported schema_version: got '{schema_version}', expected '{SUPPORTED_SCHEMA_VERSION}'")
+        if schema_version not in SUPPORTED_SCHEMA_VERSIONS:
+            errors.append(f"Unsupported schema_version: got '{schema_version}', expected one of {sorted(SUPPORTED_SCHEMA_VERSIONS)}")
 
         # 3. Sub-object validations
         if "metadata" not in data:
@@ -269,9 +275,9 @@ def validate_c_file(file_path: str) -> tuple[bool, list[str]]:
                     if forbidden_call in line:
                         errors.append(f"Line {line_num}: Forbidden call '{forbidden_call}' detected: {reason}")
 
-        # 2. Check for inclusion of rico_probe.h
-        if "rico_probe.h" not in content:
-            errors.append("Missing mandatory inclusion of 'rico_probe.h' SDK header")
+        # 2. Check for inclusion of rico_probe.h or rico_probe_v4.h
+        if "rico_probe.h" not in content and "rico_probe_v4.h" not in content:
+            errors.append("Missing mandatory inclusion of 'rico_probe.h' or 'rico_probe_v4.h' SDK header")
 
         # 3. Check for 5 mandatory lifecycle functions
         for method in MANDATORY_C_LIFECYCLE_METHODS:
