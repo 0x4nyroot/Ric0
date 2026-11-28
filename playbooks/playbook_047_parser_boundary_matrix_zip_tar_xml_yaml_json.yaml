@@ -1,0 +1,49 @@
+schema_version: "1.0"
+playbook_id: "playbook_047"
+name: "Dosya Ayrıştırıcı Sınır Matrisi (ZIP/TAR/XML/YAML/JSON + OAST)"
+wave: "Dalga 4 (Faz 26)"
+domain_family: "proto"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "zip_slip_canary"
+    probe_id: "proto_009"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "zip_bomb_ratio"
+    depends_on: ["zip_slip_canary"]
+    when: "nodes.zip_slip_canary.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_010"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "tar_symlink_canary"
+    depends_on: ["zip_bomb_ratio"]
+    when: "nodes.zip_bomb_ratio.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_011"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "xml_xxe_oast"
+    depends_on: ["tar_symlink_canary"]
+    when: "nodes.tar_symlink_canary.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_012"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "yaml_unsafe_tag"
+    depends_on: ["xml_xxe_oast"]
+    when: "nodes.xml_xxe_oast.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_014"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "json_dup_key_diff"
+    depends_on: ["yaml_unsafe_tag"]
+    when: "nodes.yaml_unsafe_tag.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_015"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
