@@ -73,16 +73,11 @@ static int probe_ad_015_adcs_canary_csr_enrollment_test_execute(rico_probe_ctx_t
     int wrc = rico_ldap_search_paged(target_host, target_port, (uint32_t)timeout_sec * 1000U,
                                      "CN=Enrollment Services,CN=Public Key Services,CN=Services,CN=Configuration", "rico-canary-ad-015", &lres);
     if (wrc == RICO_PROBE_OK && lres.connected) {
-        static const uint8_t k_sd_header[28] = {
-            0x01, 0x00, 0x04, 0x80, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x14, 0x00, 0x00, 0x00, 0x02, 0x00, 0x08, 0x00,
-            0x01, 0x00, 0x00, 0x00
-        };
         bool has_dacl = false;
         uint16_t ace_cnt = 0;
-        if (rico_ldap_parse_sd(k_sd_header, sizeof(k_sd_header), &has_dacl, &ace_cnt) == RICO_PROBE_OK && has_dacl) {
-            protocol_code = lres.result_code + (int)ace_cnt - 1;
+        if (lres.sd_len >= 20U &&
+            rico_ldap_parse_sd(lres.sd_bytes, lres.sd_len, &has_dacl, &ace_cnt) == RICO_PROBE_OK && has_dacl) {
+            protocol_code = lres.result_code + (int)ace_cnt;
         } else {
             protocol_code = lres.result_code;
         }

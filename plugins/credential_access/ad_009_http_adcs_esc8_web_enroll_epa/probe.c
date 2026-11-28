@@ -68,18 +68,7 @@ static int probe_ad_009_http_adcs_esc8_web_enroll_epa_execute(rico_probe_ctx_t *
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    static const uint8_t k_ntlm_type2_sample[48] = {
-        'N','T','L','M','S','S','P',0x00, 0x02,0x00,0x00,0x00, 0x00,0x00,0x00,0x00,
-        0x30,0x00,0x00,0x00, 0x05,0x82,0x89,0xA2, 0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88,
-        0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00, 0x00,0x00,0x00,0x00, 0x30,0x00,0x00,0x00
-    };
-    uint32_t ntlm_flags = 0;
-    bool has_tinfo = false;
-    if (rico_ntlm_parse_challenge(k_ntlm_type2_sample, sizeof(k_ntlm_type2_sample), &ntlm_flags, &has_tinfo) == RICO_PROBE_OK) {
-        protocol_code = (int)(ntlm_flags & 0xFFFFU);
-    }
-
-    /* Fallback HTTP/Gateway evaluation when target is an HTTP ADCS/WinRM/Lab endpoint */
+    /* HTTP/HTTPS ADCS ESC8 Web Enrollment (/certsrv/) NTLM Relay & EPA Audit */
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
         rico_http_session_t sess;
         if (rico_session_init(&sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
@@ -90,9 +79,13 @@ static int probe_ad_009_http_adcs_esc8_web_enroll_epa_execute(rico_probe_ctx_t *
             rico_session_clear(&sess);
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
+                protocol_code = http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-                    if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"adcs_esc8_web_enroll_open\":true")) {
+                    bool cleartext_ntlm = !use_tls && http_status == 401 &&
+                                          rico_v4_header_contains_ci(resp.resp_buf, "WWW-Authenticate", "NTLM");
+                    if ((http_status >= 200 && http_status < 300 &&
+                         rico_v4_has_acceptance_indicator(resp.resp_buf, "\"adcs_esc8_web_enroll_open\":true")) ||
+                        cleartext_ntlm) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.98;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {
