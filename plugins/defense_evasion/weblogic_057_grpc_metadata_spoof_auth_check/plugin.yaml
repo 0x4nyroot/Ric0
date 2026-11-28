@@ -50,6 +50,11 @@ parameters:
     description: "Optional API prefix rewrite (e.g. /api/v1 -> /api)"
     default: ""
     required: false
+  use_tls:
+    type: "boolean"
+    description: "Enable TLS/HTTPS transport"
+    default: false
+    required: false
 cleanup:
   mandatory: true
   action_type: "in_situ"
