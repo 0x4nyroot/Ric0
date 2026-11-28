@@ -21,9 +21,12 @@ function getHeader(headers, name) {
   return '';
 }
 
-function analyzeContent(htmlOrJs, headers, requestedProbeId) {
+function analyzeContent(htmlOrJs, headers, requestedProbeId, targetUrl = '') {
   const findings = [];
-  const text = typeof htmlOrJs === 'string' ? htmlOrJs : '';
+  const locationHdr = getHeader(headers, 'location');
+  const text = (typeof htmlOrJs === 'string' ? htmlOrJs : '') +
+    (locationHdr ? `\n${locationHdr}` : '') +
+    (targetUrl ? `\n${targetUrl}` : '');
   const hiddenRoutes = [];
 
   const patterns = [
@@ -232,7 +235,7 @@ function createSidecarServer() {
             return;
           }
 
-          const { findings, hiddenRoutes } = analyzeContent(fetched.body, fetched.headers, probeId);
+          const { findings, hiddenRoutes } = analyzeContent(fetched.body, fetched.headers, probeId, targetUrl);
           const digest = crypto.createHash('sha256').update(JSON.stringify(findings)).digest('hex');
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({
