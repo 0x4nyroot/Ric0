@@ -43,12 +43,14 @@ static int probe_weblogic_055_websocket_cswsh_origin_enforce_execute(rico_probe_
         use_tls = rico_probe_param_get_bool(ctx->params_json, "use_tls", false);
     }
     if (use_tls) {
+        char esc_host[256];
+        rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
         char telemetry[512];
         snprintf(telemetry, sizeof(telemetry),
                  "{\"target_host\":\"%s\",\"target_port\":%d,\"http_status\":0,"
-                 "\"verdict\":\"UNSUPPORTED_TLS_TRANSPORT\",\"probe_id\":\"plugin-weblogic-055-websocket_cswsh_origin_enforce\\\","
+                 "\"verdict\":\"UNSUPPORTED_TLS_TRANSPORT\",\"probe_id\":\"plugin-weblogic-055-websocket_cswsh_origin_enforce\","
                  "\"confidence_score\":1.00,\"status\":\"EVALUATED\"}",
-                 target_host, target_port);
+                 esc_host, target_port);
         rico_probe_set_telemetry(ctx, telemetry);
         snprintf(ctx->message, sizeof(ctx->message), "TLS transport not supported by raw socket probe; failed closed");
         return RICO_PROBE_ERR_FAILED;

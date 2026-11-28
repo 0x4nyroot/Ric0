@@ -67,27 +67,28 @@ static int probe_weblogic_054_http2_crlf_header_smuggle_guard_execute(rico_probe
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    static const uint8_t k_grpc_empty[1] = { 0x00U };
     rico_probe_h2_response_t h2;
     memset(&h2, 0, sizeof(h2));
-    int hrc = rico_probe_h2_grpc_exchange(target_host, target_port, "POST", target_path, "application/grpc", k_grpc_empty, 0, use_tls, (uint32_t)timeout_sec, &h2);
+    int hrc = rico_probe_h2_security_audit(target_host, target_port, target_path, use_tls, true, false, (uint32_t)timeout_sec, &h2);
     http_status = h2.http_status;
     if (hrc != RICO_PROBE_OK || !h2.connected) {
         snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
     } else if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-        if (h2.response_headers_ok && h2.http_status == 200 && h2.grpc_status == 0) {
-            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
-            confidence_score = 0.98;
-        } else if (http_status == 400 || http_status == 401 || http_status == 403 || h2.goaway_received) {
+        if (h2.goaway_received || http_status == 400 || http_status == 403 || http_status == 421) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
             confidence_score = 0.99;
+        } else if (h2.response_headers_ok && http_status >= 200 && http_status < 300) {
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+            confidence_score = 0.98;
         } else {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
             confidence_score = 0.95;
         }
     }
 
+    char esc_host[256];
     char esc_path[768];
+    rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
     char telemetry[1792];
@@ -97,12 +98,13 @@ static int probe_weblogic_054_http2_crlf_header_smuggle_guard_execute(rico_probe
              "\"sdk_module\":\"rico_probe_h2_grpc_exchange\",\"safety_tier\":\"safe_readonly\","
              "\"confidence_score\":%.2f,\"remediation_ref\":\"OWASP-ASVS-v4.0-WEBLOGIC-054\","
              "\"status\":\"EVALUATED\"}",
-             target_host, target_port, esc_path, http_status, verdict, confidence_score);
+             esc_host, target_port, esc_path, http_status, verdict, confidence_score);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "HTTP/2 HPACK Header Value CRLF Smuggling Rejection Audit evaluated: %s", verdict);
     rico_probe_secure_zero(telemetry, sizeof(telemetry));
     rico_probe_secure_zero(esc_path, sizeof(esc_path));
+    rico_probe_secure_zero(esc_host, sizeof(esc_host));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 
