@@ -253,3 +253,22 @@ func TestPlaybook_LoadPhase25Dalga3Catalog(t *testing.T) {
 		t.Fatalf("expected Dalga 3 playbooks (5 cloud, 4 k8s, 3 cicd), got (%d, %d, %d)", cloudCount, k8sCount, cicdCount)
 	}
 }
+
+func TestPlaybook_LoadPhase26Dalga4Catalog(t *testing.T) {
+	pbs, err := LoadPlaybooksFromDir("../../../playbooks")
+	if err != nil {
+		t.Fatalf("LoadPlaybooksFromDir failed: %v", err)
+	}
+	if len(pbs) < 50 {
+		t.Fatalf("expected at least 50 playbooks (Dalga 1A..4), got %d", len(pbs))
+	}
+	protoCount := 0
+	for _, pb := range pbs {
+		if pb.DomainFamily == "proto" {
+			protoCount++
+		}
+	}
+	if protoCount != 4 {
+		t.Fatalf("expected 4 Dalga 4 proto playbooks (playbook_047..050), got %d", protoCount)
+	}
+}
