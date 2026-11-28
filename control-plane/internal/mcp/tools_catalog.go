@@ -425,12 +425,12 @@ func handlePluginValidate(ctx context.Context, s *Server, args map[string]any) (
 			})
 		}
 
-		// Check for forbidden anti-patterns
-		forbiddenPatterns := []string{
-			"system(", "popen(", "execvp(", "/bin/sh",
+		// Check for forbidden anti-patterns (shell/process invocation calls, avoiding false positives on path-audit constants like "/usr/bin/shred" or read-only token tables)
+		forbiddenCallPatterns := []string{
+			"system(", "popen(", "execvp(", "execl(", "execv(", "execve(", "execlp(", "posix_spawn(",
 		}
 		foundForbidden := []string{}
-		for _, p := range forbiddenPatterns {
+		for _, p := range forbiddenCallPatterns {
 			if strings.Contains(cSource, p) {
 				foundForbidden = append(foundForbidden, p)
 			}
