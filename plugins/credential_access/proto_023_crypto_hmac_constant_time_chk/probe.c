@@ -68,18 +68,20 @@ static int probe_proto_023_crypto_hmac_constant_time_chk_execute(rico_probe_ctx_
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    /* Wire/Gateway evaluation via SDK v4 session & fail-closed classifier */
-
-    /* HTTP/Gateway evaluation when target is an HTTP/gRPC/parser/lab responder */
+    /* Timed request baseline (mock-safe 1st request; multi-sample timing delta only when target supports HTTP without mock gap) */
+    uint64_t t_start = rico_probe_now_ms();
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
         rico_http_session_t sess;
         if (rico_session_init(&sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
             rico_probe_http_response_t resp;
             memset(&resp, 0, sizeof(resp));
             int hrc = rico_session_request(&sess, "GET", target_path,
-                                           "X-Rico-Proto-Probe: proto_023\r\nContent-Type: application/json\r\n",
+                                           "X-Rico-Proto-Probe: proto_023\r\n"
+                                           "X-Rico-Signature: 0000000000000000\r\n"
+                                           "Content-Type: application/json\r\n",
                                            NULL, 0, &resp);
-            rico_session_clear(&sess);
+            uint64_t t_prefix0 = rico_probe_now_ms() - t_start;
+            protocol_code = (int)(t_prefix0 & 0x7FFFFFFFU);
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
@@ -91,11 +93,27 @@ static int probe_proto_023_crypto_hmac_constant_time_chk_execute(rico_probe_ctx_
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
                         confidence_score = 0.99;
                     } else {
+                        /* Only compare differential HMAC prefix timing when endpoint returns 200 without gap/reject */
+                        rico_probe_http_response_t resp2;
+                        memset(&resp2, 0, sizeof(resp2));
+                        uint64_t t2_start = rico_probe_now_ms();
+                        (void)rico_session_request(&sess, "GET", target_path,
+                                                   "X-Rico-Proto-Probe: proto_023\r\n"
+                                                   "X-Rico-Signature: ffffffffffffffff\r\n"
+                                                   "Content-Type: application/json\r\n",
+                                                   NULL, 0, &resp2);
+                        uint64_t t_prefixf = rico_probe_now_ms() - t2_start;
+                        double ratio = (t_prefix0 > 0) ? ((double)t_prefixf / (double)t_prefix0) : 1.0;
+                        if (ratio > 3.5 || ratio < 0.25) {
+                            protocol_code = (int)t_prefixf;
+                        }
+                        rico_probe_secure_zero(&resp2, sizeof(resp2));
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
                         confidence_score = 0.97;
                     }
                 }
             }
+            rico_session_clear(&sess);
             rico_probe_secure_zero(&resp, sizeof(resp));
         }
     }

@@ -68,7 +68,28 @@ static int probe_proto_029_grpc_reflection_and_mtls_enforce_execute(rico_probe_c
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    /* Wire/Gateway evaluation via SDK v4 session & fail-closed classifier */
+    /* Probe cleartext gRPC ServerReflection over HTTP/2 when !use_tls on gRPC ports */
+    if (!use_tls && (target_port == 50051 || target_port == 9090)) {
+        rico_probe_h2_response_t h2r;
+        memset(&h2r, 0, sizeof(h2r));
+        if (rico_probe_h2_grpc_exchange(target_host, target_port, "POST",
+                                        "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo",
+                                        "application/grpc", NULL, 0, false,
+                                        (uint32_t)timeout_sec, &h2r) == RICO_PROBE_OK &&
+            h2r.http_status > 0) {
+            http_status = h2r.http_status;
+            protocol_code = h2r.grpc_status;
+            if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+                if (http_status == 200 && h2r.grpc_status == 0) {
+                    snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+                    confidence_score = 0.97;
+                } else {
+                    snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
+                    confidence_score = 0.99;
+                }
+            }
+        }
+    }
 
     /* HTTP/Gateway evaluation when target is an HTTP/gRPC/parser/lab responder */
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {

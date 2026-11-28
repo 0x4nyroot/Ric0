@@ -68,7 +68,44 @@ static int probe_proto_022_crypto_cbc_padding_oracle_diff_execute(rico_probe_ctx
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    /* Wire/Gateway evaluation via SDK v4 session & fail-closed classifier */
+    /* Differential HTTP padding-oracle check (baseline valid vs tampered PKCS#7 ciphertext block) */
+    if (!use_tls) {
+        char req_base[1024], req_t[1024], req_f[1024];
+        int nb = snprintf(req_base, sizeof(req_base),
+                          "GET %s HTTP/1.1\r\nHost: %s:%d\r\nX-Rico-Proto-Probe: proto_022\r\n"
+                          "X-Cipher-Token: AAAAAAAAAAAAAAAA\r\nConnection: close\r\n\r\n",
+                          target_path, target_host, target_port);
+        int nt = snprintf(req_t, sizeof(req_t),
+                          "GET %s HTTP/1.1\r\nHost: %s:%d\r\nX-Rico-Proto-Probe: proto_022\r\n"
+                          "X-Cipher-Token: AAAAAAAAAAAAAAAB\r\nConnection: close\r\n\r\n",
+                          target_path, target_host, target_port);
+        int nf = snprintf(req_f, sizeof(req_f),
+                          "GET %s HTTP/1.1\r\nHost: %s:%d\r\nX-Rico-Proto-Probe: proto_022\r\n"
+                          "X-Cipher-Token: BBBBBBBBBBBBBBB0\r\nConnection: close\r\n\r\n",
+                          target_path, target_host, target_port);
+        if (nb > 0 && nt > 0 && nf > 0) {
+            rico_probe_diff_result_t dres;
+            memset(&dres, 0, sizeof(dres));
+            int drc = rico_probe_differential_http_audit(target_host, target_port,
+                                                         req_base, (size_t)nb,
+                                                         req_t, (size_t)nt,
+                                                         req_f, (size_t)nf,
+                                                         (uint32_t)timeout_sec, &dres);
+            if (drc == RICO_PROBE_OK && dres.base_status > 0) {
+                http_status = dres.base_status;
+                protocol_code = dres.false_status;
+                if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+                    if (dres.differential_confirmed && (dres.true_status == 500 || dres.false_status == 500)) {
+                        snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+                        confidence_score = 0.95;
+                    }
+                }
+            }
+        }
+        rico_probe_secure_zero(req_base, sizeof(req_base));
+        rico_probe_secure_zero(req_t, sizeof(req_t));
+        rico_probe_secure_zero(req_f, sizeof(req_f));
+    }
 
     /* HTTP/Gateway evaluation when target is an HTTP/gRPC/parser/lab responder */
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {

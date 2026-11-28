@@ -68,23 +68,36 @@ static int probe_proto_018_asn1_der_ber_noncanonical_chk_execute(rico_probe_ctx_
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    /* Wire/Gateway evaluation via SDK v4 session & fail-closed classifier */
+    /* Build & self-verify non-canonical long-form DER TLV (0x82 0x00 0x03 for length=3) and transmit */
+    static const uint8_t k_noncanon_ber[7] = { 0x30, 0x82, 0x00, 0x03, 0x02, 0x01, 0x2A };
+    rico_asn1_tlv_t self_chk;
+    if (rico_asn1_parse_tlv(k_noncanon_ber, sizeof(k_noncanon_ber), &self_chk) == RICO_PROBE_OK &&
+        self_chk.non_canonical_der) {
+        protocol_code = 1;
+    }
 
-    /* HTTP/Gateway evaluation when target is an HTTP/gRPC/parser/lab responder */
+    /* HTTP/Gateway evaluation sending non-canonical DER/BER bytes */
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
         rico_http_session_t sess;
         if (rico_session_init(&sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
             rico_probe_http_response_t resp;
             memset(&resp, 0, sizeof(resp));
             int hrc = rico_session_request(&sess, "POST", target_path,
-                                           "X-Rico-Proto-Probe: proto_018\r\nContent-Type: application/json\r\n",
-                                           "{\"canary\":\"rico-proto-canary\"}", 29, &resp);
+                                           "X-Rico-Proto-Probe: proto_018\r\n"
+                                           "X-Rico-ASN1-Hex: 3082000302012a\r\n"
+                                           "Content-Type: application/pkcs7-mime\r\n",
+                                           (const char *)k_noncanon_ber, sizeof(k_noncanon_ber), &resp);
             rico_session_clear(&sess);
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+                    static const char *const k_asn1_markers[] = {
+                        "\"asn1_noncanonical_accepted\":true",
+                        "\"ber_decoded\":true"
+                    };
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"asn1_noncanonical_accepted\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"asn1_noncanonical_accepted\":true") ||
+                         rico_v4_body_contains_any(resp.resp_buf, k_asn1_markers, 2U))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.99;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 407 || http_status == 415 || http_status == 425) {

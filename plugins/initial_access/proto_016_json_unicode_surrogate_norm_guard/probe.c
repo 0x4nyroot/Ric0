@@ -68,23 +68,28 @@ static int probe_proto_016_json_unicode_surrogate_norm_guard_execute(rico_probe_
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    /* Wire/Gateway evaluation via SDK v4 session & fail-closed classifier */
-
-    /* HTTP/Gateway evaluation when target is an HTTP/gRPC/parser/lab responder */
+    /* Send unpaired UTF-16 JSON surrogate canary to test parser rejection/normalization */
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
+        static const char k_surrogate_json[] = "{\"user\":\"rico_\\ud800_canary\",\"canary\":\"proto-016\"}";
         rico_http_session_t sess;
         if (rico_session_init(&sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
             rico_probe_http_response_t resp;
             memset(&resp, 0, sizeof(resp));
             int hrc = rico_session_request(&sess, "POST", target_path,
                                            "X-Rico-Proto-Probe: proto_016\r\nContent-Type: application/json\r\n",
-                                           "{\"canary\":\"rico-proto-canary\"}", 29, &resp);
+                                           k_surrogate_json, sizeof(k_surrogate_json) - 1U, &resp);
             rico_session_clear(&sess);
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
+                protocol_code = http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+                    static const char *const k_surr_markers[] = {
+                        "\"json_surrogate_desync_detected\":true",
+                        "\"user\":\"rico_"
+                    };
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"json_surrogate_desync_detected\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"json_surrogate_desync_detected\":true") ||
+                         rico_v4_body_contains_any(resp.resp_buf, k_surr_markers, 2U))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.99;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 407 || http_status == 415 || http_status == 425) {
