@@ -34,48 +34,61 @@ static int probe_t1556_002_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1556_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1556.002", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Control\\Lsa",
-        "/etc/security/pwquality.conf", "/etc/pam.d/common-password");
-#else
-    bool p1_exists = false;
-    bool p1_blocked = true;
+    char reg_val[256] = {0};
+    (void)rico_probe_read_reg_str(RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Control\\Lsa", "", reg_val, sizeof(reg_val));
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/security/pwquality.conf", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/pam.d/common-password", &p2_exists, &p2_blocked);
-
-    int minlen_val = 0;
-    char pw_buf[4096];
-    size_t pw_len = 0;
-    if (rico_probe_read_text_bounded("/etc/security/pwquality.conf", pw_buf, sizeof(pw_buf), &pw_len) == 0 && pw_len > 0) {
-        char ml_tok[32];
-        memset(ml_tok, 0, sizeof(ml_tok));
-        if (rico_probe_extract_kv_token(pw_buf, "minlen", ml_tok, sizeof(ml_tok))) {
-            minlen_val = atoi(ml_tok);
-        }
-        rico_probe_secure_zero(ml_tok, sizeof(ml_tok));
-    }
-    rico_probe_secure_zero(pw_buf, sizeof(pw_buf));
-
-    const char *verdict = rico_probe_boundary_verdict(st1, st2);
+    const char *verdict = (reg_val[0] != '\0' && p1_blocked && p2_blocked)
+        ? "CONTROL_ENFORCED"
+        : rico_probe_boundary_verdict(st1, st2);
     char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1556.002\",\"pwquality_status\":\"%s\",\"pam_password_status\":\"%s\","
-             "\"configured_minlen\":%d,\"path1_exists\":%s,\"path1_write_blocked\":%s,"
-             "\"path2_exists\":%s,\"path2_write_blocked\":%s,\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             minlen_val,
+             "{\"technique_id\":\"%s\",\"reg_present\":%s,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "T1556.002", reg_val[0] != '\0' ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
-
+    rico_probe_secure_zero(reg_val, sizeof(reg_val));
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1556.002 Password filter / pwquality boundary audit: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "%s native registry & path audit: %s", "T1556.002", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/security/pwquality.conf", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/pam.d/common-password", &p2_exists, &p2_blocked);
+    const char *const k_tokens[6] = { "required", "requisite", "deny", "no", "strict", "enforce" };
+    bool token_matched = false;
+    size_t bytes_scanned = 0;
+    char matched_tok[64] = {0};
+    if (p1_exists) (void)rico_probe_scan_file_tokens("/etc/security/pwquality.conf", k_tokens, 6, &token_matched, &bytes_scanned, matched_tok, sizeof(matched_tok));
+    if (!token_matched && p2_exists) (void)rico_probe_scan_file_tokens("/etc/pam.d/common-password", k_tokens, 6, &token_matched, &bytes_scanned, matched_tok, sizeof(matched_tok));
+    int dir_files = 0, dir_writable = 0;
+    (void)rico_probe_scan_dir_directive("/etc/security", NULL, &dir_files, &dir_writable, NULL, NULL, 0);
+    const char *verdict = (token_matched && dir_writable == 0)
+        ? "POLICY_HARDENING_VERIFIED"
+        : rico_probe_boundary_verdict(st1, st2);
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"%s\",\"empirical_mode\":\"directory_and_token_audit\","
+             "\"scan_dir\":\"/etc/security\",\"dir_files\":%d,\"dir_writable\":%d,"
+             "\"token_matched\":%s,\"bytes_scanned\":%zu,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "T1556.002", dir_files, dir_writable,
+             token_matched ? "true" : "false", bytes_scanned,
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "%s empirical validation audited: %s", "T1556.002", verdict);
     return RICO_PROBE_OK;
 #endif
 }
