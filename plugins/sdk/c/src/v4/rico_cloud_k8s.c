@@ -126,6 +126,45 @@ static void v4_hmac_sha256(const uint8_t *key, size_t key_len, const uint8_t *ms
     rico_probe_secure_zero(opad, sizeof(opad));
 }
 
+void rico_v4_sha256_init(rico_v4_sha256_ctx_t *ctx) {
+    if (!ctx) return;
+    v4_sha256_init((v4_sha256_t *)ctx);
+}
+
+void rico_v4_sha256_update(rico_v4_sha256_ctx_t *ctx, const uint8_t *data, size_t len) {
+    if (!ctx || !data || len == 0) return;
+    v4_sha256_update((v4_sha256_t *)ctx, data, len);
+}
+
+void rico_v4_sha256_final(rico_v4_sha256_ctx_t *ctx, uint8_t digest[32]) {
+    if (!ctx || !digest) return;
+    v4_sha256_final((v4_sha256_t *)ctx, digest);
+}
+
+void rico_v4_sha256(const uint8_t *data, size_t len, uint8_t digest[32]) {
+    if (!digest) return;
+    v4_sha256_t c;
+    v4_sha256_init(&c);
+    if (data && len > 0) {
+        v4_sha256_update(&c, data, len);
+    }
+    v4_sha256_final(&c, digest);
+    rico_probe_secure_zero(&c, sizeof(c));
+}
+
+void rico_v4_hmac_sha256(
+    const uint8_t *key,
+    size_t key_len,
+    const uint8_t *msg,
+    size_t msg_len,
+    uint8_t out[32])
+{
+    if (!out) return;
+    static const uint8_t k_empty = 0;
+    v4_hmac_sha256(key ? key : &k_empty, key ? key_len : 0,
+                   msg ? msg : &k_empty, msg ? msg_len : 0, out);
+}
+
 static void v4_bytes_to_hex(const uint8_t *in, size_t len, char *out) {
     static const char hx[] = "0123456789abcdef";
     for (size_t i = 0; i < len; i++) {

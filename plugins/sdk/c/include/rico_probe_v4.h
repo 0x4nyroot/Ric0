@@ -81,6 +81,42 @@ bool rico_v4_body_contains_any(
     size_t count
 );
 
+/** Returns pointer to HTTP response body (after header CRLFCRLF) or start if headers absent. */
+const char *rico_v4_http_body(const char *resp_buf);
+
+/** True if response body indicates a domain/application-level rejection or error. */
+bool rico_v4_body_is_rejection(const char *resp_buf);
+
+/** Extracts a JSON string value for exact key from HTTP response body. */
+bool rico_v4_json_get_str(
+    const char *resp_buf,
+    const char *key,
+    char *out,
+    size_t out_cap
+);
+
+/** Extracts a numeric JSON value for exact key from HTTP response body. */
+bool rico_v4_json_get_double(
+    const char *resp_buf,
+    const char *key,
+    double *out_val
+);
+
+/** True if HTTP response body contains exact JSON key with boolean true/false value. */
+bool rico_v4_json_has_kv_bool(
+    const char *resp_buf,
+    const char *key,
+    bool expected
+);
+
+/** Extracts the trimmed value of the first matching HTTP response header. */
+bool rico_v4_header_extract(
+    const char *resp_buf,
+    const char *header_name,
+    char *out,
+    size_t out_cap
+);
+
 /** Real HTTP proxy CONNECT probe (RFC 9110) against host:port -> dest_host:dest_port. */
 int rico_v4_http_connect_audit(
     const char *proxy_host,
@@ -604,6 +640,105 @@ int rico_oast_poll_cp(
     uint32_t timeout_sec,
     bool *interaction_observed_out
 );
+
+/* ============================================================================
+ * MODULE 10: PURE-C11 TLS 1.3 STATIC TRANSPORT (v4/rico_tls13_static.c)
+ * ============================================================================ */
+
+typedef struct {
+    uint32_t state[8];
+    uint64_t count;
+    uint8_t buf[64];
+} rico_v4_sha256_ctx_t;
+
+void rico_v4_sha256_init(rico_v4_sha256_ctx_t *ctx);
+
+void rico_v4_sha256_update(
+    rico_v4_sha256_ctx_t *ctx,
+    const uint8_t *data,
+    size_t len
+);
+
+void rico_v4_sha256_final(
+    rico_v4_sha256_ctx_t *ctx,
+    uint8_t digest[32]
+);
+
+void rico_v4_sha256(
+    const uint8_t *data,
+    size_t len,
+    uint8_t digest[32]
+);
+
+void rico_v4_hmac_sha256(
+    const uint8_t *key,
+    size_t key_len,
+    const uint8_t *msg,
+    size_t msg_len,
+    uint8_t out[32]
+);
+
+typedef struct {
+    int sock;
+    bool handshake_ok;
+    bool closed;
+    uint8_t c_ap_key[32];
+    uint8_t c_ap_iv[12];
+    uint64_t c_ap_seq;
+    uint8_t s_ap_key[32];
+    uint8_t s_ap_iv[12];
+    uint64_t s_ap_seq;
+    char selected_alpn[64];
+    uint8_t rx_buf[16640];
+    size_t rx_off;
+    size_t rx_len;
+} rico_v4_tls13_conn_t;
+
+int rico_v4_tls13_connect(
+    int sock,
+    const char *server_name,
+    const uint8_t *alpn_wire,
+    size_t alpn_len,
+    rico_v4_tls13_conn_t *conn,
+    char *err_out,
+    size_t err_cap
+);
+
+int rico_v4_tls13_write(
+    rico_v4_tls13_conn_t *conn,
+    const uint8_t *data,
+    size_t len
+);
+
+int rico_v4_tls13_read(
+    rico_v4_tls13_conn_t *conn,
+    uint8_t *out,
+    size_t out_cap
+);
+
+void rico_v4_tls13_close(rico_v4_tls13_conn_t *conn);
+
+int rico_v4_tls13_http_exchange(
+    int sock,
+    const char *target_host,
+    const char *http_req,
+    size_t req_len,
+    rico_probe_http_response_t *out_resp
+);
+
+void *rico_v4_tls13_open_handle(
+    int sock,
+    const char *server_name,
+    const uint8_t *alpn_wire,
+    size_t alpn_len,
+    char *alpn_out,
+    size_t alpn_cap,
+    char *err_out,
+    size_t err_cap
+);
+int rico_v4_tls13_handle_write(void *handle, const void *buf, int len);
+int rico_v4_tls13_handle_read(void *handle, void *buf, int len);
+void rico_v4_tls13_handle_free(void *handle);
 
 #ifdef __cplusplus
 }

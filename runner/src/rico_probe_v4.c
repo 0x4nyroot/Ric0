@@ -7,3 +7,4 @@
 #include "../../plugins/sdk/c/src/v4/rico_cloud_k8s.c"
 #include "../../plugins/sdk/c/src/v4/rico_doc_builder.c"
 #include "../../plugins/sdk/c/src/v4/rico_dns_oast.c"
+#include "../../plugins/sdk/c/src/v4/rico_tls13_static.c"
