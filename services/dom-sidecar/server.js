@@ -185,6 +185,44 @@ function fetchTarget(targetUrl, authHeader, cookieHeader, timeoutMs) {
   });
 }
 
+async function fetchSameOriginScripts(html, baseUrl, authHdr, cookieHdr, timeoutMs) {
+  if (!html || typeof html !== 'string') return '';
+  let parsedBase;
+  try {
+    parsedBase = new URL(baseUrl);
+  } catch (e) {
+    return '';
+  }
+  const scriptSrcs = [];
+  const re = /<script\b[^>]*\bsrc\s*=\s*['"]([^'"]+)['"]/gi;
+  let m;
+  while ((m = re.exec(html)) !== null && scriptSrcs.length < 8) {
+    const raw = m[1].trim();
+    if (!raw || raw.startsWith('data:') || raw.startsWith('javascript:')) continue;
+    try {
+      const resolved = new URL(raw, parsedBase);
+      if (resolved.origin === parsedBase.origin && !scriptSrcs.includes(resolved.toString())) {
+        scriptSrcs.push(resolved.toString());
+      }
+    } catch (e) {
+      // ignore invalid script URL
+    }
+  }
+  if (scriptSrcs.length === 0) return '';
+  const fetchedBodies = [];
+  for (const sUrl of scriptSrcs) {
+    try {
+      const res = await fetchTarget(sUrl, authHdr, cookieHdr, Math.min(timeoutMs || 4000, 4000));
+      if (res.http_status >= 200 && res.http_status < 300 && res.body) {
+        fetchedBodies.push(`\n/* bundle: ${sUrl} */\n${res.body.slice(0, 524288)}`);
+      }
+    } catch (e) {
+      // keep scanning remaining bundles if one fails
+    }
+  }
+  return fetchedBodies.join('\n');
+}
+
 function createSidecarServer() {
   return http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/healthz') {
@@ -235,7 +273,8 @@ function createSidecarServer() {
             return;
           }
 
-          const { findings, hiddenRoutes } = analyzeContent(fetched.body, fetched.headers, probeId, targetUrl);
+          const bundleText = await fetchSameOriginScripts(fetched.body, targetUrl, authHdr, payload.cookie || '', 4000);
+          const { findings, hiddenRoutes } = analyzeContent(fetched.body + bundleText, fetched.headers, probeId, targetUrl);
           const digest = crypto.createHash('sha256').update(JSON.stringify(findings)).digest('hex');
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({

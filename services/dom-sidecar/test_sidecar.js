@@ -17,6 +17,21 @@ async function runTests() {
       res.end('rate limited');
       return;
     }
+    if (req.url === '/assets/bundle.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript' });
+      res.end('const cfg = { api: "/api/v1/internal/billing", key: "AKIAIOSFODNN7EXAMPLE" };');
+      return;
+    }
+    if (req.url === '/bundle-only') {
+      res.writeHead(200, {
+        'Content-Type': 'text/html',
+        'Content-Security-Policy': "default-src 'self'; object-src 'none'; frame-ancestors 'none'",
+        'X-Frame-Options': 'DENY',
+        'Cross-Origin-Resource-Policy': 'same-origin'
+      });
+      res.end('<html><body><div id="root"></div><script src="/assets/bundle.js"></script></body></html>');
+      return;
+    }
     if (req.url === '/hardened') {
       res.writeHead(200, {
         'Content-Type': 'text/html',
@@ -112,6 +127,14 @@ async function runTests() {
     assert.strictEqual(r009.json.verdict, 'CONTROL_GAP_CONFIRMED');
     assert.strictEqual(r009.json.findings_count, 1);
     assert.strictEqual(r009.json.findings[0].probe_id, 'client_009');
+
+    // 6. Same-origin external <script src="/assets/bundle.js"> bundle fetching & scanning
+    const rBundle = await postAudit({ target_host: '127.0.0.1', target_port: spaPort, entry_path: '/bundle-only', probe_id: 'client_010' });
+    assert.strictEqual(rBundle.status, 200);
+    assert.strictEqual(rBundle.json.verdict, 'CONTROL_GAP_CONFIRMED');
+    assert.strictEqual(rBundle.json.findings_count, 1);
+    assert.strictEqual(rBundle.json.findings[0].probe_id, 'client_010');
+    assert.ok(rBundle.json.evidence.hidden_routes.includes('/api/v1/internal/billing'));
 
     console.log('✓ All Phase 22 DOM/JS Sidecar 30-probe tests passed.');
   } finally {
