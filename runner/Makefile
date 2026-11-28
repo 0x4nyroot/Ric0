@@ -107,19 +107,19 @@ $(OBJ_DIR)/%.o: src/%.c | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc src/probe_catalog_weblogic.inc src/probe_catalog_client.inc src/probe_catalog_ad.inc src/probe_catalog_net.inc src/probe_catalog_cloud.inc src/probe_catalog_k8s.inc src/probe_catalog_cicd.inc ../plugins/sdk/c/include/rico_probe.h ../plugins/sdk/c/include/rico_probe_v4.h | $(BUILD_DIR)
+$(OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc src/probe_catalog_weblogic.inc src/probe_catalog_client.inc src/probe_catalog_ad.inc src/probe_catalog_net.inc src/probe_catalog_cloud.inc src/probe_catalog_k8s.inc src/probe_catalog_cicd.inc src/probe_catalog_proto.inc ../plugins/sdk/c/include/rico_probe.h ../plugins/sdk/c/include/rico_probe_v4.h | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(ASAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc src/probe_catalog_weblogic.inc src/probe_catalog_client.inc src/probe_catalog_ad.inc src/probe_catalog_net.inc src/probe_catalog_cloud.inc src/probe_catalog_k8s.inc src/probe_catalog_cicd.inc ../plugins/sdk/c/include/rico_probe.h ../plugins/sdk/c/include/rico_probe_v4.h | $(BUILD_DIR)
+$(ASAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc src/probe_catalog_weblogic.inc src/probe_catalog_client.inc src/probe_catalog_ad.inc src/probe_catalog_net.inc src/probe_catalog_cloud.inc src/probe_catalog_k8s.inc src/probe_catalog_cicd.inc src/probe_catalog_proto.inc ../plugins/sdk/c/include/rico_probe.h ../plugins/sdk/c/include/rico_probe_v4.h | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CC) $(ASAN_CFLAGS) -c $< -o $@
 
-$(CLANG_ASAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc src/probe_catalog_weblogic.inc src/probe_catalog_client.inc src/probe_catalog_ad.inc src/probe_catalog_net.inc src/probe_catalog_cloud.inc src/probe_catalog_k8s.inc src/probe_catalog_cicd.inc ../plugins/sdk/c/include/rico_probe.h ../plugins/sdk/c/include/rico_probe_v4.h | $(BUILD_DIR)
+$(CLANG_ASAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc src/probe_catalog_weblogic.inc src/probe_catalog_client.inc src/probe_catalog_ad.inc src/probe_catalog_net.inc src/probe_catalog_cloud.inc src/probe_catalog_k8s.inc src/probe_catalog_cicd.inc src/probe_catalog_proto.inc ../plugins/sdk/c/include/rico_probe.h ../plugins/sdk/c/include/rico_probe_v4.h | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CLANG_BIN) $(CLANG_ASAN_CFLAGS) -c $< -o $@
 
-$(CLANG_UBSAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc src/probe_catalog_weblogic.inc src/probe_catalog_client.inc src/probe_catalog_ad.inc src/probe_catalog_net.inc src/probe_catalog_cloud.inc src/probe_catalog_k8s.inc src/probe_catalog_cicd.inc ../plugins/sdk/c/include/rico_probe.h ../plugins/sdk/c/include/rico_probe_v4.h | $(BUILD_DIR)
+$(CLANG_UBSAN_OBJ_DIR)/probe_catalog_all.o: src/probe_catalog_all.c src/probe_catalog_batch6.inc src/probe_catalog_appsec.inc src/probe_catalog_weblogic.inc src/probe_catalog_client.inc src/probe_catalog_ad.inc src/probe_catalog_net.inc src/probe_catalog_cloud.inc src/probe_catalog_k8s.inc src/probe_catalog_cicd.inc src/probe_catalog_proto.inc ../plugins/sdk/c/include/rico_probe.h ../plugins/sdk/c/include/rico_probe_v4.h | $(BUILD_DIR)
 	@mkdir -p $(dir $@)
 	$(CLANG_BIN) $(CLANG_UBSAN_CFLAGS) -c $< -o $@
 

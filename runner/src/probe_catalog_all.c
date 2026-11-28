@@ -549,6 +549,9 @@ static const rico_probe_def_t s_probe_t1082 = {
 #include "probe_catalog_k8s.inc"
 #include "probe_catalog_cicd.inc"
 
+/* 30 Phase 26 (Wave 4) Binary, Parser, Crypto & Advanced Protocol Probes */
+#include "probe_catalog_proto.inc"
+
 void rico_probe_catalog_register_all(void) {
     probe_engine_register(&s_probe_t1082);
     probe_engine_register(&g_probe_t1190_waf_sqli);
@@ -961,4 +964,7 @@ void rico_probe_catalog_register_all(void) {
     register_cloud_probes();
     register_k8s_probes();
     register_cicd_probes();
+
+    /* 30 Phase 26 (Wave 4) Binary, Parser, Crypto & Advanced Protocol Probes */
+    register_proto_probes();
 }
