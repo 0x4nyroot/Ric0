@@ -74,11 +74,17 @@ cd control-plane && go run ./cmd/rico evidence list --limit 20
 
 ---
 
-## 3. Katalog Sınırı ve Güvenli İcra İlkeleri
+## 3. Katalog Sınırı, Rico MCP (25 Araç) ve 50 DAG Playbook
 
-1. **Yalnızca Doğrulanmış Katalog:** Operatör yalnızca `plugins/` dizininde kayıtlı 69 adet MITRE ATT&CK eklentisini kullanabilir.
-2. **Serbest Kod/Payload Üretmeme:** Operatör hiçbir koşulda katalog dışı rastgele bash/powershell betiği, base64 payload veya yeni ağ hedefi üretemez.
-3. **Parametre Sınırları:** Eklenti parametreleri manifestteki `parameters` şemasına harfiyen uymalıdır. Sınır dışı değerler (`min`/`max` ihlali) reddedilir.
+1. **Doğrulanmış Katalog (1,193 Saf C11 Probu + 50 DAG Playbook):** Operatör `plugins/` dizininde kayıtlı **1,193** saf C11 doğrulama probunu (`472` MITRE ATT&CK + `400` AppSec + `320` Faz 21–26 alan probu + `1` temel sistem probu) ve `playbooks/playbook_001..050_*.yaml` DAG senaryolarını kullanır.
+   - **8 Alan Ailesi (`domain_family`):** `weblogic` (60), `client` (30), `ad` (55), `net` (35), `cloud` (45), `k8s` (40), `cicd` (25), `proto` (30).
+   - **Çift Kademeli Güvenlik (`safety_tier`):** Varsayılan `safe_readonly`; `controlled_canary_rollback` probları için Ed25519 Scope Token içinde `allow_controlled_mutation: true` zorunludur.
+2. **Rico MCP Araçları (25 Araç):**
+   - Katalog & Keşif: `rico_plugin_catalog`, `rico_recommend_probes`, `rico_plugin_info`, `rico_plugin_validate`, `rico_discover_endpoints`, `rico_skills_list`.
+   - İcra & DAG Playbook: `rico_execute_probe`, `rico_campaign_create`, `rico_campaign_run`, `rico_playbook_list`, `rico_playbook_run`, `rico_oast_status`, `rico_dom_audit`.
+   - Kapsam, Kanıt & Küme: `rico_scope_generate_token`, `rico_scope_inspect`, `rico_scope_validate`, `rico_evidence_list`, `rico_evidence_verify`, `rico_detection_correlate`, `rico_server_status`, `rico_cluster_status`, `rico_db_status`, `rico_runner_status`, `rico_workflow_run`.
+3. **Serbest Kod/Payload Üretmeme:** Operatör hiçbir koşulda katalog dışı rastgele bash/powershell betiği, base64 payload veya yeni ağ hedefi üretemez.
+4. **Parametre Sınırları & Fail-Closed HTTP Kalibrasyonu:** Eklenti parametreleri manifestteki `parameters` şemasına uymalıdır; `404` (`ENDPOINT_NOT_FOUND_404`), `429` (`RATE_LIMITED_429`) ve `422` (`SCHEMA_VALIDATION_REJECTED_422`) yanıtları asla açık/zafiyet olarak raporlanamaz.
 
 ---
 

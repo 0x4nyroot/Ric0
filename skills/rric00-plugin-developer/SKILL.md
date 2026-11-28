@@ -1,6 +1,6 @@
 ---
 name: rric00-plugin-developer
-description: "Autonomous Rric00 security validation plugin developer skill. Guides AI models and developers in authoring deterministic, zero-residue MITRE ATT&CK validation plugins adhering to Schema Version 3.0 and the 5-phase Python SDK lifecycle without hallucinations."
+description: "Autonomous Rric00 security validation plugin developer skill. Guides AI models and developers in authoring deterministic, zero-residue MITRE ATT&CK and domain-family native C11 validation plugins adhering to Schema Version 3.1 and C11 SDK v4 (rico_probe_v4.h) without mocks or stubs."
 ---
 
 # 🛠️ Rric00 Plugin Developer (Eklenti Geliştirici Yeteneği)
