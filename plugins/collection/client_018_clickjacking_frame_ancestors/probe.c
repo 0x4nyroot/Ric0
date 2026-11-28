@@ -90,7 +90,15 @@ static int probe_client_018_clickjacking_frame_ancestors_execute(rico_probe_ctx_
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status >= 200 && http_status < 400 && (strstr(resp.resp_buf, "frame-ancestors *") != NULL || rico_v4_has_acceptance_indicator(resp.resp_buf, "\"clickjacking_exposed\":true"))) {
+            bool is_html = rico_v4_header_contains_ci(resp.resp_buf, "Content-Type", "text/html") ||
+                           strstr(resp.resp_buf, "<html") != NULL || strstr(resp.resp_buf, "<!DOCTYPE") != NULL;
+            bool has_xfo = rico_v4_has_header_ci(resp.resp_buf, "X-Frame-Options");
+            bool has_fa = rico_v4_header_contains_ci(resp.resp_buf, "Content-Security-Policy", "frame-ancestors");
+            bool wild_fa = rico_v4_header_contains_ci(resp.resp_buf, "Content-Security-Policy", "frame-ancestors *") ||
+                           strstr(resp.resp_buf, "frame-ancestors *") != NULL;
+            if (http_status >= 200 && http_status < 400 &&
+                (wild_fa || (is_html && !has_xfo && !has_fa) ||
+                 rico_v4_has_acceptance_indicator(resp.resp_buf, "\"clickjacking_exposed\":true"))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

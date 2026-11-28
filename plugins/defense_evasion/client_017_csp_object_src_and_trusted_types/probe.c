@@ -90,7 +90,12 @@ static int probe_client_017_csp_object_src_and_trusted_types_execute(rico_probe_
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status >= 200 && http_status < 400 && (strstr(resp.resp_buf, "object-src *") != NULL || rico_v4_has_acceptance_indicator(resp.resp_buf, "\"csp_trusted_types_missing\":true"))) {
+            bool has_csp = rico_v4_has_header_ci(resp.resp_buf, "Content-Security-Policy");
+            bool wild_obj = rico_v4_header_contains_ci(resp.resp_buf, "Content-Security-Policy", "object-src *") ||
+                            strstr(resp.resp_buf, "object-src *") != NULL;
+            bool missing_tt = has_csp && !rico_v4_header_contains_ci(resp.resp_buf, "Content-Security-Policy", "require-trusted-types-for");
+            if (http_status >= 200 && http_status < 400 &&
+                (wild_obj || missing_tt || rico_v4_has_acceptance_indicator(resp.resp_buf, "\"csp_trusted_types_missing\":true"))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

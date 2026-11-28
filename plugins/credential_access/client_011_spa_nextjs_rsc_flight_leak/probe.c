@@ -90,7 +90,11 @@ static int probe_client_011_spa_nextjs_rsc_flight_leak_execute(rico_probe_ctx_t 
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status >= 200 && http_status < 400 && (strstr(resp.resp_buf, "\"__NEXT_DATA__\":{\"secretKey\":") != NULL || rico_v4_has_acceptance_indicator(resp.resp_buf, "\"nextjs_rsc_leak\":true"))) {
+            bool rsc_stream = rico_v4_header_contains_ci(resp.resp_buf, "Content-Type", "text/x-component") &&
+                              (strstr(resp.resp_buf, "secret") != NULL || strstr(resp.resp_buf, "token") != NULL);
+            if (http_status >= 200 && http_status < 400 &&
+                (rsc_stream || strstr(resp.resp_buf, "\"__NEXT_DATA__\":{\"secretKey\":") != NULL ||
+                 rico_v4_has_acceptance_indicator(resp.resp_buf, "\"nextjs_rsc_leak\":true"))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

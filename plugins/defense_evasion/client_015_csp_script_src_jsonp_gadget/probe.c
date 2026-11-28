@@ -90,7 +90,12 @@ static int probe_client_015_csp_script_src_jsonp_gadget_execute(rico_probe_ctx_t
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status >= 200 && http_status < 400 && (strstr(resp.resp_buf, "script-src https://cdnjs.cloudflare.com") != NULL || rico_v4_has_acceptance_indicator(resp.resp_buf, "\"csp_jsonp_gadget\":true"))) {
+            bool weak_script = rico_v4_header_contains_ci(resp.resp_buf, "Content-Security-Policy", "unsafe-inline") ||
+                               rico_v4_header_contains_ci(resp.resp_buf, "Content-Security-Policy", "unsafe-eval") ||
+                               rico_v4_header_contains_ci(resp.resp_buf, "Content-Security-Policy", "cdnjs.cloudflare.com") ||
+                               strstr(resp.resp_buf, "script-src https://cdnjs.cloudflare.com") != NULL;
+            if (http_status >= 200 && http_status < 400 &&
+                (weak_script || rico_v4_has_acceptance_indicator(resp.resp_buf, "\"csp_jsonp_gadget\":true"))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

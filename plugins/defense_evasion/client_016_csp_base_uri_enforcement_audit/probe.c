@@ -90,7 +90,11 @@ static int probe_client_016_csp_base_uri_enforcement_audit_execute(rico_probe_ct
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status >= 200 && http_status < 400 && (strstr(resp.resp_buf, "script-src 'strict-dynamic'; default-src *") != NULL || rico_v4_has_acceptance_indicator(resp.resp_buf, "\"csp_base_uri_missing\":true"))) {
+            bool has_csp = rico_v4_has_header_ci(resp.resp_buf, "Content-Security-Policy");
+            bool missing_base_uri = has_csp && !rico_v4_header_contains_ci(resp.resp_buf, "Content-Security-Policy", "base-uri");
+            if (http_status >= 200 && http_status < 400 &&
+                (missing_base_uri || strstr(resp.resp_buf, "script-src 'strict-dynamic'; default-src *") != NULL ||
+                 rico_v4_has_acceptance_indicator(resp.resp_buf, "\"csp_base_uri_missing\":true"))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {
