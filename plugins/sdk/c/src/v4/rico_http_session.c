@@ -331,3 +331,153 @@ void rico_session_clear(rico_http_session_t *sess) {
     if (!sess) return;
     rico_probe_secure_zero(sess, sizeof(*sess));
 }
+
+const uint8_t *rico_v4_find_bytes(
+    const uint8_t *haystack,
+    size_t hay_len,
+    const uint8_t *needle,
+    size_t ndl_len)
+{
+    if (!haystack || !needle || ndl_len == 0 || hay_len < ndl_len) {
+        return NULL;
+    }
+    for (size_t i = 0; i <= hay_len - ndl_len; i++) {
+        if (haystack[i] == needle[0] && memcmp(haystack + i, needle, ndl_len) == 0) {
+            return haystack + i;
+        }
+    }
+    return NULL;
+}
+
+static size_t v4_http_header_block_len(const char *resp_buf) {
+    if (!resp_buf) return 0;
+    const char *sep = strstr(resp_buf, "\r\n\r\n");
+    if (sep) return (size_t)(sep - resp_buf);
+    const char *lsep = strstr(resp_buf, "\n\n");
+    if (lsep) return (size_t)(lsep - resp_buf);
+    return strlen(resp_buf);
+}
+
+static const char *v4_find_header_value_line(
+    const char *resp_buf,
+    size_t hdr_block_len,
+    const char *header_name,
+    size_t *val_len_out)
+{
+    if (!resp_buf || !header_name || header_name[0] == '\0') return NULL;
+    size_t hlen = strlen(header_name);
+    size_t i = 0;
+    while (i < hdr_block_len) {
+        size_t line_start = i;
+        size_t line_end = line_start;
+        while (line_end < hdr_block_len && resp_buf[line_end] != '\n' && resp_buf[line_end] != '\r') {
+            line_end++;
+        }
+        size_t line_len = line_end - line_start;
+        if (line_len > hlen + 1U &&
+            v4_strncaseeq(resp_buf + line_start, header_name, hlen) &&
+            resp_buf[line_start + hlen] == ':') {
+            const char *val = resp_buf + line_start + hlen + 1U;
+            size_t vlen = line_len - (hlen + 1U);
+            while (vlen > 0 && (*val == ' ' || *val == '\t')) {
+                val++;
+                vlen--;
+            }
+            if (val_len_out) *val_len_out = vlen;
+            return val;
+        }
+        i = line_end;
+        while (i < hdr_block_len && (resp_buf[i] == '\r' || resp_buf[i] == '\n')) i++;
+    }
+    return NULL;
+}
+
+static bool v4_contains_ci_span(const char *hay, size_t hay_len, const char *needle) {
+    if (!hay || !needle || needle[0] == '\0') return false;
+    size_t nlen = strlen(needle);
+    if (hay_len < nlen) return false;
+    for (size_t i = 0; i <= hay_len - nlen; i++) {
+        if (v4_strncaseeq(hay + i, needle, nlen)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool rico_v4_has_header_ci(const char *resp_buf, const char *header_name) {
+    if (!resp_buf || !header_name) return false;
+    size_t hdr_len = v4_http_header_block_len(resp_buf);
+    return v4_find_header_value_line(resp_buf, hdr_len, header_name, NULL) != NULL;
+}
+
+bool rico_v4_header_contains_ci(
+    const char *resp_buf,
+    const char *header_name,
+    const char *substr)
+{
+    if (!resp_buf || !header_name || !substr || substr[0] == '\0') return false;
+    size_t hdr_len = v4_http_header_block_len(resp_buf);
+    size_t hlen = strlen(header_name);
+    size_t i = 0;
+    while (i < hdr_len) {
+        size_t line_start = i;
+        size_t line_end = line_start;
+        while (line_end < hdr_len && resp_buf[line_end] != '\n' && resp_buf[line_end] != '\r') {
+            line_end++;
+        }
+        size_t line_len = line_end - line_start;
+        if (line_len > hlen + 1U &&
+            v4_strncaseeq(resp_buf + line_start, header_name, hlen) &&
+            resp_buf[line_start + hlen] == ':') {
+            if (v4_contains_ci_span(resp_buf + line_start + hlen + 1U,
+                                    line_len - (hlen + 1U), substr)) {
+                return true;
+            }
+        }
+        i = line_end;
+        while (i < hdr_len && (resp_buf[i] == '\r' || resp_buf[i] == '\n')) i++;
+    }
+    return false;
+}
+
+bool rico_v4_body_contains_any(
+    const char *resp_buf,
+    const char *const needles[],
+    size_t count)
+{
+    if (!resp_buf || !needles || count == 0) return false;
+    for (size_t i = 0; i < count; i++) {
+        if (needles[i] && needles[i][0] != '\0' && strstr(resp_buf, needles[i]) != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int rico_v4_http_connect_audit(
+    const char *proxy_host,
+    int proxy_port,
+    const char *dest_host,
+    int dest_port,
+    uint32_t timeout_ms,
+    rico_probe_http_response_t *out_resp)
+{
+    if (!proxy_host || proxy_host[0] == '\0' || proxy_port <= 0 || proxy_port > 65535 ||
+        !dest_host || dest_host[0] == '\0' || dest_port <= 0 || dest_port > 65535 || !out_resp) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    if (v4_has_ctrl_or_crlf(proxy_host) || v4_has_ctrl_or_crlf(dest_host)) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    char req[512];
+    int n = snprintf(req, sizeof(req),
+                     "CONNECT %s:%d HTTP/1.1\r\n"
+                     "Host: %s:%d\r\n"
+                     "Connection: close\r\n\r\n",
+                     dest_host, dest_port, dest_host, dest_port);
+    if (n <= 0 || (size_t)n >= sizeof(req)) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    uint32_t tsec = timeout_ms ? ((timeout_ms + 999U) / 1000U) : 3U;
+    return rico_probe_http_exchange_len(proxy_host, proxy_port, req, (size_t)n, tsec, out_resp);
+}

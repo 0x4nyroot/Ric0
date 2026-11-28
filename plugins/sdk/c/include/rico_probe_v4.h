@@ -47,6 +47,44 @@ bool rico_v4_has_acceptance_indicator(
     const char *probe_specific_key
 );
 
+/** Portable byte-needle finder (zero GNU memmem dependency for MinGW/C11). */
+const uint8_t *rico_v4_find_bytes(
+    const uint8_t *haystack,
+    size_t hay_len,
+    const uint8_t *needle,
+    size_t ndl_len
+);
+
+/** Case-insensitive HTTP response header presence check (searches header block only). */
+bool rico_v4_has_header_ci(
+    const char *resp_buf,
+    const char *header_name
+);
+
+/** Case-insensitive HTTP header value substring check (searches named header line(s)). */
+bool rico_v4_header_contains_ci(
+    const char *resp_buf,
+    const char *header_name,
+    const char *substr
+);
+
+/** Case-sensitive substring search for any candidate needle in response buffer. */
+bool rico_v4_body_contains_any(
+    const char *resp_buf,
+    const char *const needles[],
+    size_t count
+);
+
+/** Real HTTP proxy CONNECT probe (RFC 9110) against host:port -> dest_host:dest_port. */
+int rico_v4_http_connect_audit(
+    const char *proxy_host,
+    int proxy_port,
+    const char *dest_host,
+    int dest_port,
+    uint32_t timeout_ms,
+    rico_probe_http_response_t *out_resp
+);
+
 /* ============================================================================
  * MODULE 1: STATEFUL HTTP SESSION & CSRF JAR (v4/rico_http_session.c)
  * ============================================================================ */
@@ -163,6 +201,10 @@ typedef struct {
     bool signing_required;
     bool epa_enforced;
     bool anonymous_allowed;
+    size_t sd_len;
+    uint8_t sd_bytes[512];
+    bool has_attr_value;
+    char matched_attr[256];
     char root_dse_nc[256];
     char diagnostic_msg[256];
 } rico_ldap_audit_result_t;
@@ -335,6 +377,44 @@ int rico_http3_quic_probe(
     bool *quic_replied_out
 );
 
+int rico_tls_probe_alpn(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    const char *alpn_proto,
+    bool *alpn_negotiated_out,
+    bool *tls_ok_out
+);
+
+int rico_mqtt_probe_unauth(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    bool *connack_ok_out
+);
+
+int rico_coap_probe_wellknown(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    bool *replied_out
+);
+
+int rico_modbus_probe_fc03(
+    const char *host,
+    int port,
+    uint8_t unit_id,
+    uint32_t timeout_ms,
+    bool *fc03_ok_out
+);
+
+int rico_opcua_probe_hello(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    bool *ack_ok_out
+);
+
 /* ============================================================================
  * MODULE 7: CLOUD SigV4 / OAuth2 / K8s API HELPER (v4/rico_cloud_k8s.c)
  * ============================================================================ */
@@ -348,6 +428,20 @@ int rico_aws_sigv4_sign(
     const char *method,
     const char *canonical_uri,
     const char *canonical_query,
+    const char *payload_sha256_hex,
+    char *auth_header_out,
+    size_t auth_cap
+);
+
+/** Splits full_path ("/uri?query") at '?' and signs canonical URI + query via rico_aws_sigv4_sign. */
+int rico_aws_sigv4_sign_url_path(
+    const char *access_key,
+    const char *secret_key,
+    const char *region,
+    const char *service,
+    const char *amz_date,
+    const char *method,
+    const char *full_path,
     const char *payload_sha256_hex,
     char *auth_header_out,
     size_t auth_cap
@@ -423,6 +517,15 @@ int rico_multipart_build(
     const uint8_t *file_data,
     size_t file_len,
     uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/** Builds a POSIX ustar TAR archive (1024+512 bytes) containing a symlink entry (typeflag='2'). */
+int rico_tar_build_symlink_canary(
+    const char *link_name,
+    const char *link_target,
+    uint8_t *out_tar,
     size_t out_cap,
     size_t *out_len
 );
