@@ -19,6 +19,16 @@ static void test_fail_closed_http_classifier(void) {
 
     assert(rico_v4_classify_fail_closed_http(401, false, true, verdict, sizeof(verdict)));
     assert(strcmp(verdict, RICO_VERDICT_AUTH_REQUIRED_401) == 0);
+
+    /* Ensure generic API JSON keys no longer trigger false positives */
+    assert(!rico_v4_has_acceptance_indicator("{\"ok\":true,\"success\":true,\"accepted\":true,\"updated\":true}", "\"specific_gap\":true"));
+    assert(rico_v4_has_acceptance_indicator("{\"specific_gap\":true}", "\"specific_gap\":true"));
+    assert(rico_v4_has_acceptance_indicator("{\"control_gap\":true}", "\"specific_gap\":true"));
+    assert(!rico_v4_has_acceptance_indicator("{\"control_gap\":false,\"specific_gap\":true}", "\"specific_gap\":true"));
+
+    assert(!rico_v4_has_caller_auth("{\"target_host\":\"127.0.0.1\"}"));
+    assert(rico_v4_has_caller_auth("{\"auth_token\":\"tok123\"}"));
+    assert(rico_v4_has_caller_auth("{\"cookie\":\"sid=xyz\"}"));
 }
 
 static void test_session_and_csrf_jar(void) {

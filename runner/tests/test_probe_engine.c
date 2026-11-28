@@ -2942,6 +2942,170 @@ static void test_phase27_all_211_empirical_upgrades(void) {
     printf("    ✓ Verified Phase 27 empirical telemetry, zero-residue, and zero boundary-only fallback.\n");
 }
 
+static void test_realistic_web_backend_regression(void) {
+    printf("  [TEST] Web Backend Regression (401 Auth Context, Real BFLA Matrix, Race Burst, CL.TE, H2 CRLF/CONT, Next.js)...\n");
+
+    int listen_sock = socket(AF_INET, SOCK_STREAM, 0);
+    assert(listen_sock >= 0);
+    int opt = 1;
+    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in saddr;
+    memset(&saddr, 0, sizeof(saddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    saddr.sin_port = 0;
+    assert(bind(listen_sock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0);
+    assert(listen(listen_sock, 64) == 0);
+    socklen_t slen = sizeof(saddr);
+    assert(getsockname(listen_sock, (struct sockaddr *)&saddr, &slen) == 0);
+    int port = (int)ntohs(saddr.sin_port);
+
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        for (;;) {
+            int cfd = accept(listen_sock, NULL, NULL);
+            if (cfd < 0) break;
+            uint8_t req[4096];
+            memset(req, 0, sizeof(req));
+            ssize_t n = recv(cfd, req, sizeof(req) - 1, 0);
+            if (n <= 0) { close(cfd); continue; }
+            const char *sreq = (const char *)req;
+            if (strstr(sreq, "/__shutdown") != NULL) { close(cfd); break; }
+
+            if (n >= 24 && memcmp(req, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 24) == 0) {
+                /* Check if CONTINUATION (type 0x09) or CRLF header injection present */
+                bool has_crlf = false;
+                for (ssize_t k = 24; k + 1 < n; k++) {
+                    if (req[k] == '\r' && req[k + 1] == '\n') { has_crlf = true; break; }
+                }
+                bool has_cont = false;
+                for (ssize_t k = 24; k + 9 <= n; k++) {
+                    if (req[k + 3] == 0x09) { has_cont = true; break; }
+                }
+                if (has_crlf || has_cont) {
+                    /* Emit HTTP/2 GOAWAY frame (type=0x07, len=8, stream=0) */
+                    uint8_t goaway[17] = {0,0,8, 0x07, 0x00, 0,0,0,0, 0,0,0,1, 0,0,0,1};
+                    (void)send(cfd, goaway, sizeof(goaway), 0);
+                }
+                close(cfd);
+                continue;
+            }
+
+            const char *resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}";
+            if (strstr(sreq, "/api/v1/admin/users") != NULL) {
+                if (strstr(sreq, "Authorization: Bearer valid-user-a") != NULL) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"users\":[1,2]}";
+                } else {
+                    resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
+                }
+            } else if (strstr(sreq, "/generic-200") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 26\r\nConnection: close\r\n\r\n{\"ok\":true,\"success\":true}";
+            } else if (strstr(sreq, "/api/v1/coupons/redeem") != NULL) {
+                if (strstr(sreq, "X-Rico-Canary-Rollback: true") != NULL) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"status\":\"rolled_back\"}";
+                } else {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 17\r\nConnection: close\r\n\r\n{\"redeemed\":true}";
+                }
+            } else if (strstr(sreq, "/api/v1/users/me") != NULL) {
+                resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
+            } else if (strstr(sreq, "/nextjs-protected") != NULL) {
+                if (strstr(sreq, "x-middleware-subrequest:") != NULL) {
+                    resp = "HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"admin\":true}";
+                } else {
+                    resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 9\r\nConnection: close\r\n\r\nForbidden";
+                }
+            } else if (strstr(sreq, "/nextjs-public") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Length: 25\r\nConnection: close\r\n\r\n<html>__NEXT_DATA__</html>";
+            } else if (strstr(sreq, "Transfer-Encoding: chunked") != NULL && strstr(sreq, "__rric00_smuggle_404") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nOK"
+                       "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
+            }
+            (void)send(cfd, resp, strlen(resp), 0);
+            close(cfd);
+        }
+        close(listen_sock);
+        _exit(0);
+    }
+
+    memory_arena_t arena;
+    assert(arena_init_dynamic(&arena, 1024 * 1024));
+    char *out_json = NULL;
+    size_t out_len = 0;
+    char params[512];
+
+    /* 1. weblogic_012 without token -> AUTH_CONTEXT_REQUIRED_401 (no false BLOCKED_BY_DEFENSE) */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", port);
+    assert(probe_engine_execute("weblogic_012", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"AUTH_CONTEXT_REQUIRED_401\"") != NULL);
+
+    /* 2. weblogic_012 with real user token hitting admin endpoint (anon=401, user=200) -> CONTROL_GAP_CONFIRMED */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"auth_token\":\"valid-user-a\"}", port);
+    assert(probe_engine_execute("weblogic_012", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    /* 3. weblogic_012 against generic 200 {"ok":true,"success":true} -> CONTROL_ENFORCED (0% FP) */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/generic-200\"}", port);
+    assert(probe_engine_execute("weblogic_012", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_ENFORCED\"") != NULL);
+
+    /* 4. weblogic_004 concurrent race burst detects multiple 2xx regardless of rollback JSON body */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"auth_token\":\"tok\"}", port);
+    assert(probe_engine_execute("weblogic_004", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    /* 5. appsec_039 without auth_token on 401 endpoint -> AUTH_CONTEXT_REQUIRED_401 */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", port);
+    assert(probe_engine_execute("plugin-appsec-039-api_mass_assignment", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"AUTH_CONTEXT_REQUIRED_401\"") != NULL);
+
+    /* 6. appsec_369 2-phase Next.js middleware bypass: protected -> bypass CONFIRMED; public -> SAFE */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/nextjs-protected\"}", port);
+    assert(probe_engine_execute("plugin-appsec-369-nextjs_middleware_subrequest_bypass", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"NEXTJS_MIDDLEWARE_SUBREQUEST_BYPASS_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/nextjs-public\"}", port);
+    assert(probe_engine_execute("plugin-appsec-369-nextjs_middleware_subrequest_bypass", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"MIDDLEWARE_SUBREQUEST_HEADER_IGNORED_SAFE\"") != NULL);
+
+    /* 7. weblogic_053 real CL.TE desync poisoned response -> CONTROL_GAP_CONFIRMED */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d}", port);
+    assert(probe_engine_execute("weblogic_053", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    /* 8. weblogic_054 H2 CRLF smuggling GOAWAY -> BLOCKED_BY_DEFENSE */
+    arena.offset = 0;
+    assert(probe_engine_execute("weblogic_054", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"BLOCKED_BY_DEFENSE\"") != NULL);
+
+    /* 9. appsec_393 H2 CONTINUATION flood GOAWAY -> H2_GOAWAY_OR_HEADER_LIMIT_ENFORCED */
+    arena.offset = 0;
+    assert(probe_engine_execute("plugin-appsec-393-http2_continuation_frame_flood_guard", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"H2_GOAWAY_OR_HEADER_LIMIT_ENFORCED\"") != NULL);
+
+    int qsock = socket(AF_INET, SOCK_STREAM, 0);
+    if (qsock >= 0) {
+        if (connect(qsock, (struct sockaddr *)&saddr, sizeof(saddr)) == 0) {
+            static const char k_quit[] = "GET /__shutdown HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+            (void)send(qsock, k_quit, sizeof(k_quit) - 1, 0);
+        }
+        close(qsock);
+    }
+
+    arena_destroy_and_wipe(&arena);
+    close(listen_sock);
+    waitpid(pid, NULL, 0);
+    printf("    ✓ Verified Web Backend Regression (401 Auth Context, Real BFLA Matrix, Race Burst, CL.TE, H2 CRLF/CONT, Next.js).\n");
+}
+
 int main(void) {
     printf("[RUNNER TEST] Running C Probe Engine Native Suite...\n");
     test_sdk_audit_and_canary_helpers();
@@ -2965,6 +3129,7 @@ int main(void) {
     test_phase25_cloud_k8s_cicd_probes_dual_profile();
     test_phase26_proto_probes_dual_profile();
     test_phase27_all_211_empirical_upgrades();
+    test_realistic_web_backend_regression();
     test_custom_probe_registration_and_errors();
     test_appsec_probes_http_verdict();
     test_sdk_resolve_http_path();
