@@ -39,13 +39,19 @@ bool rico_v4_classify_fail_closed_http(
 
 /**
  * Checks an HTTP 2xx response body for positive control-gap acceptance
- * indicators (probe-specific key, real-world acceptance JSON keys, or
- * test-harness marker) while rejecting explicit enforcement/error markers.
+ * indicators (probe-specific key or explicit control_gap:true marker)
+ * while rejecting explicit enforcement/error markers.
  */
 bool rico_v4_has_acceptance_indicator(
     const char *resp_buf,
     const char *probe_specific_key
 );
+
+/**
+ * Returns true if the caller supplied any real authentication context
+ * (auth_token, auth_token_b, auth_header, cookie, cookie_b) in params_json.
+ */
+bool rico_v4_has_caller_auth(const char *params_json);
 
 /** Portable byte-needle finder (zero GNU memmem dependency for MinGW/C11). */
 const uint8_t *rico_v4_find_bytes(
@@ -161,6 +167,10 @@ typedef struct {
     int statuses[RICO_V4_MAX_MATRIX_ROLES][RICO_V4_MAX_MATRIX_ENDPOINTS];
     bool gap_detected;
     bool fail_closed_triggered;
+    bool has_caller_auth;
+    bool auth_bypass_detected;
+    bool all_roles_unauth_401;
+    char sample_body[512];
     char verdict[64];
     char summary[256];
 } rico_authz_matrix_result_t;
@@ -173,6 +183,18 @@ int rico_authz_matrix_run(
     const rico_authz_role_t roles[RICO_V4_MAX_MATRIX_ROLES],
     const char *const endpoints[],
     size_t endpoint_count,
+    rico_authz_matrix_result_t *out_res
+);
+
+int rico_authz_matrix_run_with_key(
+    const char *target_host,
+    int target_port,
+    bool use_tls,
+    uint32_t timeout_sec,
+    const rico_authz_role_t roles[RICO_V4_MAX_MATRIX_ROLES],
+    const char *const endpoints[],
+    size_t endpoint_count,
+    const char *probe_specific_key,
     rico_authz_matrix_result_t *out_res
 );
 

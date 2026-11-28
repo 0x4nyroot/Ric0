@@ -92,25 +92,15 @@ bool rico_v4_has_acceptance_indicator(
     if (strstr(resp_buf, "\"control_gap\":true") != NULL) {
         return true;
     }
-    static const char *const k_accept_keys[] = {
-        "\"accepted\":true",
-        "\"success\":true",
-        "\"ok\":true",
-        "\"applied\":true",
-        "\"updated\":true",
-        "\"bypassed\":true",
-        "\"issued\":true",
-        "\"refunded\":true",
-        "\"completed\":true",
-        "\"is_admin\":true",
-        "\"role\":\"admin\""
-    };
-    for (size_t i = 0; i < sizeof(k_accept_keys) / sizeof(k_accept_keys[0]); i++) {
-        if (strstr(resp_buf, k_accept_keys[i]) != NULL) {
-            return true;
-        }
-    }
     return false;
+}
+
+bool rico_v4_has_caller_auth(const char *params_json) {
+    if (!params_json || params_json[0] == '\0') {
+        return false;
+    }
+    return rico_probe_has_auth_context(params_json, false) ||
+           rico_probe_has_auth_context(params_json, true);
 }
 
 int rico_session_init(
@@ -316,9 +306,10 @@ int rico_session_request(
     size_t total_len = (size_t)hdr_len + body_len;
     req_buf[total_len] = '\0';
 
-    int rc = sess->use_tls
-        ? rico_probe_https_exchange(sess->target_host, sess->target_port, req_buf, sess->timeout_sec, out_resp)
-        : rico_probe_http_exchange_len(sess->target_host, sess->target_port, req_buf, total_len, sess->timeout_sec, out_resp);
+    int rc = rico_probe_http_exchange_ex(sess->target_host, sess->target_port,
+                                         req_buf, total_len,
+                                         sess->use_tls, true,
+                                         sess->timeout_sec, out_resp);
 
     rico_probe_secure_zero(req_buf, sizeof(req_buf));
     if (rc == RICO_PROBE_OK) {
