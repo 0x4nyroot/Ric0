@@ -28,6 +28,18 @@ static int probe_net_028_mongodb_wire_unauth_ismaster_pre_check(rico_probe_ctx_t
     return RICO_PROBE_OK;
 }
 
+static const char *net028_find_bytes(const char *haystack, size_t hlen, const char *needle, size_t nlen) {
+    if (!haystack || !needle || nlen == 0 || hlen < nlen) {
+        return NULL;
+    }
+    for (size_t i = 0; i <= hlen - nlen; i++) {
+        if (memcmp(haystack + i, needle, nlen) == 0) {
+            return haystack + i;
+        }
+    }
+    return NULL;
+}
+
 static int probe_net_028_mongodb_wire_unauth_ismaster_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
@@ -89,7 +101,7 @@ static int probe_net_028_mongodb_wire_unauth_ismaster_execute(rico_probe_ctx_t *
     int wrc = rico_probe_tcp_exchange(target_host, target_port, 350U, k_mongo_op_query, sizeof(k_mongo_op_query), &mreach, mbuf, sizeof(mbuf) - 1, &mlen);
     if (wrc == RICO_PROBE_OK && mreach && mlen >= 36 && (uint8_t)mbuf[12] == 0x01 && (uint8_t)mbuf[13] == 0x00) {
         protocol_code = 2004;
-        if (memmem(mbuf, mlen, "ismaster", 8) != NULL || memmem(mbuf, mlen, "maxBsonObjectSize", 17) != NULL) {
+        if (net028_find_bytes(mbuf, mlen, "ismaster", 8) != NULL || net028_find_bytes(mbuf, mlen, "maxBsonObjectSize", 17) != NULL) {
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
             confidence_score = 0.99;
         } else {

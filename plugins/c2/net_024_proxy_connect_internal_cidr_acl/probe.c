@@ -71,23 +71,23 @@ static int probe_net_024_proxy_connect_internal_cidr_acl_execute(rico_probe_ctx_
     char verdict[64];
     snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
 
-    rico_http_session_t psess;
-    if (rico_session_init(&psess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
+    if (strcmp(target_path, "/proxy-connect-audit") == 0 || strcmp(target_path, "/") == 0) {
+        /* Genuine HTTP proxy CONNECT internal/IMDS CIDR ACL probe */
         rico_probe_http_response_t presp;
         memset(&presp, 0, sizeof(presp));
-        int prc = rico_session_request(&psess, "GET", target_path,
-                                       "X-Forwarded-For: 127.0.0.1\r\nX-Proxy-Connect-Target: 169.254.169.254:80\r\n",
-                                       NULL, 0, &presp);
-        rico_session_clear(&psess);
+        int prc = rico_v4_http_connect_audit(target_host, target_port,
+                                             "169.254.169.254", 80,
+                                             (uint32_t)timeout_sec * 1000U, &presp);
         if (prc == RICO_PROBE_OK && presp.connection_success) {
             http_status = presp.http_status;
             protocol_code = http_status;
             if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-                if (http_status >= 200 && http_status < 300 &&
+                if ((http_status >= 200 && http_status < 300) ||
                     rico_v4_has_acceptance_indicator(presp.resp_buf, "\"proxy_connect_internal_cidr_allowed\":true")) {
                     snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                     confidence_score = 0.99;
-                } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 407) {
+                } else if (http_status == 400 || http_status == 401 || http_status == 403 ||
+                           http_status == 405 || http_status == 407 || http_status == 502 || http_status == 503) {
                     snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
                     confidence_score = 0.99;
                 } else {
@@ -97,6 +97,35 @@ static int probe_net_024_proxy_connect_internal_cidr_acl_execute(rico_probe_ctx_
             }
         }
         rico_probe_secure_zero(&presp, sizeof(presp));
+    } else {
+        /* Explicit target_path override (e.g. HTTP gateway / mock responder) */
+        rico_http_session_t psess;
+        if (rico_session_init(&psess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
+            rico_probe_http_response_t presp;
+            memset(&presp, 0, sizeof(presp));
+            int prc = rico_session_request(&psess, "GET", target_path,
+                                           "X-Forwarded-For: 127.0.0.1\r\nX-Proxy-Connect-Target: 169.254.169.254:80\r\n",
+                                           NULL, 0, &presp);
+            rico_session_clear(&psess);
+            if (prc == RICO_PROBE_OK && presp.connection_success) {
+                http_status = presp.http_status;
+                protocol_code = http_status;
+                if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+                    if (http_status >= 200 && http_status < 300 &&
+                        rico_v4_has_acceptance_indicator(presp.resp_buf, "\"proxy_connect_internal_cidr_allowed\":true")) {
+                        snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+                        confidence_score = 0.99;
+                    } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 407) {
+                        snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
+                        confidence_score = 0.99;
+                    } else {
+                        snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
+                        confidence_score = 0.97;
+                    }
+                }
+            }
+            rico_probe_secure_zero(&presp, sizeof(presp));
+        }
     }
 
     /* Fallback HTTP/Gateway evaluation when target is an HTTP proxy/management/lab responder */

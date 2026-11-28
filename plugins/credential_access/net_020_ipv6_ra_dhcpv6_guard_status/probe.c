@@ -79,7 +79,8 @@ static int probe_net_020_ipv6_ra_dhcpv6_guard_status_execute(rico_probe_ctx_t *c
         protocol_code = sys_v1 * 10 + sys_v2;
     }
 
-    /* Fallback HTTP/Gateway evaluation when target is an HTTP proxy/management/lab responder */
+    /* Fallback HTTP/Gateway evaluation when target is an HTTP proxy/management/lab responder;
+       otherwise evaluate host sysctl kernel parameters directly. */
     if (strcmp(verdict, "TARGET_UNREACHABLE") == 0) {
         rico_http_session_t sess;
         if (rico_session_init(&sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
@@ -105,6 +106,15 @@ static int probe_net_020_ipv6_ra_dhcpv6_guard_status_execute(rico_probe_ctx_t *c
                 }
             }
             rico_probe_secure_zero(&resp, sizeof(resp));
+        }
+    }
+    if (strcmp(verdict, "TARGET_UNREACHABLE") == 0 && (r1 == RICO_PROBE_OK || r2 == RICO_PROBE_OK)) {
+        if ((r1 == RICO_PROBE_OK && sys_v1 > 0) || (r2 == RICO_PROBE_OK && sys_v2 > 0)) {
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+            confidence_score = 0.97;
+        } else {
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
+            confidence_score = 0.97;
         }
     }
 
