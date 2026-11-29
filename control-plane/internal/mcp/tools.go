@@ -1093,13 +1093,13 @@ func BuiltinTools() []RegisteredTool {
 		{
 			Tool: Tool{
 				Name:        "rico_run_get",
-				Description: "Fetch full details, evidence artifacts, and detection correlation records for a specific validation run UUID.",
+				Description: "Fetch full details, evidence artifacts, and detection correlation records for a specific validation run UUID or campaign UUID.",
 				InputSchema: ToolInputSchema{
 					Type: "object",
 					Properties: map[string]PropertyDef{
-						"run_id": {Type: "string", Description: "Validation run UUID"},
+						"run_id":      {Type: "string", Description: "Validation run UUID"},
+						"campaign_id": {Type: "string", Description: "Campaign UUID (lists all runs in the campaign)"},
 					},
-					Required: []string{"run_id"},
 				},
 			},
 			Handler: handleRunGet,
@@ -1149,6 +1149,11 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "array",
 							Description: "Optional list of plugin IDs to plan",
 							Items:       &PropertyDef{Type: "string", Description: "Plugin ID"},
+						},
+						"target_paths": {
+							Type:        "array",
+							Description: "Optional HTTP routes to classify and map to matching AppSec probes",
+							Items:       &PropertyDef{Type: "string", Description: "HTTP route path"},
 						},
 					},
 				},

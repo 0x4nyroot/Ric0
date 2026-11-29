@@ -170,6 +170,19 @@ func TestMCP_NewLifecycleToolsAndRedaction(t *testing.T) {
 		t.Fatalf("expected DRY_RUN_PLAN in response: %s", planRes.Content[0].Text)
 	}
 
+	// rico_campaign_plan with target_paths endpoint mapping
+	planRouteRes, err := handleCampaignPlan(context.Background(), srv, map[string]any{
+		"target_host":  "127.0.0.1",
+		"target_port":  float64(8080),
+		"target_paths": []any{"/api/login", "/api/users/1"},
+	})
+	if err != nil || planRouteRes.IsError {
+		t.Fatalf("campaign_plan with target_paths failed: err=%v res=%v", err, planRouteRes)
+	}
+	if !strings.Contains(planRouteRes.Content[0].Text, `"endpoint_mappings"`) {
+		t.Fatalf("expected endpoint_mappings in response: %s", planRouteRes.Content[0].Text)
+	}
+
 	// rico_oast_register
 	oastRes, err := handleOASTRegister(context.Background(), srv, map[string]any{
 		"run_id":  "run-123",

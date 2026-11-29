@@ -15,6 +15,7 @@ import (
 	"github.com/rric00/control-plane/internal/scope"
 	"github.com/rric00/control-plane/internal/store"
 	"github.com/rric00/control-plane/internal/store/repository"
+	"github.com/rric00/control-plane/internal/webprobe"
 )
 
 func handleScopeRevokeToken(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
@@ -74,8 +75,9 @@ func handleScopeRevokeToken(ctx context.Context, s *Server, args map[string]any)
 
 func handleRunGet(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
 	runID := strings.TrimSpace(strArg(args, "run_id"))
-	if !store.IsValidUUID(runID) {
-		return errorResult("run_get: valid UUID run_id is required"), nil
+	campaignID := strings.TrimSpace(strArg(args, "campaign_id"))
+	if !store.IsValidUUID(runID) && !store.IsValidUUID(campaignID) {
+		return errorResult("run_get: valid UUID run_id or campaign_id is required"), nil
 	}
 
 	poolCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -85,7 +87,33 @@ func handleRunGet(ctx context.Context, s *Server, args map[string]any) (*CallToo
 		return errorResult(fmt.Sprintf("run_get: database unavailable (port %d): %v", cfg.Port, err)), nil
 	}
 
-	run, err := repository.NewValidationRunRepository(pool).GetByID(poolCtx, runID)
+	runRepo := repository.NewValidationRunRepository(pool)
+	if runID == "" && store.IsValidUUID(campaignID) {
+		runs, cErr := runRepo.GetByCampaignID(poolCtx, campaignID)
+		if cErr != nil {
+			return errorResult(fmt.Sprintf("run_get: campaign lookup failed for %q: %v", campaignID, cErr)), nil
+		}
+		summaries := make([]map[string]any, 0, len(runs))
+		for _, r := range runs {
+			summaries = append(summaries, map[string]any{
+				"run_id":           r.ID,
+				"plugin_id":        r.PluginID,
+				"target_id":        r.TargetID,
+				"state":            string(r.CurrentState),
+				"duration_ms":      r.DurationMs,
+				"cleanup_verified": r.CleanupVerified,
+				"created_at":       r.CreatedAt.UTC().Format(time.RFC3339),
+			})
+		}
+		return jsonResult(map[string]any{
+			"campaign_id": campaignID,
+			"count":       len(summaries),
+			"runs":        summaries,
+			"db_port":     cfg.Port,
+		}), nil
+	}
+
+	run, err := runRepo.GetByID(poolCtx, runID)
 	if err != nil {
 		return errorResult(fmt.Sprintf("run_get: lookup failed for %q: %v", runID, err)), nil
 	}
@@ -210,53 +238,69 @@ func handleCampaignDiff(ctx context.Context, s *Server, args map[string]any) (*C
 	}
 
 	detRepo := repository.NewDetectionRepository(pool)
-	resolveVerdict := func(runID string) string {
+	type runTelemetry struct {
+		verdict      string
+		minLatencyMs int64
+	}
+	resolveTelemetry := func(runID string) runTelemetry {
 		recs, dErr := detRepo.GetByRunID(poolCtx, runID)
 		if dErr != nil || len(recs) == 0 {
-			return "UNDETECTED"
+			return runTelemetry{verdict: "UNDETECTED", minLatencyMs: -1}
 		}
 		v := "UNDETECTED"
+		var minLat int64 = -1
 		for _, rec := range recs {
+			if minLat < 0 || rec.LatencyMs < minLat {
+				minLat = rec.LatencyMs
+			}
 			rv := strings.ToUpper(strings.TrimSpace(rec.Verdict))
 			if rv == "BLOCKED" {
-				return "BLOCKED"
-			}
-			if rv == "DETECTED" {
+				v = "BLOCKED"
+			} else if rv == "DETECTED" && v != "BLOCKED" {
 				v = "DETECTED"
 			} else if rv == "MISSED" && v == "UNDETECTED" {
 				v = "MISSED"
 			}
 		}
-		return v
+		return runTelemetry{verdict: v, minLatencyMs: minLat}
 	}
 
-	baseByPlugin := make(map[string]string, len(baseRuns))
+	baseByPlugin := make(map[string]runTelemetry, len(baseRuns))
 	for _, r := range baseRuns {
-		baseByPlugin[r.PluginID] = resolveVerdict(r.ID)
+		baseByPlugin[r.PluginID] = resolveTelemetry(r.ID)
 	}
-	currByPlugin := make(map[string]string, len(currRuns))
+	currByPlugin := make(map[string]runTelemetry, len(currRuns))
 	for _, r := range currRuns {
-		currByPlugin[r.PluginID] = resolveVerdict(r.ID)
+		currByPlugin[r.PluginID] = resolveTelemetry(r.ID)
 	}
 
 	regressions := make([]map[string]any, 0)
 	improvements := make([]map[string]any, 0)
+	latencyChanges := make([]map[string]any, 0)
 	unchanged := 0
-	for pid, cv := range currByPlugin {
-		bv, existed := baseByPlugin[pid]
+	for pid, ct := range currByPlugin {
+		bt, existed := baseByPlugin[pid]
 		if !existed {
 			continue
 		}
-		if bv == cv {
+		if bt.minLatencyMs >= 0 && ct.minLatencyMs >= 0 && bt.minLatencyMs != ct.minLatencyMs {
+			latencyChanges = append(latencyChanges, map[string]any{
+				"plugin_id":                 pid,
+				"baseline_cldt_latency_ms":  bt.minLatencyMs,
+				"current_cldt_latency_ms":   ct.minLatencyMs,
+				"cldt_latency_delta_ms":     ct.minLatencyMs - bt.minLatencyMs,
+			})
+		}
+		if bt.verdict == ct.verdict {
 			unchanged++
 			continue
 		}
 		entry := map[string]any{
 			"plugin_id":        pid,
-			"baseline_verdict": bv,
-			"current_verdict":  cv,
+			"baseline_verdict": bt.verdict,
+			"current_verdict":  ct.verdict,
 		}
-		if (bv == "BLOCKED" || bv == "DETECTED") && (cv == "MISSED" || cv == "UNDETECTED" || cv == "") {
+		if (bt.verdict == "BLOCKED" || bt.verdict == "DETECTED") && (ct.verdict == "MISSED" || ct.verdict == "UNDETECTED" || ct.verdict == "") {
 			regressions = append(regressions, entry)
 		} else {
 			improvements = append(improvements, entry)
@@ -273,6 +317,7 @@ func handleCampaignDiff(ctx context.Context, s *Server, args map[string]any) (*C
 		"regressions":          regressions,
 		"improvements_count":   len(improvements),
 		"improvements":         improvements,
+		"latency_changes":      latencyChanges,
 		"db_port":              cfg.Port,
 	}), nil
 }
@@ -298,12 +343,17 @@ func handleCampaignPlan(ctx context.Context, s *Server, args map[string]any) (*C
 	if err != nil {
 		return errorResult(fmt.Sprintf("campaign_plan: invalid plugin_ids: %v", err)), nil
 	}
+	targetPaths, err := parseStringArrayArg(args["target_paths"])
+	if err != nil {
+		return errorResult(fmt.Sprintf("campaign_plan: invalid target_paths: %v", err)), nil
+	}
 
 	cat := manifest.GetUnifiedCatalog()
 	planned := make([]map[string]any, 0)
+	endpointMappings := make([]map[string]any, 0)
 	mutationRequired := false
 
-	appendEntry := func(pid string, entry manifest.MitreTechniqueCatalogEntry) {
+	appendEntry := func(pid string, entry manifest.MitreTechniqueCatalogEntry, route string) {
 		tier := entry.SafetyTier
 		if tier == "" {
 			tier = "safe_readonly"
@@ -312,7 +362,7 @@ func handleCampaignPlan(ctx context.Context, s *Server, args map[string]any) (*C
 		if needsMut {
 			mutationRequired = true
 		}
-		planned = append(planned, map[string]any{
+		item := map[string]any{
 			"plugin_id":           pid,
 			"technique_id":        entry.TechniqueID,
 			"name":                entry.Name,
@@ -321,10 +371,28 @@ func handleCampaignPlan(ctx context.Context, s *Server, args map[string]any) (*C
 			"requires_mutation":   needsMut,
 			"native_c_probe":      manifest.IsNativeCProbe(pid),
 			"privileges_required": entry.PrivilegesRequired,
-		})
+		}
+		if route != "" {
+			item["target_path"] = route
+		}
+		planned = append(planned, item)
 	}
 
-	if len(requestedIDs) > 0 {
+	if len(targetPaths) > 0 {
+		for _, route := range targetPaths {
+			category, recIDs := webprobe.ClassifyAndRecommendProbes(route)
+			endpointMappings = append(endpointMappings, map[string]any{
+				"target_path":  route,
+				"category":     category,
+				"probe_ids":    recIDs,
+			})
+			for _, pid := range recIDs {
+				if key, entry, ok := lookupCatalogEntry(pid); ok {
+					appendEntry(key, entry, route)
+				}
+			}
+		}
+	} else if len(requestedIDs) > 0 {
 		for _, rawID := range requestedIDs {
 			key, entry, ok := lookupCatalogEntry(rawID)
 			if !ok {
@@ -334,7 +402,7 @@ func handleCampaignPlan(ctx context.Context, s *Server, args map[string]any) (*C
 				})
 				continue
 			}
-			appendEntry(key, entry)
+			appendEntry(key, entry, "")
 		}
 	} else {
 		for _, key := range sortedCatalogKeys(cat, true) {
@@ -342,21 +410,25 @@ func handleCampaignPlan(ctx context.Context, s *Server, args map[string]any) (*C
 			if !matchesCatalogTactic(entry, tactic) || !matchesCatalogFilter(entry, domainFamily, "") {
 				continue
 			}
-			appendEntry(key, entry)
+			appendEntry(key, entry, "")
 			if len(planned) >= 15 {
 				break
 			}
 		}
 	}
 
-	return jsonResult(map[string]any{
+	out := map[string]any{
 		"mode":                       "DRY_RUN_PLAN",
 		"target_host":                targetHost,
 		"target_port":                targetPort,
 		"planned_probes_count":       len(planned),
 		"requires_controlled_mutate": mutationRequired,
 		"planned_probes":             planned,
-	}), nil
+	}
+	if len(endpointMappings) > 0 {
+		out["endpoint_mappings"] = endpointMappings
+	}
+	return jsonResult(out), nil
 }
 
 func handleEvidenceExport(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
