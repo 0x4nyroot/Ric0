@@ -54,6 +54,7 @@ var toolRequiredRole = map[string]string{
 	"rico_scope_validate":      RoleViewer,
 	"rico_scope_inspect":       RoleViewer,
 	"rico_target_discover":     RoleViewer,
+	"rico_target_list":         RoleViewer,
 	"rico_discover_endpoints":  RoleViewer,
 	"rico_recommend_probes":    RoleViewer,
 	"rico_plugin_catalog":      RoleViewer,
@@ -61,6 +62,7 @@ var toolRequiredRole = map[string]string{
 	"rico_plugin_validate":     RoleViewer,
 	"rico_evidence_list":       RoleViewer,
 	"rico_evidence_verify":     RoleViewer,
+	"rico_evidence_export":     RoleViewer,
 	"rico_detection_correlate": RoleViewer,
 	"rico_runner_status":       RoleViewer,
 	"rico_db_status":           RoleViewer,
@@ -69,6 +71,9 @@ var toolRequiredRole = map[string]string{
 	"rico_cluster_status":      RoleViewer,
 	"rico_playbook_list":       RoleViewer,
 	"rico_oast_status":         RoleViewer,
+	"rico_run_get":             RoleViewer,
+	"rico_campaign_diff":       RoleViewer,
+	"rico_campaign_plan":       RoleViewer,
 
 	// Active probe & campaign execution tools (operator tier)
 	"rico_execute_probe":   RoleOperator,
@@ -77,9 +82,13 @@ var toolRequiredRole = map[string]string{
 	"rico_workflow_run":    RoleOperator,
 	"rico_playbook_run":    RoleOperator,
 	"rico_dom_audit":       RoleOperator,
+	"rico_run_cancel":      RoleOperator,
+	"rico_oast_register":   RoleOperator,
+	"rico_target_upsert":   RoleOperator,
 
-	// Cryptographic scope token signing (admin tier)
+	// Cryptographic scope token signing & revocation (admin tier)
 	"rico_scope_generate_token": RoleAdmin,
+	"rico_scope_revoke_token":   RoleAdmin,
 }
 
 // NormalizeRole canonicalizes accepted RBAC role names and rejects unknown roles.
@@ -443,4 +452,28 @@ func AuthorizeToolCall(ctx context.Context, toolName string) error {
 		return nil
 	}
 	return p.AllowsTool(toolName)
+}
+
+// AuthorizeResourceRead enforces RBAC permissions for resources/read when authenticated.
+func AuthorizeResourceRead(ctx context.Context, uri string) error {
+	p := PrincipalFromContext(ctx)
+	if p == nil {
+		return nil
+	}
+	if roleLevel(p.Role) < roleLevel(RoleViewer) {
+		return fmt.Errorf("RBAC_DENIED: principal %q (role=%s) is not permitted to read resource %q", p.ID, p.Role, uri)
+	}
+	return nil
+}
+
+// AuthorizePromptGet enforces RBAC permissions for prompts/get when authenticated.
+func AuthorizePromptGet(ctx context.Context, promptName string) error {
+	p := PrincipalFromContext(ctx)
+	if p == nil {
+		return nil
+	}
+	if roleLevel(p.Role) < roleLevel(RoleViewer) {
+		return fmt.Errorf("RBAC_DENIED: principal %q (role=%s) is not permitted to get prompt %q", p.ID, p.Role, promptName)
+	}
+	return nil
 }

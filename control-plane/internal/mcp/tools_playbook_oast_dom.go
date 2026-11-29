@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rric00/control-plane/internal/playbook"
-	"github.com/rric00/control-plane/internal/scope"
 )
 
 func loadPlaybooksCatalog(projectRoot string) ([]*playbook.Playbook, error) {
@@ -78,6 +77,10 @@ func handlePlaybookList(ctx context.Context, s *Server, args map[string]any) (*C
 }
 
 func handlePlaybookRun(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
+	useCluster, modeErr := shouldRouteToCluster(s, args)
+	if modeErr != nil {
+		return errorResult(fmt.Sprintf("playbook_run: %v", modeErr)), nil
+	}
 	if p := PrincipalFromContext(ctx); p != nil {
 		if _, wsErr := p.ValidateWorkspace(strArg(args, "workspace_id")); wsErr != nil {
 			return errorResult(wsErr.Error()), nil
@@ -139,13 +142,14 @@ func handlePlaybookRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 			if port == 5432 {
 				return errors.New("SCOPE_VIOLATION: port 5432 is strictly prohibited by GEMINI.md")
 			}
-			var verified *scope.ScopeTokenPayload
-			verified, vErr := verifyScopeAuthorizationPayload(c, s, host, tokenStr)
-			if vErr != nil {
-				return vErr
-			}
-			if needsMut && (verified == nil || !verified.AllowControlledMutation) {
-				return errors.New("SCOPE_VIOLATION_MUTATION_DENIED: controlled_canary_rollback playbook requires allow_controlled_mutation=true in signed scope_token")
+			if !useCluster || tokenStr != "" {
+				verified, vErr := verifyScopeAuthorizationPayload(c, s, host, tokenStr)
+				if vErr != nil {
+					return vErr
+				}
+				if needsMut && (verified == nil || !verified.AllowControlledMutation) {
+					return errors.New("SCOPE_VIOLATION_MUTATION_DENIED: controlled_canary_rollback playbook requires allow_controlled_mutation=true in signed scope_token")
+				}
 			}
 			return nil
 		},
@@ -161,6 +165,19 @@ func handlePlaybookRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 				"plugin_id":   probeID,
 				"target_host": host,
 				"parameters":  params,
+			}
+			if useCluster {
+				for _, ck := range []string{"zone", "slave_id", "scope_id", "workspace_id"} {
+					if v := strArg(args, ck); v != "" {
+						execArgs[ck] = v
+					}
+				}
+				_, mergedParams, mErr := mergeProbeRuntimeParams(execArgs, host)
+				if mErr != nil {
+					return nil, nil, mErr
+				}
+				probeRes, cErr := s.executeProbeViaCluster(c, probeID, host, execArgs, mergedParams, 30)
+				return probeRes, nil, cErr
 			}
 			paramsJSON, _, mErr := mergeProbeRuntimeParams(execArgs, host)
 			if mErr != nil {
@@ -290,5 +307,6 @@ func handleDOMAudit(ctx context.Context, s *Server, args map[string]any) (*CallT
 	if dErr != nil {
 		return errorResult(dErr.Error()), nil
 	}
+	persistRunToDB(ctx, s, res, targetHost, "cp-dom-audit", args)
 	return jsonResult(res), nil
 }

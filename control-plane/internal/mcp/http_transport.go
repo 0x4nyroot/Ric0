@@ -27,13 +27,15 @@ const (
 
 // HTTPTransportOptions configures MCP Streamable HTTP and SSE transport.
 type HTTPTransportOptions struct {
-	BearerToken    string
-	AuthFile       string
-	Principals     []AuthPrincipal
-	AuthPolicy     *AuthPolicy
-	AllowedOrigins []string
-	SessionTimeout time.Duration
-	Logger         *log.Logger
+	BearerToken        string
+	AuthFile           string
+	Principals         []AuthPrincipal
+	AuthPolicy         *AuthPolicy
+	AllowedOrigins     []string
+	SessionTimeout     time.Duration
+	RateLimitPerMin    int
+	MaxConcurrentCalls int
+	Logger             *log.Logger
 }
 
 type httpSession struct {
@@ -85,16 +87,19 @@ func (s *httpSession) pushEvent(payload []byte) error {
 //   - Classic MCP HTTP+SSE (GET /mcp/sse + POST /mcp/message?sessionId=...)
 //   - Health inspection (GET /healthz)
 type HTTPTransport struct {
-	server     *Server
-	opts       HTTPTransportOptions
-	authPolicy *AuthPolicy
-	authErr    error
-	logger     *log.Logger
-	mu         sync.RWMutex
-	sessions   map[string]*httpSession
-	closeCh    chan struct{}
-	closeOnce  sync.Once
-	mux        *http.ServeMux
+	server      *Server
+	opts        HTTPTransportOptions
+	authPolicy  *AuthPolicy
+	authErr     error
+	logger      *log.Logger
+	mu          sync.RWMutex
+	sessions    map[string]*httpSession
+	rateMu      sync.Mutex
+	rateBuckets map[string][]time.Time
+	callSem     chan struct{}
+	closeCh     chan struct{}
+	closeOnce   sync.Once
+	mux         *http.ServeMux
 }
 
 // NewHTTPTransport creates a concurrent Streamable HTTP + SSE MCP transport wrapping s.
@@ -121,14 +126,23 @@ func NewHTTPTransport(s *Server, opts HTTPTransportOptions) *HTTPTransport {
 		}
 	}
 
+	if opts.RateLimitPerMin <= 0 {
+		opts.RateLimitPerMin = 300
+	}
+	if opts.MaxConcurrentCalls <= 0 {
+		opts.MaxConcurrentCalls = 32
+	}
+
 	ht := &HTTPTransport{
-		server:     s,
-		opts:       opts,
-		authPolicy: authPolicy,
-		authErr:    authErr,
-		logger:     logger,
-		sessions:   make(map[string]*httpSession),
-		closeCh:    make(chan struct{}),
+		server:      s,
+		opts:        opts,
+		authPolicy:  authPolicy,
+		authErr:     authErr,
+		logger:      logger,
+		sessions:    make(map[string]*httpSession),
+		rateBuckets: make(map[string][]time.Time),
+		callSem:     make(chan struct{}, opts.MaxConcurrentCalls),
+		closeCh:     make(chan struct{}),
 	}
 
 	mux := http.NewServeMux()
@@ -367,6 +381,84 @@ func (ht *HTTPTransport) handleStreamableMCP(w http.ResponseWriter, r *http.Requ
 	}
 }
 
+func (ht *HTTPTransport) allowRateLimit(key string) bool {
+	if ht.opts.RateLimitPerMin <= 0 {
+		return true
+	}
+	if key == "" {
+		key = "anonymous"
+	}
+	now := time.Now().UTC()
+	cutoff := now.Add(-1 * time.Minute)
+
+	ht.rateMu.Lock()
+	defer ht.rateMu.Unlock()
+	if ht.rateBuckets == nil {
+		ht.rateBuckets = make(map[string][]time.Time)
+	}
+	ts := ht.rateBuckets[key]
+	valid := ts[:0]
+	for _, t := range ts {
+		if t.After(cutoff) {
+			valid = append(valid, t)
+		}
+	}
+	if len(valid) >= ht.opts.RateLimitPerMin {
+		ht.rateBuckets[key] = valid
+		return false
+	}
+	valid = append(valid, now)
+	ht.rateBuckets[key] = valid
+	return true
+}
+
+func (ht *HTTPTransport) dispatchAudited(w http.ResponseWriter, r *http.Request, body []byte, reqPeek Request) ([]byte, bool) {
+	principalID := requestPrincipalID(r)
+	rateKey := principalID
+	if rateKey == "" {
+		rateKey = r.RemoteAddr
+	}
+	if !ht.allowRateLimit(rateKey) {
+		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+		return nil, false
+	}
+
+	if ht.callSem != nil {
+		select {
+		case ht.callSem <- struct{}{}:
+			defer func() { <-ht.callSem }()
+		default:
+			http.Error(w, "mcp concurrency limit reached", http.StatusServiceUnavailable)
+			return nil, false
+		}
+	}
+
+	toolName := ""
+	if reqPeek.Method == "tools/call" && len(reqPeek.Params) > 0 {
+		var tp CallToolParams
+		if json.Unmarshal(reqPeek.Params, &tp) == nil {
+			toolName = tp.Name
+		}
+	}
+
+	start := time.Now()
+	respBytes, handleErr := ht.server.HandleMessage(r.Context(), body)
+	durMs := time.Since(start).Milliseconds()
+
+	status := "ok"
+	if handleErr != nil {
+		status = "error"
+	}
+	ht.logger.Printf("[MCP-AUDIT] principal=%q method=%q tool=%q duration_ms=%d status=%s",
+		principalID, reqPeek.Method, toolName, durMs, status)
+
+	if handleErr != nil {
+		http.Error(w, handleErr.Error(), http.StatusInternalServerError)
+		return nil, false
+	}
+	return respBytes, true
+}
+
 func (ht *HTTPTransport) handleStreamablePost(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, defaultMaxBodyBytes)
 	body, err := io.ReadAll(r.Body)
@@ -404,9 +496,8 @@ func (ht *HTTPTransport) handleStreamablePost(w http.ResponseWriter, r *http.Req
 		ht.touchSession(sid)
 	}
 
-	respBytes, handleErr := ht.server.HandleMessage(r.Context(), body)
-	if handleErr != nil {
-		http.Error(w, handleErr.Error(), http.StatusInternalServerError)
+	respBytes, ok := ht.dispatchAudited(w, r, body, reqPeek)
+	if !ok {
 		return
 	}
 
@@ -502,9 +593,11 @@ func (ht *HTTPTransport) handleLegacyMessage(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	respBytes, handleErr := ht.server.HandleMessage(r.Context(), body)
-	if handleErr != nil {
-		http.Error(w, handleErr.Error(), http.StatusInternalServerError)
+	var reqPeek Request
+	_ = json.Unmarshal(body, &reqPeek)
+
+	respBytes, ok := ht.dispatchAudited(w, r, body, reqPeek)
+	if !ok {
 		return
 	}
 

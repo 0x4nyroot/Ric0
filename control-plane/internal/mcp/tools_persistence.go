@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -17,6 +18,29 @@ import (
 	"github.com/rric00/control-plane/internal/store/repository"
 	"github.com/rric00/control-plane/internal/store/worm"
 )
+
+// RedactSensitiveMap returns a shallow-copied map with credential/token fields masked.
+func RedactSensitiveMap(in map[string]any) map[string]any {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		low := strings.ToLower(strings.TrimSpace(k))
+		if strings.Contains(low, "token") || strings.Contains(low, "cookie") ||
+			strings.Contains(low, "auth_header") || strings.Contains(low, "password") ||
+			strings.Contains(low, "secret") || strings.Contains(low, "api_key") {
+			out[k] = "[REDACTED]"
+			continue
+		}
+		if sub, ok := v.(map[string]any); ok {
+			out[k] = RedactSensitiveMap(sub)
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
 
 func mapRunnerStatusToState(status string) statemachine.State {
 	switch strings.ToUpper(strings.TrimSpace(status)) {
@@ -94,15 +118,39 @@ func persistRunToDB(ctx context.Context, s *Server, probeResult map[string]any, 
 		return
 	}
 
-	// 2. Resolve target_id
+	// 2. Resolve or upsert target_id (never silently cross-contaminate onto an unrelated target)
+	normIP := strings.TrimSpace(targetHost)
+	if normIP == "" || normIP == "localhost" {
+		normIP = "127.0.0.1"
+	}
 	var targetID string
-	err = tx.QueryRow(poolCtx, "SELECT id FROM targets WHERE ip_address = $1 LIMIT 1", targetHost).Scan(&targetID)
+	err = tx.QueryRow(poolCtx, "SELECT id FROM targets WHERE ip_address = $1::inet OR hostname = $2 LIMIT 1", normIP, targetHost).Scan(&targetID)
 	if err != nil || targetID == "" {
-		_ = tx.QueryRow(poolCtx, "SELECT id FROM targets ORDER BY created_at ASC LIMIT 1").Scan(&targetID)
+		parsedIP := net.ParseIP(normIP)
+		if parsedIP != nil {
+			var scopeUUID string
+			if sid, ok := args["scope_id"].(string); ok && store.IsValidUUID(sid) {
+				scopeUUID = sid
+			} else {
+				_ = tx.QueryRow(poolCtx, "SELECT id FROM scopes ORDER BY created_at ASC LIMIT 1").Scan(&scopeUUID)
+			}
+			if scopeUUID != "" {
+				createdTarget, tErr := repository.NewTargetRepository(tx).Create(poolCtx, &store.Target{
+					ScopeID:   scopeUUID,
+					IPAddress: parsedIP,
+					Hostname:  targetHost,
+					OSType:    "linux",
+					Arch:      "amd64",
+				})
+				if tErr == nil && createdTarget != nil {
+					targetID = createdTarget.ID
+				}
+			}
+		}
 	}
 	if targetID == "" {
 		probeResult["db_persisted"] = false
-		probeResult["db_error"] = "no authorized target record found in database"
+		probeResult["db_error"] = fmt.Sprintf("no target/scope record found for host %q", targetHost)
 		return
 	}
 

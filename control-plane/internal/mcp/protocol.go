@@ -105,11 +105,21 @@ type ServerInfo struct {
 	Version string `json:"version"`
 }
 
+// ToolAnnotations provides MCP 2025-03-26 behavioral hints for LLM clients.
+type ToolAnnotations struct {
+	Title           string `json:"title,omitempty"`
+	ReadOnlyHint    *bool  `json:"readOnlyHint,omitempty"`
+	DestructiveHint *bool  `json:"destructiveHint,omitempty"`
+	IdempotentHint  *bool  `json:"idempotentHint,omitempty"`
+	OpenWorldHint   *bool  `json:"openWorldHint,omitempty"`
+}
+
 // Tool describes an available MCP tool executable by the LLM.
 type Tool struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema ToolInputSchema `json:"inputSchema"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
+	InputSchema ToolInputSchema  `json:"inputSchema"`
+	Annotations *ToolAnnotations `json:"annotations,omitempty"`
 }
 
 // ToolInputSchema describes JSON Schema parameters.
@@ -121,10 +131,27 @@ type ToolInputSchema struct {
 
 // PropertyDef describes a single tool parameter schema.
 type PropertyDef struct {
-	Type        string   `json:"type"`
-	Description string   `json:"description"`
-	Enum        []string `json:"enum,omitempty"`
-	Default     any      `json:"default,omitempty"`
+	Type                 string                 `json:"type"`
+	Description          string                 `json:"description"`
+	Enum                 []string               `json:"enum,omitempty"`
+	Default              any                    `json:"default,omitempty"`
+	Items                *PropertyDef           `json:"items,omitempty"`
+	Properties           map[string]PropertyDef `json:"properties,omitempty"`
+	AdditionalProperties any                    `json:"additionalProperties,omitempty"`
+}
+
+// CancelledNotificationParams carries notifications/cancelled parameters.
+type CancelledNotificationParams struct {
+	RequestID any    `json:"requestId"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+// ProgressNotificationParams carries notifications/progress parameters.
+type ProgressNotificationParams struct {
+	ProgressToken any     `json:"progressToken"`
+	Progress      float64 `json:"progress"`
+	Total         float64 `json:"total,omitempty"`
+	Message       string  `json:"message,omitempty"`
 }
 
 // ToolsListResult is returned for tools/list.

@@ -15,9 +15,9 @@ type RegisteredTool struct {
 	Handler ToolHandler
 }
 
-// BuiltinTools returns all 25 native Rico MCP tools.
+// BuiltinTools returns all native Rico MCP tools.
 func BuiltinTools() []RegisteredTool {
-	return []RegisteredTool{
+	tools := []RegisteredTool{
 		{
 			Tool: Tool{
 				Name:        "rico_scope_validate",
@@ -634,6 +634,7 @@ func BuiltinTools() []RegisteredTool {
 						"target_paths": {
 							Type:        "array",
 							Description: "Optional list of concrete HTTP routes to test across campaign probes (overrides default paths)",
+							Items:       &PropertyDef{Type: "string", Description: "HTTP route path"},
 						},
 						"parameters": {
 							Type:        "string",
@@ -650,10 +651,12 @@ func BuiltinTools() []RegisteredTool {
 						"plugins": {
 							Type:        "array",
 							Description: "Optional list of plugin IDs or MITRE technique IDs to execute sequentially",
+							Items:       &PropertyDef{Type: "string", Description: "Plugin ID or MITRE technique ID"},
 						},
 						"targets": {
 							Type:        "array",
 							Description: "Optional array of targets (strings or objects with target_host/zone/slave_id/runner_target_ip) for sharded cluster campaigns",
+							Items:       &PropertyDef{Type: "object", Description: "Target host string or target routing object", AdditionalProperties: true},
 						},
 						"zone": {
 							Type:        "string",
@@ -721,12 +724,14 @@ func BuiltinTools() []RegisteredTool {
 							Description: "Optional default Cookie header for workflow requests",
 						},
 						"vars": {
-							Type:        "object",
-							Description: "Optional initial workflow variable bindings referenced via {{var}}",
+							Type:                 "object",
+							Description:          "Optional initial workflow variable bindings referenced via {{var}}",
+							AdditionalProperties: true,
 						},
 						"steps": {
 							Type:        "array",
 							Description: "Ordered workflow steps ({name, method, path, headers, body, extract_json, extract_header, extract_cookie, concurrency, assert_status})",
+							Items:       &PropertyDef{Type: "object", Description: "Workflow step definition", AdditionalProperties: true},
 						},
 						"scope_token": {
 							Type:        "string",
@@ -1068,7 +1073,174 @@ func BuiltinTools() []RegisteredTool {
 			},
 			Handler: handleDOMAudit,
 		},
+		{
+			Tool: Tool{
+				Name:        "rico_scope_revoke_token",
+				Description: "Permanently revoke an issued scope authorization token by task_id (kill-switch) in the PostgreSQL revocation ledger.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"task_id":    {Type: "string", Description: "Task ID of the scope token to revoke"},
+						"scope_id":   {Type: "string", Description: "Scope identifier (default: scope-default)"},
+						"reason":     {Type: "string", Description: "Audit reason for revocation"},
+						"revoked_by": {Type: "string", Description: "Operator/admin identity performing the revocation"},
+					},
+					Required: []string{"task_id"},
+				},
+			},
+			Handler: handleScopeRevokeToken,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_run_get",
+				Description: "Fetch full details, evidence artifacts, and detection correlation records for a specific validation run UUID.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"run_id": {Type: "string", Description: "Validation run UUID"},
+					},
+					Required: []string{"run_id"},
+				},
+			},
+			Handler: handleRunGet,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_run_cancel",
+				Description: "Cancel an active in-flight MCP tool/run request by JSON-RPC request_id or abort a running validation run UUID.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"request_id": {Type: "string", Description: "JSON-RPC request ID of an in-flight call"},
+						"run_id":     {Type: "string", Description: "Validation run UUID to mark ABORTED"},
+						"reason":     {Type: "string", Description: "Cancellation reason"},
+					},
+				},
+			},
+			Handler: handleRunCancel,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_campaign_diff",
+				Description: "Compare two validation campaigns (baseline vs current) to surface detection regressions (DETECTED/BLOCKED -> MISSED) and improvements.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"baseline_campaign_id": {Type: "string", Description: "Baseline campaign UUID"},
+						"current_campaign_id":  {Type: "string", Description: "Current campaign UUID"},
+					},
+					Required: []string{"baseline_campaign_id", "current_campaign_id"},
+				},
+			},
+			Handler: handleCampaignDiff,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_campaign_plan",
+				Description: "Dry-run campaign planner: resolves matching probes, safety tiers, and controlled-mutation requirements without executing any probes.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"target_host":   {Type: "string", Description: "Target host or IP"},
+						"target_port":   {Type: "integer", Description: "Target port"},
+						"tactic":        {Type: "string", Description: "MITRE ATT&CK tactic filter"},
+						"domain_family": {Type: "string", Description: "Domain family filter (e.g. appsec, host)"},
+						"plugin_ids": {
+							Type:        "array",
+							Description: "Optional list of plugin IDs to plan",
+							Items:       &PropertyDef{Type: "string", Description: "Plugin ID"},
+						},
+					},
+				},
+			},
+			Handler: handleCampaignPlan,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_evidence_export",
+				Description: "Export a validation run's evidence bundle and detections as JSON, Markdown audit summary, or SARIF v2.1.0 with SHA-256 integrity hash.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"run_id": {Type: "string", Description: "Validation run UUID"},
+						"format": {Type: "string", Description: "Export format", Enum: []string{"json", "markdown", "sarif"}},
+					},
+					Required: []string{"run_id"},
+				},
+			},
+			Handler: handleEvidenceExport,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_oast_register",
+				Description: "Generate and register a deterministic single-use OAST callback nonce and DNS/HTTP callback URLs for a validation run.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"run_id":          {Type: "string", Description: "Validation run UUID (auto-generated if omitted)"},
+						"step_id":         {Type: "string", Description: "Step identifier (default: step-1)"},
+						"playbook_run_id": {Type: "string", Description: "Optional playbook run UUID"},
+					},
+				},
+			},
+			Handler: handleOASTRegister,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_target_upsert",
+				Description: "Register or update an authorized target host in PostgreSQL (Port 5099) after fail-closed scope verification.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"ip_address":  {Type: "string", Description: "Target IPv4/IPv6 address"},
+						"hostname":    {Type: "string", Description: "Target hostname"},
+						"scope_id":    {Type: "string", Description: "Scope UUID"},
+						"os_type":     {Type: "string", Description: "Target OS (linux, windows, macos)"},
+						"arch":        {Type: "string", Description: "Target architecture (amd64, arm64)"},
+						"scope_token": {Type: "string", Description: "Signed scope token when outside RFC 1918"},
+					},
+					Required: []string{"ip_address"},
+				},
+			},
+			Handler: handleTargetUpsert,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_target_list",
+				Description: "List registered authorized targets from PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"scope_id": {Type: "string", Description: "Optional scope UUID filter"},
+						"limit":    {Type: "integer", Description: "Max records to return (default: 50, max: 500)"},
+					},
+				},
+			},
+			Handler: handleTargetList,
+		},
 	}
+	return withDefaultToolAnnotations(tools)
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+func withDefaultToolAnnotations(list []RegisteredTool) []RegisteredTool {
+	for i := range list {
+		if list[i].Tool.Annotations != nil {
+			continue
+		}
+		name := list[i].Tool.Name
+		role := toolRequiredRole[name]
+		readOnly := role == RoleViewer
+		destructive := name == "rico_scope_revoke_token" || name == "rico_run_cancel"
+		idempotent := readOnly || name == "rico_target_upsert" || name == "rico_scope_revoke_token"
+		list[i].Tool.Annotations = &ToolAnnotations{
+			ReadOnlyHint:    boolPtr(readOnly),
+			DestructiveHint: boolPtr(destructive),
+			IdempotentHint:  boolPtr(idempotent),
+		}
+	}
+	return list
 }
 
 // Helpers
