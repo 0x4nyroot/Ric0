@@ -88,6 +88,82 @@ func BuiltinPrompts() []RegisteredPrompt {
 			},
 			Handler: handlePromptCorrelateDetection,
 		},
+		{
+			Prompt: Prompt{
+				Name:        "playbook_dag_orchestration",
+				Description: "Orchestrate a multi-step Attack-Path DAG playbook: scope validation -> playbook inspection -> OAST nonce registration -> playbook_run -> rollback & zero-residue audit.",
+				Arguments: []PromptArgument{
+					{
+						Name:        "target",
+						Description: "Target IP or hostname",
+						Required:    true,
+					},
+					{
+						Name:        "playbook_id",
+						Description: "Playbook ID (e.g. playbook_001_oidc_to_bola)",
+						Required:    false,
+					},
+				},
+			},
+			Handler: handlePromptPlaybookDAGOrchestration,
+		},
+		{
+			Prompt: Prompt{
+				Name:        "campaign_regression_audit",
+				Description: "Compare baseline and current validation campaigns using rico_campaign_diff to quantify posture improvements, regressions, and cleanup fidelity.",
+				Arguments: []PromptArgument{
+					{
+						Name:        "baseline_campaign_id",
+						Description: "Baseline campaign UUID",
+						Required:    true,
+					},
+					{
+						Name:        "current_campaign_id",
+						Description: "Current campaign UUID",
+						Required:    true,
+					},
+				},
+			},
+			Handler: handlePromptCampaignRegressionAudit,
+		},
+		{
+			Prompt: Prompt{
+				Name:        "appsec_openapi_validation",
+				Description: "End-to-end AppSec/API validation workflow: endpoint discovery -> OpenAPI schema inspection -> DOM audit -> campaign_plan -> calibrated campaign_run.",
+				Arguments: []PromptArgument{
+					{
+						Name:        "target_host",
+						Description: "Target host or IP",
+						Required:    true,
+					},
+					{
+						Name:        "target_port",
+						Description: "Target HTTP/HTTPS port (e.g. 3000, 8080, 443)",
+						Required:    false,
+					},
+				},
+			},
+			Handler: handlePromptAppSecOpenAPIValidation,
+		},
+		{
+			Prompt: Prompt{
+				Name:        "author_dag_playbook",
+				Description: "Guide authoring a new multi-step Attack-Path DAG playbook YAML with evidence binding, when-conditions, and LIFO rollback.",
+				Arguments: []PromptArgument{
+					{
+						Name:        "domain_family",
+						Description: "Target domain family (appsec, ad, cloud, k8s, net, cicd, proto)",
+						Required:    true,
+					},
+					{
+						Name:        "goal",
+						Description: "Security validation chain objective",
+						Required:    true,
+					},
+				},
+			},
+			Handler: handlePromptAuthorDAGPlaybook,
+		},
 	}
 }
 
@@ -186,6 +262,100 @@ func handlePromptCorrelateDetection(ctx context.Context, s *Server, args map[str
 
 	return &GetPromptResult{
 		Description: "Closed-Loop SIEM Detection Analysis",
+		Messages: []PromptMessage{
+			{
+				Role:    "user",
+				Content: ContentBlock{Type: "text", Text: text},
+			},
+		},
+	}, nil
+}
+
+func handlePromptPlaybookDAGOrchestration(ctx context.Context, s *Server, args map[string]string) (*GetPromptResult, error) {
+	target := args["target"]
+	pbID := args["playbook_id"]
+	if pbID == "" {
+		pbID = "<select via rico_playbook_list>"
+	}
+
+	text := fmt.Sprintf(`Execute an Attack-Path DAG Playbook validation against target '%s':
+1. Validate scope: Call 'rico_scope_validate' with target='%s'. Halt immediately on SCOPE_VIOLATION.
+2. Select & inspect playbook: If playbook_id is not fixed, call 'rico_playbook_list'; then call 'rico_playbook_info' for '%s' to inspect nodes, when-conditions, and rollback_policy.
+3. OAST setup (if SSRF/async nodes exist): Call 'rico_oast_register' to allocate a single-use nonce and callback URL.
+4. Execute DAG: Call 'rico_playbook_run' with playbook_id='%s' and target_host='%s'.
+5. Verify OAST & Ledger: Call 'rico_oast_interactions' (if applicable) and 'rico_ledger_verify' to confirm cryptographic evidence integrity and zero-residue LIFO rollback.`, target, target, pbID, pbID, target)
+
+	return &GetPromptResult{
+		Description: "Attack-Path DAG Playbook Orchestration",
+		Messages: []PromptMessage{
+			{
+				Role:    "user",
+				Content: ContentBlock{Type: "text", Text: text},
+			},
+		},
+	}, nil
+}
+
+func handlePromptCampaignRegressionAudit(ctx context.Context, s *Server, args map[string]string) (*GetPromptResult, error) {
+	baseline := args["baseline_campaign_id"]
+	current := args["current_campaign_id"]
+
+	text := fmt.Sprintf(`Perform a security posture regression audit between baseline campaign '%s' and current campaign '%s':
+1. Call 'rico_campaign_get' on both '%s' and '%s' to inspect run counts, state distributions, and cleanup_verified_runs.
+2. Call 'rico_campaign_diff' with baseline_campaign_id='%s' and current_campaign_id='%s'.
+3. For any regressed or newly vulnerable runs, call 'rico_run_get' and 'rico_evidence_dossier' to inspect Merkle-verified evidence.
+4. Summarize exact deltas using empirical counts and percentages only (no marketing fluff per GEMINI.md).`, baseline, current, baseline, current, baseline, current)
+
+	return &GetPromptResult{
+		Description: "Campaign Posture Regression Audit",
+		Messages: []PromptMessage{
+			{
+				Role:    "user",
+				Content: ContentBlock{Type: "text", Text: text},
+			},
+		},
+	}, nil
+}
+
+func handlePromptAppSecOpenAPIValidation(ctx context.Context, s *Server, args map[string]string) (*GetPromptResult, error) {
+	host := args["target_host"]
+	port := args["target_port"]
+	if port == "" {
+		port = "8080"
+	}
+
+	text := fmt.Sprintf(`Execute calibrated AppSec & OpenAPI validation against %s:%s adhering strictly to GEMINI.md Section 7.3:
+1. Validate scope with 'rico_scope_validate'.
+2. Call 'rico_discover_endpoints' on target_host='%s', target_port=%s to collect OpenAPI/Swagger routes and concrete paths.
+3. If OpenAPI JSON/YAML is available, call 'rico_openapi_inspect' to extract body/query schemas and recommended probes.
+4. Run 'rico_dom_audit' for client-side/SPA sink inspection if a web UI is served.
+5. Call 'rico_campaign_plan' with discovered target_paths to calibrate api_prefix and target_path (never hardcode /api/v1/...).
+6. Execute via 'rico_campaign_run' and distinguish ENDPOINT_NOT_FOUND_404, RATE_LIMITED_429, and 422 validation rejections from true findings.`, host, port, host, port)
+
+	return &GetPromptResult{
+		Description: "Calibrated AppSec & OpenAPI Validation Workflow",
+		Messages: []PromptMessage{
+			{
+				Role:    "user",
+				Content: ContentBlock{Type: "text", Text: text},
+			},
+		},
+	}, nil
+}
+
+func handlePromptAuthorDAGPlaybook(ctx context.Context, s *Server, args map[string]string) (*GetPromptResult, error) {
+	domain := args["domain_family"]
+	goal := args["goal"]
+
+	text := fmt.Sprintf(`Author a new Rric00 Attack-Path DAG Playbook for domain_family='%s' achieving: %s.
+Requirements:
+1. Adhere to playbooks/playbook_001..050 schema (schema_version, playbook_id, name, wave, domain_family, safety_tier, max_duration_seconds, rollback_policy: lifo, nodes).
+2. Ensure every probe_id exists in 'rico_plugin_catalog'.
+3. Use depends_on for acyclic DAG ordering, when-conditions for conditional branching, and {{nodes.<id>.evidence.<field>}} for evidence binding.
+4. Call 'rico_playbook_validate' with your YAML draft to verify parse, schema, and acyclic topological order before saving.`, domain, goal)
+
+	return &GetPromptResult{
+		Description: "Attack-Path DAG Playbook Authoring Guide",
 		Messages: []PromptMessage{
 			{
 				Role:    "user",

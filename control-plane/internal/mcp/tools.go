@@ -1223,6 +1223,258 @@ func BuiltinTools() []RegisteredTool {
 			},
 			Handler: handleTargetList,
 		},
+		{
+			Tool: Tool{
+				Name:        "rico_workspace_list",
+				Description: "List multi-tenant workspaces from PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type:       "object",
+					Properties: map[string]PropertyDef{},
+				},
+			},
+			Handler: handleWorkspaceList,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_workspace_create",
+				Description: "Create a new multi-tenant workspace in PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"name":                {Type: "string", Description: "Workspace name (1-128 chars)"},
+						"client_organization": {Type: "string", Description: "Client organization name (1-128 chars)"},
+					},
+					Required: []string{"name", "client_organization"},
+				},
+			},
+			Handler: handleWorkspaceCreate,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_scope_list",
+				Description: "List authorized scopes (CIDRs, time windows, signing pubkeys) from PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"workspace_id": {Type: "string", Description: "Optional workspace UUID filter"},
+					},
+				},
+			},
+			Handler: handleScopeList,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_scope_revocations_list",
+				Description: "List recently revoked scope task tokens from PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"limit": {Type: "integer", Description: "Max records to return (default: 50, max: 500)"},
+					},
+				},
+			},
+			Handler: handleScopeRevocationsList,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_campaign_list",
+				Description: "List validation campaigns from PostgreSQL (Port 5099), optionally filtered by workspace or status.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"workspace_id": {Type: "string", Description: "Optional workspace UUID filter"},
+						"status":       {Type: "string", Description: "Optional status filter", Enum: []string{"CREATED", "ACTIVE", "PAUSED", "COMPLETED", "ABORTED"}},
+					},
+				},
+			},
+			Handler: handleCampaignList,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_campaign_get",
+				Description: "Fetch a validation campaign by UUID along with its validation runs and state breakdown.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"campaign_id": {Type: "string", Description: "Campaign UUID"},
+					},
+					Required: []string{"campaign_id"},
+				},
+			},
+			Handler: handleCampaignGet,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_run_list",
+				Description: "List validation runs for a campaign with optional state and plugin_id filters.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"campaign_id": {Type: "string", Description: "Campaign UUID"},
+						"state":       {Type: "string", Description: "Optional FSM state filter (e.g. COMPLETED, FAILED, CANCELLED)"},
+						"plugin_id":   {Type: "string", Description: "Optional plugin ID filter"},
+						"limit":       {Type: "integer", Description: "Max records to return (default: 100, max: 500)"},
+					},
+					Required: []string{"campaign_id"},
+				},
+			},
+			Handler: handleRunList,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_ledger_verify",
+				Description: "Cryptographically verify the immutable SHA-256 WORM audit ledger chain (inline window or full chain).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"mode":        {Type: "string", Description: "Verification mode", Enum: []string{"inline", "full"}},
+						"window_size": {Type: "integer", Description: "Window or batch size (default: 100, max: 5000)"},
+					},
+				},
+			},
+			Handler: handleLedgerVerify,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_ledger_read",
+				Description: "Read blocks from the immutable WORM audit ledger chain in PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"from_seq": {Type: "integer", Description: "Starting sequence ID (default: 0)"},
+						"limit":    {Type: "integer", Description: "Max blocks to return (default: 25, max: 500)"},
+					},
+				},
+			},
+			Handler: handleLedgerRead,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_evidence_dossier",
+				Description: "Build and verify an Ed25519-signed Merkle Tree evidence dossier for a validation run.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"run_id":      {Type: "string", Description: "Validation run UUID"},
+						"campaign_id": {Type: "string", Description: "Optional campaign UUID override"},
+					},
+					Required: []string{"run_id"},
+				},
+			},
+			Handler: handleEvidenceDossier,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_detection_providers",
+				Description: "List configured SIEM/EDR detection providers and optionally ping their live health status.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"ping": {Type: "boolean", Description: "When true, run PingAll health check across providers"},
+					},
+				},
+			},
+			Handler: handleDetectionProviders,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_detection_history",
+				Description: "Query persisted SIEM/EDR detection correlation records for a validation run from PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"run_id": {Type: "string", Description: "Validation run UUID"},
+					},
+					Required: []string{"run_id"},
+				},
+			},
+			Handler: handleDetectionHistory,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_oast_interactions",
+				Description: "Query centralized OAST callback interactions filtered by run_id, nonce, or protocol (http/dns/smtp).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"run_id":   {Type: "string", Description: "Optional validation run UUID filter"},
+						"nonce":    {Type: "string", Description: "Optional OAST nonce filter"},
+						"protocol": {Type: "string", Description: "Optional protocol filter", Enum: []string{"http", "dns", "smtp"}},
+					},
+				},
+			},
+			Handler: handleOASTInteractions,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_oast_listener_start",
+				Description: "Start an OAST callback listener (HTTP, DNS, or SMTP) on the specified bind address.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"protocol":    {Type: "string", Description: "Listener protocol", Enum: []string{"http", "dns", "smtp"}},
+						"listen_addr": {Type: "string", Description: "Bind host:port (default: 127.0.0.1:0)"},
+					},
+					Required: []string{"protocol"},
+				},
+			},
+			Handler: handleOASTListenerStart,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_oast_listener_stop",
+				Description: "Stop all active OAST callback listeners.",
+				InputSchema: ToolInputSchema{
+					Type:       "object",
+					Properties: map[string]PropertyDef{},
+				},
+			},
+			Handler: handleOASTListenerStop,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_playbook_info",
+				Description: "Inspect a DAG playbook's nodes, dependencies, when-conditions, parameters, and topological execution order.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"playbook_id": {Type: "string", Description: "Playbook ID (e.g. playbook_001_oidc_to_bola)"},
+					},
+					Required: []string{"playbook_id"},
+				},
+			},
+			Handler: handlePlaybookInfo,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_playbook_validate",
+				Description: "Parse, validate schema/safety rules, and verify acyclic topological DAG order for a playbook YAML definition.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"yaml_content": {Type: "string", Description: "Raw YAML content of the playbook"},
+					},
+					Required: []string{"yaml_content"},
+				},
+			},
+			Handler: handlePlaybookValidate,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_openapi_inspect",
+				Description: "Parse an OpenAPI/Swagger JSON or YAML spec, extract operation parameter/body schemas, and map routes to recommended AppSec probes.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"spec_content": {Type: "string", Description: "Raw OpenAPI/Swagger JSON or YAML content"},
+						"method":       {Type: "string", Description: "Optional HTTP method filter (GET, POST, etc.)"},
+						"path_prefix":  {Type: "string", Description: "Optional route path prefix filter (e.g. /api)"},
+					},
+					Required: []string{"spec_content"},
+				},
+			},
+			Handler: handleOpenAPIInspect,
+		},
 	}
 	return withDefaultToolAnnotations(tools)
 }

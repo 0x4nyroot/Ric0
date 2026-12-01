@@ -13,7 +13,7 @@ skills:
     version: "2.0.0"
     path: "skills/rric00-security-operator"
     entrypoint: "SKILL.md"
-    description: "Enterprise purple-team operator skill for Rric00. Orchestrates 1,193 native C11 probes, 50 DAG playbooks (playbook_001..050), and 25 Rico MCP tools with fail-closed scope tokens, OAST correlation, and WORM-locked forensic evidence adhering strictly to GEMINI.md."
+    description: "Enterprise purple-team operator skill for Rric00. Orchestrates 1,193 native C11 probes, 50 DAG playbooks (playbook_001..050), and 52 Rico MCP tools with fail-closed scope tokens, OAST correlation, and WORM-locked forensic evidence adhering strictly to GEMINI.md."
     runtimes:
       - "antigravity-2.0"
       - "gemini-cli"
@@ -22,7 +22,7 @@ skills:
     tools:
       cli_binary: "control-plane/cmd/rico"
       mcp_server: "control-plane/cmd/rico-mcp"
-      mcp_tools_count: 25
+      mcp_tools_count: 52
       native_probes_count: 1193
       playbooks_count: 50
       evaluation_script: "skills/rric00-security-operator/scripts/run_purple_evaluation.sh"
@@ -93,3 +93,84 @@ skills:
         - "DCSync / SAM Hive dump"
         - "Destructive disk wiping"
         - "Persistent rootkit / driver hooking"
+
+  - name: "rric00-playbook-architect"
+    display_name: "Rric00 Playbook Architect"
+    version: "1.0.0"
+    path: "skills/rric00-playbook-architect"
+    entrypoint: "SKILL.md"
+    description: "Designs, validates, and orchestrates multi-step Attack-Path DAG playbooks (playbook_001..050) with evidence binding, conditional branching, and mandatory LIFO rollback."
+    runtimes:
+      - "antigravity-2.0"
+      - "gemini-cli"
+      - "claude-code"
+      - "cursor"
+    enforced_policies:
+      mandatory_db_port: 5099
+      fail_closed_scope: true
+      zero_residue_required: true
+      rollback_policy: "lifo"
+
+  - name: "rric00-appsec-api-validator"
+    display_name: "Rric00 AppSec & API Validator"
+    version: "1.0.0"
+    path: "skills/rric00-appsec-api-validator"
+    entrypoint: "SKILL.md"
+    description: "Executes calibrated AppSec, OpenAPI/Swagger, and DOM/SPA security validation adhering strictly to GEMINI.md Section 7.3 fail-closed 404/429/422 rules and runtime path calibration."
+    runtimes:
+      - "antigravity-2.0"
+      - "gemini-cli"
+      - "claude-code"
+      - "cursor"
+    enforced_policies:
+      mandatory_db_port: 5099
+      fail_closed_scope: true
+      zero_residue_required: true
+      appsec_fail_closed_statuses: [404, 429, 422]
+
+  - name: "rric00-detection-engineer"
+    display_name: "Rric00 Detection Engineer"
+    version: "1.0.0"
+    path: "skills/rric00-detection-engineer"
+    entrypoint: "SKILL.md"
+    description: "Evaluates SIEM and EDR detection coverage across Splunk, Wazuh, CrowdStrike, Microsoft Defender, and Defender for Identity using Closed-Loop Detection Telemetry (CLDT)."
+    runtimes:
+      - "antigravity-2.0"
+      - "gemini-cli"
+      - "claude-code"
+      - "cursor"
+    enforced_policies:
+      mandatory_db_port: 5099
+      fail_closed_scope: true
+
+  - name: "rric00-ad-cloud-k8s-validator"
+    display_name: "Rric00 AD, Cloud & Kubernetes Validator"
+    version: "1.0.0"
+    path: "skills/rric00-ad-cloud-k8s-validator"
+    entrypoint: "SKILL.md"
+    description: "Orchestrates safe, canary-driven validation across Active Directory (ADCS, Kerberos, RBCD), Cloud (AWS, GCP, Azure), and Kubernetes adhering to the 4 Safety Axioms and GEMINI.md."
+    runtimes:
+      - "antigravity-2.0"
+      - "gemini-cli"
+      - "claude-code"
+      - "cursor"
+    enforced_policies:
+      mandatory_db_port: 5099
+      fail_closed_scope: true
+      zero_residue_required: true
+
+  - name: "rric00-forensic-auditor"
+    display_name: "Rric00 Forensic Auditor"
+    version: "1.0.0"
+    path: "skills/rric00-forensic-auditor"
+    entrypoint: "SKILL.md"
+    description: "Audits immutable WORM audit ledger chains, Ed25519-signed Merkle Tree evidence dossiers, and zero-residue guarantees in PostgreSQL (Port 5099)."
+    runtimes:
+      - "antigravity-2.0"
+      - "gemini-cli"
+      - "claude-code"
+      - "cursor"
+    enforced_policies:
+      mandatory_db_port: 5099
+      fail_closed_scope: true
+      zero_residue_required: true

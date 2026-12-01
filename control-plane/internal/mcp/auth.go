@@ -74,6 +74,21 @@ var toolRequiredRole = map[string]string{
 	"rico_run_get":             RoleViewer,
 	"rico_campaign_diff":       RoleViewer,
 	"rico_campaign_plan":       RoleViewer,
+	"rico_workspace_list":         RoleViewer,
+	"rico_scope_list":             RoleViewer,
+	"rico_scope_revocations_list": RoleViewer,
+	"rico_campaign_list":          RoleViewer,
+	"rico_campaign_get":           RoleViewer,
+	"rico_run_list":               RoleViewer,
+	"rico_ledger_verify":          RoleViewer,
+	"rico_ledger_read":            RoleViewer,
+	"rico_evidence_dossier":       RoleViewer,
+	"rico_detection_providers":    RoleViewer,
+	"rico_detection_history":      RoleViewer,
+	"rico_oast_interactions":      RoleViewer,
+	"rico_playbook_info":          RoleViewer,
+	"rico_playbook_validate":      RoleViewer,
+	"rico_openapi_inspect":        RoleViewer,
 
 	// Active probe & campaign execution tools (operator tier)
 	"rico_execute_probe":   RoleOperator,
@@ -83,12 +98,15 @@ var toolRequiredRole = map[string]string{
 	"rico_playbook_run":    RoleOperator,
 	"rico_dom_audit":       RoleOperator,
 	"rico_run_cancel":      RoleOperator,
-	"rico_oast_register":   RoleOperator,
-	"rico_target_upsert":   RoleOperator,
+	"rico_oast_register":       RoleOperator,
+	"rico_oast_listener_start": RoleOperator,
+	"rico_oast_listener_stop":  RoleOperator,
+	"rico_target_upsert":       RoleOperator,
 
 	// Cryptographic scope token signing & revocation (admin tier)
 	"rico_scope_generate_token": RoleAdmin,
 	"rico_scope_revoke_token":   RoleAdmin,
+	"rico_workspace_create":     RoleAdmin,
 }
 
 // NormalizeRole canonicalizes accepted RBAC role names and rejects unknown roles.
