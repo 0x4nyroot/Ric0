@@ -1,12 +1,12 @@
-# Rric00 (Rico) — Threat Model & Security Boundaries
+# Ric0 — Threat Model & Security Boundaries
 
-> **Authorized Use Only:** Rric00 is an Evidence-Driven Security Validation Platform built strictly for testing defensive controls on systems where explicit written authorization exists. Unauthorized testing against third-party systems is prohibited.
+> **Authorized Use Only:** Ric0 is an Evidence-Driven Security Validation Platform built strictly for testing defensive controls on systems where explicit written authorization exists. Unauthorized testing against third-party systems is prohibited.
 
 ---
 
 ## 1. Security Design Invariants
 
-Rric00 enforces five non-negotiable architectural invariants (binding under [`GEMINI.md`](../../GEMINI.md)):
+Ric0 enforces five non-negotiable architectural invariants (binding under [`GEMINI.md`](../../GEMINI.md)):
 
 1. **Fail-Closed Scope Enforcement:** Any missing, unsigned, malformed, expired, revoked, or out-of-scope target request terminates immediately with `SCOPE_VIOLATION`. Ambiguity never falls through to execution.
 2. **Dual-Stage Authorization Verification:** Scope boundaries are validated both in the Go Control Plane *before dispatch* and independently inside the C11 Ephemeral Runner *before probe execution* (Ed25519 signature verification + clock-drift window `±60 s` + local NIC IP binding + in-memory CRL check).
@@ -43,7 +43,7 @@ Rric00 enforces five non-negotiable architectural invariants (binding under [`GE
 
 ## 4. Non-Goals & Explicit Prohibitions
 
-The following capabilities are **architecturally prohibited** in Rric00:
+The following capabilities are **architecturally prohibited** in Ric0:
 
 - Persistent C2 beacons, rootkits, syscall hooking, or hidden daemon installation.
 - Destructive exploitation payloads, ransomware encryption of real user data, or unrecoverable state mutation.
@@ -54,7 +54,7 @@ The following capabilities are **architecturally prohibited** in Rric00:
 
 ## 5. Reporting Security Vulnerabilities
 
-If you discover a security vulnerability in Rric00 itself (e.g., scope bypass, cryptographic flaw, memory corruption in the C11 runner, or command/parameter injection):
+If you discover a security vulnerability in Ric0 itself (e.g., scope bypass, cryptographic flaw, memory corruption in the C11 runner, or command/parameter injection):
 
 1. **Do not** open a public issue with exploit details.
 2. Report privately via GitHub Security Advisories (Private Vulnerability Reporting) on the repository.

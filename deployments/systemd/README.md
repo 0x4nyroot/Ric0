@@ -1,6 +1,6 @@
-# Rric00 Cluster Deployment Guide (Master / Regional Slave / Multi-Tenant MCP Gateway)
+# Ric0 Cluster Deployment Guide (Master / Regional Slave / Multi-Tenant MCP Gateway)
 
-This directory contains hardened `systemd` unit files for multi-organization Rric00 deployments, complementing `../docker/docker-compose.cluster.yml`.
+This directory contains hardened `systemd` unit files for multi-organization Ric0 deployments, complementing `../docker/docker-compose.cluster.yml`.
 
 > **Mandatory Policy Reminder (`GEMINI.md`):**
 > - PostgreSQL MUST run strictly on port **5099** (`--db-port=5099` / `RICO_DB_PORT=5099`). Port `5432` is prohibited.
@@ -20,7 +20,7 @@ This directory contains hardened `systemd` unit files for multi-organization Rri
    sudo -u rric00 rico cluster onboard \
      --org "Acme Corp" \
      --zone dmz-a \
-     --cidr 10.20.0.0/16 \
+     --cidr 198.51.100.0/24 \
      --master-addr master.example.com:9443 \
      --ca-dir /etc/rric00/pki \
      --scope-key-file /var/lib/rric00/keys/scope_master.key \

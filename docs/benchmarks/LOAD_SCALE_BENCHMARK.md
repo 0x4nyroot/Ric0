@@ -1,4 +1,4 @@
-# Rric00 — Load, Concurrency & PostgreSQL Port 5099 I/O Bottleneck Benchmark Report
+# Ric0 — Load, Concurrency & PostgreSQL Port 5099 I/O Bottleneck Benchmark Report
 
 > **Binding Standard:** [`GEMINI.md`](../../GEMINI.md) (Engineering Honesty, $T = N / \text{Rate}$ Mathematical Consistency, Internal Queue vs. Network/DB RTT Separation, Mandatory PostgreSQL Port `5099`)  
 > **Reference Test Hardware:** `12th Gen Intel(R) Core(TM) i5-12450H` (`12` CPU threads), `23 GiB` RAM, Linux x86_64, `go1.23.6 linux/amd64`, `PostgreSQL 16.15`

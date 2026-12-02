@@ -78,7 +78,7 @@ static void runner_cleanup_and_wipe(memory_arena_t *arena, reverse_tunnel_config
  * Ephemeral Runner CLI kullanım parametrelerini ekrana basar.
  */
 static void print_usage(const char *prog) {
-    printf("Rric00 Ephemeral Runner — In-Situ Security Validation Probe\n");
+    printf("Ric0 Ephemeral Runner — In-Situ Security Validation Probe\n");
     printf("Usage:\n");
     printf("  %s [options]\n\n", prog);
     printf("Network Mode (Wire Protocol v3):\n");

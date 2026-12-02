@@ -3,92 +3,89 @@ name: rric00-claude-red-bridge
 description: "Offensive intelligence bridge skill for transforming claude-red tradecraft into enterprise safe validation probes adhering to the 4 Safety Axioms and GEMINI.md."
 ---
 
-# 🌉 Rric00 Claude Red Bridge (Ofansif İstihbarat Dönüşüm Köprüsü)
+# Ric0 Offensive-to-Validation Bridge (`rric00-claude-red-bridge`)
 
-> **Platform:** Evidence-Driven Security Validation Platform (Kanıta Dayalı Güvenlik Doğrulama Platformu)  
-> **Rol:** Güvenlik Araştırmacısı, Tehdit Modelleme ve Ofansif Dönüşüm Ajanı  
-> **Bağlayıcı Kurallar:** [`GEMINI.md`](../../GEMINI.md) (Mühendislik Dürüstlüğü, Sıfır Kalıntı, 4 Dönüşüm Aksiyomu)
-
----
-
-## 1. Köprü Kimliği ve Misyonu
-
-`rric00-claude-red-bridge`, kırmızı takım (red team) bilgi tabanında bulunan saldırgan teknikler ile kurumsal savunma kontrollerini ampirik olarak test eden Rric00 platformu arasında güvenli bir çevirici (bridge) görevi görür.
-
-Geleneksel kırmızı takım araçları (`claude-red` kütüphanesindeki 78 adet ofansif yetenek; Active Directory, Yetki Yükseltme, Container/K8s, Bulut, Savunma Atlama, Kalıcılık, Yanal Hareket, C2 ve Sızıntı); hedef sistemde kalıcılık sağlamak, kimlik bilgilerini çalmak veya savunma yazılımlarını körleştirmek üzere tasarlanmıştır.
-
-Bu yetenek, AI modellerine ve güvenlik mühendislerine ofansif saldırı tekniklerini **4 Güvenli Dönüşüm Aksiyomu** çerçevesinde zararsız, deterministik, adli kanıt üreten ve geride sıfır kalıntı bırakan kurumsal doğrulama problarına dönüştürme yönergelerini sunar.
+> **Platform:** Ric0 — Evidence-Driven Security Validation Platform  
+> **Role:** Threat Modeling & Safe Validation Transformation Agent  
+> **Binding Rules:** [`GEMINI.md`](../../GEMINI.md) (Engineering Honesty, Zero Residue, 4 Safety Axioms)
 
 ---
 
-## 2. 4 Güvenli Dönüşüm Aksiyomu (The 4 Safety Axioms)
+## 1. Bridge Identity & Mission
 
-Tüm ofansif tekniklerin Rric00 eklentisine dönüştürülmesinde aşağıdaki 4 aksiyom koşulsuz ve istisnasız uygulanır:
+`rric00-claude-red-bridge` defines the deterministic safety boundary between offensive red-team tradecraft (cataloged as `78` `claude-red` offensive techniques across Active Directory, Privilege Escalation, Container/Kubernetes, Cloud, Defense Evasion, Persistence, Lateral Movement, Discovery, Collection, C2, and Exfiltration) and Ric0's safe, zero-residue enterprise validation probes.
 
-```
-  ┌─────────────────────────────────────────────────────────────┐
-  │                 4 GÜVENLİ DÖNÜŞÜM AKSİYOMU                  │
-  ├─────────────────────────────────────────────────────────────┤
-  │ 1. Hak/Kural Denetimi       (İstismar / Exploit YASAK)       │
-  │ 2. Kriptografik Kanarya     (Parola / Bilet Dökümü YASAK)   │
-  │ 3. Milisaniyelik Rollback   (Kalıcı Arka Kapı YASAK)        │
-  │ 4. Sınırlı Prob & TCP RST   (DoS / Ağ Tünelleme YASAK)       │
-  └─────────────────────────────────────────────────────────────┘
+Rather than replicating destructive exploitation, credential harvesting, or persistent backdoors, this skill enforces **The 4 Safety Axioms** so every mapped technique becomes a harmless, auditable, forensic validation check.
+
+---
+
+## 2. The 4 Safety Axioms
+
+Every offensive technique translated into a Ric0 probe must satisfy all four axioms unconditionally:
+
+```text
+  ┌──────────────────────────────────────────────────────────────┐
+  │                     THE 4 SAFETY AXIOMS                      │
+  ├──────────────────────────────────────────────────────────────┤
+  │ Axiom 1: Inspection over Exploitation   (No Exploits)        │
+  │ Axiom 2: Canary over Credential Theft   (0-Byte Dumps)       │
+  │ Axiom 3: Ephemeral Rollback             (No Persistence)     │
+  │ Axiom 4: Bounded Probe & TCP RST        (No DoS / Flooding)  │
+  └──────────────────────────────────────────────────────────────┘
 ```
 
-### Aksiyom 1: İstismar Yerine Hak/Kural Denetimi (Inspection over Exploitation)
-- **Ofansif Davranış:** Hedefe bellek taşması (buffer overflow), çekirdek yarış durumu (kernel race condition), ROP zinciri veya istismar yükü (shellcode/payload) göndererek süreç ele geçirme.
-- **Rric00 Güvenli Dönüşümü:** Hedef sistemde istismar icra edilmez. Bunun yerine hedef işletim sisteminin yama düzeyi, çekirdek parametreleri (`sysctl`), dosya DACL izinleri, SUID bitleri, Linux Capabilities (`CapEff`/`CapAmb`) veya Windows UAC bütünlük seviyesi salt-okunur (read-only) olarak denetlenir.
-- **Kanıt Modeli:** Güvenlik açığının varlığı, sistemin yapılandırma zayıflığı üzerinden kriptografik olarak kanıtlanır; sistem kararsızlaştırılmaz.
+### Axiom 1: Inspection over Exploitation
+- **Prohibited Offensive Action:** Sending buffer overflows, kernel race exploits, ROP chains, or shellcode to hijack execution.
+- **Ric0 Safe Equivalent:** Read-only inspection of patch levels, kernel hardening `sysctl` parameters, file/registry DACLs, SUID bits, Linux Capabilities (`CapEff`/`CapAmb`), or Windows UAC token integrity levels.
+- **Evidence Model:** Control gaps are proven cryptographically from configuration/boundary posture without destabilizing the host.
 
-### Aksiyom 2: Parola Çalma Yerine Kriptografik Kanarya (Canary over Credential Stealing)
-- **Ofansif Davranış:** `lsass.exe` bellek dökümü alma (`MiniDumpWriteDump`), SAM ve NTDS.dit kayıt defteri dökümü, DCSync veya bilet çalma yoluyla gerçek kullanıcı parolalarını elde etme.
-- **Rric00 Güvenli Dönüşümü (0-Bayt İlkesi):** Gerçek parolalar veya bellek blokları **asla diske dökülmez (`0 byte .dmp`)**. Yalnızca süreç tanıtıcı erişim yetkisi (`PROCESS_VM_READ` veya `PROCESS_QUERY_INFORMATION`) denetlenir ve tanıtıcı anında kapatılır. Kerberoasting veya AS-REP Roasting testlerinde yalnızca tek bir sentetik test SPN sorgulanır ($N=1$); dönen biletin SHA-256 özeti RAM'de hesaplanır ve bellek tamponu `explicit_bzero` / `SecureZeroMemory` ile anında sıfırlanır.
-- **Kanıt Modeli:** Parola metni yerine bilet isteğinin SHA-256 hash özeti ve tanıtıcı erişim sonucu WORM kanıt defterine yazılır.
+### Axiom 2: Canary over Credential Stealing (0-Byte Dump Rule)
+- **Prohibited Offensive Action:** Dumping `lsass.exe` memory (`MiniDumpWriteDump`), extracting SAM/NTDS.dit hives, or harvesting real user passwords/hashes.
+- **Ric0 Safe Equivalent:** Real credentials and memory dumps are **never written to disk (`0 byte .dmp`)**. Probes check handle/ACL boundaries (`PROCESS_VM_READ` / `PROCESS_QUERY_INFORMATION`) and close handles immediately, or query a single synthetic canary SPN ($N=1$), hash the response in RAM (SHA-256), and wipe buffers immediately with `explicit_bzero` / `SecureZeroMemory`.
+- **Evidence Model:** SHA-256 digest and handle-access verdict recorded to the WORM ledger; zero plaintext secrets retained.
 
-### Aksiyom 3: Kalıcılık Yerine Milisaniyelik Rollback (Ephemeral Rollback over Persistence)
-- **Ofansif Davranış:** Hedefte kalıcı kalmak için servis (`systemd` / Windows Service), zamanlanmış görev (`cron` / `schtasks`), kayıt defteri Run key (`HKLM\Software\Microsoft\Windows\CurrentVersion\Run`) veya WMI event subscription oluşturup arkada bırakmak.
-- **Rric00 Güvenli Dönüşümü:** Kalıcı hiçbir arka kapı bırakılamaz. İki katmanlı geri alma kancası (`self.cleanup_coordinator.register_hook`) kullanılarak volatile/geçici dizinde sentetik bir kanarya oluşturulur, EDR/SIEM telemetrisi tetiklenir ve saniyeler (veya milisaniyeler) içinde temizlenerek sistem eski haline döndürülür.
-- **Kanıt Modeli:** `system_residue_detected == False` ve `cleanup_success == True` doğrulaması zorunludur.
+### Axiom 3: Ephemeral Rollback over Persistence
+- **Prohibited Offensive Action:** Installing persistent `systemd` units, Windows services, cron jobs, `Run` registry keys, or WMI subscriptions.
+- **Ric0 Safe Equivalent:** Create a synthetic canary in a volatile/scoped location only when testing detection telemetry, capture the telemetry event, and immediately roll back via LIFO cleanup hooks (`cleanup_coordinator.register_hook` / C11 HAL cleanup).
+- **Evidence Model:** `cleanup_success == True` and `system_residue_detected == False` are mandatory.
 
-### Aksiyom 4: DoS Yerine Sınırlı Prob & TCP RST (Bounded Probe over Disruption)
-- **Ofansif Davranış:** Hedef ağı kaba kuvvet (brute-force) ile taramak, binlerce DNS sorgusuyla tünel açmak, bant genişliğini tüketmek veya ağ servislerini çökertmek.
-- **Rric00 Güvenli Dönüşümü:** Ağ tünelleme ve port taramaları kesin matematiksel tavanlarla sınırlandırılır:
-  - Port taramalarında hedef port adedi katı olarak sınırlandırılır ($N \le 5$).
-  - DNS tünelleme telemetri probunda sorgu adedi sabit $N=3$ tavanı ile sınırlıdır.
-  - Yanal hareket problarında (RDP Port 3389, SMB Port 445, SSH Port 22) sentetik TCP SYN/ACK el sıkışması sonrası anında **TCP RST** paketi basılarak oturum sonlandırılır.
-  - Sızıntı (Exfiltration) testlerinde gerçek veri yerine 32 baytlık statik `RICO_EVIDENCE_CANARY` yükü kullanılır.
-- **Kanıt Modeli:** Ağ RTT gecikmesi, açılan/kapatılan soket durumu ve üretilen paket sayısı adli kanıt zarfına kaydedilir.
+### Axiom 4: Bounded Probe & TCP RST over Disruption
+- **Prohibited Offensive Action:** Aggressive CIDR brute-force scanning, high-volume DNS tunneling, bandwidth saturation, or service crashes.
+- **Ric0 Safe Equivalent:** Strict mathematical ceilings on all network activity:
+  - Port scans strictly bounded to $N \le 5$ target ports.
+  - DNS telemetry probes strictly bounded to $N = 3$ queries.
+  - Lateral movement probes (RDP `3389`, SMB `445`, SSH `22`, RPC `135`) send an immediate **TCP RST** after handshake/banner verification.
+  - Exfiltration checks transmit a static 32-byte `RICO_EVIDENCE_CANARY` payload rather than real organizational data.
+- **Evidence Model:** Network RTT, socket state, and exact bounded packet count recorded in the evidence envelope.
 
 ---
 
-## 3. Sıkı Dönüşüm Sınırları ve Kırmızı Çizgiler (Transformation Boundaries)
+## 3. Hard Transformation Boundaries
 
-AI ajanları ve güvenlik araştırmacıları, `claude-red` yeteneklerini dönüştürürken aşağıdaki kırmızı çizgileri aşamaz:
-
-| Kategori | Saldırgan Kırmızı Takım Eylemi | Rric00 İzin Verilen Doğrulama Sınırı |
+| Category | Prohibited Offensive Action | Permitted Ric0 Validation Boundary |
 | :--- | :--- | :--- |
-| **Kimlik Erişimi** | LSASS/SAM bellek ve kayıt defteri dökümü alma | Yalnızca `OpenProcess` tanıtıcı erişimi testi (0 bayt döküm, in-situ wipe) |
-| **Active Directory** | Tüm etki alanı biletlerini çekme (DCSync / Full Roasting) | Tek bir sentetik test SPN sorgusu ($N=1$), RAM'de SHA-256 alma ve anında silme |
-| **Kalıcılık** | `HKLM\...\Run`, systemd servis veya cron kaydı bırakma | Geçici volatile kanarya, telemetri teyidi ve milisaniyelik LIFO rollback |
-| **Yetki Yükseltme** | Kernel exploit, UAC bypass ile kalıcı SYSTEM/root kabuk | CapEff, Sudo NOPASSWD veya Token bütünlük seviyesini salt-okunur denetleme |
-| **Yanal Hareket** | Hedef makineye PsExec, WMI veya WinRM ile zararlı yük atma | Port 135/445/3389/22 üzerinde sentetik el sıkışma ve anında TCP RST basma |
-| **Ağ Taraması** | /16 veya /24 CIDR bloklarına yönelik gürültülü port taraması | Bounded TCP SYN taraması ($N \le 5$), DoS ve amplifikasyon engelleme |
-| **Veri Sızıntısı** | Müşteri veritabanı veya hassas dosyaları harici C2'ye çıkarma | 32 baytlık sentetik statik kanarya paketi ile TLS 1.3 egress kontrolü |
-| **Savunma Atlama** | EDR servisini kalıcı olarak sonlandırma veya logları silme | Transient test kuralı oluşturma, SIEM tetikleme ve kuralı anında silme |
+| **Credential Access** | LSASS/SAM memory or registry hive dumping | `OpenProcess` / DACL access check only (`0 byte` dump, in-situ wipe) |
+| **Active Directory** | Full-domain DCSync or mass ticket roasting | Single synthetic test SPN ($N=1$), in-RAM SHA-256 + immediate wipe |
+| **Persistence** | Leaving `Run` keys, `systemd` services, or cron entries | Transient volatile canary, telemetry confirmation, millisecond LIFO rollback |
+| **Privilege Escalation** | Kernel exploits or UAC bypass shells | Read-only audit of `CapEff`, `sudoers`, SUID binaries, or Token integrity |
+| **Lateral Movement** | Remote payload execution via PsExec/WMI/WinRM | Synthetic handshake/banner check on port `135`/`445`/`3389`/`22` + immediate TCP RST |
+| **Network Scanning** | Noisy `/16` or `/24` sweep scans | Bounded TCP SYN check ($N \le 5$) with anti-DoS throttling |
+| **Exfiltration** | Exfiltrating customer databases or secrets | 32-byte static `RICO_EVIDENCE_CANARY` over TLS 1.3 egress check |
+| **Defense Evasion** | Killing EDR services or clearing security logs | Transient canary check + immediate rollback, zero log deletion |
 
 ---
 
-## 4. Ön-Yürütme Güvenlik Denetim Listesi (Pre-Execution Safety Checklist)
+## 4. Pre-Execution Safety Checklist
 
-Bir saldırgan teknik doğrulama probuna dönüştürülüp çalıştırılmadan önce şu 6 kontrol geçilmelidir:
+Every transformed validation probe must pass all 6 checks before execution:
 
-1. [ ] **Fail-Closed Kapsam Onayı:** Hedef IP/CIDR, Control Plane tarafından imzalanmış geçerli bir görev yetkilendirmesi içinde mi?
-2. [ ] **NIC Doğrulaması:** Ajanın çalıştığı makinenin yerel IP'si yetkilendirilen NIC ile birebir eşleşiyor mu?
-3. [ ] **0-Residue Garantisi:** `cleanup()` metodunda tüm yan etkileri geri alacak LIFO kancaları kayıtlı mı?
-4. [ ] **0-Bayt Döküm Kuralı:** Parola, hash veya bellek dökümü içeren hiçbir veri diske yazılmıyor mu?
-5. [ ] **Port 5099 Uyumu:** Veritabanı etkileşimi varsa strictly port `5099` mu kullanılıyor? (Port 5432 fail-closed reddedilir).
-6. [ ] **Sınırlı Paket Tavanı:** Ağ işlemleri DoS riskini önlemek için $N \le 5$ ile sınırlandırılmış mı?
+1. [ ] **Fail-Closed Scope Approval:** Target IP/CIDR is covered by a valid Ed25519-signed Control Plane scope authorization.
+2. [ ] **Local NIC Verification:** Runner confirms local NIC IP matches authorized target binding.
+3. [ ] **Zero-Residue Hooks:** Idempotent `cleanup` and `verify_zero_residue` hooks are registered for all ephemeral actions.
+4. [ ] **0-Byte Dump Rule:** No passwords, hashes, or process memory dumps are ever written to disk.
+5. [ ] **Port `5099` Compliance:** Any database interaction strictly targets Port `5099` (`5432` rejected fail-closed).
+6. [ ] **Bounded Network Ceiling:** Network probe counts obey $N \le 5$ to prevent DoS or operational disruption.
 
-Bu kontrollerden herhangi biri başarısız olursa işlem derhal `SCOPE_VIOLATION` veya `SAFETY_CONTRACT_VIOLATION` ile durdurulmalıdır.
+Failure of any check must halt execution immediately with `SCOPE_VIOLATION` or `SAFETY_CONTRACT_VIOLATION`.
 
+See [references/offensive_to_validation_matrix.md](references/offensive_to_validation_matrix.md) for the complete 78-technique mapping table.

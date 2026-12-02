@@ -1,4 +1,4 @@
-# Rric00 (Rico) — Usage Guide & Command Reference
+# Ric0 — Usage Guide & Command Reference
 
 > **Platform:** Evidence-Driven Security Validation Platform  
 > **Scope:** Complete setup, CLI/Server operations, ephemeral C11 runner execution, DAG playbooks, WORM evidence verification, and MCP integration.
@@ -27,7 +27,7 @@
 
 ## 1. Architecture Overview
 
-Rric00 is an **Evidence-Driven Security Validation Platform** designed to empirically test defensive controls (WAF, EDR, SIEM, DLP, IAM, and network segmentation) using deterministic, atomic, zero-residue validation probes rather than persistent C2 or exploitation frameworks.
+Ric0 is an **Evidence-Driven Security Validation Platform** designed to empirically test defensive controls (WAF, EDR, SIEM, DLP, IAM, and network segmentation) using deterministic, atomic, zero-residue validation probes rather than persistent C2 or exploitation frameworks.
 
 The platform consists of three core layers:
 
@@ -80,7 +80,7 @@ make -C runner test_asan_strict
 
 > [!IMPORTANT]
 > **Mandatory Database Port Policy ([`GEMINI.md`](../GEMINI.md)):**  
-> PostgreSQL must **never** run on the default port `5432`. Rric00 strictly enforces **Port `5099`** across Docker configurations, connection builders, CLI commands, and integration tests.
+> PostgreSQL must **never** run on the default port `5432`. Ric0 strictly enforces **Port `5099`** across Docker configurations, connection builders, CLI commands, and integration tests.
 
 ```bash
 # 1. Start the PostgreSQL 16 container on Port 5099
@@ -171,7 +171,7 @@ Default listening endpoints:
 
 ## 6. Plugin Catalog & Recommender (`rico plugin` & `rico recommend`)
 
-Rric00 ships `1,192` validation plugin manifests (`1,191` compiled pure C11 probes covering MITRE ATT&CK, AppSec/API, WebLogic/Business Logic, Active Directory, Cloud, Kubernetes, Network, Protocol, Client, and CI/CD domains). See [Plugin Coverage Matrix](architecture/plugin_coverage_matrix.md) for the exact breakdown.
+Ric0 ships `1,192` validation plugin manifests (`1,191` compiled pure C11 probes covering MITRE ATT&CK, AppSec/API, WebLogic/Business Logic, Active Directory, Cloud, Kubernetes, Network, Protocol, Client, and CI/CD domains). See [Plugin Coverage Matrix](architecture/plugin_coverage_matrix.md) for the exact breakdown.
 
 ```bash
 # 1. List all registered plugins
@@ -256,7 +256,7 @@ The runner establishes an outbound-only AEAD-encrypted tunnel (X25519 + Ed25519 
 
 ## 9. Web & Backend API Security Validation (AppSec Probes)
 
-Rric00 includes `400` pure C11 `appsec_*` probes and `60` `weblogic_*` probes for validating WAFs, reverse proxies, APIs, GraphQL/gRPC services, OAuth/JWT flows, and backend business logic.
+Ric0 includes `400` pure C11 `appsec_*` probes and `60` `weblogic_*` probes for validating WAFs, reverse proxies, APIs, GraphQL/gRPC services, OAuth/JWT flows, and backend business logic.
 
 > [!TIP]
 > **Fail-Closed HTTP Calibration ([`GEMINI.md`](../GEMINI.md) Section 7.3):**  
@@ -377,7 +377,7 @@ Validate whether configured defensive telemetry platforms (CrowdStrike Falcon, M
 
 ## 14. Model Context Protocol (MCP) Integration (`rico mcp` / `rico-mcp`)
 
-Rric00 provides a native Go MCP server exposing `52` tools, `10` resources, and `8` prompts over `stdio` or streamable HTTP/SSE for AI agents (Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf).
+Ric0 provides a native Go MCP server exposing `52` tools, `10` resources, and `8` prompts over `stdio` or streamable HTTP/SSE for AI agents (Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf).
 
 ```bash
 # Start MCP server over standard I/O (stdio)
@@ -393,7 +393,7 @@ Rric00 provides a native Go MCP server exposing `52` tools, `10` resources, and 
 {
   "mcpServers": {
     "rico": {
-      "command": "/path/to/Rric00/bin/rico-mcp",
+      "command": "/path/to/Ric0/bin/rico-mcp",
       "args": []
     }
   }

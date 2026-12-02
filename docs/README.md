@@ -1,6 +1,6 @@
-# Rric00 Documentation
+# Ric0 Documentation
 
-Welcome to the documentation for **Rric00 (Rico)** — an Evidence-Driven Security Validation Platform.
+Welcome to the documentation for **Ric0** — an Evidence-Driven Security Validation Platform.
 
 ## Documentation Map
 

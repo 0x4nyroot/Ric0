@@ -1,4 +1,4 @@
-# Rric00 (Rico) — System Architecture
+# Ric0 — System Architecture
 
 > **Platform Identity:** Evidence-Driven Security Validation Platform  
 > **Primary KPIs:** $\max \text{Evidence Fidelity}$ (cryptographically verifiable forensic proof) and $\min \text{System Residue}$ (zero host artifacts or operational disruption)
@@ -7,7 +7,7 @@
 
 ## 1. High-Level Topology
 
-Rric00 separates orchestration, execution, storage, and AI-assisted analysis into distinct, fail-closed trust zones:
+Ric0 separates orchestration, execution, storage, and AI-assisted analysis into distinct, fail-closed trust zones:
 
 ```mermaid
 flowchart LR

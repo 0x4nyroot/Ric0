@@ -1,102 +1,102 @@
-# 🛡️ Rric00 (Rico) Proje Prensipleri ve Mühendislik Değerlendirme Kuralları
+# Ric0 — Project Principles & Engineering Standards
 
-Bu doküman, **Rric00 (Rico) — Evidence-Driven Security Validation Platform** projesinin mimarisi, benchmark metodolojisi, kod kalitesi, güvenlik sınırları ve mühendislik dürüstlüğü için bağlayıcı ve katı kuralları belirler.
-
----
-
-## 1. Dürüstlük ve Bilimsel Yaklaşım (Engineering Honesty)
-
-1. **Kesinlikle abartı, boş övgü, sahte "production-grade" ve "undetectable" iddialarında bulunulmayacaktır.**
-   - Gerçek kurumsal altyapı (multi-OS, active directory, cross-forest, egress filtering, modern EDR/XDR sistemleri) üzerinde uçtan uca doğrulanmamış, CI/CD pipeline'ında statik ve dinamik analizlerden (ASan/UBSan, Valgrind, static code analyzers) geçmemiş, tam RFC/protokol testleri ve yük testleri yapılmamış bir bileşene **"production-grade"** denilemez.
-   - Şu anki aşama: **Refactor / Production-Readiness Mimari Dönüşüm Aşaması (Architecture Transformation & Production-Readiness)**.
-2. **Pazarlama Jargonu Yasaktır:**
-   - "FUD (Fully Undetectable)", "Kırılamaz C2", "Sıfır Gün Zafiyet Makinesi" gibi yasadışı veya saldırgan odaklı temelsiz iddialar kesinlikle yasaktır.
-   - Rric00, saldırgan bir botnet/C2 zararlı yazılımı değil; kurumsal savunma kontrollerini ampirik olarak test eden **"Kanıta Dayalı Güvenlik Doğrulama Platformu (Evidence-Driven Security Validation Platform)"**dur.
+This document establishes binding engineering, architectural, metric-honesty, and safety rules for **Ric0 — Evidence-Driven Security Validation Platform**.
 
 ---
 
-## 2. Metrik, Matematik ve Zaman Tutarlılığı
+## 1. Engineering Honesty & Scientific Rigor
 
-1. **Metrik Hesaplamaları Kesin Olmalıdır:**
-   - Zafiyet/güvenlik kontrolü doğrulama başarı oranı, scope ihlali oranı, telemetri gecikmesi ve drop oranları her zaman toplam gönderilen işlem hacmine oranlanmalıdır.
-   - Örnek: 1000 adet güvenlik kontrolü/probe tetiklendiğinde 25'i başarısız olduysa hata oranı **%2.5**'tir; bu oran manipüle edilemez.
-2. **Zaman ve Frekans Tutarlılığı:**
-   - Süre, işlem sayısı ($N$) ve işlem hızı ($\text{OPS}$ veya $\text{PPS}$) arasındaki $T = N / \text{Rate}$ matematiksel tutarlılığı korunmalıdır. "10.000 işlem 5 milisaniyede yapıldı" gibi donanım/ağ sınırlarını hiçe sayan asılsız iddialar yazılamaz.
-3. **Metrik Tanımları ve Şeffaflık:**
-   - Dahili yazılımsal sayaçlar ile işletim sistemi / ağ arayüzü gerçek sayaçları birbirinden ayrılmalıdır.
-   - Yazılımsal kuyruk gecikmesi (internal queue latency) ile uçtan uca ağ RTT (round-trip time) gecikmesi net biçimde ayrıştırılmalıdır.
-4. **Meşru Trafik / Operasyon Kaybını Başarı Gibi Göstermeme:**
-   - Test sırasında hedef sistemde CPU/bellek tüketimi aşırı yükselmiş, servisler yanıt veremez hale gelmiş veya ağ gecikmesi fırlamışsa, bu durum bir "başarı" değil, **"ölçülebilir meşru operasyonel kesinti / degradation"** olarak açıkça raporlanmalıdır.
+1. **No exaggeration, hype, or unsubstantiated "production-grade" / "undetectable" claims:**
+   - No component may be labeled **"production-grade"** unless verified end-to-end across real enterprise infrastructure (multi-OS, Active Directory, cross-forest, egress filtering, modern EDR/XDR), passed static and dynamic analysis in CI/CD (ASan/UBSan, Valgrind, static analyzers), and validated under full protocol and load tests.
+   - Current stage: **Refactor / Production-Readiness Architecture Transformation Stage**.
+2. **No Offensive / Marketing Jargon:**
+   - Claims such as "FUD (Fully Undetectable)", "Unbreakable C2", or "Zero-Day Exploit Machine" are strictly prohibited.
+   - Ric0 is **not** an offensive botnet or C2 malware framework; it is an **Evidence-Driven Security Validation Platform** that empirically validates defensive controls.
 
 ---
 
-## 3. Ürün Kimliği ve Mimari Konumlandırma
+## 2. Metric, Mathematical & Timing Consistency
 
-1. **Rric00'nun Doğru Konumu:**
-   - Rric00 bir istismar (exploit kit) veya geleneksel gizli C2 botnet'i değildir.
-   - Rric00: *"Kurumsal ortamlarda güvenlik kontrollerinin (EDR, SIEM, WAF, DLP, Segmentation) gerçek saldırı tekniklerine karşı ne derece etkin olduğunu deterministik, atomik, kanıt üreten ve geride kalıntı bırakmayan testlerle denetleyen Evidence-Driven Security Validation Platform'dur."*
-2. **Asıl Başarı Kriteri (Primary KPI):**
-   - "Kaç makineye ulaşıldı veya kaç komut koşturuldu?" değil; **$\max \text{Evidence Fidelity}$** (Toplanan kanıtın adli/teknik kesinliği) ve **$\min \text{System Residue}$** (Sistemde sıfır kalıntı / sıfır operasyonel risk) olmalıdır.
-
----
-
-## 4. Altyapı ve Veritabanı Kuralları
-
-1. **Veritabanı Port Kuralı:**
-   - PostgreSQL veritabanı bağlantı portu **asla standart 5432 olmamalıdır; kesinlikle `5099` portu kullanılmalıdır.**
-   - Docker, konfigürasyon dosyaları, ortam değişkenleri (.env), Go `database/sql` veya GORM/pgx bağlantı stringleri `5099` portunu esas almalıdır.
-2. **State & Storage Ayrımı:**
-   - Control Plane durumu (state machine, task queue, audit ledger) PostgreSQL (Port 5099) üzerinde ACID güvencesiyle tutulur.
-   - Evidence artifact'ları (loglar, pcap, bellek dökümleri, dosya çıktıları) hashlenmiş (SHA-256) ve dijital imzalı olarak saklanmalıdır.
+1. **Exact Metric Calculations:**
+   - Validation success rates, scope violation rates, telemetry latency, and drop rates must always be computed accurately against total dispatched volume.
+   - Example: If 25 out of 1,000 triggered probes fail, the failure rate is **2.5%** — metrics may never be manipulated.
+2. **Time and Rate Consistency ($T = N / \text{Rate}$):**
+   - Mathematical consistency between duration ($T$), operation count ($N$), and throughput ($\text{OPS}$ / $\text{PPS}$) must hold. Claims violating hardware or network bounds are forbidden.
+3. **Transparent Metric Definitions:**
+   - Internal software counters must be separated from OS / NIC hardware counters.
+   - Internal queue wait latency must be reported separately from end-to-end network or database RTT.
+4. **Never Report Operational Degradation as Success:**
+   - If a test causes excessive target CPU/memory exhaustion, service unresponsiveness, or latency spikes, it must be reported explicitly as **"measurable operational disruption / degradation"** (`degradation_report`), never as a validation success.
 
 ---
 
-## 5. Ephemeral Runner (Geçici Çalıştırıcı) İlkeleri
+## 3. Product Identity & Primary KPIs
 
-1. **Sıfır Harici Bağımlılık (Zero External Dependencies):**
-   - Ajan (Runner/Probe) saf C dili ile yazılmalıdır; hedef sistemde harici Python, Java, .NET veya dinamik kütüphane bağımlılığı (`glibc` harici runtime gereksinimleri) aramamalıdır. Mümkün olduğunda statik musl-libc ile derlenmelidir.
-2. **In-Memory / In-Situ Çalışma:**
-   - Ajan kalıcı olarak diske servis, cronjob, registry run key veya daemon olarak yazılmaz.
-   - Hedefte geçici (ephemeral) olarak çalışır; kendisine verilen imzalı görevi icra eder, kanıtı toplar ve işi bittiğinde derhal sonlanır.
-3. **Kesin Kalıntı Temizliği (Zero-Residue Policy):**
-   - Görev tamamlandığında veya beklenmeyen bir `SIGINT`/`SIGTERM` sinyali geldiğinde tüm bellek alanları `explicit_bzero` / `memset_s` ile sıfırlanmalı, geçici tanımlayıcılar kapatılmalı ve süreç temiz bir şekilde sonlanmalıdır.
-   - Kalıcılık (persistence) veya gizlenme (rootkit/hooking) mekanizmaları doğrulama platformuna dâhil edilemez.
+1. **Platform Positioning:**
+   - Ric0 is not an exploit kit or covert C2 botnet.
+   - Ric0 deterministically evaluates how effectively enterprise security controls (EDR, SIEM, WAF, DLP, IAM, Kubernetes, segmentation) respond to adversary techniques using atomic, evidence-producing, zero-residue probes.
+2. **Primary KPIs:**
+   - Not "how many hosts were compromised", but **$\max \text{Evidence Fidelity}$** (forensic/cryptographic certainty) and **$\min \text{System Residue}$** (zero leftover artifacts and zero operational risk).
 
 ---
 
-## 6. Güvenlik ve Kapsam Doğrulama (Scope Validation Engine)
+## 4. Infrastructure & Database Rules
 
-1. **Fail-Closed Prensibi:**
-   - Bir görev çalıştırılmadan önce hedef IP, CIDR, hostname, port ve yürütme zaman penceresi Control Plane Scope Motoru tarafından imzalı yetkilendirme ile doğrulanmalıdır.
-   - İmzalanmamış veya kapsam dışı (out-of-scope) tek bir test dahi çalıştırılamaz; sistem sessizce hata vermek yerine sert bir `SCOPE_VIOLATION` hatasıyla durmalıdır.
-2. **Kriptografik İletişim Güvencesi:**
-   - Runner ile Control Plane arasındaki tüm iletişim v3 Wire Protocol ile mTLS (veya Ed25519 el sıkışması + ChaCha20-Poly1305 / AES-256-GCM) ile şifrelenmelidir.
-   - Her pakette sequence ID, replay koruması (anti-replay window) ve SHA-256/CRC32 bütünlük denetimi zorunludur.
-
----
-
-## 7. Eklenti (Plugin) Sözleşmesi: YAML + Python
-
-1. **İki Katmanlı Mimari:**
-   - **YAML Manifest:** Görevin kimliği, açıklaması, MITRE ATT&CK ID'si, yetki seviyesi (root/unprivileged), timeout süresi, temizleme (cleanup) komutları ve beklenen kanıt şeması declaratif olarak tanımlanır.
-   - **Python Execution Engine:** Güvenli, kısıtlı bir çalışma ortamında platformun API'leri üzerinden testi yürütür, kanıtları toplar ve yapılandırılmış JSON çıktısı üretir.
-2. **Idempotence ve Cleanup Zorunluluğu:**
-   - Her eklenti hedef sistemi bozmadan önceki haline döndürmek için zorunlu bir `cleanup` adımı içermelidir. Cleanup adımı test başarısız olsa dahi çalıştırılmalıdır.
-3. **HTTP / AppSec Probe Kalibrasyon ve Fail-Closed Doğrulama Kuralı (Öğrenilmiş Hata Notu):**
-   - **Sabit Yol Öneki Yasağı (`target_path` & `api_prefix`):** HTTP/API tabanlı problarda `/api/v1/...` gibi versiyonlu veya sabit uç nokta yolları değiştirilemez (hardcoded) şekilde gömülmemelidir (`appsec_026..047` eklentilerinin `/api/*` mimarisindeki hedeflerde %100 `HTTP 404` alarak kör nokta oluşturması hatası tekrarlanamaz). Her HTTP/AppSec probu `plugin.yaml` ve C SDK (`rico_probe_resolve_http_path`) üzerinden runtime `target_path` (doğrudan rota geçersiz kılma) ve `api_prefix` (ör. `/api/v1` -> `/api` veya `""` dönüşümü) parametrelerini desteklemeli; yol parametrelerindeki CR/LF ve kontrol karakterlerini reddetmelidir.
-   - **Zorunlu `HTTP 404 / 429 / 422` Fail-Closed Dalları (`ENDPOINT_NOT_FOUND_404`, `RATE_LIMITED_429`):** Bir savunma kontrolünün reddetmesini (`400`, `401`, `403`, `405`) veya rate-limit uygulamasını bekleyen hiçbir probe, `else` dalında doğrudan `VULNERABLE` / `ALLOWED` / `*_ACCEPTED` / `SECURITY_HEADER_STRIPPED_OR_CRASH` kararı üretemez (`appsec_011`, `026..040`, `045..050`, `078`, `079`, `081` problarında tespit edilen false-positive hatası).
-     - `http_status == 404` durumu `else` güvenlik ihlali kararlarından ÖNCE açıkça `ENDPOINT_NOT_FOUND_404` olarak ayrıştırılmalı ve WAF bloklarından (`403`/`406`) ayrı tutulmalıdır.
-     - Rate-limit testi *olmayan* uç nokta/JWT/API/OAuth/GraphQL/gRPC problarında (`appsec_026..040`, `045..050`, `076..078`, `081..087`, `099`) dönen `http_status == 429` yanıtları, `else -> *_ACCEPTED / VULNERABLE` dalına düşmek yerine açıkça `RATE_LIMITED_429` ile fail-closed raporlanmalıdır.
-     - IDOR/BOLA ve HPP problarında (`034..036`, `040`) sunucunun Zod/JSON şema veya UUID biçim doğrulamasıyla reddettiği `http_status == 422` yanıtları `IDOR_EXPOSURE_DETECTED` / `HPP_OVERRIDE_SUSPECT` olarak değil (`INVALID_ID_FORMAT_REJECTED_422` / `HPP_SANITIZED_400`) güvenli ret olarak değerlendirilmelidir.
-   - **MCP & Control Plane Parametre İletimi:** `rico_execute_probe`, `rico_campaign_run` ve runner çağrıları `target_port`, `target_path`, `api_prefix` ve `parameters` alanlarını kayıpsız biçimde C probuna iletmek zorundadır.
+1. **Mandatory Database Port `5099`:**
+   - PostgreSQL must **never** use default port `5432`; it must strictly use **Port `5099`**.
+   - All Docker files, `.env` configs, Go `database/sql` / `pgx` connection builders, CLI commands, and tests must enforce Port `5099`.
+2. **State & Evidence Separation:**
+   - Control Plane state (FSM, job queue, audit ledger) is stored in PostgreSQL (Port `5099`) with ACID guarantees.
+   - Evidence artifacts (logs, telemetry, structured outputs) are SHA-256 hashed, digitally signed (Ed25519), and persisted in WORM storage.
 
 ---
 
-## 8. Modülerlik ve Kod Kalitesi
+## 5. Ephemeral Runner Principles
 
-1. **Dizin ve Dosya Modülerliği:**
-   - Proje; Control Plane (`control-plane/`), Ephemeral Runner (`runner/`), Eklenti Sistemi (`plugins/`), Ortak Protokol/Şemalar (`proto/` & `api/`) ve Dağıtım/Test (`deploy/`, `tests/`) olarak net sınırlarla ayrılmalıdır.
-   - Tek bir dosyada binlerce satırlık monolitik yapılar reddedilmeli; Single Responsibility (Tek Sorumluluk) ilkesi uygulanmalıdır.
-2. **Test ve Doğrulama Standartları:**
-   - Her modülün birim testleri (Go unit tests, C unit tests, pytest), entegrasyon testleri ve Valgrind/ASan bellek sızıntısı testleri eksiksiz hazırlanmalıdır.
-   - Testleri geçirmek için testleri zayıflatmak, toleransları yapay olarak artırmak veya testleri atlamak kesinlikle yasaktır.
+1. **Zero External Dependencies:**
+   - The Ephemeral Runner (`runner/`) is written in pure C11 and must require no external Python, JVM, .NET, or non-standard shared library runtimes on target hosts. Static `musl-libc` builds are preferred where supported.
+2. **In-Memory / In-Situ Execution:**
+   - The runner never installs persistent services, cron jobs, registry run keys, or background daemons on target systems.
+   - It executes signed tasks transiently, gathers evidence, and exits immediately upon completion.
+3. **Strict Zero-Residue Policy:**
+   - On normal completion or unexpected `SIGINT`/`SIGTERM`, all sensitive memory buffers must be wiped with `explicit_bzero` / `SecureZeroMemory`, temporary descriptors closed, and child process groups terminated cleanly.
+   - Persistence, rootkits, or kernel/syscall hooking mechanisms are prohibited.
+
+---
+
+## 6. Security & Fail-Closed Scope Validation Engine
+
+1. **Fail-Closed Principle:**
+   - Before any task executes, target IP, CIDR, hostname, port, and execution time window must be verified against a cryptographically signed authorization in the Control Plane Scope Engine and re-verified by the Runner.
+   - Not a single unsigned, revoked, expired, or out-of-scope test may execute; the system must halt immediately with an explicit `SCOPE_VIOLATION` error.
+2. **Cryptographic Transport Security:**
+   - All Runner ↔ Control Plane traffic uses Wire Protocol v3 with mutual X25519 + Ed25519 authentication and ChaCha20-Poly1305 AEAD encryption.
+   - Every frame enforces monotonic sequence IDs, sliding-window anti-replay protection (RFC 6479), and authenticated AAD integrity checks.
+
+---
+
+## 7. Plugin Contract & Calibration Rules
+
+1. **Declarative Manifest + Native Execution:**
+   - **YAML Manifest (`plugin.yaml`, Schema v3.x):** Declaratively defines plugin ID, description, MITRE ATT&CK ID, privilege tier, timeout, parameters, mandatory cleanup metadata, and evidence schema.
+   - **Native C11 Execution (`rico_probe_v4.h`) / Python SDK (`rico_validation_sdk`):** Executes atomic probes inside bounded memory arenas and produces structured JSON evidence.
+2. **Idempotence & Mandatory Cleanup:**
+   - Every plugin must implement idempotent `cleanup` and `verify_zero_residue` hooks that run even when execution fails.
+3. **Section 7.3 — HTTP / AppSec Probe Calibration & Fail-Closed Validation Rule:**
+   - **No Hardcoded Route Prefixes (`target_path` & `api_prefix`):** HTTP/API probes must never hardcode immutable versioned routes such as `/api/v1/...`. Every HTTP/AppSec probe must support runtime `target_path` (direct route override) and `api_prefix` (prefix rewriting) via `plugin.yaml` and `rico_probe_resolve_http_path`, rejecting CR/LF and control characters.
+   - **Mandatory Fail-Closed `HTTP 404 / 429 / 422` Handling (`ENDPOINT_NOT_FOUND_404`, `RATE_LIMITED_429`):** No probe expecting a control block (`400`, `401`, `403`, `405`) or rate limit may fall through an `else` branch directly to `VULNERABLE` / `ALLOWED` / `*_ACCEPTED` / `SECURITY_HEADER_STRIPPED_OR_CRASH`:
+     - `http_status == 404` must be classified as `ENDPOINT_NOT_FOUND_404` *before* security-failure branches and separated from WAF blocks (`403`/`406`).
+     - In non-rate-limit endpoint/JWT/API/OAuth/GraphQL/gRPC probes, `http_status == 429` must be reported fail-closed as `RATE_LIMITED_429` rather than falling into an `else -> VULNERABLE` branch.
+     - In IDOR/BOLA and HPP probes, schema/UUID validation rejections returning `http_status == 422` must be classified as safe rejections (`INVALID_ID_FORMAT_REJECTED_422` / `HPP_SANITIZED_400`), never as `IDOR_EXPOSURE_DETECTED`.
+   - **Lossless MCP & Control Plane Parameter Forwarding:** `rico_execute_probe`, `rico_campaign_run`, and runner invocations must forward `target_port`, `target_path`, `api_prefix`, and `parameters` losslessly to the C11 probe.
+
+---
+
+## 8. Modularity & Code Quality
+
+1. **Clear Directory Boundaries:**
+   - Keep strict separation across `control-plane/`, `runner/`, `plugins/`, `playbooks/`, `api/`, `deployments/`, `docs/`, `skills/`, and `tests/`.
+   - Enforce Single Responsibility; avoid monolithic multi-thousand-line files.
+2. **Testing & Verification Standards:**
+   - Maintain unit tests (Go, C, Python), integration tests, and Valgrind/ASan/UBSan memory-safety gates.
+   - Weakening tests, artificially widening tolerances, or skipping failing checks to pass CI is strictly prohibited.

@@ -1,6 +1,6 @@
-# 🧩 Rric00 Validation SDK (`rico_validation_sdk`)
+# 🧩 Ric0 Validation SDK (`rico_validation_sdk`)
 
-Standard Python execution library for Rric00 atomic security validation plugins.
+Standard Python execution library for Ric0 atomic security validation plugins.
 
 ## Principles
 

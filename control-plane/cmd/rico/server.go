@@ -133,7 +133,7 @@ func runServerStart() error {
 	if !quiet {
 		fmt.Println(banner)
 	}
-	log.Println("[INFO] Starting Rric00 Control Plane Orchestrator")
+	log.Println("[INFO] Starting Ric0 Control Plane Orchestrator")
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

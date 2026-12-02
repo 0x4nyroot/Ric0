@@ -1,6 +1,6 @@
-# Rric00 (Rico) — Multi-Node Verification Lab & Operational Test Guide
+# Ric0 — Multi-Node Verification Lab & Operational Test Guide
 
-This guide documents the isolated multi-container Docker verification lab used to empirically test Rric00's concurrency behavior, memory safety, egress proxy tunneling, chaos resilience, fail-closed scope enforcement, and closed-loop EDR/SIEM correlation.
+This guide documents the isolated multi-container Docker verification lab used to empirically test Ric0's concurrency behavior, memory safety, egress proxy tunneling, chaos resilience, fail-closed scope enforcement, and closed-loop EDR/SIEM correlation.
 
 > [!IMPORTANT]
 > All verification criteria strictly adhere to [`GEMINI.md`](../GEMINI.md) engineering honesty principles. Claims are backed by reproducible test scripts and empirical metrics (`QPS`, `P95`/`P99`, RSS delta, SHA-256 ledger checks, exit codes). For full production certification beyond containerized lab conditions, external validation against physical enterprise infrastructure (Active Directory forests, hardware firewalls, live EDR tenants) is required.

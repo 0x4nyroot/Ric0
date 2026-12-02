@@ -8,13 +8,13 @@ import (
 
 const (
 	banner = `
-  ____       _      ___   ___  
- |  _ \ _ __(_) ___/ _ \ / _ \ 
- | |_) | '__| |/ __| | | | | | |
- |  _ <| |  | | (__| |_| | |_| |
- |_| \_\_|  |_|\___|\___/ \___/ 
+  ____  _       ___  
+ |  _ \(_) ___ / _ \ 
+ | |_) | |/ __| | | |
+ |  _ <| | (__| |_| |
+ |_| \_\_|\___|\___/ 
  ──────────────────────────────────────────────────────────
- Rric00 (Rico) — Evidence-Driven Security Validation Platform
+ Ric0 — Evidence-Driven Security Validation Platform
  Unified Operator CLI
  ──────────────────────────────────────────────────────────`
 )
@@ -27,7 +27,7 @@ var (
 
 	rootCmd = &cobra.Command{
 		Use:   "rico",
-		Short: "Rric00 (Rico) — Evidence-Driven Security Validation Platform CLI",
+		Short: "Ric0 — Evidence-Driven Security Validation Platform CLI",
 		Long: fmt.Sprintf("%s\n\nUnified command-line interface for orchestrating atomic security validation runs,\nmanaging ephemeral runners, executing MITRE ATT&CK plugins, and inspecting evidence ledgers.", banner),
 		SilenceUsage: true,
 	}

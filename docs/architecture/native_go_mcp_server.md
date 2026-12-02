@@ -1,6 +1,6 @@
-# Rric00 Native Go Model Context Protocol (MCP) Server Architecture
+# Ric0 Native Go Model Context Protocol (MCP) Server Architecture
 
-> **Platform:** Rric00 (Rico) — Evidence-Driven Security Validation Platform  
+> **Platform:** Ric0 — Evidence-Driven Security Validation Platform  
 > **Protocol Specification:** Model Context Protocol (MCP) `2024-11-05` / JSON-RPC 2.0  
 > **Transports:** Standard I/O (`stdio`), Streamable HTTP/SSE (`http`), or `both`, with mutex serialization and bounded buffers  
 > **Compliance:** Strict adherence to [`GEMINI.md`](../../GEMINI.md) (Fail-Closed Scope, Port `5099`, Zero Residue)
@@ -9,12 +9,12 @@
 
 ## 1. Overview & Design
 
-The **Native Go MCP Server** (`bin/rico-mcp` / `rico mcp run`) exposes Rric00 as a standardized, deterministic security validation and forensic ledger engine for external AI coding and security agents (Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf).
+The **Native Go MCP Server** (`bin/rico-mcp` / `rico mcp run`) exposes Ric0 as a standardized, deterministic security validation and forensic ledger engine for external AI coding and security agents (Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf).
 
 Responsibility boundary:
 
 1. **External LLM Agent:** Performs target analysis, campaign planning, OpenAPI inspection, regression comparison, and remediation reasoning.
-2. **Rric00 MCP Server:** Enforces non-bypassable deterministic guardrails:
+2. **Ric0 MCP Server:** Enforces non-bypassable deterministic guardrails:
    - **Fail-Closed Scope Gatekeeper:** Rejects unauthorized targets, expired tokens, revoked tokens (CRL), and forbidden ports (including PostgreSQL `5432`).
    - **Cryptographic Ed25519 Intent Verification:** Validates time-bounded signed authorization tokens before execution.
    - **Zero-Residue In-Memory Execution:** Runs compiled pure C11 probes (`1,191` probes across 11 runner catalogs) via `bin/rico-runner` inside bounded memory arenas (`memory_arena_t`).
@@ -125,7 +125,7 @@ Responsibility boundary:
 
 ## 3. Client Integration Guide
 
-Replace `/path/to/Rric00` with your local clone path after running `make all`.
+Replace `/path/to/Ric0` with your local clone path after running `make all`.
 
 ### Claude Code CLI / Claude Desktop
 Add to `~/.claude/claude_desktop_config.json` or project `.mcp.json`:
@@ -133,7 +133,7 @@ Add to `~/.claude/claude_desktop_config.json` or project `.mcp.json`:
 {
   "mcpServers": {
     "rico": {
-      "command": "/path/to/Rric00/bin/rico-mcp",
+      "command": "/path/to/Ric0/bin/rico-mcp",
       "args": []
     }
   }
@@ -142,11 +142,11 @@ Add to `~/.claude/claude_desktop_config.json` or project `.mcp.json`:
 
 ### Google Antigravity / Gemini CLI (`agy`)
 ```bash
-agy mcp add rico -- /path/to/Rric00/bin/rico-mcp
+agy mcp add rico -- /path/to/Ric0/bin/rico-mcp
 ```
 
 ### Cursor / Windsurf
 In **Settings → Features → MCP Servers**:
 - **Name:** `rico`
 - **Type:** `command`
-- **Command:** `/path/to/Rric00/bin/rico-mcp`
+- **Command:** `/path/to/Ric0/bin/rico-mcp`

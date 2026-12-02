@@ -1,4 +1,4 @@
-# Rric00 (Rico) — Empirical Verification & Readiness Report
+# Ric0 — Empirical Verification & Readiness Report
 
 > **Stage:** Refactor / Production-Readiness Architecture Transformation ([`GEMINI.md`](../../GEMINI.md) Rule 1)  
 > **Binding Standard:** [`GEMINI.md`](../../GEMINI.md) (Engineering Honesty, Empirical Evidence, Mathematical Consistency, Zero Residue, Mandatory Port `5099`)
@@ -7,7 +7,7 @@
 
 ## 1. Executive Summary
 
-Rric00 (**Evidence-Driven Security Validation Platform**) evaluates defensive controls (EDR, SIEM, WAF, DLP, IAM, and network segmentation) using deterministic, atomic, zero-residue validation probes that produce cryptographically signed forensic evidence.
+Ric0 (**Evidence-Driven Security Validation Platform**) evaluates defensive controls (EDR, SIEM, WAF, DLP, IAM, and network segmentation) using deterministic, atomic, zero-residue validation probes that produce cryptographically signed forensic evidence.
 
 Every metric in this report is sourced directly from executable test harnesses in this repository; speculative or marketing claims are excluded per [`GEMINI.md`](../../GEMINI.md) Rule 1.
 
@@ -65,7 +65,7 @@ Every metric in this report is sourced directly from executable test harnesses i
 In keeping with [`GEMINI.md`](../../GEMINI.md) Rule 1, current boundaries are stated transparently:
 
 1. **Simulated vs. Physical Enterprise Infrastructure:** Windows HAL and AD/Kerberos + MDI/MDE/Falcon validations were verified against the Win32 compatibility shim (`win32_compat_shim.h`), live RFC 4120 Kerberos KDC / RFC 4511 LDAPv3 TCP listeners, and Microsoft Graph Security / CrowdStrike REST protocol emulators. External field testing on physical Windows Server Active Directory forests and live commercial EDR tenants is still required prior to claiming full production certification.
-2. **Physical Link Saturation:** Rric00 is a validation platform, not a DDoS mitigation appliance; it measures control effectiveness rather than mitigating uplink saturation.
+2. **Physical Link Saturation:** Ric0 is a validation platform, not a DDoS mitigation appliance; it measures control effectiveness rather than mitigating uplink saturation.
 3. **Planned Enhancements:**
    - eBPF/XDP kernel telemetry hooks.
    - Hardware Security Module (HSM / PKCS#11) master signing key storage.

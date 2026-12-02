@@ -1,221 +1,178 @@
 <p align="center">
-  <img src="assets/banner.png" alt="Rric00" width="220" />
+  <img src="assets/banner.png" alt="Ric0" width="220" />
 </p>
 
-# Rric00 (Rico) — Evidence-Driven Security Validation Platform
+# Ric0 — Evidence-Driven Security Validation Platform
 
-> **Mimari Sürüm:** v3.0-Production-Readiness  
-> **Dal (Branch):** `refactor/production-readiness`  
-> **Mühendislik & Dürüstlük İlkeleri:** [GEMINI.md](file:///home/mehmet/Rric00/GEMINI.md)  
-> **Mimari Şartnameler:** [plan/](file:///home/mehmet/Rric00/plan/) | [plan/SCOPE.md](file:///home/mehmet/Rric00/plan/SCOPE.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Go 1.23+](https://img.shields.io/badge/Go-1.23+-00ADD8.svg)](control-plane/go.mod)
+[![C11 Static Runner](https://img.shields.io/badge/Runner-Pure%20C11-555555.svg)](runner/)
 
----
-
-## 1. Proje Genel Bakışı
-
-Rric00 (Rico), kurumsal savunma kontrollerinin (EDR, SIEM, WAF, DLP ve ağ segmentasyonu) gerçek saldırı tekniklerine karşı etkinliğini ampirik, deterministik ve kalıntısız testlerle denetleyen bir **Kanıta Dayalı Güvenlik Doğrulama Platformu (Evidence-Driven Security Validation Platform)** altyapısıdır.
-
-Geleneksel Command and Control (C2) botnet veya exploit çerçevelerinden farklı olarak Rico; sistemlere yetkisiz kalıcı erişim sağlamak için değil, güvenlik testlerini planlanabilir, doğrulanabilir, denetlenebilir ve tekrarlanabilir kılmak için tasarlanmıştır.
-
-### Temel Mühendislik İlkeleri
-
-- **Evidence-First:** Her doğrulama işlemi kriptografik olarak imzalanmış kanıt kovanı (evidence envelope) ve SHA-256 zincirli WORM defteri üretir.
-- **Fail-Closed Kapsam:** Yetkilendirilmemiş IP, CIDR veya zaman penceresine yönelik hiçbir işlem çalıştırılamaz; sistem belirsizlik anında işlemi derhal durdurur.
-- **Zero-Residue (Sıfır Kalıntı):** Hedef sistemde çalışan çalıştırıcı (runner) geçicidir (ephemeral); test tamamlandığında veya beklenmeyen sinyal alındığında belleği sıfırlayıp tüm süreçleri sonlandırarak temiz biçimde çıkar.
-- **Deterministik İş Akışları:** Test senaryoları girdi, önkoşul, yürütme ve doğrulama aşamalarını birbirinden ayıran açık durum makineleri (FSM) ile yönetilir.
+> **Architecture Stage:** Refactor / Production-Readiness Architecture Transformation  
+> **Documentation Hub:** [docs/README.md](docs/README.md) · [Usage Guide](docs/USAGE_GUIDE.md) · [System Architecture](docs/architecture/ARCHITECTURE.md) · [Threat Model](docs/security/THREAT_MODEL.md)  
+> **Engineering Rules:** [GEMINI.md](GEMINI.md) · **Security Policy:** [SECURITY.md](SECURITY.md)
 
 ---
 
-## 2. Sistem Mimarisi
+## 1. Overview
 
-Rico, üç temel katmandan oluşan dağıtık ve modüler bir mimariye sahiptir:
+**Ric0** is an **Evidence-Driven Security Validation Platform** built to empirically verify whether enterprise defensive controls (EDR, SIEM, WAF, DLP, IAM, Kubernetes RBAC, and network segmentation) actually detect or block real adversary techniques — using deterministic, atomic, zero-residue validation probes.
+
+Unlike traditional C2 frameworks or exploit kits, Ric0 never installs persistence, rootkits, or destructive payloads. Its primary KPIs are **maximum evidence fidelity** (cryptographically signed, tamper-evident forensic proof) and **zero host residue**.
+
+### Core Capabilities
+
+- **1,191 Compiled Pure C11 Probes (`1,192` Manifests):** Covering `13` MITRE ATT&CK tactic directories and `11` runner catalogs (Core MITRE, Batch 6 MITRE, `400` AppSec/API, `60` WebLogic, `55` Active Directory, `45` Cloud, `40` Kubernetes, `35` Network, `30` Protocol, `30` Client, `25` CI/CD). See [Plugin Coverage Matrix](docs/architecture/plugin_coverage_matrix.md).
+- **50 Declarative DAG Validation Playbooks:** Multi-stage orchestration scenarios under [`playbooks/`](playbooks/).
+- **Native Go MCP Server (`52` Tools · `10` Resources · `8` Prompts):** Direct integration for AI agents (Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf) over `stdio` or HTTP/SSE. See [MCP Server Architecture](docs/architecture/native_go_mcp_server.md).
+- **Dual-Stage Fail-Closed Scope Gatekeeper:** Out-of-scope, unsigned, expired, or CRL-revoked executions fail closed with `SCOPE_VIOLATION` in both the Go Control Plane and the C11 Runner (Ed25519 signature + clock drift `±60 s` + local NIC IP binding).
+- **Zero-Residue Ephemeral C11 Runner:** Zero external runtime dependencies (statically buildable with `musl-libc`), bounded bump-pointer memory arenas (`memory_arena_t`), cross-platform Linux/Windows HAL, and explicit memory wiping (`explicit_bzero` / `SecureZeroMemory`).
+- **Tamper-Evident WORM Audit Ledger:** PostgreSQL (strictly **Port `5099`**) + S3/MinIO WORM object vault with SHA-256 hash chaining, Ed25519 attestation, and offline RFC 6962 Merkle proofs.
+- **Closed-Loop EDR/SIEM & OAST Correlation:** Correlates validation runs with Wazuh, CrowdStrike Falcon, Microsoft Defender for Endpoint/Identity, Splunk, and scoped HTTP/DNS/SMTP OAST callbacks.
+
+---
+
+## 2. System Architecture
 
 ```mermaid
 flowchart LR
-    subgraph CP ["Control Plane (Go)"]
-        API["API Gateway / CLI"]
-        Scope["Scope Gatekeeper"]
-        FSM["Validation FSM"]
+    subgraph Clients ["Operators & AI Agents"]
+        CLI["rico CLI"]
+        MCPClient["AI Agents (MCP)"]
+    end
+
+    subgraph CP ["Control Plane (Go 1.23+)"]
+        API["REST / gRPC mTLS / MCP Server"]
+        Scope["Fail-Closed Scope Gatekeeper"]
+        FSM["Validation FSM & DAG Engine"]
         Ledger["WORM Evidence Ledger"]
     end
 
-    subgraph Storage ["Storage Layer"]
-        DB[("PostgreSQL\nPort 5099")]
+    subgraph Storage ["Persistence Layer"]
+        DB[("PostgreSQL 16\nMandatory Port 5099")]
     end
 
-    subgraph Target ["Target Host"]
-        Runner["Ephemeral Runner (C)"]
-        Plugin["Validation Plugin (Python)"]
-        Defenses["Security Controls\n(EDR / SIEM / WAF)"]
+    subgraph Target ["Authorized Target Host"]
+        Runner["Ephemeral Runner (Pure C11)"]
+        Probes["1,191 Compiled C11 Probes"]
+        Defenses["Defensive Controls\n(EDR / SIEM / WAF / IAM)"]
     end
 
+    CLI --> API
+    MCPClient --> API
     API --> Scope --> FSM --> Ledger
     Ledger <--> DB
-    FSM <-- "Wire Protocol v3\n(mTLS / AEAD)" --> Runner
-    Runner --> Plugin --> Defenses
-    Plugin -- "Evidence Artifacts" --> Runner
+    FSM <-- "Wire Protocol v3\n(X25519 + Ed25519 + ChaCha20-Poly1305)" --> Runner
+    Runner --> Probes --> Defenses
+    Probes -- "Signed Evidence" --> Runner
 ```
 
-### Katman Sorumlulukları
-
-| Bileşen | Teknoloji | Temel Görevi |
+| Layer | Technology | Responsibility |
 | :--- | :--- | :--- |
-| **Control Plane** | Go 1.22+ | Test orkestrasyonu, FSM durum yönetimi, fail-closed kapsam bekçisi, gRPC/REST API, token-bucket alt ağ hız sınırlayıcısı. |
-| **Ephemeral Runner** | C11 (musl-static) | Hedef host üzerinde in-memory/in-situ çalışan, sıfır harici kütüphane bağımlılığına sahip, arena allocator ve watchdog ile korunan geçici probe. |
-| **Validation Plugins** | YAML + Python | MITRE ATT&CK tekniklerine eşleşen deklaratif manifestolar ve kısıtlı yürütme ortamında çalışan standartlaştırılmış doğrulama motoru. |
-| **Data & Evidence** | PostgreSQL (Port 5099) | Durum kalıcılığı, WORM (Write Once, Read Many) SHA-256 blokzincir kanıt defteri ve denetim kayıtları. |
+| **Control Plane** | Go `1.23+` | Deterministic FSM, non-blocking priority job queue, per-subnet token-bucket limiter, fail-closed scope gatekeeper, Master/Slave mTLS gRPC clustering, REST API, Native MCP server. |
+| **Ephemeral Runner** | Pure C11 (`musl`/GCC) | Zero-dependency in-memory probe execution, bounded arena allocator, Linux/Windows HAL, Wire Protocol v3 (direct TCP & `wss://` over HTTP CONNECT proxy), emergency memory wipe. |
+| **Plugins & Playbooks** | Pure C11 + YAML v3.1 | `1,192` declarative manifests, `1,191` compiled C11 probes (5-phase lifecycle), `50` DAG playbooks, and optional runtime Chrome CDP DOM sidecar (`services/dom-sidecar`). |
+| **Storage & Evidence** | PostgreSQL (`5099`) + S3 WORM | ACID state persistence, append-only SHA-256 hash-chained audit ledger, RFC 6962 Merkle proofs, immutable artifact vault. |
 
 ---
 
-## 3. Temel Mimari Bileşenler
+## 3. Repository Layout
 
-### 3.1. Control Plane (Go)
-Orkestrasyon merkezi, testlerin deterministik bir durum makinesi üzerinden akmasını sağlar:
-- **Doğrulama Durum Makinesi:** `PENDING` -> `SCOPE_VALIDATING` -> `QUEUED` -> `DISPATCHED` -> `RUNNING` -> `EVIDENCE_COLLECTED` -> `CLEANUP_ORDERED` -> `COMPLETED` geçiş kurallarını işletir. Temizlik adımı doğrulanmadan hiçbir test tamamlanamaz.
-- **Scope Gatekeeper:** İzin verilen CIDR bloklarını, kara listeye alınmış hassas host'ları ve yürütme zaman pencerelerini işlem öncesinde doğrular.
-- **Alt Ağ Hız Sınırlayıcı:** IPv4 (/24) ve IPv6 (/64) bazında token-bucket algoritması ile hedef altyapıların aşırı yüklenmesini önler.
-- **Veritabanı Entegrasyonu:** PostgreSQL bağlantıları proje kuralı gereği kesinlikle **Port 5099** üzerinden kurulur.
-
-### 3.2. Ephemeral Runner (C)
-Hedef üzerinde çalışan ajan, geleneksel bir kalıcı arka kapı değil, denetim koşucusudur:
-- **Sıfır Bağımlılık:** Statik derleme ile harici runtime (glibc, Python, OpenSSL) aramaksızın POSIX/Win32 sistem çağrılarıyla çalışır.
-- **Bellek Arenası:** Bounded Memory Arena Allocator ile dinamik bellek parçalanması ve sızıntısı önlenir; tamsayı taşmalarına karşı korunur.
-- **Watchdog & Güvenli Temizlik:** Beklenmeyen `SIGINT`/`SIGTERM` durumunda alt süreçleri (`kill(-pid, SIGKILL)`) imha eder ve bellek alanlarını `explicit_bzero` ile sıfırlar.
-- **Wire Protocol v3:** ChaCha20-Poly1305 AEAD şifreleme, RFC 8439 deterministik nonce türetimi ve RFC 6479 kayar pencereli anti-replay mekanizması ile iletişim kurar.
-
-### 3.3. Eklenti Sözleşmesi (YAML + Python)
-Doğrulama senaryoları platform çekirdeğinden bağımsız olarak geliştirilir:
-- **YAML Manifest:** Görevin MITRE ATT&CK ID'si, yetki seviyesi, zaman aşımı ve temizleme adımları deklaratif olarak tanımlanır.
-- **Python SDK (`rico_validation_sdk`):** `pre_check()`, `execute()`, `gather_evidence()` ve `cleanup()` adımlarını içeren, hata durumunda dahi tek tip `ValidationResult` JSON şeması üreten sözleşme tabanlı yapı.
-
----
-
-## 4. Dizin Yapısı
-
-Proje, Tek Sorumluluk İlkesi (SRP) doğrultusunda modüler hale getirilmiştir:
-
-```
-Rric00/
-├── GEMINI.md                       # Bağlayıcı mühendislik ve benchmark dürüstlük kuralları
-├── README.md                       # Platform genel tanıtım ve mimari özeti
-├── SCOPE.md                        # [DEPRECATED] Tarihsel v1/v2 kapsam arşivi
-├── Makefile                        # Çok dilli (Go, C, Python) orkestrasyon ve test hedefleri
-│
-├── plan/                           # Modüler mimari şartnameler ve mühendislik planları
-│   ├── README.md                   # Master mimari blueprint ve bileşen indeksi
-│   ├── SCOPE.md                    # v3 Üretim seviyesi kapsam ve 6 fazlı yol haritası
-│   ├── ARCHITECTURE.md             # C4 model diyagramları, ağ topolojisi ve sequence flow
-│   ├── CONTROL_PLANE.md            # Go Control Plane, FSM, orchestrator mimarisi
-│   ├── EPHEMERAL_RUNNER.md         # C Ephemeral Runner, arena allocator, watchdog
-│   ├── PLUGIN_SPECIFICATION.md     # YAML manifest şeması ve Python SDK sözleşmesi
-│   ├── WIRE_PROTOCOL.md            # Wire Protocol v3 ikili çerçeve ve AEAD taşıma
-│   ├── THREAT_MODEL.md             # STRIDE tehdit analizi ve fail-closed güvenlik sınırları
-│   ├── STORAGE_AND_EVIDENCE.md     # PostgreSQL 5099 DDL tabloları ve WORM kanıt defteri
-│   ├── TESTING_AND_VERIFICATION.md # Çok katmanlı test piramidi ve netns izolasyon planı
-│   └── DIRECTORY_STRUCTURE.md      # Dizin hiyerarşisi ve sorumluluk matrisi
-│
-├── api/                            # Protokol ve API sözleşmeleri
-│   ├── proto/v3/                   # Protobuf v3 tanımları (orchestrator, evidence)
-│   └── openapi/                    # OpenAPI 3.0 REST spesifikasyonu
-├── bin/                            # Derlenmiş üretim ikilileri (rico, rico-server, rico-runner)
-├── control-plane/                  # Go Control Plane çekirdeği ve CLI
-│   ├── cmd/rico/                   # Birleşik operatör CLI aracı (rico)
-│   ├── cmd/rico-server/            # Control Plane sunucu giriş noktası
-│   ├── go.mod                      # Go modül tanımı (Go 1.23+)
-│   ├── internal/                   # FSM, gatekeeper, jobqueue, evidence, store paketleri
-│   └── tests/e2e/                  # Zero-DB ve Canlı PostgreSQL 5099 E2E testleri
-│
-├── runner/                         # C11 Ephemeral Runner (Probe)
-│   ├── include/ & src/             # Arena allocator, cleanup, wire protocol implementasyonu
-│   ├── tests/                      # Birim ve taşma testleri
-│   └── Makefile                    # Musl/GCC C11 derleme yapılandırması
-│
-├── plugins/                        # Doğrulama eklenti sistemi
-│   ├── sdk/python/                 # Python SDK (ValidationResult, EvidenceArtifact)
-│   ├── discovery/                  # MITRE ATT&CK keşif eklentileri (T1082, T1016, T1057, T1083)
-│   ├── execution/                  # Yürütme eklentileri (T1053, T1059)
-│   ├── defense_evasion/            # Savunma atlatma eklentileri (T1562, T1070)
-│   └── tests/                      # SDK yaşam döngüsü testleri
-│
-├── deployments/                    # Dağıtım ve altyapı
-│   ├── docker/                     # PostgreSQL (Port 5099) docker-compose tanımı
-│   └── migrations/                 # PostgreSQL DDL şeması (up/down SQL göçleri 1-5)
-│
-├── legacy/v2/                      # Tarihsel v1/v2 C2 kodları ve testleri arşivi
-└── tests/                          # Platform düzeyinde entegrasyon ve güvenlik testleri
+```text
+Ric0/
+├── GEMINI.md                 # Binding engineering honesty, Port 5099 & safety rules
+├── SECURITY.md               # Authorized-use policy & vulnerability reporting
+├── CONTRIBUTING.md           # Contribution workflow & CI verification gates
+├── LICENSE                   # MIT License
+├── Makefile                  # Unified Go, C11, and Python build/test targets
+├── api/                      # Protobuf v3 and OpenAPI 3.0 contracts
+├── control-plane/            # Go Control Plane, CLI (rico), server, MCP server, loadbench
+├── deployments/              # Docker Compose (Port 5099), SQL migrations, systemd units
+├── docs/                     # Architecture, usage guide, threat model, lab & benchmarks
+├── playbooks/                # 50 declarative multi-stage DAG validation playbooks
+├── plugins/                  # 1,192 plugin manifests, C11 SDK v4, Python validation SDK
+├── runner/                   # Pure C11 Ephemeral Runner, HAL (Linux/Windows), 11 catalogs
+├── scripts/                  # Lab orchestration, smoke tests, skill installer
+├── services/                 # Optional runtime sidecars (dom-sidecar)
+├── skills/                   # 8 AI agent skills & discovery manifest (skills.yaml)
+└── tests/                    # Platform-level E2E, integration, security & fuzzing suites
 ```
 
 ---
 
-## 5. Kurulum, Derleme ve Hızlı Başlangıç (DevEx)
+## 4. Quickstart
 
-### Gereksinimler
+### Prerequisites
 
-- **Go:** 1.23 veya üzeri
-- **C Derleyici:** `gcc` (veya `musl-gcc`), `make`
-- **Python:** 3.10 veya üzeri (ve `pytest`)
-- **Docker:** PostgreSQL Port 5099 için (opsiyonel, `--dev` modunda DB gerekmez)
+- **Go:** `1.23+`
+- **C Toolchain:** `gcc` or `clang`, `make` (optional: `musl-tools` for static builds)
+- **Python:** `3.10+` (`pytest` for SDK/skill test suites)
+- **Docker:** Docker Engine + Compose v2 (optional; not needed in `--dev` in-memory mode)
 
-### Tek Komutla Derleme
+### Build All Binaries
 
 ```bash
 make all
 ```
-Bu komut `bin/` dizini altında üç temel ikiliyi derler:
-- `bin/rico`: Birleşik operatör ve doğrulama yönetim CLI aracı
-- `bin/rico-server`: Go Control Plane merkezi orkestratörü
-- `bin/rico-runner`: C Ephemeral Runner güvenlik probu
 
-### Hızlı Başlangıç Senaryoları
+Builds four binaries into `bin/`:
+- `bin/rico` — Unified operator CLI
+- `bin/rico-server` — Control Plane server
+- `bin/rico-runner` — Pure C11 Ephemeral Runner
+- `bin/rico-mcp` — Native Go MCP server (`stdio` / HTTP SSE)
+
+### Run Locally
 
 ```bash
-# 1. Hızlı Yerel Test (Zero-DB In-Memory Modu):
-# Veritabanı kurmadan Control Plane'i anında bellekte başlatır:
+# 1. Quick Zero-DB development mode (in-memory Control Plane)
 ./bin/rico server start --dev
 
-# 2. Üretim Modu (PostgreSQL Port 5099):
-# PostgreSQL 16 konteynerini başlatır ve göçleri uygular:
+# 2. Full mode with PostgreSQL (strictly Port 5099)
 ./bin/rico db up
 ./bin/rico db migrate
 ./bin/rico server start
 
-# 3. Tek Komutla MITRE Eklentisi Doğrulama:
-# PYTHONPATH veya karmaşık parametreler girmeden eklentiyi çalıştırır:
-./bin/rico test run --plugin t1082
+# 3. Inspect the compiled native C11 probe catalog & run self-tests
+./bin/rico-runner --self-test
+./bin/rico-runner --catalog
 
-# 4. Ephemeral Runner Doğrulaması:
-./bin/rico runner test
-./bin/rico runner start --server 127.0.0.1 --port 8443
+# 4. Run an atomic MITRE validation probe
+./bin/rico test run --plugin t1082 --json
 
-# 5. Eklenti Kataloğu İnceleme & Şema Denetimi:
-./bin/rico plugin list
-./bin/rico plugin validate plugins/discovery/t1082_system_info/plugin.yaml
+# 5. Start the Native Go MCP server (stdio) for AI agents
+./bin/rico-mcp
 ```
 
-### Tüm Testlerin Koşturulması
+### Run Test Suites
 
 ```bash
+# Full Go, C, and Python test suites
 make test
+
+# Strict C11 AddressSanitizer + UndefinedBehaviorSanitizer gate
+make -C runner test_asan_strict
+
+# Multi-container verification lab (Docker)
+bash scripts/lab/run_all_prod_grade_tests.sh --start-lab --stop-lab
 ```
 
 ---
 
-## 6. Mühendislik Standartları ve Dürüstlük İlkeleri
+## 5. Documentation
 
-Bu proje, [GEMINI.md](file:///home/mehmet/Rric00/GEMINI.md) belgesinde tanımlanan katı mühendislik prensiplerine tabidir:
-- **Aşama Durumu:** Faz 7 — Mimari Ayrım ve Birleşik DevEx Entegrasyonu tamamlanmıştır.
-- **Metrik Kesinliği:** Tüm benchmark ve doğrulama metrikleri toplam işlem hacmine oranlanarak kesin hesaplanır; başarısızlıklar örtbas edilemez.
-- **Veritabanı Port Kuralı:** Veritabanı yapılandırmalarında `5099` portu dışındaki portlar kesinlikle kabul edilmez.
-- **Kalıntısızlık:** Test edilen sistemlerde geriye kalıcı yetki yükseltme veya servis bırakılması mimari olarak yasaklanmıştır (`explicit_bzero` + idempotent cleanup).
-
----
-
-## 7. Tarihsel v1/v2 Kod Tabanı Notu
-
-Eski C2 botnet prototipine ait kaynak kodlar ve testler `legacy/v2/` dizini altına tamamen izole edilmiştir. Kök dizin sadece saf v3 doğrulama platformuna aittir. Geriye dönük incelemeler için `legacy/v2/` dizinine bakınız.
+- [Documentation Hub](docs/README.md)
+- [Usage Guide & Command Reference](docs/USAGE_GUIDE.md)
+- [System Architecture](docs/architecture/ARCHITECTURE.md)
+- [Native Go MCP Server (`52` Tools · `10` Resources · `8` Prompts)](docs/architecture/native_go_mcp_server.md)
+- [Plugin Coverage Matrix (`1,192` Manifests · `1,191` C11 Probes)](docs/architecture/plugin_coverage_matrix.md)
+- [Threat Model & Security Boundaries](docs/security/THREAT_MODEL.md)
+- [Multi-Node Verification Lab](docs/VERIFICATION_LAB.md)
+- [Empirical Verification Report](docs/benchmarks/VERIFICATION_REPORT.md) & [Port 5099 Load Benchmark](docs/benchmarks/LOAD_SCALE_BENCHMARK.md)
 
 ---
 
-## 8. Yasal Uyarı
+## 6. Legal Notice & License
 
-Bu yazılım yalnızca yetkili güvenlik testleri, akademik araştırmalar ve savunma kontrollerinin doğrulanması amacıyla geliştirilmektedir. Yazılımın üçüncü taraf sistemlere karşı yetkisiz kullanımı yasa dışıdır. Geliştiriciler yazılımın kötüye kullanımından sorumlu tutulamaz.
+Ric0 is intended **strictly for authorized security testing, purple-team control validation, and defensive research**. Unauthorized testing against third-party systems is illegal and strictly prohibited. See [SECURITY.md](SECURITY.md) for our authorized-use and vulnerability disclosure policy.
+
+Released under the [MIT License](LICENSE).

@@ -31,7 +31,7 @@ var mcpCmd = &cobra.Command{
 	Use:   "mcp [subcommand]",
 	Short: "Native Go Model Context Protocol (MCP) server for external LLM integration",
 	Long: `Native Go Model Context Protocol (MCP) Server (Protocol Version 2024-11-05).
-Exposes the complete suite of Rric00 commands, MITRE ATT&CK C probe catalogs, fail-closed
+Exposes the complete suite of Ric0 commands, MITRE ATT&CK C probe catalogs, fail-closed
 scope enforcement, ephemeral runner lifecycle, and WORM evidence ledger inspection directly
 to external AI models (Antigravity, Gemini CLI, Claude Code, Cursor, Windsurf).
 
@@ -124,7 +124,7 @@ func runMCPServer(cmd *cobra.Command, ctx context.Context, args []string) error 
 func printMCPInfo() error {
 	fmt.Println()
 	fmt.Println("───────────────────────────────────────────────────────────────────")
-	fmt.Println(" 🛡️  RRIC00 NATIVE GO MODEL CONTEXT PROTOCOL (MCP) SERVER")
+	fmt.Println(" 🛡️  RIC0 NATIVE GO MODEL CONTEXT PROTOCOL (MCP) SERVER")
 	fmt.Println("───────────────────────────────────────────────────────────────────")
 	fmt.Println("  • Protocol Version:   2024-11-05")
 	fmt.Println("  • Transport:          Standard I/O (stdio) JSON-RPC 2.0")

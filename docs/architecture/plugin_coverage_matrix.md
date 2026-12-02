@@ -1,4 +1,4 @@
-# Rric00 — Native C11 Validation Plugin Coverage Matrix
+# Ric0 — Native C11 Validation Plugin Coverage Matrix
 
 > **Architecture Stage:** Refactor / Production-Readiness Architecture Transformation (per [`GEMINI.md`](../../GEMINI.md))  
 > **Plugin Manifests (`plugins/*/*/plugin.yaml`):** `1,192` directories across `13` MITRE ATT&CK tactic directories  
