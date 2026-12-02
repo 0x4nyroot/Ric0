@@ -109,12 +109,24 @@ static int extract_json_int64(const char *val_start, const char *json_end, int64
     return runner_extract_json_int64(val_start, json_end, out_val);
 }
 
+static const char *skip_json_whitespace(const char *p, const char *end) {
+    while (p < end) {
+        if (!isspace((unsigned char)*p)) {
+            break;
+        }
+        p++;
+    }
+    return p;
+}
+
 int runner_extract_json_bool(const char *val_start, const char *json_end, bool *out_val) {
     if (!val_start || val_start >= json_end || !out_val) {
         return -1;
     }
-    const char *p = val_start;
-    while (p < json_end && isspace((unsigned char)*p)) p++;
+    const char *p = skip_json_whitespace(val_start, json_end);
+    if (p >= json_end) {
+        return -1;
+    }
     size_t rem = (size_t)(json_end - p);
     if (rem >= 4 && memcmp(p, "true", 4) == 0) {
         *out_val = true;
