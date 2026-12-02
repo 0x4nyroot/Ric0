@@ -1,5 +1,9 @@
 <p align="center">
-  <img src="assets/banner.png" alt="Ric0" width="220" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg" />
+    <img src="assets/logo-dark.svg" alt="Ric0" width="240" />
+  </picture>
 </p>
 
 <h1 align="center">Ric0 — Evidence-Driven Security Validation Platform</h1>
@@ -113,6 +117,28 @@ flowchart TB
     Proxy <--> Runner
     Runner --> Probes --> Controls
     Probes -- "Signed Evidence + Cleanup Proof" --> Runner
+
+    classDef purpleNode fill:#3b0764,stroke:#a855f7,stroke-width:2px,color:#f5f3ff
+    classDef cyanNode fill:#0c4a6e,stroke:#38bdf8,stroke-width:2px,color:#f0f9ff
+    classDef guardNode fill:#4c1d95,stroke:#c084fc,stroke-width:2.5px,color:#faf5ff
+    classDef emeraldNode fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#ecfdf5
+    classDef amberNode fill:#451a03,stroke:#f59e0b,stroke-width:2px,color:#fffbeb
+    classDef runnerNode fill:#1e293b,stroke:#38bdf8,stroke-width:2.5px,color:#f8fafc
+    classDef targetNode fill:#312e81,stroke:#818cf8,stroke-width:2px,color:#eef2ff
+
+    class CLI,AI purpleNode
+    class API,MCP,FSM,Queue,OAST,Detect,Ledger cyanNode
+    class Scope guardNode
+    class PG,WORM emeraldNode
+    class Slave,Proxy,Sidecar amberNode
+    class Runner,Probes runnerNode
+    class Controls targetNode
+
+    style Operators fill:#1e1033,stroke:#9333ea,stroke-width:2px,color:#e9d5ff
+    style Central fill:#082032,stroke:#0ea5e9,stroke-width:2px,color:#bae6fd
+    style Storage fill:#042f2e,stroke:#10b981,stroke-width:2px,color:#a7f3d0
+    style Edge fill:#291808,stroke:#d97706,stroke-width:2px,color:#fde68a
+    style Targets fill:#111827,stroke:#6366f1,stroke-width:2px,color:#c7d2fe
 ```
 
 ### 2.2. Layer Responsibilities
