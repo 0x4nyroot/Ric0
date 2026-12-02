@@ -1,106 +1,110 @@
-# 🛡️ Rric00 (Rico) — Kullanım Kılavuzu & Komut Referansı
-> **Evidence-Driven Security Validation Platform**  
-> Bu doküman, Rric00 platformunun mimarisini, kurulumunu, CLI/Server komutlarını ve uçtan uca güvenlik testlerinin nasıl yürütüleceğini sıfırdan en ileri seviyeye kadar açıklar.
+# Rric00 (Rico) — Usage Guide & Command Reference
+
+> **Platform:** Evidence-Driven Security Validation Platform  
+> **Scope:** Complete setup, CLI/Server operations, ephemeral C11 runner execution, DAG playbooks, WORM evidence verification, and MCP integration.
 
 ---
 
-## 📌 İçindekiler
-1. [Mimari Genel Bakış](#1-mimari-genel-bakış)
-2. [Sistem Gereksinimleri ve Derleme](#2-sistem-gereksinimleri-ve-derleme)
-3. [Veritabanı Kurulumu (Port 5099 Kuralı)](#3-veritabanı-kurulumu-port-5099-kuralı)
-4. [Control Plane Başlatma (Master / Standalone / Slave)](#4-control-plane-başlatma)
-5. [Yetkilendirme ve Kapsam Motoru (`rico scope`)](#5-yetkilendirme-ve-kapsam-motoru-rico-scope)
-6. [Eklenti Kataloğu & Öneri Motoru (`rico plugin` & `rico recommend`)](#6-eklenti-kataloğu--öneri-motoru)
-7. [Güvenlik Testlerini Çalıştırma (`rico test`)](#7-güvenlik-testlerini-çalıştırma-rico-test)
-8. [C Ephemeral Runner ile Doğrudan Bellek İçi Test (`rico-runner`)](#8-c-ephemeral-runner-ile-doğrudan-bellek-içi-test)
-9. [Web & Backend API Güvenlik Testleri (AppSec Probları)](#9-web--backend-api-güvenlik-testleri-appsec)
-10. [Çok Hedefli Doğrulama Kampanyaları (`rico campaign`)](#10-çok-hedefli-doğrulama-kampanyaları-rico-campaign)
-11. [WORM Adli Kanıt Denetimi (`rico evidence`)](#11-worm-adli-kanıt-denetimi-rico-evidence)
-12. [EDR / SIEM Kapalı Çevrim Doğrulama (`rico detection`)](#12-edr--siem-kapalı-çevrim-doğrulama-rico-detection)
-13. [Dağıtık Kümeleme & mTLS PKI (`rico cluster` & `rico slave`)](#13-dağıtık-kümeleme--mtls-pki)
-14. [Model Context Protocol (MCP) Entegrasyonu (`rico mcp`)](#14-model-context-protocol-mcp-entegrasyonu)
+## Table of Contents
+
+1. [Architecture Overview](#1-architecture-overview)
+2. [System Requirements & Build](#2-system-requirements--build)
+3. [Database Setup (Mandatory Port 5099)](#3-database-setup-mandatory-port-5099)
+4. [Starting the Control Plane](#4-starting-the-control-plane)
+5. [Authorization & Fail-Closed Scope Engine (`rico scope`)](#5-authorization--fail-closed-scope-engine-rico-scope)
+6. [Plugin Catalog & Recommender (`rico plugin` & `rico recommend`)](#6-plugin-catalog--recommender-rico-plugin--rico-recommend)
+7. [Running Validation Tests (`rico test`)](#7-running-validation-tests-rico-test)
+8. [In-Memory Execution with the C11 Ephemeral Runner (`rico-runner`)](#8-in-memory-execution-with-the-c11-ephemeral-runner-rico-runner)
+9. [Web & Backend API Security Validation (AppSec Probes)](#9-web--backend-api-security-validation-appsec-probes)
+10. [Multi-Target Validation Campaigns (`rico campaign`)](#10-multi-target-validation-campaigns-rico-campaign)
+11. [WORM Forensic Evidence & Merkle Verification (`rico evidence`)](#11-worm-forensic-evidence--merkle-verification-rico-evidence)
+12. [Closed-Loop EDR / SIEM Correlation (`rico detection`)](#12-closed-loop-edr--siem-correlation-rico-detection)
+13. [Distributed Master/Slave Clustering & mTLS PKI (`rico cluster` & `rico slave`)](#13-distributed-masterslave-clustering--mtls-pki-rico-cluster--rico-slave)
+14. [Model Context Protocol (MCP) Integration (`rico mcp` / `rico-mcp`)](#14-model-context-protocol-mcp-integration-rico-mcp--rico-mcp)
+15. [Troubleshooting & Quick Tips](#15-troubleshooting--quick-tips)
 
 ---
 
-## 1. Mimari Genel Bakış
+## 1. Architecture Overview
 
-Rric00, hedef sistemlerde kalıcı zararlı yazılım veya C2 botnet'i gibi çalışmak yerine, **kurumsal savunma kontrollerini (WAF, EDR, SIEM, DLP, Segmentasyon) deterministik, sıfır kalıntılı ve adli kanıt üreten testlerle denetleyen** bir güvenlik doğrulama platformudur.
+Rric00 is an **Evidence-Driven Security Validation Platform** designed to empirically test defensive controls (WAF, EDR, SIEM, DLP, IAM, and network segmentation) using deterministic, atomic, zero-residue validation probes rather than persistent C2 or exploitation frameworks.
 
-Platform 3 temel bileşenden oluşur:
-* **Control Plane (`rico-server` / `rico`):** Go ile yazılmış; iş kuyruğu, state machine, PostgreSQL (Port 5099), mTLS gRPC kümeleme ve REST/MCP API sunucusudur.
-* **Ephemeral Runner (`rico-runner`):** Saf C dili ile yazılmış; hedefte bağımsız ve geçici çalışan, işi bittiğinde belleği `explicit_bzero` ile sıfırlayıp geride iz bırakmayan test çalıştırıcısıdır.
-* **Eklenti Kütüphanesi (`plugins/`):** 725 adet MITRE ATT&CK ve AppSec web-backend doğrulama probunu barındıran bildirimsel (`plugin.yaml`) ve yürütülebilir saf C11 modülleridir.
+The platform consists of three core layers:
+
+- **Control Plane (`rico-server` / `rico`):** Written in Go (1.23+); manages task orchestration, deterministic validation FSM, PostgreSQL (Port `5099`) persistence, SHA-256 WORM audit ledger, mTLS gRPC clustering, REST API, and the Native Go MCP server (`52` tools, `10` resources, `8` prompts).
+- **Ephemeral Runner (`rico-runner`):** Written in pure C11 with zero external runtime dependencies (statically buildable with `musl-libc`); executes in-memory inside bounded arenas, wipes sensitive memory with `explicit_bzero` / `SecureZeroMemory`, and exits cleanly with zero system residue.
+- **Validation Plugin & Playbook Library (`plugins/` & `playbooks/`):** `1,192` declarative `plugin.yaml` manifests (`1,191` compiled pure C11 probes across 11 runner catalogs and 13 MITRE ATT&CK tactic directories) plus `50` multi-stage DAG validation playbooks.
+
+See [System Architecture](architecture/ARCHITECTURE.md) for component diagrams and protocol details.
 
 ---
 
-## 2. Sistem Gereksinimleri ve Derleme
+## 2. System Requirements & Build
 
-### Gereksinimler
-* **İşletim Sistemi:** Linux (Ubuntu 22.04+ / Debian 12+) veya macOS
-* **Derleyiciler:** `gcc` / `clang`, `make`, `musl-tools` (statik derlemeler için)
-* **Diller:** Go 1.22+, Python 3.10+
-* **Konteyner Altyapısı:** Docker ve Docker Compose (PostgreSQL 16 için)
+### Prerequisites
 
-### Projeyi Sıfırdan Derleme
-Proje kök dizininde tek bir `make` komutu ile tüm bileşenleri derleyebilirsiniz:
+- **OS:** Linux (Ubuntu 22.04+ / Debian 12+) or macOS
+- **C Toolchain:** `gcc` or `clang`, `make`, and `musl-tools` (optional, for static musl builds)
+- **Languages:** Go `1.23+`, Python `3.10+` (for SDK/validation test suites)
+- **Containers:** Docker & Docker Compose v2 (optional for PostgreSQL Port `5099` and lab mode; not required in `--dev` in-memory mode)
+
+### Build from Source
+
+From the repository root:
 
 ```bash
-# Tüm bileşenleri (server, runner, cli, mcp) derler ve bin/ altına koyar
+# Build all binaries (rico, rico-server, rico-runner, rico-mcp) into bin/
 make all
 ```
 
-Derlenen ikili dosyalar `bin/` dizinine yerleştirilir:
-* `bin/rico`: Birleşik operatör CLI aracı
-* `bin/rico-server`: Control Plane orkestrasyon sunucusu
-* `bin/rico-runner`: Saf C Ephemeral Runner probu
-* `bin/rico-mcp`: Yapay zeka ajanları için Model Context Protocol (MCP) sunucusu
+Generated binaries under `bin/`:
 
-Birim ve entegrasyon testlerini çalıştırmak için:
+- `bin/rico` — Unified operator CLI
+- `bin/rico-server` — Control Plane orchestration server
+- `bin/rico-runner` — Pure C11 Ephemeral Runner binary
+- `bin/rico-mcp` — Native Go Model Context Protocol (MCP) server for AI agents
+
+### Running Test Suites
+
 ```bash
-# Go, C ve Python testlerini toplu çalıştırır
+# Run Go, C, and Python test suites
 make test
 
-# Runner C bellek sızıntısı ve AddressSanitizer (ASan) testleri
-make test_runner_asan
+# Run C runner AddressSanitizer + UndefinedBehaviorSanitizer checks
+make -C runner test_asan_strict
 ```
 
 ---
 
-## 3. Veritabanı Kurulumu (Port 5099 Kuralı)
+## 3. Database Setup (Mandatory Port 5099)
 
 > [!IMPORTANT]
-> **Zorunlu Veritabanı Kuralı ([GEMINI.md](file:///home/mehmet/Rric00/GEMINI.md)):**  
-> PostgreSQL portu **asla standart 5432 olmamalıdır; kesinlikle `5099` portu kullanılmalıdır.** Tüm yapılandırmalar `5099` portuna sabitlenmiştir.
-
-Rico CLI, Docker ortamını otomatik olarak yönetebilen yerleşik `db` komutlarına sahiptir:
+> **Mandatory Database Port Policy ([`GEMINI.md`](../GEMINI.md)):**  
+> PostgreSQL must **never** run on the default port `5432`. Rric00 strictly enforces **Port `5099`** across Docker configurations, connection builders, CLI commands, and integration tests.
 
 ```bash
-# 1. PostgreSQL 16 veritabanı konteynerini Port 5099 üzerinde başlatır
+# 1. Start the PostgreSQL 16 container on Port 5099
 ./bin/rico db up
 
-# 2. Veritabanı bağlantısını ve Port 5099 uygunluğunu kontrol eder
+# 2. Verify connectivity and Port 5099 enforcement
 ./bin/rico db status
-# veya
 ./bin/rico db ping
 
-# 3. Veritabanı şema göçlerini (migrations) uygular
+# 3. Apply database schema migrations
 ./bin/rico db migrate
 
-# Veritabanını durdurmak ve temizlemek için:
+# Stop and clean up the database container when finished:
 # ./bin/rico db down
 ```
 
 ---
 
-## 4. Control Plane Başlatma
+## 4. Starting the Control Plane
 
-Control Plane (`rico server`), test görevlerini planlar, runner bağlantılarını yönetir ve kanıtları kaydeder.
-
-### A) Standalone / Geliştirme Modu (Tek Makine)
-Veritabanına bağlanarak veya hızlı test için bellekte (`--dev`) başlatılabilir:
+### A) Standalone / Development Mode
 
 ```bash
-# PostgreSQL (Port 5099) ile tam modda başlatma:
+# Full mode backed by PostgreSQL (Port 5099):
 ./bin/rico server start \
   --db-host 127.0.0.1 \
   --db-port 5099 \
@@ -110,12 +114,14 @@ Veritabanına bağlanarak veya hızlı test için bellekte (`--dev`) başlatıla
   --http-addr :8080 \
   --wire-addr :8443
 
-# Veritabanı olmadan hızlı geliştirme (dev) modu:
+# In-memory zero-DB mode for quick local development:
 ./bin/rico server start --dev --http-addr :8080 --wire-addr :8443
 ```
 
-### B) Master Cluster Modu (Büyük Ölçekli Altyapılar İçin)
-Merkezi Master sunucu, gRPC üzerinden Slave node'ları yönetir:
+### B) Master Cluster Mode
+
+For multi-zone environments (DMZ, Cloud, On-Prem), run the central Master with gRPC mTLS:
+
 ```bash
 ./bin/rico server start \
   --role master \
@@ -126,58 +132,55 @@ Merkezi Master sunucu, gRPC üzerinden Slave node'ları yönetir:
   --mtls-auto-gen-dir .rric00/pki
 ```
 
-Sunucu açıldığında aşağıdaki arayüzleri dinler:
-* `http://127.0.0.1:8080/healthz`: Sağlık kontrolü ve REST API
-* `tcp://127.0.0.1:8443`: Wire Protocol v3 C Runner bağlantı portu
-* `tcp://127.0.0.1:9443`: Slave Control Plane mTLS gRPC portu
+Default listening endpoints:
+
+- `http://127.0.0.1:8080/healthz` — Health check and REST API
+- `tcp://127.0.0.1:8443` — Wire Protocol v3 C Runner listener
+- `tcp://127.0.0.1:9443` — Master/Slave mTLS gRPC listener
 
 ---
 
-## 5. Yetkilendirme ve Kapsam Motoru (`rico scope`)
+## 5. Authorization & Fail-Closed Scope Engine (`rico scope`)
 
 > [!CAUTION]
-> **Fail-Closed Prensibi:**  
-> Kapsam dışındaki (out-of-scope) veya onaylanmamış IP/CIDR adreslerine hiçbir test çalıştırılamaz. Geçerli bir Ed25519 imzalı Scope olmadan yapılan istekler `SCOPE_VIOLATION` hatasıyla anında engellenir.
-
-### Kapsam Tanımlama ve Yönetimi
+> **Fail-Closed Principle:**  
+> No probe may execute against an unauthorized IP, CIDR, port, or expired execution window. Any request lacking a valid Ed25519-signed scope authorization terminates immediately with `SCOPE_VIOLATION`.
 
 ```bash
-# 1. Yeni bir hedef IP / CIDR aralığı için yetkili kapsam oluşturma
+# 1. Create an authorized target scope
 ./bin/rico scope create \
   --name "Staging Web & API Scope" \
-  --cidr "192.168.1.0/24,127.0.0.1/32" \
+  --cidr "192.0.2.0/24,127.0.0.1/32" \
   --window-hours 72 \
-  --org "Siber Güvenlik Ekibi"
+  --org "Security Engineering"
 
-# 2. Kayıtlı yetkili kapsamları listeleme
+# 2. List registered scopes
 ./bin/rico scope list
 
-# 3. Master Ed25519 anahtarını veritabanı ile senkronize etme
+# 3. Synchronize Master Ed25519 signing key with the database
 ./bin/rico scope sync-key
 
-# 4. Acil Durum İptali (Emergency Revocation):
-# Bir görevi veya hedefi anında durdurmak için token'ı iptal edin:
+# 4. Emergency revocation (killswitch) for a signed scope token
 ./bin/rico scope revoke --token <SCOPE_TOKEN_UUID>
 
-# 5. İptal edilmiş (kara listedeki) token'ları listeleme
+# 5. Inspect active revocations (CRL)
 ./bin/rico scope list-revocations
 ```
 
 ---
 
-## 6. Eklenti Kataloğu & Öneri Motoru
+## 6. Plugin Catalog & Recommender (`rico plugin` & `rico recommend`)
 
-Rric00, 725 adet saf C11 modül (375 MITRE ATT&CK + 350 Web Backend / AppSec probu) içerir. İhtiyacınız olan modülleri keşfetmek veya hedef ortama göre öneri almak için:
+Rric00 ships `1,192` validation plugin manifests (`1,191` compiled pure C11 probes covering MITRE ATT&CK, AppSec/API, WebLogic/Business Logic, Active Directory, Cloud, Kubernetes, Network, Protocol, Client, and CI/CD domains). See [Plugin Coverage Matrix](architecture/plugin_coverage_matrix.md) for the exact breakdown.
 
 ```bash
-# 1. Kayıtlı tüm eklentileri listeleme
+# 1. List all registered plugins
 ./bin/rico plugin list
 
-# 2. Belirli bir eklenti manifest dosyasını (plugin.yaml) doğrulamak
+# 2. Validate a plugin manifest against Schema v3.x
 ./bin/rico plugin validate plugins/initial_access/t1190_waf_sql_injection/plugin.yaml
 
-# 3. Hedef ortama göre akıllı prob önerisi alma (recommend)
-# Örnek: Linux DMZ ortamında, yetkisiz (unprivileged) seviyede initial_access probları:
+# 3. Get candidate probe recommendations for a target profile
 ./bin/rico recommend \
   --os linux \
   --privilege unprivileged \
@@ -188,75 +191,78 @@ Rric00, 725 adet saf C11 modül (375 MITRE ATT&CK + 350 Web Backend / AppSec pro
 
 ---
 
-## 7. Güvenlik Testlerini Çalıştırma (`rico test`)
+## 7. Running Validation Tests (`rico test`)
 
-Eklenti testleri, izole alt süreçlerde Python ve C SDK üzerinden atomik olarak yürütülür ve test bitiminde otomatik temizlik (`cleanup`) tetiklenir:
+Validation probes run atomically with automatic post-execution cleanup and zero-residue verification:
 
 ```bash
-# Basit bir sistem bilgi toplama (T1082) testi
+# Run a system discovery validation probe (T1082)
 ./bin/rico test run --plugin t1082
 
-# JSON çıktısı ile süreç keşfi (T1057) testi
+# Emit structured JSON output for process discovery (T1057)
 ./bin/rico test run -p t1057 --json
 
-# Parametre göndererek ağ yapılandırma denetimi (T1016)
+# Pass explicit runtime parameters (T1016)
 ./bin/rico test run -p t1016 --params '{"inspect_interfaces":true}'
 
-# Zaman aşımı (timeout) belirterek test yürütme
+# Enforce an explicit execution timeout (seconds)
 ./bin/rico test run -p t1082 --timeout 15
 ```
 
 ---
 
-## 8. C Ephemeral Runner ile Doğrudan Bellek İçi Test
+## 8. In-Memory Execution with the C11 Ephemeral Runner (`rico-runner`)
 
-`rico-runner`, disk üzerinde iz bırakmadan doğrudan RAM üzerinde (in-memory) doğrulama probları çalıştırabilir.
+`rico-runner` executes probes directly in bounded RAM arenas without dropping persistent binaries, cron jobs, services, or registry keys.
 
-### A) Yerel Doğrudan Yürütme Modu (Local In-Memory Execution)
+### A) Local In-Memory Mode
+
 ```bash
-# 1. Runner'ın kendi bellek ve arena testini çalıştırma
+# 1. Run built-in arena, crypto, and self-integrity checks
 ./bin/rico-runner --self-test
 
-# 2. Yerleşik 725+ native C probu kataloğunu listeleme
+# 2. List all compiled native C11 probes in the runner binary
 ./bin/rico-runner --catalog
 
-# 3. Doğrudan yerel bir probu parametrelerle koşturma
+# 3. Execute a single native probe directly
 ./bin/rico-runner --probe plugin-mitre-t1082-sysinfo
 
-# 4. CLI üzerinden runner çalıştırma
+# 4. Run runner smoke checks via the unified CLI
 ./bin/rico runner test
 ```
 
-### B) Ağ Üzerinden Ajan Modu (Wire Protocol v3)
-Ajan, Control Plane'e doğru yalnızca dışa doğru (egress) mTLS/Ed25519 tünel açar:
+### B) Network Agent Mode (Wire Protocol v3)
+
+The runner establishes an outbound-only AEAD-encrypted tunnel (X25519 + Ed25519 + ChaCha20-Poly1305) to the Control Plane:
+
 ```bash
+# Direct Wire Protocol v3 connection
 ./bin/rico-runner \
   --server 127.0.0.1 \
   --port 8443 \
   --cp-key <CONTROL_PLANE_ED25519_HEX_KEY> \
   --timeout 60
 
-# HTTP Proxy veya Kurumsal Egress arkasından çalıştırma:
+# Outbound connection over an enterprise HTTP CONNECT proxy + WebSocket framing
 ./bin/rico-runner \
-  --server 10.0.0.1 \
+  --server 198.51.100.10 \
   --port 8443 \
-  --proxy-host 192.168.1.254 \
+  --proxy-host 198.51.100.254 \
   --proxy-port 8080 \
   --websocket
 ```
 
 ---
 
-## 9. Web & Backend API Güvenlik Testleri (AppSec)
+## 9. Web & Backend API Security Validation (AppSec Probes)
 
-Web backend projelerinizin API ve güvenlik kontrollerini test etmek için 200 adet `appsec_*` probu kullanılır.
+Rric00 includes `400` pure C11 `appsec_*` probes and `60` `weblogic_*` probes for validating WAFs, reverse proxies, APIs, GraphQL/gRPC services, OAuth/JWT flows, and backend business logic.
 
 > [!TIP]
-> **HTTP/AppSec Fail-Closed İlkesi ([GEMINI.md](file:///home/mehmet/Rric00/GEMINI.md)):**  
-> Problar sabit yollara bağımlı değildir (`target_path` ve `api_prefix` ile dinamik yönlendirilir). Hedef sunucunun `404 Not Found`, `429 Too Many Requests` veya Zod/şema hatası `422 Unprocessable Entity` döndürdüğü durumlar yanlış alarm (false positive) üretmez; fail-closed olarak ayrıştırılır.
+> **Fail-Closed HTTP Calibration ([`GEMINI.md`](../GEMINI.md) Section 7.3):**  
+> Probes never rely on rigid hardcoded paths — use `target_path` and `api_prefix` at runtime. Responses returning `HTTP 404` (`ENDPOINT_NOT_FOUND_404`), `HTTP 429` (`RATE_LIMITED_429`), or `HTTP 422` (`INVALID_ID_FORMAT_REJECTED_422`) are classified explicitly as fail-closed outcomes rather than false-positive vulnerabilities.
 
-### Örnek 1: Backend Login Rate-Limit Korumasını Test Etme
-Geliştirdiğiniz backend'in kaba kuvvet saldırılarına karşı `429 Too Many Requests` üretip üretmediğini denetler:
+### Example 1: Login Rate-Limit Enforcement
 
 ```bash
 ./bin/rico-runner \
@@ -264,8 +270,7 @@ Geliştirdiğiniz backend'in kaba kuvvet saldırılarına karşı `429 Too Many 
   --params '{"target_host":"127.0.0.1","target_port":8080,"target_path":"/api/v1/auth/login"}'
 ```
 
-### Örnek 2: Boş / Geçersiz JWT Bearer Token Denetimi
-Backend uç noktasının boş token'ları `401 Unauthorized` ile reddettiğini doğrular:
+### Example 2: Empty Bearer Token Rejection
 
 ```bash
 ./bin/rico-runner \
@@ -273,8 +278,7 @@ Backend uç noktasının boş token'ları `401 Unauthorized` ile reddettiğini d
   --params '{"target_host":"127.0.0.1","target_port":8080,"target_path":"/api/v1/user/profile"}'
 ```
 
-### Örnek 3: Hassas Dosya (.env / .git) İfşası Denetimi
-Web sunucunuzun gizli konfigürasyon dosyalarını sızdırıp sızdırmadığını denetler:
+### Example 3: Sensitive Configuration Disclosure (`.env`)
 
 ```bash
 ./bin/rico-runner \
@@ -284,86 +288,83 @@ Web sunucunuzun gizli konfigürasyon dosyalarını sızdırıp sızdırmadığı
 
 ---
 
-## 10. Çok Hedefli Doğrulama Kampanyaları (`rico campaign`)
-
-Birden fazla hedef ve aşamayı kapsayan kurumsal test kampanyaları yürütmek için:
+## 10. Multi-Target Validation Campaigns (`rico campaign`)
 
 ```bash
-# 1. Yeni bir doğrulama kampanyası oluşturma
+# 1. Create a multi-probe validation campaign
 ./bin/rico campaign create \
-  --name "Q4 Production Perimeter Audit" \
+  --name "Q4 Perimeter Control Validation" \
   --profile "Enterprise ATT&CK"
 
-# 2. Mevcut kampanyaları listeleme
+# 2. List existing campaigns
 ./bin/rico campaign list
 
-# 3. Kampanyanın gerçek zamanlı durumunu izleme
+# 3. Inspect real-time execution status
 ./bin/rico campaign status --id <CAMPAIGN_UUID>
 
-# 4. MITRE ATT&CK teknik kapsam matrisini üretme
+# 4. Export a MITRE ATT&CK coverage matrix for the campaign
 ./bin/rico campaign matrix --id <CAMPAIGN_UUID>
 ```
 
 ---
 
-## 11. WORM Adli Kanıt Denetimi (`rico evidence`)
+## 11. WORM Forensic Evidence & Merkle Verification (`rico evidence`)
 
-Toplanan her test sonucu, adli geçerliliğe sahip (WORM - Write Once Read Many) bir kanıt nesnesi olarak SHA-256 hash'i ve Merkle Tree bütünlük kanıtıyla saklanır.
+Every completed run records SHA-256 hashed artifacts and an append-only, Ed25519-attested WORM audit ledger block with RFC 6962 Merkle proofs:
 
 ```bash
-# 1. Kaydedilen adli kanıtları listeleme
+# 1. List recorded forensic evidence artifacts
 ./bin/rico evidence list
 
-# 2. Belirli bir kanıt paketini indirme
+# 2. Download an evidence artifact payload
 ./bin/rico evidence get <ARTIFACT_ID> --out /tmp/evidence_artifact.bin
 
-# 3. Kanıt paketinin hash bütünlüğünü doğrulama (tamper check)
+# 3. Verify cryptographic hash integrity (tamper check)
 ./bin/rico evidence verify <ARTIFACT_ID>
 
-# 4. Kriptografik Merkle Tree adli denetim dosyasını (dossier) dışa aktarma
+# 4. Export a self-contained cryptographic audit dossier
 ./bin/rico evidence export <RUN_ID> --out audit_dossier.json
 
-# 5. Dışa aktarılan dosyayı veritabanı olmadan offline doğrulamak
+# 5. Offline verification without database access
 ./bin/rico evidence verify-proof audit_dossier.json
 ```
 
 ---
 
-## 12. EDR / SIEM Kapalı Çevrim Doğrulama (`rico detection`)
+## 12. Closed-Loop EDR / SIEM Correlation (`rico detection`)
 
-Bir test çalıştırıldıktan sonra, CrowdStrike Falcon, Microsoft Defender, Splunk veya Wazuh gibi güvenlik ürünlerinin bu eylemi yakalayıp yakalamadığını otomatik denetler:
+Validate whether configured defensive telemetry platforms (CrowdStrike Falcon, Microsoft Defender for Endpoint/Identity, Splunk, Wazuh) detected or blocked an executed probe:
 
 ```bash
-# 1. EDR/SIEM API bağlantısını ve kimlik bilgilerini test etme
+# 1. Verify SIEM/EDR provider connectivity
 ./bin/rico detection ping --source wazuh
 
-# 2. Çalıştırılan bir test için SIEM/EDR telemetri korelasyonunu tetikleme
+# 2. Correlate a validation run against provider telemetry
 ./bin/rico detection correlate --run-id <RUN_UUID> --source wazuh
 
-# 3. Yakalanan tespitleri ve savunma sonucunu (BLOCKED / DETECTED / MISSED) inceleme
+# 3. Inspect recorded verdicts (BLOCKED / DETECTED / MISSED)
 ./bin/rico detection list --run-id <RUN_UUID>
 ```
 
 ---
 
-## 13. Dağıtık Kümeleme & mTLS PKI (`rico cluster` & `rico slave`)
+## 13. Distributed Master/Slave Clustering & mTLS PKI (`rico cluster` & `rico slave`)
 
-Farklı ağ bölgelerinde (DMZ, Cloud, On-Prem) bulunan hedefleri test etmek için Master/Slave mimarisi kullanılır.
+### A) PKI & Tenant Onboarding
 
-### A) PKI ve Sertifika Yönetimi
 ```bash
-# 1. Küme Kök CA (Certificate Authority) oluşturma ve mTLS sertifikalarını üretme
+# 1. Generate a cluster root CA and mTLS certificate bundle
 ./bin/rico cluster pki --out-dir .rric00/pki --domain cluster.rico.internal
 
-# 2. Yeni bir müşteri/bölge için otomatik çalışma alanı ve sertifika paketi oluşturma
-./bin/rico cluster onboard --org "Finans Envanteri" --zone "dmz-banking"
+# 2. Provision a workspace and regional certificate bundle
+./bin/rico cluster onboard --org "Finance Inventory" --zone "dmz-banking"
 ```
 
-### B) Bölgesel Slave Node Başlatma
-Slave node, Master sunucuya mTLS ile bağlanır ve yerel ağındaki C Runner'ları yönetir:
+### B) Starting a Regional Slave Node
+
 ```bash
 ./bin/rico slave start \
-  --master-addr 10.0.0.1:9443 \
+  --master-addr 198.51.100.10:9443 \
   --zone "dmz-banking" \
   --region "eu-central-1" \
   --wire-addr :8443 \
@@ -374,35 +375,38 @@ Slave node, Master sunucuya mTLS ile bağlanır ve yerel ağındaki C Runner'lar
 
 ---
 
-## 14. Model Context Protocol (MCP) Entegrasyonu (`rico mcp`)
+## 14. Model Context Protocol (MCP) Integration (`rico mcp` / `rico-mcp`)
 
-Rric00, yapay zeka ajanlarının (Claude Desktop, Cursor, Gemini CLI) platformu doğrudan bir güvenlik analisti gibi yönetebilmesi için yerel bir MCP sunucusu sunar:
+Rric00 provides a native Go MCP server exposing `52` tools, `10` resources, and `8` prompts over `stdio` or streamable HTTP/SSE for AI agents (Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf).
 
 ```bash
-# MCP sunucusunu standart I/O (stdio) üzerinden başlatma
+# Start MCP server over standard I/O (stdio)
 ./bin/rico mcp run
 
-# Belirli bir port üzerinden TCP/SSE modunda dinleme:
+# Or start over HTTP/SSE transport
 ./bin/rico mcp run --addr :9090
 ```
 
-### Claude Desktop / Ajan Konfigürasyon Örneği (`claude_desktop_config.json`):
+### Example MCP Client Configuration (`claude_desktop_config.json` / `.mcp.json`)
+
 ```json
 {
   "mcpServers": {
     "rico": {
-      "command": "/home/mehmet/Rric00/bin/rico-mcp",
-      "args": ["run"]
+      "command": "/path/to/Rric00/bin/rico-mcp",
+      "args": []
     }
   }
 }
 ```
 
+See [Native Go MCP Server Architecture](architecture/native_go_mcp_server.md) for the complete list of MCP tools, resources, and prompts.
+
 ---
 
-## 💡 Hızlı İpuçları & Sık Karşılaşılan Sorunlar
+## 15. Troubleshooting & Quick Tips
 
-* **Veritabanı Bağlantı Hatası:** Portun `5099` olduğundan emin olun (`./bin/rico db ping`). Asla 5432 kullanmayın.
-* **Scope Hatası (`SCOPE_VIOLATION`):** Test etmek istediğiniz IP veya subnet'i `./bin/rico scope create` ile yetkilendirdiğinizden emin olun.
-* **Bellek Sızıntısı Analizi:** Runner testlerinde bellek izolasyonunu teyit etmek için `make test_runner_asan` komutunu çalıştırın.
-* **Yardım Alma:** Herhangi bir alt komutun detaylı bayraklarını görmek için sonuna `--help` ekleyin (ör. `./bin/rico runner start --help`).
+- **Database Connection Refused:** Verify PostgreSQL is running on **Port `5099`** (`./bin/rico db ping`). Port `5432` is intentionally rejected.
+- **`SCOPE_VIOLATION` Errors:** Authorize the target IP or CIDR via `./bin/rico scope create` before dispatching probes.
+- **Memory Safety Audits:** Run `make -C runner test_asan_strict` to verify zero leaks and zero undefined behavior in C11 probes.
+- **Command Help:** Append `--help` to any subcommand (e.g., `./bin/rico runner start --help`).
