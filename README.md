@@ -66,81 +66,13 @@ Ric0 separates **orchestration**, **cryptographic scope enforcement**, **ephemer
 
 ### 2.1. Multi-Zone Master / Slave / Runner Topology
 
-```mermaid
-flowchart TB
-    subgraph Operators ["Trust Zone 0 — Operators & AI Agents"]
-        CLI["rico Unified CLI"]
-        AI["AI Agents\n(Claude Code · Gemini CLI · Antigravity · Cursor)"]
-    end
-
-    subgraph Central ["Trust Zone 1 — Central Master Control Plane (Go 1.23+)"]
-        API["REST API (:8080) & gRPC mTLS (:9443)"]
-        MCP["Native Go MCP Server\n52 Tools · 10 Resources · 8 Prompts"]
-        Scope["Fail-Closed Scope Gatekeeper\nEd25519 Intent Signer · CIDR · CRL"]
-        FSM["Deterministic 10-State FSM\n& 50-Playbook DAG Engine"]
-        Queue["Non-Blocking Priority JobQueue\nPer-Subnet (/24, /64) Token-Bucket Limiter"]
-        OAST["Scoped OAST Listeners\n(HTTP · DNS · SMTP)"]
-        Detect["Closed-Loop Detection Correlator\n(Wazuh · Falcon · Defender · Splunk)"]
-        Ledger["WORM Audit Ledger\nSHA-256 Chain · RFC 6962 Merkle Proofs"]
-    end
-
-    subgraph Storage ["Trust Zone 2 — Persistence & Forensic Vault"]
-        PG[("PostgreSQL 16\nMandatory Port 5099\nACID State & Audit Ledger")]
-        WORM[("S3 / MinIO WORM Vault\nImmutable Evidence Blobs")]
-    end
-
-    subgraph Edge ["Trust Zone 3 — Regional / DMZ Segment"]
-        Slave["Regional Slave Control Plane\n(mTLS gRPC :9443 -> Master)"]
-        Proxy["Enterprise Egress / SSL-Inspection Proxy\n(HTTP CONNECT · TLS-Bump · DPI)"]
-        Sidecar["Optional Runtime DOM Sidecar\n(Headless Chrome CDP)"]
-    end
-
-    subgraph Targets ["Trust Zone 4 — Authorized Target Hosts"]
-        Runner["Pure C11 Ephemeral Runner (rico-runner)\nBounded Memory Arena · Zero External Deps\nLinux HAL (prctl/explicit_bzero) · Win32 HAL (Job Objects/SecureZeroMemory)"]
-        Probes["1,191 Compiled C11 Probes\n(11 Domain Catalogs · 5-Phase Lifecycle)"]
-        Controls["Defensive Controls Under Test\n(EDR · SIEM · WAF · IAM · AD · K8s · APIs)"]
-    end
-
-    CLI --> API
-    AI <-- "JSON-RPC 2.0\n(stdio / HTTP SSE)" --> MCP
-    API --> Scope
-    MCP --> Scope
-    Scope --> FSM --> Queue
-    FSM --> Ledger
-    FSM --> Detect
-    FSM --> OAST
-    MCP --> Sidecar
-    Ledger <--> PG
-    Ledger <--> WORM
-
-    Queue <-- "mTLS gRPC (:9443)" --> Slave
-    Slave <-- "Wire Protocol v3\nDirect TCP (:8443) or WSS over Proxy\n(X25519 + Ed25519 + ChaCha20-Poly1305 AEAD)" --> Proxy
-    Proxy <--> Runner
-    Runner --> Probes --> Controls
-    Probes -- "Signed Evidence + Cleanup Proof" --> Runner
-
-    classDef purpleNode fill:#3b0764,stroke:#a855f7,stroke-width:2px,color:#f5f3ff
-    classDef cyanNode fill:#0c4a6e,stroke:#38bdf8,stroke-width:2px,color:#f0f9ff
-    classDef guardNode fill:#4c1d95,stroke:#c084fc,stroke-width:2.5px,color:#faf5ff
-    classDef emeraldNode fill:#064e3b,stroke:#10b981,stroke-width:2px,color:#ecfdf5
-    classDef amberNode fill:#451a03,stroke:#f59e0b,stroke-width:2px,color:#fffbeb
-    classDef runnerNode fill:#1e293b,stroke:#38bdf8,stroke-width:2.5px,color:#f8fafc
-    classDef targetNode fill:#312e81,stroke:#818cf8,stroke-width:2px,color:#eef2ff
-
-    class CLI,AI purpleNode
-    class API,MCP,FSM,Queue,OAST,Detect,Ledger cyanNode
-    class Scope guardNode
-    class PG,WORM emeraldNode
-    class Slave,Proxy,Sidecar amberNode
-    class Runner,Probes runnerNode
-    class Controls targetNode
-
-    style Operators fill:#1e1033,stroke:#9333ea,stroke-width:2px,color:#e9d5ff
-    style Central fill:#082032,stroke:#0ea5e9,stroke-width:2px,color:#bae6fd
-    style Storage fill:#042f2e,stroke:#10b981,stroke-width:2px,color:#a7f3d0
-    style Edge fill:#291808,stroke:#d97706,stroke-width:2px,color:#fde68a
-    style Targets fill:#111827,stroke:#6366f1,stroke-width:2px,color:#c7d2fe
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/architecture-light.svg" />
+    <img src="assets/architecture-dark.svg" alt="Ric0 Multi-Zone Architecture and Trust Boundary Topology" width="100%" />
+  </picture>
+</p>
 
 ### 2.2. Layer Architecture & Runtime Matrix
 
@@ -161,31 +93,13 @@ flowchart TB
 
 No validation run can transition to `COMPLETED` until post-execution cleanup and zero-residue verification have been attested:
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Op as Operator / MCP Agent
-    participant CP as Control Plane (Go FSM)
-    participant DB as PostgreSQL (Port 5099)
-    participant Run as Ephemeral Runner (Pure C11)
-    participant Def as Target Controls (EDR/WAF/IAM)
-
-    Op->>CP: Dispatch probe / campaign / DAG playbook
-    CP->>CP: Stage 1 Scope Check (CIDR, Port, Window, CRL)
-    Note over CP: Reject immediately with SCOPE_VIOLATION if invalid
-    CP->>DB: Record PENDING -> SCOPE_VALIDATING -> QUEUED
-    CP->>Run: Wire v3 AEAD Frame (Signed Ed25519 Scope Token + Task)
-    Run->>Run: Stage 2 Verification (Ed25519 sig, ±60s drift, local NIC IP, CRL)
-    Run->>Run: Phase 1: pre_check()
-    Run->>Def: Phase 2: execute() (atomic, bounded, calibrated)
-    Def-->>Run: Control verdict (BLOCKED / DETECTED / EXPOSED / 404 / 429 / 422)
-    Run->>Run: Phase 3: gather_evidence() (SHA-256 digests in bounded arena)
-    Run->>Run: Phase 4: cleanup() (idempotent LIFO rollback)
-    Run->>Run: Phase 5: verify_zero_residue() + explicit_bzero()
-    Run-->>CP: Encrypted Evidence Envelope + Cleanup Attestation
-    CP->>DB: Persist Artifact + Append WORM Audit Ledger Block (SHA-256 + Merkle)
-    CP-->>Op: Structured Verdict + Cryptographic Dossier Reference
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/lifecycle-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/lifecycle-light.svg" />
+    <img src="assets/lifecycle-dark.svg" alt="Ric0 Deterministic Execution Pipeline and 5-Phase Probe Contract" width="100%" />
+  </picture>
+</p>
 
 ### 3.2. Wire Protocol v3 Transport Security
 

@@ -1,0 +1,220 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" width="1200" height="760" role="img" aria-label="Ric0 Multi-Zone Architecture Topology">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1120" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+    <linearGradient id="brandGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#A855F7" />
+      <stop offset="55%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#10B981" />
+    </linearGradient>
+    <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1" fill="#334155" opacity="0.45" />
+    </pattern>
+    <marker id="arrPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#A855F7" />
+    </marker>
+    <marker id="arrCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#0EA5E9" />
+    </marker>
+    <marker id="arrEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#10B981" />
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#D97706" />
+    </marker>
+    <clipPath id="outerClip">
+      <rect x="0" y="0" width="1200" height="760" rx="18" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#outerClip)" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif">
+    <!-- Canvas & Subtle Architectural Dot Grid -->
+    <rect width="1200" height="760" fill="url(#bg)" />
+    <rect width="1200" height="760" fill="url(#dotGrid)" />
+    <rect x="1" y="1" width="1198" height="758" rx="17" fill="none" stroke="#1E293B" stroke-width="1.5" />
+
+    <!-- Top Header Bar -->
+    <rect x="0" y="0" width="1200" height="58" fill="#090E1A" />
+    <line x1="0" y1="58" x2="1200" y2="58" stroke="#1E293B" stroke-width="1" />
+    <rect x="28" y="19" width="6" height="20" rx="3" fill="url(#brandGrad)" />
+    <text x="44" y="34" font-size="14.5" font-weight="700" letter-spacing="1.2" fill="#F8FAFC">RIC0 · MULTI-ZONE ARCHITECTURE &amp; TRUST BOUNDARY TOPOLOGY</text>
+
+    <!-- Header Legend Pills -->
+    <g transform="translate(815, 16)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="600">
+      <rect x="0" y="0" width="108" height="26" rx="13" fill="#24123D" stroke="#A855F7" stroke-opacity="0.55" />
+      <text x="54" y="16.5" text-anchor="middle" fill="#D8B4FE">FAIL-CLOSED</text>
+
+      <rect x="118" y="0" width="116" height="26" rx="13" fill="#0C2A42" stroke="#0EA5E9" stroke-opacity="0.55" />
+      <text x="176" y="16.5" text-anchor="middle" fill="#7DD3FC">ZERO RESIDUE</text>
+
+      <rect x="244" y="0" width="114" height="26" rx="13" fill="#082E26" stroke="#10B981" stroke-opacity="0.55" />
+      <text x="301" y="16.5" text-anchor="middle" fill="#6EE7B7">PORT 5099 DB</text>
+    </g>
+
+    <!-- ================================================================ -->
+    <!-- TRUST ZONE 0: OPERATORS & AI AGENTS                              -->
+    <!-- ================================================================ -->
+    <rect x="28" y="76" width="1144" height="94" rx="12" fill="#150E26" stroke="#A855F7" stroke-opacity="0.45" stroke-width="1.5" />
+    <text x="46" y="96" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1.4" fill="#C084FC">TRUST ZONE 0 · OPERATORS &amp; AI AGENTS</text>
+
+    <rect x="48" y="106" width="520" height="50" rx="8" fill="#0F172A" stroke="#A855F7" stroke-opacity="0.55" stroke-width="1.2" />
+    <rect x="48" y="106" width="4" height="50" rx="2" fill="#A855F7" />
+    <text x="66" y="127" font-size="13.5" font-weight="700" fill="#F8FAFC">Unified Operator CLI (rico)</text>
+    <text x="66" y="145" font-size="11.5" fill="#94A3B8">Scope Management · Campaigns · DAG Playbooks · Offline Merkle Verification</text>
+
+    <rect x="632" y="106" width="520" height="50" rx="8" fill="#0F172A" stroke="#A855F7" stroke-opacity="0.55" stroke-width="1.2" />
+    <rect x="632" y="106" width="4" height="50" rx="2" fill="#A855F7" />
+    <text x="650" y="127" font-size="13.5" font-weight="700" fill="#F8FAFC">External AI Agents (MCP Clients)</text>
+    <text x="650" y="145" font-size="11.5" fill="#94A3B8">Claude Code · Gemini CLI · Antigravity · Cursor · 8 Guardrail Skills</text>
+
+    <!-- ================================================================ -->
+    <!-- TRUST ZONE 1: CENTRAL MASTER CONTROL PLANE (Go 1.23+)            -->
+    <!-- ================================================================ -->
+    <rect x="28" y="214" width="778" height="206" rx="12" fill="#0B192C" stroke="#0EA5E9" stroke-opacity="0.45" stroke-width="1.5" />
+    <text x="788" y="234" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1.4" fill="#38BDF8">TRUST ZONE 1 · CENTRAL MASTER CONTROL PLANE (GO 1.23+)</text>
+
+    <!-- API & MCP -->
+    <rect x="48" y="246" width="232" height="68" rx="8" fill="#0F172A" stroke="#334155" stroke-width="1.2" />
+    <rect x="48" y="246" width="232" height="3.5" rx="1.5" fill="#0EA5E9" />
+    <text x="62" y="269" font-size="13" font-weight="700" fill="#F8FAFC">API &amp; Native MCP Server</text>
+    <text x="62" y="287" font-size="11" fill="#94A3B8">52 Tools · 10 Resources · 8 Prompts</text>
+    <text x="62" y="303" font-size="10.5" font-family="ui-monospace, monospace" fill="#7DD3FC">REST :8080 · gRPC mTLS :9443</text>
+
+    <!-- Fail-Closed Scope Gatekeeper -->
+    <rect x="302" y="246" width="236" height="68" rx="8" fill="#1A1033" stroke="#A855F7" stroke-width="1.8" />
+    <rect x="302" y="246" width="236" height="3.5" rx="1.5" fill="#A855F7" />
+    <text x="316" y="269" font-size="13" font-weight="700" fill="#F8FAFC">Fail-Closed Scope Engine</text>
+    <text x="316" y="287" font-size="11" fill="#94A3B8">Ed25519 Intent Signer · CIDR · TTL</text>
+    <text x="316" y="303" font-size="10.5" font-family="ui-monospace, monospace" fill="#D8B4FE">STAGE-1 GATE · CRL KILLSWITCH</text>
+
+    <!-- FSM & DAG Engine -->
+    <rect x="560" y="246" width="226" height="68" rx="8" fill="#0F172A" stroke="#334155" stroke-width="1.2" />
+    <rect x="560" y="246" width="226" height="3.5" rx="1.5" fill="#0EA5E9" />
+    <text x="574" y="269" font-size="13" font-weight="700" fill="#F8FAFC">10-State FSM &amp; DAG Engine</text>
+    <text x="574" y="287" font-size="11" fill="#94A3B8">50 Declarative YAML Playbooks</text>
+    <text x="574" y="303" font-size="10.5" font-family="ui-monospace, monospace" fill="#7DD3FC">MANDATORY CLEANUP GATE</text>
+
+    <!-- Priority JobQueue -->
+    <rect x="48" y="334" width="232" height="68" rx="8" fill="#0F172A" stroke="#334155" stroke-width="1.2" />
+    <text x="62" y="357" font-size="13" font-weight="700" fill="#F8FAFC">Priority JobQueue &amp; Limiter</text>
+    <text x="62" y="375" font-size="11" fill="#94A3B8">Non-Blocking Min-Heap Cooldown</text>
+    <text x="62" y="391" font-size="10.5" font-family="ui-monospace, monospace" fill="#94A3B8">/24 &amp; /64 Token-Bucket · 47.5k/s</text>
+
+    <!-- Closed-Loop EDR & OAST -->
+    <rect x="302" y="334" width="236" height="68" rx="8" fill="#0F172A" stroke="#334155" stroke-width="1.2" />
+    <text x="316" y="357" font-size="13" font-weight="700" fill="#F8FAFC">EDR Correlator &amp; OAST</text>
+    <text x="316" y="375" font-size="11" fill="#94A3B8">Wazuh · Falcon · Defender · Splunk</text>
+    <text x="316" y="391" font-size="10.5" font-family="ui-monospace, monospace" fill="#94A3B8">Scoped HTTP · DNS · SMTP Callbacks</text>
+
+    <!-- WORM Audit Ledger -->
+    <rect x="560" y="334" width="226" height="68" rx="8" fill="#0F172A" stroke="#10B981" stroke-opacity="0.65" stroke-width="1.4" />
+    <text x="574" y="357" font-size="13" font-weight="700" fill="#F8FAFC">WORM Audit Ledger</text>
+    <text x="574" y="375" font-size="11" fill="#94A3B8">SHA-256 Chain · Ed25519 Attest</text>
+    <text x="574" y="391" font-size="10.5" font-family="ui-monospace, monospace" fill="#6EE7B7">RFC 6962 OFFLINE MERKLE</text>
+
+    <!-- Internal arrows inside Z1 -->
+    <line x1="280" y1="280" x2="298" y2="280" stroke="#0EA5E9" stroke-width="1.6" marker-end="url(#arrCyan)" />
+    <line x1="538" y1="280" x2="556" y2="280" stroke="#A855F7" stroke-width="1.6" marker-end="url(#arrPurple)" />
+    <line x1="673" y1="314" x2="673" y2="330" stroke="#10B981" stroke-width="1.6" marker-end="url(#arrEmerald)" />
+    <path d="M 620 314 L 620 324 L 164 324 L 164 330" fill="none" stroke="#0EA5E9" stroke-width="1.4" marker-end="url(#arrCyan)" />
+    <line x1="420" y1="324" x2="420" y2="330" stroke="#0EA5E9" stroke-width="1.4" marker-end="url(#arrCyan)" />
+
+    <!-- ================================================================ -->
+    <!-- TRUST ZONE 2: PERSISTENCE & FORENSIC VAULT                       -->
+    <!-- ================================================================ -->
+    <rect x="836" y="214" width="336" height="206" rx="12" fill="#071F1C" stroke="#10B981" stroke-opacity="0.45" stroke-width="1.5" />
+    <text x="854" y="234" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1.4" fill="#34D399">TRUST ZONE 2 · FORENSIC STORAGE</text>
+
+    <rect x="854" y="246" width="300" height="68" rx="8" fill="#0F172A" stroke="#10B981" stroke-opacity="0.7" stroke-width="1.4" />
+    <rect x="854" y="246" width="4" height="68" rx="2" fill="#10B981" />
+    <text x="870" y="269" font-size="13" font-weight="700" fill="#F8FAFC">PostgreSQL 16 (Port 5099)</text>
+    <text x="870" y="287" font-size="11" fill="#94A3B8">ACID State · Scopes · Runs · Ledger</text>
+    <text x="870" y="303" font-size="10.5" font-family="ui-monospace, monospace" fill="#6EE7B7">STRICT PORT 5099 · 5432 BLOCKED</text>
+
+    <rect x="854" y="334" width="300" height="68" rx="8" fill="#0F172A" stroke="#10B981" stroke-opacity="0.7" stroke-width="1.4" />
+    <rect x="854" y="334" width="4" height="68" rx="2" fill="#10B981" />
+    <text x="870" y="357" font-size="13" font-weight="700" fill="#F8FAFC">S3 / MinIO WORM Vault</text>
+    <text x="870" y="375" font-size="11" fill="#94A3B8">Immutable Binary Evidence Blobs</text>
+    <text x="870" y="391" font-size="10.5" font-family="ui-monospace, monospace" fill="#6EE7B7">WRITE-ONCE · TAMPER-EVIDENT</text>
+
+    <!-- ================================================================ -->
+    <!-- TRUST ZONE 3: REGIONAL / DMZ SEGMENT                             -->
+    <!-- ================================================================ -->
+    <rect x="28" y="464" width="1144" height="104" rx="12" fill="#1F1508" stroke="#D97706" stroke-opacity="0.45" stroke-width="1.5" />
+    <text x="1152" y="484" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1.4" fill="#FBBF24">TRUST ZONE 3 · REGIONAL / DMZ SEGMENT</text>
+
+    <rect x="48" y="496" width="332" height="56" rx="8" fill="#0F172A" stroke="#D97706" stroke-opacity="0.6" stroke-width="1.2" />
+    <rect x="48" y="496" width="4" height="56" rx="2" fill="#D97706" />
+    <text x="64" y="518" font-size="13" font-weight="700" fill="#F8FAFC">Regional Slave Control Plane</text>
+    <text x="64" y="537" font-size="11" fill="#94A3B8">Multi-Zone Relay · Primary→Secondary Failover (279 ms)</text>
+
+    <rect x="434" y="496" width="356" height="56" rx="8" fill="#0F172A" stroke="#D97706" stroke-opacity="0.6" stroke-width="1.2" />
+    <rect x="434" y="496" width="4" height="56" rx="2" fill="#D97706" />
+    <text x="450" y="518" font-size="13" font-weight="700" fill="#F8FAFC">Enterprise Egress / SSL-Inspection Proxy</text>
+    <text x="450" y="537" font-size="11" fill="#94A3B8">HTTP CONNECT · TLS-Bump · L7 DPI · Inner AEAD Intact</text>
+
+    <rect x="844" y="496" width="308" height="56" rx="8" fill="#0F172A" stroke="#D97706" stroke-opacity="0.45" stroke-width="1.2" stroke-dasharray="5 3" />
+    <text x="860" y="518" font-size="13" font-weight="700" fill="#F8FAFC">Runtime DOM Sidecar (Optional)</text>
+    <text x="860" y="537" font-size="11" fill="#94A3B8">Headless Chrome CDP · Invoked via rico_dom_audit</text>
+
+    <!-- ================================================================ -->
+    <!-- TRUST ZONE 4: AUTHORIZED TARGET HOSTS                            -->
+    <!-- ================================================================ -->
+    <rect x="28" y="616" width="1144" height="118" rx="12" fill="#0F152B" stroke="#6366F1" stroke-opacity="0.45" stroke-width="1.5" />
+    <text x="1152" y="636" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" letter-spacing="1.4" fill="#818CF8">TRUST ZONE 4 · AUTHORIZED TARGET HOSTS (ZERO-RESIDUE EXECUTION PLANE)</text>
+
+    <rect x="48" y="648" width="388" height="70" rx="8" fill="#0F172A" stroke="#0EA5E9" stroke-width="1.6" />
+    <rect x="48" y="648" width="4" height="70" rx="2" fill="#0EA5E9" />
+    <text x="64" y="670" font-size="13.5" font-weight="700" fill="#F8FAFC">Pure C11 Ephemeral Runner (rico-runner)</text>
+    <text x="64" y="688" font-size="11" fill="#94A3B8">Zero Deps · Bounded Arena (&lt;6 MB RSS) · Linux / Win32 HAL</text>
+    <text x="64" y="705" font-size="10.5" font-family="ui-monospace, monospace" fill="#7DD3FC">STAGE-2 Ed25519 + NIC + CRL · explicit_bzero</text>
+
+    <rect x="478" y="648" width="330" height="70" rx="8" fill="#0F172A" stroke="#6366F1" stroke-opacity="0.7" stroke-width="1.4" />
+    <rect x="478" y="648" width="4" height="70" rx="2" fill="#6366F1" />
+    <text x="494" y="670" font-size="13.5" font-weight="700" fill="#F8FAFC">1,191 Compiled Pure C11 Probes</text>
+    <text x="494" y="688" font-size="11" fill="#94A3B8">11 Catalogs · 5-Phase Lifecycle · Zero Heap Leaks</text>
+    <text x="494" y="705" font-size="10.5" font-family="ui-monospace, monospace" fill="#A5B4FC">FAIL-CLOSED HTTP 404 / 429 / 422</text>
+
+    <rect x="850" y="648" width="302" height="70" rx="8" fill="#0F172A" stroke="#A855F7" stroke-opacity="0.7" stroke-width="1.4" />
+    <rect x="850" y="648" width="4" height="70" rx="2" fill="#A855F7" />
+    <text x="866" y="670" font-size="13.5" font-weight="700" fill="#F8FAFC">Defensive Controls Under Test</text>
+    <text x="866" y="688" font-size="11" fill="#94A3B8">EDR · SIEM · WAF · DLP · IAM · AD · Cloud · K8s</text>
+    <text x="866" y="705" font-size="10.5" font-family="ui-monospace, monospace" fill="#D8B4FE">EMPIRICAL VERDICT + SIGNED EVIDENCE</text>
+
+    <!-- ================================================================ -->
+    <!-- TOP-LAYER CROSS-ZONE CONNECTORS (zero overlap with zone labels!) -->
+    <!-- ================================================================ -->
+    <!-- Z0 CLI -> Z1 API -->
+    <line x1="120" y1="156" x2="120" y2="242" stroke="#A855F7" stroke-width="1.9" marker-end="url(#arrPurple)" />
+    <rect x="52" y="182" width="136" height="22" rx="11" fill="#0B1120" stroke="#A855F7" stroke-opacity="0.65" />
+    <text x="120" y="196.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#D8B4FE">REST API (:8080)</text>
+
+    <!-- Z0 AI -> Z1 MCP -->
+    <path d="M 730 160 L 730 193 L 222 193 L 222 242" fill="none" stroke="#A855F7" stroke-width="1.9" marker-start="url(#arrPurple)" marker-end="url(#arrPurple)" />
+    <rect x="374" y="182" width="212" height="22" rx="11" fill="#0B1120" stroke="#A855F7" stroke-opacity="0.65" />
+    <text x="480" y="196.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#D8B4FE">JSON-RPC 2.0 (stdio / SSE)</text>
+
+    <!-- Z1 Ledger <-> Z2 Storage -->
+    <line x1="790" y1="368" x2="850" y2="368" stroke="#10B981" stroke-width="1.9" marker-start="url(#arrEmerald)" marker-end="url(#arrEmerald)" />
+    <path d="M 786 354 L 820 354 L 820 280 L 850 280" fill="none" stroke="#10B981" stroke-width="1.9" marker-end="url(#arrEmerald)" />
+
+    <!-- Z1 Queue <-> Z3 Slave -->
+    <line x1="164" y1="406" x2="164" y2="492" stroke="#D97706" stroke-width="1.9" marker-start="url(#arrAmber)" marker-end="url(#arrAmber)" />
+    <rect x="86" y="431" width="156" height="22" rx="11" fill="#0B1120" stroke="#D97706" stroke-opacity="0.7" />
+    <text x="164" y="445.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#FCD34D">mTLS gRPC (:9443)</text>
+
+    <!-- Z3 Slave <-> Z3 Proxy -->
+    <line x1="384" y1="524" x2="430" y2="524" stroke="#0EA5E9" stroke-width="1.9" marker-start="url(#arrCyan)" marker-end="url(#arrCyan)" />
+
+    <!-- Z3 Proxy <-> Z4 Runner -->
+    <path d="M 612 556 L 612 592 L 242 592 L 242 644" fill="none" stroke="#0EA5E9" stroke-width="2" marker-start="url(#arrCyan)" marker-end="url(#arrCyan)" />
+    <rect x="266" y="581" width="324" height="22" rx="11" fill="#0B1120" stroke="#0EA5E9" stroke-opacity="0.75" />
+    <text x="428" y="595.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="10" font-weight="700" fill="#7DD3FC">Wire v3 AEAD (:8443 / WSS) · X25519 + ChaCha20</text>
+
+    <!-- Z4 Runner -> Probes <-> Controls -->
+    <line x1="436" y1="683" x2="474" y2="683" stroke="#0EA5E9" stroke-width="1.9" marker-end="url(#arrCyan)" />
+    <line x1="812" y1="683" x2="846" y2="683" stroke="#A855F7" stroke-width="1.9" marker-start="url(#arrPurple)" marker-end="url(#arrPurple)" />
+  </g>
+</svg>
