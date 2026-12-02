@@ -24,7 +24,6 @@
 
 ---
 
-> **Current Engineering Stage:** Refactor / Production-Readiness Architecture Transformation (per [`GEMINI.md`](GEMINI.md))  
 > **Documentation Hub:** [docs/README.md](docs/README.md) · [Usage Guide](docs/USAGE_GUIDE.md) · [Architecture](docs/architecture/ARCHITECTURE.md) · [Threat Model](docs/security/THREAT_MODEL.md) · [Security Policy](SECURITY.md)
 
 ---

@@ -85,6 +85,16 @@ func TestMCP_PingAndNotification(t *testing.T) {
 		t.Errorf("expected nil response for notification, got: %s", string(resp))
 	}
 
+	// 1b. Other notifications (e.g. notifications/roots/list_changed) must also return nil (no reply)
+	rootsNotifJSON := `{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`
+	resp, err = s.HandleMessage(ctx, []byte(rootsNotifJSON))
+	if err != nil {
+		t.Fatalf("unexpected error for roots notification: %v", err)
+	}
+	if resp != nil {
+		t.Errorf("expected nil response for roots notification, got: %s", string(resp))
+	}
+
 	// 2. ping should return empty result
 	pingJSON := `{"jsonrpc":"2.0","id":"ping-1","method":"ping"}`
 	resp, err = s.HandleMessage(ctx, []byte(pingJSON))

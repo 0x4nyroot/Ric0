@@ -349,6 +349,10 @@ func (s *Server) HandleMessage(ctx context.Context, msgBytes []byte) ([]byte, er
 		return s.handlePromptsGet(ctx, req)
 
 	default:
+		// JSON-RPC 2.0: server MUST NOT reply to notifications (no id or notifications/*).
+		if req.ID == nil || strings.HasPrefix(req.Method, "notifications/") {
+			return nil, nil
+		}
 		// Unknown method
 		errResp := ErrorResponse{
 			JSONRPC: "2.0",
