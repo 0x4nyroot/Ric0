@@ -48,14 +48,15 @@
 
 **Ric0** (`rico` CLI) is an **Evidence-Driven Security Validation Platform** built for purple teams, detection engineers, and AppSec/platform security teams who need **empirical proof** that defensive controls work under real adversary techniques — without introducing operational risk or leaving artifacts behind.
 
-| Dimension | Traditional C2 / Exploit Kits | Ric0 Security Validation Platform |
+| Dimension | Traditional C2 / Exploit Kits | Ric0 Platform |
 | :--- | :--- | :--- |
-| **Primary Goal** | Covert persistent access / exploitation | $\max \text{Evidence Fidelity}$ and $\min \text{System Residue}$ |
-| **Target Footprint** | Services, cron jobs, registry keys, implants | Ephemeral pure C11 execution in bounded RAM arenas; zero persistence |
-| **Authorization** | None / operator discretion | Dual-stage fail-closed Ed25519 Scope Engine + local NIC binding + CRL killswitch |
-| **Credential Safety** | LSASS/SAM/NTDS dumps written to disk | `0-byte` dump policy; read-only handle/DACL checks or single synthetic canary + `explicit_bzero` |
-| **Auditability** | Unstructured console logs | SHA-256 hash-chained WORM Audit Ledger + Ed25519 attestation + offline RFC 6962 Merkle proofs |
-| **AI Automation** | Ad-hoc shell generation | Native Go MCP Server (`52` tools, `10` resources, `8` prompts) + `8` guardrail skills |
+| **Objective** | Covert persistent access & exploitation | $\max \text{Evidence Fidelity}$ & $\min \text{System Residue}$ |
+| **Host Footprint** | Services, cron jobs, registry keys, implants | Ephemeral pure C11 in bounded RAM arenas; **zero persistence** |
+| **Authorization** | Operator discretion | **Dual-stage fail-closed** Ed25519 Scope + local NIC match + CRL killswitch |
+| **Credential Safety** | LSASS / SAM / NTDS dumps on disk | **`0-byte` dump policy**; read-only ACL checks or single canary + `explicit_bzero` |
+| **AppSec Calibration** | Hardcoded routes & noisy false positives | Dynamic `target_path` / `api_prefix` + fail-closed `404` / `429` / `422` classification |
+| **Auditability** | Unstructured console logs | SHA-256 WORM Audit Ledger + Ed25519 attestation + offline RFC 6962 Merkle proofs |
+| **AI Integration** | Ad-hoc shell script generation | Native Go MCP Server (**`52` tools · `10` resources · `8` prompts**) + `8` guardrail skills |
 
 ---
 
@@ -141,16 +142,16 @@ flowchart TB
     style Targets fill:#111827,stroke:#6366f1,stroke-width:2px,color:#c7d2fe
 ```
 
-### 2.2. Layer Responsibilities
+### 2.2. Layer Architecture & Runtime Matrix
 
-| Layer | Directory / Binary | Technology | Core Responsibilities |
-| :--- | :--- | :--- | :--- |
-| **Control Plane** | `control-plane/` (`rico-server`, `rico`) | Go `1.23+` | Deterministic validation FSM, non-blocking priority job queue with min-heap cooldown (no subnet Head-of-Line blocking), per-subnet rate limiting, fail-closed scope gatekeeper, Master/Slave mTLS gRPC clustering, REST API, closed-loop EDR/SIEM correlation, scoped OAST callbacks. |
-| **MCP Gateway** | `control-plane/cmd/rico-mcp` (`rico-mcp`) | Go `1.23+` | Native Model Context Protocol (`2024-11-05`) server over `stdio` or streamable HTTP/SSE exposing `52` tools, `10` resources, and `8` prompts with multi-tenant RBAC auth. |
-| **Ephemeral Runner** | `runner/` (`rico-runner`, `rico_runner.exe`) | Pure C11 (`musl`/GCC/MinGW) | Zero external runtime dependencies (no Python/JVM/.NET/OpenSSL required on target hosts), bounded bump-pointer arena (`memory_arena_t`), cross-platform Linux & Windows HAL, dual-stage Ed25519 + NIC + CRL verification, immediate memory wiping on exit or `SIGINT`/`SIGTERM`. |
-| **Probe & Playbook Library** | `plugins/`, `playbooks/` | Pure C11 SDK v4 + YAML v3.1 | `1,192` declarative manifests (`1,191` compiled pure C11 probes across `11` runner catalogs and `13` MITRE ATT&CK tactic directories) + `50` multi-stage DAG validation playbooks. |
-| **Storage & WORM Ledger** | `deployments/migrations/`, `internal/evidence/` | PostgreSQL (`5099`) + S3/MinIO | Strict Port `5099` relational store for FSM state & metadata; append-only SHA-256 hash-chained `audit_ledger`; Ed25519 attestation; offline RFC 6962 Merkle dossiers; immutable S3 WORM object vault. |
-| **Runtime DOM Sidecar** | `services/dom-sidecar/` | Node / Chrome CDP | Optional same-origin script bundle scanner and runtime DOM security auditor invoked via `rico_dom_audit`. |
+| Component | Binary / Path | Stack | Port / Transport | Core Responsibilities |
+| :--- | :--- | :--- | :--- | :--- |
+| **Control Plane** | `rico-server`, `rico` (`control-plane/`) | Go `1.23+` | REST `:8080` · gRPC mTLS `:9443` · Wire `:8443` | 10-state FSM · non-blocking priority queue · per-subnet limiter · Ed25519 scope gatekeeper · EDR/SIEM correlation · OAST listeners |
+| **MCP Gateway** | `rico-mcp` (`control-plane/cmd/rico-mcp`) | Go `1.23+` | JSON-RPC `2.0` (`stdio` / HTTP SSE) | `52` tools · `10` resources · `8` prompts · multi-tenant RBAC Bearer auth |
+| **Ephemeral Runner** | `rico-runner`, `rico_runner.exe` (`runner/`) | Pure C11 (`musl`/GCC/MinGW) | Wire v3 (`TCP` / `wss://` over proxy) | Zero external runtime deps · bounded memory arena · Linux/Win32 HAL · dual-stage scope + NIC + CRL · `explicit_bzero` wipe |
+| **Probes & Playbooks** | `plugins/`, `playbooks/` | C11 SDK v4 · YAML v3.1 | In-memory (`memory_arena_t`) | `1,191` compiled pure C11 probes (`1,192` manifests) · 5-phase lifecycle · `50` multi-stage DAG playbooks |
+| **Persistence & WORM** | `deployments/migrations/`, `internal/evidence/` | PostgreSQL `16` · S3 / MinIO | **Port `5099`** (enforced) · S3 API | ACID state store · append-only SHA-256 `audit_ledger` · Ed25519 attestation · offline RFC 6962 Merkle dossiers |
+| **DOM Sidecar** *(opt.)* | `services/dom-sidecar/` | Node · Chrome CDP | Local IPC (`rico_dom_audit`) | Same-origin script bundle scanner · runtime DOM sink & CSP/SPA verification |
 
 ---
 
@@ -211,35 +212,54 @@ All components are governed by [`GEMINI.md`](GEMINI.md) and [`docs/security/THRE
 
 ## 5. Compiled Pure C11 Probe & Playbook Ecosystem
 
-Ric0 ships **`1,192` plugin manifests** across `13` MITRE ATT&CK tactic directories, **`1,191` compiled pure C11 probes** linked directly into `bin/rico-runner` across `11` catalogs, and **`50` declarative YAML DAG playbooks** (`playbooks/playbook_001..050_*.yaml`):
+Ric0 compiles **`1,191` pure C11 validation probes** (`1,192` YAML v3.1 manifests across `13` MITRE ATT&CK tactic directories) directly into `bin/rico-runner`, complemented by **`50` declarative YAML DAG playbooks** (`playbooks/playbook_001..050_*.yaml`).
 
-| Domain Catalog (`runner/src/probe_catalog*`) | Focus Area | Compiled Probes |
-| :--- | :--- | :---: |
-| **Core MITRE ATT&CK** (`probe_catalog_all.c`) | Linux, Windows HAL, macOS, AD/Kerberos, Cloud, Container, Network | `374` |
-| **Batch 6 MITRE Expansion** (`probe_catalog_batch6.inc`) | Extended Enterprise ATT&CK sub-techniques | `97` |
-| **AppSec & API Suite** (`probe_catalog_appsec.inc`) | WAF/proxy desync, JWT/OAuth2/OIDC/SAML/WebAuthn, BOLA/IDOR, GraphQL, gRPC, SSRF, SQLi/NoSQLi/SSTI/XXE, AI/LLM Gateways | `400` |
-| **Web Business Logic** (`probe_catalog_weblogic.inc`) | Multi-step workflows, race conditions, state-machine & payment guardrails | `60` |
-| **Active Directory** (`probe_catalog_ad.inc`) | Kerberos, LDAP, ADCS, GPO, delegation & cross-forest trust boundaries | `55` |
-| **Cloud Infrastructure** (`probe_catalog_cloud.inc`) | AWS/GCP/Azure IMDSv2, IAM, storage policies & metadata controls | `45` |
-| **Kubernetes** (`probe_catalog_k8s.inc`) | API server auth, RBAC, Pod Security Admission, ServiceAccount & hostPath isolation | `40` |
-| **Network Segmentation** (`probe_catalog_net.inc`) | Egress filtering, DNS/TLS perimeter & lateral movement boundaries | `35` |
-| **Protocol Security** (`probe_catalog_proto.inc`) | SMTP, SSH, Redis, SMB, HTTP/2 & TLS controls | `30` |
-| **Client-Side Security** (`probe_catalog_client.inc`) | CSP, CORS, Cookie flags, WebSocket origins & browser headers | `30` |
-| **CI/CD Pipelines** (`probe_catalog_cicd.inc`) | Runner isolation, artifact signing & secret hygiene | `25` |
-| **Total** | **11 Unified Pure C11 Catalogs + 50 DAG Playbooks** | **`1,191`** |
+| Domain | Scope & Controls Validated | Execution Mode | Count |
+| :--- | :--- | :--- | :---: |
+| **MITRE ATT&CK Enterprise** | Linux, Windows HAL, macOS, privilege boundaries, evasion, persistence & lateral movement | Native C11 (Host / OS) | **`471`** |
+| **AppSec & Modern APIs** | WAF/proxy desync, JWT/OAuth2/OIDC/SAML/WebAuthn, BOLA/IDOR, GraphQL, gRPC, SSRF, SQLi/NoSQLi/SSTI/XXE, AI/LLM Gateways | Native C11 (Calibrated HTTP/TLS) | **`400`** |
+| **Web Business Logic** | Multi-step workflows, race conditions, coupon/payment & state-machine guardrails | Native C11 (Stateful Flow) | **`60`** |
+| **Active Directory** | Kerberos, LDAP, ADCS, GPO, delegation & cross-forest trust boundaries | Native C11 (Read-Only / Canary) | **`55`** |
+| **Cloud Infrastructure** | AWS / GCP / Azure IMDSv2, IAM policy boundaries, storage ACLs & metadata | Native C11 (Metadata / Policy) | **`45`** |
+| **Kubernetes** | API server auth, RBAC, Pod Security Admission, ServiceAccount & `hostPath` isolation | Native C11 (K8s API / Boundary) | **`40`** |
+| **Network Segmentation** | Egress filtering, DNS/TLS perimeter & bounded lateral reachability ($N \le 5$) | Native C11 (Bounded TCP/RST) | **`35`** |
+| **Protocol Security** | SMTP, SSH, Redis, SMB, HTTP/2 & TLS hardening checks | Native C11 (Wire / Banner) | **`30`** |
+| **Client-Side Security** | CSP, CORS, Cookie flags, WebSocket origin checks & browser headers | Native C11 + Optional CDP | **`30`** |
+| **CI/CD Pipelines** | Runner isolation, artifact signing & secret hygiene boundaries | Native C11 (Boundary Audit) | **`25`** |
+| **DAG Playbooks** | Multi-stage dependency-gated validation workflows (`playbooks/`) | Go DAG Orchestrator | **`50`** |
 
-See [docs/architecture/plugin_coverage_matrix.md](docs/architecture/plugin_coverage_matrix.md) for the tactic-by-tactic distribution (`1,192` manifests across `13` tactic folders).
+<details>
+<summary><strong>View internal C11 runner catalog source files (11 catalogs · 1,191 compiled probes)</strong></summary>
+
+| Catalog File (`runner/src/`) | Probes | Catalog File (`runner/src/`) | Probes |
+| :--- | :---: | :--- | :---: |
+| `probe_catalog_all.c` | `374` | `probe_catalog_k8s.inc` | `40` |
+| `probe_catalog_appsec.inc` | `400` | `probe_catalog_net.inc` | `35` |
+| `probe_catalog_batch6.inc` | `97` | `probe_catalog_proto.inc` | `30` |
+| `probe_catalog_weblogic.inc` | `60` | `probe_catalog_client.inc` | `30` |
+| `probe_catalog_ad.inc` | `55` | `probe_catalog_cicd.inc` | `25` |
+| `probe_catalog_cloud.inc` | `45` | **Total** | **`1,191`** |
+
+</details>
+
+See [docs/architecture/plugin_coverage_matrix.md](docs/architecture/plugin_coverage_matrix.md) for the full tactic-by-tactic breakdown.
 
 ---
 
 ## 6. Native Go MCP Server & AI Agent Integration
 
-`bin/rico-mcp` implements **Model Context Protocol (MCP) `2024-11-05`** natively in Go (`stdio` or streamable HTTP/SSE) so external LLM agents can plan, execute, correlate, and audit security validations while Ric0 enforces every cryptographic scope and safety boundary:
+`bin/rico-mcp` implements **Model Context Protocol (MCP) `2024-11-05`** natively in Go (`stdio` or streamable HTTP/SSE) so external LLM agents reason and plan while Ric0 enforces every cryptographic scope and zero-residue guardrail.
 
-- **`52` Native MCP Tools:** Workspace & target governance (`13`), plugin catalog & DAG playbooks (`8`), execution/campaigns/workflows/DOM audit (`12`), WORM evidence & Merkle ledger (`6`), closed-loop SIEM/EDR correlation & OAST listeners (`8`), and cluster/runner/DB diagnostics (`5`).
-- **`10` MCP Resources:** `rico://rules/gemini`, `rico://plugins/catalog`, `rico://scope/active`, `rico://playbooks`, `rico://ledger/latest`, `rico://detection/providers`, `rico://oast/interactions/{run_id}`, and skill manuals.
-- **`8` MCP Prompts:** `security_posture_validation`, `author_c_probe`, `recommend_probes`, `correlate_siem_detection`, `playbook_dag_orchestration`, `campaign_regression_audit`, `appsec_openapi_validation`, `author_dag_playbook`.
-- **`8` AI Guardrail Skills (`skills/`):** Multi-engine policy manuals (`skills/skills.yaml`) for Antigravity, Gemini CLI, Claude Code, and Cursor.
+| MCP Surface | Count | Capabilities & Representative Identifiers |
+| :--- | :---: | :--- |
+| **Workspace, Target & Scope** | `13` tools | `rico_workspace_create`, `rico_target_discover`, `rico_openapi_inspect`, `rico_scope_validate`, `rico_scope_generate_token`, `rico_scope_revoke_token` |
+| **Catalog & DAG Playbooks** | `8` tools | `rico_plugin_catalog`, `rico_plugin_info`, `rico_plugin_validate`, `rico_recommend_probes`, `rico_playbook_list`, `rico_playbook_run` |
+| **Execution, Campaigns & DOM** | `12` tools | `rico_execute_probe`, `rico_run_get`, `rico_run_cancel`, `rico_campaign_plan`, `rico_campaign_run`, `rico_campaign_diff`, `rico_workflow_run`, `rico_dom_audit` |
+| **WORM Evidence & Ledger** | `6` tools | `rico_evidence_list`, `rico_evidence_verify`, `rico_evidence_export`, `rico_evidence_dossier`, `rico_ledger_read`, `rico_ledger_verify` |
+| **Detection & OAST** | `8` tools | `rico_detection_providers`, `rico_detection_correlate`, `rico_detection_history`, `rico_oast_listener_start`, `rico_oast_register`, `rico_oast_interactions` |
+| **Platform Diagnostics** | `5` tools | `rico_runner_status`, `rico_db_status`, `rico_skills_list`, `rico_server_status`, `rico_cluster_status` |
+| **MCP Resources** | `10` URIs | `rico://rules/gemini`, `rico://plugins/catalog`, `rico://scope/active`, `rico://playbooks`, `rico://ledger/latest`, `rico://detection/providers`, `rico://oast/interactions/{run_id}` |
+| **MCP Prompts & Skills** | `8` + `8` | `security_posture_validation`, `appsec_openapi_validation`, `campaign_regression_audit`, `playbook_dag_orchestration` + `8` AI skills (`skills/skills.yaml`) |
 
 ### Connect an AI Client (after `make all`)
 
@@ -268,15 +288,16 @@ See [docs/architecture/native_go_mcp_server.md](docs/architecture/native_go_mcp_
 
 All figures below come directly from executable test harnesses in this repository (see [Empirical Verification Report](docs/benchmarks/VERIFICATION_REPORT.md) and [Port 5099 Load Benchmark](docs/benchmarks/LOAD_SCALE_BENCHMARK.md) for hardware specs, methodology, and reproduction commands):
 
-| Verification Gate | Measured Empirical Result | Harness / Command |
-| :--- | :--- | :--- |
-| **Fail-Closed Scope Enforcement** | `0.00%` bypass (`0 / 100` out-of-scope attempts) | `tests/security/test_scope_violation_matrix.go` |
-| **C11 Runner Memory Leaks** | `0 bytes` (`definitely lost: 0`, `indirectly lost: 0`) | Valgrind + `make -C runner test_asan_strict` |
-| **Wire Protocol v3 Fuzzing** | `0` crashes across `>= 1,000,000` iterations | `tests/fuzz/fuzz_protocol_frame.c` (libFuzzer) |
-| **Runner Startup & Footprint** | `P95: 0.488 ms` startup · `2.6 MB` baseline / `5.8 MB` peak RSS (`4 MB` arena) | `runner/tests/benchmark_startup.c`, `benchmark_memory.c` |
-| **Control Plane JobQueue (`-race`)** | `47,511.64 jobs/s` (`500` concurrent producers, `2,500` jobs, `0` races/leaks) | `control-plane/internal/jobqueue` |
-| **Live PostgreSQL 16.15 (Port `5099`, `fsync=on`)** | `2,271.2 runs/s` row/artifact burst · `1,760.9 blocks/s` WORM ledger · `862.31 runs/s` full FSM (`rico-loadbench`, `0` leaks) | `control-plane/internal/store/db_load_integration_test.go` |
-| **Enterprise SSL-Inspection Proxy & Multi-Master Soak** | `96 / 96` runs (`75.75 runs/s`, `P95: 12–17 ms`), `278.9–279.4 ms` Primary→Secondary failover, `100%` MITM AEAD rejection | `control-plane/internal/cluster/enterprise_egress_soak_test.go` |
+| Verification Gate | Target Threshold | Measured Empirical Result | Harness / Suite |
+| :--- | :--- | :--- | :--- |
+| **Fail-Closed Scope Matrix** | `0.00%` bypass | **`0.00%`** (`0 / 100` out-of-scope attempts) | `tests/security/test_scope_violation_matrix.go` |
+| **C11 Memory Safety** | `0 bytes` leaked | **`0 bytes`** (`definitely` / `indirectly lost: 0`) | Valgrind + `make -C runner test_asan_strict` |
+| **Wire Protocol v3 Fuzzing** | `0` crashes | **`0` crashes** (`>= 1,000,000` iterations) | `tests/fuzz/fuzz_protocol_frame.c` (libFuzzer) |
+| **Runner Startup Latency** | `< 15.00 ms` | **`P95: 0.488 ms`** (`Min: 0.293 ms`, `Avg: 0.360 ms`) | `runner/tests/benchmark_startup.c` |
+| **Runner Memory Footprint** | `< 16 MB` RSS | **`2.6 MB`** baseline · **`5.8 MB`** peak (`4 MB` arena) | `runner/tests/benchmark_memory.c` |
+| **Control Plane JobQueue (`-race`)** | `0` races / drops | **`47,511.64 jobs/s`** (`500` producers, `2,500` jobs) | `control-plane/internal/jobqueue` |
+| **Live PostgreSQL 16.15 (`:5099`)** | $T = N / \text{Rate}$, `0` leaks | **`2,271.2 runs/s`** rows · **`1,760.9 blocks/s`** WORM · **`862.31 runs/s`** full FSM | `db_load_integration_test.go` · `rico-loadbench` |
+| **SSL-Inspection Proxy & Failover** | `100%` AEAD & failover | **`96 / 96`** runs (`P95: 12–17 ms`) · **`278.9 ms`** failover · **`100%`** MITM reject | `enterprise_egress_soak_test.go` |
 
 > [!NOTE]
 > **Engineering Transparency ([`GEMINI.md`](GEMINI.md) Rule 1):** Multi-OS Windows HAL, Active Directory/Kerberos, and XDR correlation matrices have been verified end-to-end against live RFC 4120 KDC / RFC 4511 LDAPv3 listeners, Win32 shims, and SIEM/XDR protocol emulators. External field verification on physical Windows Server AD forests and live commercial EDR tenants is still required before declaring full enterprise production certification.
