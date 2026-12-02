@@ -1,0 +1,61 @@
+name: Bug Report
+description: Report a bug in the Go Control Plane, C11 Ephemeral Runner, MCP Server, or validation probes.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug in **Ric0**. For security vulnerabilities (scope bypasses, cryptographic flaws, memory corruption), please use **GitHub Security Advisories** instead of a public issue.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      options:
+        - Go Control Plane (rico / rico-server)
+        - Native Go MCP Server (rico-mcp)
+        - Pure C11 Ephemeral Runner (rico-runner)
+        - Validation Probe / Plugin (plugins/)
+        - DAG Playbook (playbooks/)
+        - AI Skills / Python SDK (skills/ / plugins/sdk/python)
+        - Docker Lab / Deployments / CI
+        - Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Provide a clear, concise description of the bug and the expected behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Include exact CLI/MCP commands, parameters, or test targets.
+      placeholder: |
+        1. Build with `make all`
+        2. Run `./bin/rico ...`
+        3. Observe error...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs / Error Output
+      description: Paste sanitized logs (redact any private IPs, tokens, or hostnames).
+      render: shell
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, architecture, Go/GCC versions, and commit SHA.
+      placeholder: "Ubuntu 24.04 x86_64 · Go 1.23.6 · GCC 13.3 · commit abc1234"
+    validations:
+      required: true

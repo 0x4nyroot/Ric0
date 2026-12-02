@@ -80,7 +80,7 @@ skills:
       - "cursor"
     references:
       offensive_matrix: "skills/rric00-claude-red-bridge/references/offensive_to_validation_matrix.md"
-      canonical_claude_red_path: "/home/mehmet/.gemini/config/skills/claude-red"
+      canonical_claude_red_path: "~/.gemini/config/skills/claude-red"
       mapped_techniques_count: 78
     enforced_policies:
       safety_axioms:
