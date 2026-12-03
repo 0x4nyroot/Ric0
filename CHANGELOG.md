@@ -10,10 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **Open-Source Documentation & Governance Suite:** Added MIT [`LICENSE`](LICENSE), [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and reorganized [`docs/`](docs/README.md) with clean English architecture, threat model, usage, lab, coverage matrix, and benchmark guides.
-- **Expanded Native Go MCP Server (`52` Tools · `10` Resources · `8` Prompts):** Added workspace, target, scope revocation, campaign lifecycle (`plan`, `diff`, `get`, `list`), run inspection/cancellation, WORM ledger/dossier verification, OAST listener management, OpenAPI inspection, and DAG playbook execution tools.
+- **Expanded Native Go MCP Server (`60` Tools · `10` Resources · `8` Prompts):** Added workspace, target, scope revocation, campaign lifecycle (`plan`, `diff`, `get`, `list`), run inspection/cancellation, WORM ledger/dossier verification, OAST listener management, OpenAPI inspection, DAG playbook execution, authenticated SPA crawl (`rico_dom_crawl`), and B2B SaaS multi-tenant/RBAC/CRUD/quota/posture/ASVS blueprint validation tools (`rico_saas_*`).
+- **Operator CLI UX & Readiness Diagnostics:** Added read-only, zero-residue `rico doctor` (`--skip-db`, `--mcp-config`, `--json`) for environment and Port `5099` readiness verification, plus grouped `rico --help` operating modes and copy-paste MCP / Master-Slave examples.
 - **Expanded AI Skill Suite (`8` Skills):** Added domain-specialized skills (`rric00-ad-cloud-k8s-validator`, `rric00-appsec-api-validator`, `rric00-detection-engineer`, `rric00-forensic-auditor`, `rric00-playbook-architect`) alongside core operator, plugin-developer, and offensive-to-validation bridge skills.
-- **Runtime DOM Audit Sidecar:** Added headless Chrome CDP sidecar (`services/dom-sidecar`) and `rico_dom_audit` MCP tool for scanning same-origin script bundles and client-side DOM controls.
-- **Pure C11 Validation Probe Expansion (`1,191` Compiled Probes · `1,192` Manifests · `50` DAG Playbooks):**
+- **Runtime DOM Audit & SPA Crawler Sidecar:** Added headless Chrome CDP sidecar (`services/dom-sidecar`) with `rico_dom_audit` and `rico_dom_crawl` MCP tools for scanning same-origin script bundles, authenticated SPA routes, and client-side DOM controls.
+- **Pure C11 Validation Probe Expansion (`1,191` Compiled Probes · `1,192` Manifests · `52` DAG Playbooks):**
   - Core & Batch 6 MITRE ATT&CK Enterprise probes (`471` probes)
   - Web & Backend API AppSec suite (`400` probes, `appsec_001..400`) with runtime `target_path` / `api_prefix` path calibration and fail-closed `404`/`429`/`422` handling
   - Domain family suites: WebLogic (`60`), Active Directory (`55`), Cloud (`45`), Kubernetes (`40`), Network (`35`), Protocol (`30`), Client (`30`), and CI/CD (`25`)

@@ -3,7 +3,7 @@
 > **Architecture Stage:** Refactor / Production-Readiness Architecture Transformation (per [`GEMINI.md`](../../GEMINI.md))  
 > **Plugin Manifests (`plugins/*/*/plugin.yaml`):** `1,192` directories across `13` MITRE ATT&CK tactic directories  
 > **Compiled Pure C11 Probes (`runner/src/probe_catalog*`):** `1,191` static C11 probe entries across `11` runner catalogs (legacy `t1082_system_info` is superseded in the compiled catalog by `g_probe_t1082_001`)  
-> **DAG Validation Playbooks (`playbooks/`):** `50` declarative multi-stage playbooks
+> **DAG Validation Playbooks (`playbooks/`):** `52` declarative multi-stage playbooks
 
 ---
 
@@ -78,5 +78,5 @@ Rather than maintaining static hand-edited lists of over a thousand probes, insp
 # Or via MCP tools:
 #   rico_plugin_catalog  (search by tactic, family, OS, or keyword)
 #   rico_plugin_info     (inspect full YAML schema, parameters, and safety axioms)
-#   rico_playbook_list   (list all 50 declarative DAG validation playbooks)
+#   rico_playbook_list   (list all 52 declarative DAG validation playbooks)
 ```

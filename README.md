@@ -19,7 +19,7 @@
   <a href="control-plane/go.mod"><img src="https://img.shields.io/badge/Control%20Plane-Go%201.23+-00ADD8.svg" alt="Go 1.23+" /></a>
   <a href="runner/"><img src="https://img.shields.io/badge/Ephemeral%20Runner-Pure%20C11-555555.svg" alt="Pure C11 Runner" /></a>
   <a href="docs/architecture/plugin_coverage_matrix.md"><img src="https://img.shields.io/badge/C11%20Probes-1%2C191%20Compiled-2ea44f.svg" alt="1,191 Compiled Probes" /></a>
-  <a href="docs/architecture/native_go_mcp_server.md"><img src="https://img.shields.io/badge/Native%20MCP-52%20Tools%20%C2%B7%2010%20Resources%20%C2%B7%208%20Prompts-6f42c1.svg" alt="Native Go MCP Server" /></a>
+  <a href="docs/architecture/native_go_mcp_server.md"><img src="https://img.shields.io/badge/Native%20MCP-60%20Tools%20%C2%B7%2010%20Resources%20%C2%B7%208%20Prompts-6f42c1.svg" alt="Native Go MCP Server" /></a>
   <a href="GEMINI.md"><img src="https://img.shields.io/badge/PostgreSQL-Port%205099%20Enforced-336791.svg" alt="PostgreSQL Port 5099" /></a>
 </p>
 
@@ -56,7 +56,7 @@
 | **Credential Safety** | LSASS / SAM / NTDS dumps on disk | **`0-byte` dump policy**; read-only ACL checks or single canary + `explicit_bzero` |
 | **AppSec Calibration** | Hardcoded routes & noisy false positives | Dynamic `target_path` / `api_prefix` + fail-closed `404` / `429` / `422` classification |
 | **Auditability** | Unstructured console logs | SHA-256 WORM Audit Ledger + Ed25519 attestation + offline RFC 6962 Merkle proofs |
-| **AI Integration** | Ad-hoc shell script generation | Native Go MCP Server (**`52` tools · `10` resources · `8` prompts**) + `8` guardrail skills |
+| **AI Integration** | Ad-hoc shell script generation | Native Go MCP Server (**`60` tools · `10` resources · `8` prompts**) + `8` guardrail skills |
 
 ---
 
@@ -79,9 +79,9 @@ Ric0 separates **orchestration**, **cryptographic scope enforcement**, **ephemer
 | Component | Binary / Path | Stack | Port / Transport | Core Responsibilities |
 | :--- | :--- | :--- | :--- | :--- |
 | **Control Plane** | `rico-server`, `rico` (`control-plane/`) | Go `1.23+` | REST `:8080` · gRPC mTLS `:9443` · Wire `:8443` | 10-state FSM · non-blocking priority queue · per-subnet limiter · Ed25519 scope gatekeeper · EDR/SIEM correlation · OAST listeners |
-| **MCP Gateway** | `rico-mcp` (`control-plane/cmd/rico-mcp`) | Go `1.23+` | JSON-RPC `2.0` (`stdio` / HTTP SSE) | `52` tools · `10` resources · `8` prompts · multi-tenant RBAC Bearer auth |
+| **MCP Gateway** | `rico-mcp` (`control-plane/cmd/rico-mcp`) | Go `1.23+` | JSON-RPC `2.0` (`stdio` / HTTP SSE) | `60` tools · `10` resources · `8` prompts · multi-tenant RBAC Bearer auth |
 | **Ephemeral Runner** | `rico-runner`, `rico_runner.exe` (`runner/`) | Pure C11 (`musl`/GCC/MinGW) | Wire v3 (`TCP` / `wss://` over proxy) | Zero external runtime deps · bounded memory arena · Linux/Win32 HAL · dual-stage scope + NIC + CRL · `explicit_bzero` wipe |
-| **Probes & Playbooks** | `plugins/`, `playbooks/` | C11 SDK v4 · YAML v3.1 | In-memory (`memory_arena_t`) | `1,191` compiled pure C11 probes (`1,192` manifests) · 5-phase lifecycle · `50` multi-stage DAG playbooks |
+| **Probes & Playbooks** | `plugins/`, `playbooks/` | C11 SDK v4 · YAML v3.1 | In-memory (`memory_arena_t`) | `1,191` compiled pure C11 probes (`1,192` manifests) · 5-phase lifecycle · `52` multi-stage DAG playbooks |
 | **Persistence & WORM** | `deployments/migrations/`, `internal/evidence/` | PostgreSQL `16` · S3 / MinIO | **Port `5099`** (enforced) · S3 API | ACID state store · append-only SHA-256 `audit_ledger` · Ed25519 attestation · offline RFC 6962 Merkle dossiers |
 | **DOM Sidecar** *(opt.)* | `services/dom-sidecar/` | Node · Chrome CDP | Local IPC (`rico_dom_audit`) | Same-origin script bundle scanner · runtime DOM sink & CSP/SPA verification |
 
@@ -126,7 +126,7 @@ All components are governed by [`GEMINI.md`](GEMINI.md) and [`docs/security/THRE
 
 ## 5. Compiled Pure C11 Probe & Playbook Ecosystem
 
-Ric0 compiles **`1,191` pure C11 validation probes** (`1,192` YAML v3.1 manifests across `13` MITRE ATT&CK tactic directories) directly into `bin/rico-runner`, complemented by **`50` declarative YAML DAG playbooks** (`playbooks/playbook_001..050_*.yaml`).
+Ric0 compiles **`1,191` pure C11 validation probes** (`1,192` YAML v3.1 manifests across `13` MITRE ATT&CK tactic directories) directly into `bin/rico-runner`, complemented by **`52` declarative YAML DAG playbooks** (`playbooks/playbook_001..052_*.yaml`).
 
 | Domain | Scope & Controls Validated | Execution Mode | Count |
 | :--- | :--- | :--- | :---: |
@@ -140,7 +140,7 @@ Ric0 compiles **`1,191` pure C11 validation probes** (`1,192` YAML v3.1 manifest
 | **Protocol Security** | SMTP, SSH, Redis, SMB, HTTP/2 & TLS hardening checks | Native C11 (Wire / Banner) | **`30`** |
 | **Client-Side Security** | CSP, CORS, Cookie flags, WebSocket origin checks & browser headers | Native C11 + Optional CDP | **`30`** |
 | **CI/CD Pipelines** | Runner isolation, artifact signing & secret hygiene boundaries | Native C11 (Boundary Audit) | **`25`** |
-| **DAG Playbooks** | Multi-stage dependency-gated validation workflows (`playbooks/`) | Go DAG Orchestrator | **`50`** |
+| **DAG Playbooks** | Multi-stage dependency-gated validation workflows (`playbooks/`) | Go DAG Orchestrator | **`52`** |
 
 <details>
 <summary><strong>View internal C11 runner catalog source files (11 catalogs · 1,191 compiled probes)</strong></summary>
@@ -194,7 +194,7 @@ See [docs/architecture/plugin_coverage_matrix.md](docs/architecture/plugin_cover
 agy mcp add rico -- /path/to/Ric0/bin/rico-mcp
 ```
 
-See [docs/architecture/native_go_mcp_server.md](docs/architecture/native_go_mcp_server.md) for the complete 52-tool reference.
+See [docs/architecture/native_go_mcp_server.md](docs/architecture/native_go_mcp_server.md) for the complete 60-tool reference.
 
 ---
 
@@ -310,7 +310,7 @@ Ric0/
 ├── control-plane/            # Go Control Plane, CLI (rico), server, MCP server, loadbench
 ├── deployments/              # Docker Compose (Port 5099), SQL migrations, systemd units
 ├── docs/                     # Architecture, usage guide, threat model, lab & benchmarks
-├── playbooks/                # 50 declarative multi-stage DAG validation playbooks
+├── playbooks/                # 52 declarative multi-stage DAG validation playbooks
 ├── plugins/                  # 1,192 plugin manifests, C11 SDK v4, Python validation SDK
 ├── runner/                   # Pure C11 Ephemeral Runner, Linux/Windows HAL, 11 catalogs
 ├── scripts/                  # Docker lab runners, smoke tests & AI skill installer
@@ -327,7 +327,7 @@ Ric0/
 - [Documentation Hub](docs/README.md)
 - [Usage Guide & Command Reference](docs/USAGE_GUIDE.md)
 - [System Architecture](docs/architecture/ARCHITECTURE.md)
-- [Native Go MCP Server (`52` Tools · `10` Resources · `8` Prompts)](docs/architecture/native_go_mcp_server.md)
+- [Native Go MCP Server (`60` Tools · `10` Resources · `8` Prompts)](docs/architecture/native_go_mcp_server.md)
 - [Plugin Coverage Matrix (`1,192` Manifests · `1,191` C11 Probes)](docs/architecture/plugin_coverage_matrix.md)
 - [Threat Model & Security Boundaries](docs/security/THREAT_MODEL.md)
 - [Multi-Node Verification Lab](docs/VERIFICATION_LAB.md)

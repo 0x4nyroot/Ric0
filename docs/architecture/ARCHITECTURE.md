@@ -62,8 +62,8 @@ flowchart LR
 - **Fail-Closed Scope Gatekeeper:** Evaluates CIDR allowlists, explicit blocklists, forbidden ports (including PostgreSQL `5432`), time windows, Ed25519 signatures, and the in-memory/persisted Certificate Revocation List (CRL).
 - **Non-Blocking Priority JobQueue & Rate Limiter:** Per-subnet (`/24` IPv4, `/64` IPv6) token-bucket throttling with min-heap cooldown offloading so rate-limited subnets never cause Head-of-Line (HoL) blocking for healthy targets.
 - **Master/Slave Clustering:** Regional Slaves connect to Master Control Planes over mutual-TLS gRPC (`:9443`), enabling segmented DMZ, cloud, and on-premise validation with automatic failover.
-- **DAG Playbook Engine (`playbooks/`):** Executes `50` declarative YAML multi-stage Directed Acyclic Graph (DAG) playbooks with dependency gating and cleanup guarantees.
-- **Native Go MCP Server (`bin/rico-mcp`):** Exposes `52` tools, `10` resources, and `8` prompts over `stdio` or HTTP/SSE. See [Native Go MCP Server](native_go_mcp_server.md).
+- **DAG Playbook Engine (`playbooks/`):** Executes `52` declarative YAML multi-stage Directed Acyclic Graph (DAG) playbooks with dependency gating and cleanup guarantees.
+- **Native Go MCP Server (`bin/rico-mcp`):** Exposes `60` tools, `10` resources, and `8` prompts over `stdio` or HTTP/SSE. See [Native Go MCP Server](native_go_mcp_server.md).
 - **Closed-Loop Detection & OAST (`internal/detection/`, `internal/oast/`):** Correlates executed probe telemetry with Wazuh, CrowdStrike Falcon, Microsoft Defender for Endpoint/Identity, and Splunk, and provides scoped out-of-band HTTP/DNS/SMTP callback verification.
 
 ### 2.2. Pure C11 Ephemeral Runner (`runner/`)

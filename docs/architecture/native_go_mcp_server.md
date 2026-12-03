@@ -9,7 +9,7 @@
 
 ## 1. Overview & Design
 
-The **Native Go MCP Server** (`bin/rico-mcp` / `rico mcp run`) exposes Ric0 as a standardized, deterministic security validation and forensic ledger engine for external AI coding and security agents (Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf).
+The **Native Go MCP Server** (`bin/rico-mcp` / `rico mcp serve`) exposes Ric0 as a standardized, deterministic security validation and forensic ledger engine for external AI coding and security agents (Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf).
 
 Responsibility boundary:
 
@@ -22,11 +22,11 @@ Responsibility boundary:
 
 ---
 
-## 2. Protocol Surface (`52` Tools · `10` Resources · `8` Prompts)
+## 2. Protocol Surface (`60` Tools · `10` Resources · `8` Prompts)
 
-### A. 52 Native MCP Tools
+### A. 60 Native MCP Tools
 
-#### Workspace, Target & Scope Governance (12 tools)
+#### Workspace, Target & Scope Governance (13 tools)
 - `rico_workspace_list`: Lists tenant workspaces and isolation boundaries.
 - `rico_workspace_create`: Provisions a new workspace boundary.
 - `rico_target_discover`: Read-only host reconnaissance (OS, architecture, privileges, network interfaces, security posture).
@@ -38,16 +38,15 @@ Responsibility boundary:
 - `rico_scope_generate_token`: Issues an Ed25519 cryptographically signed execution intent token bound to target, plugin, and TTL.
 - `rico_scope_inspect`: Inspects active allowlists, prohibited ports, and scope boundaries.
 - `rico_scope_list`: Lists registered authorization scopes.
-- `rico_scope_revoke_token` / `rico_scope_revocations_list`: Immediately revokes a scope token (killswitch) or inspects the active CRL.
-
-*(Total in this group: 13 tools counting both `rico_scope_revoke_token` and `rico_scope_revocations_list`.)*
+- `rico_scope_revoke_token`: Immediately revokes a scope authorization token by `task_id` (killswitch) in PostgreSQL.
+- `rico_scope_revocations_list`: Lists recently revoked scope task tokens from the active CRL.
 
 #### Plugin Catalog & Playbooks (8 tools)
 - `rico_plugin_catalog`: Lists and searches the `1,192`-manifest validation plugin catalog by MITRE tactic, technique, OS, or family.
 - `rico_plugin_info`: Retrieves full YAML manifest details, safety axioms, parameters, and privilege requirements.
 - `rico_plugin_validate`: Audits plugin manifests and contracts against Schema v3.x and zero-residue rules.
 - `rico_recommend_probes`: Recommends candidate native C11 probes based on target OS, privilege level, and tactic.
-- `rico_playbook_list`: Lists the `50` declarative multi-stage DAG validation playbooks under `playbooks/`.
+- `rico_playbook_list`: Lists the `52` declarative multi-stage DAG validation playbooks under `playbooks/`.
 - `rico_playbook_info`: Returns full DAG topology, node dependencies, and scope requirements for a playbook.
 - `rico_playbook_validate`: Validates a DAG playbook definition for acyclicity, valid plugin IDs, and schema compliance.
 - `rico_playbook_run`: Executes an authorized DAG validation playbook end-to-end with cleanup guarantees.
@@ -65,6 +64,16 @@ Responsibility boundary:
 - `rico_campaign_diff`: Compares two campaigns (baseline vs. current) to detect posture regressions or fixed controls.
 - `rico_workflow_run`: Executes a multi-step authenticated HTTP/API validation workflow (e.g., pre-flight auth + dependent probe sequence).
 - `rico_dom_audit`: Runs runtime DOM security audits via the headless Chrome CDP sidecar (`services/dom-sidecar`).
+
+#### B2B SaaS Validation & SPA Crawl (8 tools)
+- `rico_dom_crawl`: Runs an authenticated SPA BFS crawler via the Control-Plane DOM sidecar to discover same-origin pages, XHR/Fetch/GraphQL routes, security header posture, and client-side findings.
+- `rico_saas_authz_diff`: Executes multi-tenant and multi-role Response-Diff Authorization verification over TLS/HTTP2 with JSON structural similarity, canary leak detection, header override checks, and false-positive guards.
+- `rico_saas_crud_isolation`: Executes stateful zero-residue multi-tenant CRUD isolation checks (`Create as Owner -> Cross-Tenant Read/Update/Delete -> Guaranteed Owner Cleanup`) from explicit plans or auto-planned OpenAPI routes.
+- `rico_saas_quota_audit`: Validates concurrent idempotency-key serialization and quota/seat lock enforcement on authenticated SaaS endpoints over TLS/HTTP2.
+- `rico_saas_posture_audit`: Validates B2B SaaS security headers, cookie attributes, CORS credential reflection, GraphQL introspection policy, and incoming webhook HMAC signature verification.
+- `rico_saas_asvs_report`: Aggregates B2B SaaS validation results into an OWASP ASVS v4.0 / API Security Top 10 evidence dossier with deterministic CI/CD release gate verdict (JSON or Markdown).
+- `rico_saas_blueprint_generate`: Discovers target endpoints (OpenAPI/Swagger + optional SPA crawler routes) and synthesizes a target-specific, schema-validated B2B SaaS validation blueprint.
+- `rico_saas_blueprint_run`: Discovers (when blueprint is omitted) and executes a complete live B2B SaaS validation suite (`AuthzDiff + Stateful CRUD + Quota/Idempotency + Posture`) returning an OWASP ASVS v4.0 + CI/CD Gate report.
 
 #### WORM Evidence & Audit Ledger (6 tools)
 - `rico_evidence_list`: Lists forensic evidence artifacts and SHA-256 digests from PostgreSQL Port `5099`.
@@ -103,7 +112,7 @@ Responsibility boundary:
 | `rico://skills/claude-red-bridge` | 4 Safety Axioms offensive-to-validation translation rules (`skills/rric00-claude-red-bridge/SKILL.md`) |
 | `rico://plugins/catalog` | Dynamic summary of the compiled native C11 plugin catalog |
 | `rico://scope/active` | Active fail-closed scope policies, CIDR ranges, and prohibited port constraints |
-| `rico://playbooks` | Index of the 50 declarative DAG validation playbooks |
+| `rico://playbooks` | Index of the 52 declarative DAG validation playbooks |
 | `rico://oast/interactions/{run_id}` | Recorded OAST out-of-band callback telemetry for a specific run |
 | `rico://ledger/latest` | Latest verified blocks from the WORM audit ledger |
 | `rico://detection/providers` | Active SIEM/EDR detection provider definitions and readiness |
