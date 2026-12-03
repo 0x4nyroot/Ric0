@@ -30,17 +30,18 @@ var (
 var mcpCmd = &cobra.Command{
 	Use:   "mcp [serve|info]",
 	Short: "Native Go Model Context Protocol (MCP) server for external LLM integration",
-	Long: `Native Go Model Context Protocol (MCP) Server (Protocol Version 2024-11-05).
+	Long: fmt.Sprintf(`Native Go Model Context Protocol (MCP) Server (Protocol Version 2024-11-05).
 Exposes the complete suite of Ric0 commands, MITRE ATT&CK C probe catalogs, fail-closed
 scope enforcement, ephemeral runner lifecycle, and WORM evidence ledger inspection directly
 to external AI models (Antigravity, Gemini CLI, Claude Code, Cursor, Windsurf).
 
 Subcommands:
   serve   Start the MCP server (default if omitted; aliases: run, start)
-  info    Print all exposed MCP tools (52), resources (10), and prompts (8) (alias: capabilities)
+  info    Print all exposed MCP tools (%d), resources (%d), and prompts (%d) (alias: capabilities)
 
 Supports both local stdio transport and concurrent Streamable HTTP/SSE for Agentic Swarms
 routing into a Master/Slave Control Plane over mTLS gRPC.`,
+		len(mcp.BuiltinTools()), len(mcp.BuiltinResources()), len(mcp.BuiltinPrompts())),
 	Example: `  # Inspect all available MCP tools, resources, and prompts
   rico mcp info
 
