@@ -840,6 +840,16 @@ typedef struct {
 } rico_openssl_conn_t;
 
 #if !defined(RICO_STATIC_BUILD)
+static void (*s_fn_openssl_cleanup)(void) = NULL;
+static bool s_openssl_cleaned_up = false;
+
+static void rico_openssl_atexit_cleanup(void) {
+    if (!s_openssl_cleaned_up && s_fn_openssl_cleanup) {
+        s_openssl_cleaned_up = true;
+        s_fn_openssl_cleanup();
+    }
+}
+
 static int rico_openssl_open(
     int sock,
     const char *target_host,
@@ -861,6 +871,12 @@ static int rico_openssl_open(
         s_libssl = dlopen("libssl.so.3", RTLD_NOW);
         if (!s_libssl) s_libssl = dlopen("libssl.so.1.1", RTLD_NOW);
         if (!s_libssl) s_libssl = dlopen("libssl.so", RTLD_NOW);
+        if (s_libssl) {
+            *(void **)(&s_fn_openssl_cleanup) = dlsym(s_libssl, "OPENSSL_cleanup");
+            if (s_fn_openssl_cleanup) {
+                (void)atexit(rico_openssl_atexit_cleanup);
+            }
+        }
     }
     if (!s_libssl) return RICO_PROBE_ERR_FAILED;
 

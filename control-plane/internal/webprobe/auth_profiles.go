@@ -450,11 +450,13 @@ func NewWebProbeHTTPClient(timeout time.Duration, enableHTTP2 bool, dialContext 
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
+	// #nosec G402 - authorized staging/internal validation targets often use private/self-signed certs
+	tlsCfg := &tls.Config{
+		InsecureSkipVerify: true,
+		MinVersion:         tls.VersionTLS12,
+	}
 	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: true, // Authorized staging/internal targets often use private/self-signed certs
-			MinVersion:         tls.VersionTLS12,
-		},
+		TLSClientConfig:       tlsCfg,
 		ForceAttemptHTTP2:     enableHTTP2,
 		MaxIdleConns:          32,
 		IdleConnTimeout:       30 * time.Second,

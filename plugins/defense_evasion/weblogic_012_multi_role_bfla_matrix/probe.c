@@ -84,8 +84,6 @@ static int probe_weblogic_012_multi_role_bfla_matrix_execute(rico_probe_ctx_t *c
         snprintf(roles[2].auth_bearer, sizeof(roles[2].auth_bearer), "rico-user-b-token");
     }
     snprintf(roles[3].auth_bearer, sizeof(roles[3].auth_bearer), "rico-admin-canary-token");
-    snprintf(roles[1].custom_header, sizeof(roles[1].custom_header), "X-Tenant-Id: tenant-b-canary");
-    snprintf(roles[2].custom_header, sizeof(roles[2].custom_header), "X-Org-Id: org-foreign-canary");
 
     const char *endpoints[1] = { target_path };
     rico_authz_matrix_result_t mres;

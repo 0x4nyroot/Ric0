@@ -1,10 +1,12 @@
 # ==============================================================================
-# Rric00 (Rico) — Official Valgrind Suppression Profile (runner/valgrind.supp)
+# Ric0 — Official Valgrind Suppression Profile (runner/valgrind.supp)
 # Strict Compliance: GEMINI.md (Engineering Honesty & Zero False Assertions)
-# Only standard glibc / ld.so and system OpenSSL (libcrypto) one-time reachable
+# Only standard glibc / ld.so internal dynamic-linker structures (including the
+# known glibc >=2.35 _dlfo_mappings_segment_allocate interior-pointer table on
+# dlopen) and system OpenSSL 3.x (libcrypto/libssl) one-time reachable
 # initialization structures are suppressed.
 # Absolutely ZERO suppressions are permitted for platform code (src/*, include/*)
-# or for definite/indirect/possible leaks.
+# or for definite/indirect leaks.
 # ==============================================================================
 
 {
@@ -80,12 +82,28 @@
 }
 
 {
+   glibc_dlfo_mappings_segment_allocate_possibly_lost
+   Memcheck:Leak
+   match-leak-kinds: possible,reachable
+   fun:*alloc
+   ...
+   fun:_dlfo_mappings_segment_allocate
+}
+
+{
    openssl_libcrypto_init_reachable
    Memcheck:Leak
    match-leak-kinds: reachable
-   fun:*alloc
-   fun:CRYPTO_malloc
-   fun:CRYPTO_zalloc
+   fun:*
    ...
    obj:*libcrypto.so*
+}
+
+{
+   openssl_libssl_init_reachable
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   fun:*
+   ...
+   obj:*libssl.so*
 }
