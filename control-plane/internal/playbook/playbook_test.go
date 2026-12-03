@@ -272,3 +272,24 @@ func TestPlaybook_LoadPhase26Dalga4Catalog(t *testing.T) {
 		t.Fatalf("expected 4 Dalga 4 proto playbooks (playbook_047..050), got %d", protoCount)
 	}
 }
+
+func TestBindNodeParams_TargetPortCoercedToInt(t *testing.T) {
+	bound := bindNodeParams(
+		map[string]any{
+			"target_host": "{{scope.target_host}}",
+			"target_port": "{{scope.target_port}}",
+		},
+		"127.0.0.1",
+		10088,
+		"",
+		nil,
+		nil,
+	)
+	port, ok := bound["target_port"].(int)
+	if !ok {
+		t.Fatalf("expected target_port to bind as int, got %T (%v)", bound["target_port"], bound["target_port"])
+	}
+	if port != 10088 {
+		t.Fatalf("expected target_port 10088, got %d", port)
+	}
+}

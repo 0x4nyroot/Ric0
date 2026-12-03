@@ -644,6 +644,14 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "integer",
 							Description: "Per-probe execution timeout in seconds (default: 30)",
 						},
+						"probe_delay_ms": {
+							Type:        "integer",
+							Description: "Optional pacing delay in milliseconds between sequential probes (0-10000, default: 0) to avoid tripping staging rate limiters",
+						},
+						"backoff_on_429_ms": {
+							Type:        "integer",
+							Description: "Optional additional backoff delay in milliseconds when a probe receives HTTP 429 / RATE_LIMITED_429 (0-15000, default: 0)",
+						},
 						"limit": {
 							Type:        "integer",
 							Description: "Maximum number of probes to auto-select from campaign mitre_profile when plugins is omitted (default: 10, max: 300)",

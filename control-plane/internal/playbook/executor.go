@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -237,7 +238,14 @@ func bindNodeParams(
 	out := make(map[string]any, len(raw)+2)
 	for k, v := range raw {
 		if strVal, ok := v.(string); ok {
-			out[k] = resolveTemplate(strVal, targetHost, targetPort, apiPrefix, vars, nodeResults)
+			resolved := resolveTemplate(strVal, targetHost, targetPort, apiPrefix, vars, nodeResults)
+			if k == "target_port" {
+				if parsedPort, err := strconv.Atoi(strings.TrimSpace(resolved)); err == nil {
+					out[k] = parsedPort
+					continue
+				}
+			}
+			out[k] = resolved
 		} else {
 			out[k] = v
 		}
