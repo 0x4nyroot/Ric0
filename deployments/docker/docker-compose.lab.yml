@@ -19,6 +19,7 @@ networks:
 volumes:
   rric00_lab_pgdata:
   rric00_lab_miniodata:
+  rric00_lab_wazuh_logs:
 
 services:
   # 1. State Machine & Audit Ledger Database (Strictly Port 5099)
@@ -151,7 +152,12 @@ services:
       RICO_S3_USE_SSL: "false"
       RICO_LISTEN_ADDR: ":8080"
       RICO_RUNNER_PORT: ":8443"
-      RICO_DETECTION_PROVIDER: "simulated"
+      RICO_DETECTION_PROVIDER: "wazuh"
+      RICO_WAZUH_URL: "https://rico-wazuh-manager:55000"
+      RICO_WAZUH_ALERTS_URL: "http://rico-wazuh-alerts:9200"
+      RICO_WAZUH_USER: "wazuh-wui"
+      RICO_WAZUH_PASSWORD: "RicoWazuh@2026!"
+      RICO_WAZUH_INSECURE_TLS: "true"
       RICO_DOM_SIDECAR_URL: "http://rico-dom-sidecar:8099"
     ports:
       - "127.0.0.1:18080:8080"
@@ -232,10 +238,39 @@ services:
       - "127.0.0.1:11514:1514"  # Agent Telemetry
       - "127.0.0.1:11515:1515"  # Agent Enrollment
     environment:
-      INDEXER_URL: "https://wazuh-indexer:9200"
+      API_USERNAME: "wazuh-wui"
+      API_PASSWORD: "RicoWazuh@2026!"
       WAZUH_ENABLE_SHARED_STORAGE: "false"
     volumes:
-      - ./wazuh/wazuh.conf:/var/ossec/etc/ossec.conf:ro
+      - ./wazuh/wazuh.conf:/wazuh-config-mount/etc/ossec.conf:ro
+      - rric00_lab_wazuh_logs:/var/ossec/logs
+    healthcheck:
+      test: ["CMD-SHELL", "code=$$(curl -k -s -o /dev/null -w '%{http_code}' https://127.0.0.1:55000/); [ \"$$code\" = \"200\" ] || [ \"$$code\" = \"401\" ] || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  # 9b. Read-Only HTTP Bridge for Real Wazuh alerts.json (Wazuh 4.x Indexer-compatible)
+  rico-wazuh-alerts:
+    build:
+      context: ../..
+      dockerfile: deployments/docker/wazuh/Dockerfile.wazuh_alerts
+    container_name: rico_lab_wazuh_alerts
+    profiles: ["enterprise", "all"]
+    networks:
+      - rric00_lab_net
+    depends_on:
+      - rico-wazuh-manager
+    ports:
+      - "127.0.0.1:19200:9200"
+    volumes:
+      - rric00_lab_wazuh_logs:/var/ossec/logs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:9200/health')\" || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
     restart: unless-stopped
 
   # 10. Genuine Samba 4 Active Directory Domain Controller (Kerberos, LDAP, GPO)

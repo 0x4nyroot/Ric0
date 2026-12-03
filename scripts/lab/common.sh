@@ -79,8 +79,26 @@ ensure_lab_running() {
 EPHEMERAL_PG5099_DIR=""
 EPHEMERAL_PG5099_BIN=""
 
-# Ensure PostgreSQL is running on strict Port 5099 (starts ephemeral local cluster if needed)
+# Ensure PostgreSQL is running on strict Port 5099 (prefers active Rico lab PG 5099, else host/ephemeral)
 ensure_postgres_5099() {
+    if command -v docker >/dev/null 2>&1; then
+        local lab_pg_ip=""
+        lab_pg_ip="$(docker inspect -f '{{if .State.Running}}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{{end}}' rico_lab_postgres_5099 2>/dev/null || true)"
+        if [ -n "$lab_pg_ip" ] && (echo > "/dev/tcp/$lab_pg_ip/5099") >/dev/null 2>&1; then
+            docker exec rico_lab_postgres_5099 psql -U rric00_admin -d rric00_evidence_db -p 5099 -tAc "SELECT 1 FROM pg_database WHERE datname='rric00_test_db'" 2>/dev/null | grep -q 1 || \
+                docker exec rico_lab_postgres_5099 createdb -U rric00_admin -p 5099 rric00_test_db >/dev/null 2>&1 || true
+            log_info "Detected active Rico Lab PostgreSQL instance on ${lab_pg_ip}:5099."
+            export RICO_LIVE_PG_5099=1
+            export RICO_DB_HOST="$lab_pg_ip"
+            export RICO_DB_PORT=5099
+            export RICO_DB_USER="rric00_admin"
+            export RICO_DB_PASSWORD="rric00_secure_pass"
+            export RICO_DB_NAME="rric00_test_db"
+            export RICO_DB_SSLMODE="disable"
+            return 0
+        fi
+    fi
+
     if (echo > /dev/tcp/127.0.0.1/5099) >/dev/null 2>&1; then
         log_info "Detected active PostgreSQL instance on 127.0.0.1:5099."
         export RICO_LIVE_PG_5099=1

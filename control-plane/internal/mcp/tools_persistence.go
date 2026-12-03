@@ -56,7 +56,7 @@ func mapRunnerStatusToState(status string) statemachine.State {
 }
 
 func persistRunToDB(ctx context.Context, s *Server, probeResult map[string]any, targetHost string, pluginID string, args map[string]any) {
-	poolCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	poolCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
 	pool, cfg, err := s.getDBPool(poolCtx)
@@ -227,10 +227,13 @@ func persistRunToDB(ctx context.Context, s *Server, probeResult map[string]any, 
 			metaBytes = []byte("{}")
 		}
 
+		// Compute SHA-256 over the exact canonicalized JSON bytes streamed to WORM storage.
+		// Retain any C-runner attestation digest separately if it differs due to JSON key ordering.
+		streamSum := sha256.Sum256(metaBytes)
+		streamDigest := hex.EncodeToString(streamSum[:])
 		shaDigest, _ := evMap["sha256"].(string)
 		if rawDigest, decErr := hex.DecodeString(shaDigest); decErr != nil || len(rawDigest) != 32 {
-			sum := sha256.Sum256(metaBytes)
-			shaDigest = hex.EncodeToString(sum[:])
+			shaDigest = streamDigest
 		} else {
 			shaDigest = hex.EncodeToString(rawDigest)
 		}
@@ -241,11 +244,11 @@ func persistRunToDB(ctx context.Context, s *Server, probeResult map[string]any, 
 		if b := strings.TrimSpace(os.Getenv("RICO_S3_BUCKET")); b != "" {
 			bucketName = b
 		}
-		s3ETag := shaDigest
+		s3ETag := streamDigest
 		sizeBytes := int64(len(metaBytes))
 
 		if ingester := s.getWORMIngester(poolCtx); ingester != nil {
-			upRes, upErr := ingester.IngestEvidenceStream(poolCtx, runUUID, artType, bytes.NewReader(metaBytes), shaDigest)
+			upRes, upErr := ingester.IngestEvidenceStream(poolCtx, runUUID, artType, bytes.NewReader(metaBytes), streamDigest)
 			if upErr == nil && upRes != nil {
 				storageBackend = "s3_worm"
 				bucketName = upRes.BucketName

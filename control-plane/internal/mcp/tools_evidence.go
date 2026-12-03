@@ -334,7 +334,13 @@ func handleDetectionCorrelate(ctx context.Context, s *Server, args map[string]an
 	// Query external SIEM/EDR providers when configured via ServerOptions or RICO_* env vars.
 	var queriedProviders []string
 	var extDossierHash string
-	if eng, _ := s.getDetectionEngine(); eng != nil && len(eng.Providers()) > 0 {
+	var correlateWarnings []string
+	if eng, initErrs := s.getDetectionEngine(); eng != nil && len(eng.Providers()) > 0 {
+		for _, ie := range initErrs {
+			if ie != nil {
+				correlateWarnings = append(correlateWarnings, ie.Error())
+			}
+		}
 		for _, p := range eng.Providers() {
 			queriedProviders = append(queriedProviders, string(p))
 		}
@@ -363,7 +369,11 @@ func handleDetectionCorrelate(ctx context.Context, s *Server, args map[string]an
 			EndTime:         time.Now().UTC(),
 			ToleranceWindow: time.Duration(windowSec) * time.Second,
 		}
-		if summary, cErr := eng.Correlate(ctx, query); cErr == nil && summary != nil {
+		summary, cErr := eng.Correlate(ctx, query)
+		if cErr != nil {
+			correlateWarnings = append(correlateWarnings, cErr.Error())
+		}
+		if cErr == nil && summary != nil {
 			extDossierHash = summary.DossierHash
 			existingKeys := make(map[string]struct{}, len(records))
 			for _, ex := range records {
@@ -500,6 +510,9 @@ func handleDetectionCorrelate(ctx context.Context, s *Server, args map[string]an
 	}
 	if minLatency >= 0 {
 		correlation["cldt_latency_ms"] = minLatency
+	}
+	if len(correlateWarnings) > 0 {
+		correlation["provider_warnings"] = correlateWarnings
 	}
 
 	return jsonResult(correlation), nil
