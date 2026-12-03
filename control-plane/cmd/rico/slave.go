@@ -33,11 +33,52 @@ var (
 var slaveCmd = &cobra.Command{
 	Use:   "slave",
 	Short: "Manage Regional/Zone Slave Control Plane nodes",
+	Long: `Manage Regional/Zone Slave Control Plane nodes for distributed Master/Slave topologies.
+
+A Slave node runs inside a target network zone (DMZ, cloud VPC, branch office), connects
+outbound to the central Master Control Plane over mTLS gRPC (:9443), and relays signed tasks
+to local C11 Ephemeral Runners over Wire Protocol v3 (:8443) or WebSocket reverse tunnel.`,
+	Example: `  # Connect a DMZ Slave to a Master node using issued mTLS certificates
+  rico slave start \
+    --master-addr 198.51.100.10:9443 \
+    --zone dmz-a \
+    --mtls-ca .rric00/pki/ca.crt \
+    --mtls-cert .rric00/pki/slave-dmz-a.crt \
+    --mtls-key .rric00/pki/slave-dmz-a.key`,
 }
 
 var slaveStartCmd = &cobra.Command{
 	Use:   "start",
 	Short: "Start a Regional Slave Control Plane bridging Master gRPC (mTLS) to Wire v3 C Runners",
+	Long: `Start a Regional Slave Control Plane node.
+
+The Slave authenticates to the Master using mutual TLS (fail-closed if certificates are missing)
+and opens a local Wire Protocol v3 listener (--wire-addr) for C11 Ephemeral Runners. For networks
+that restrict outbound raw TCP, enable the WebSocket reverse gateway with --ws-reverse.`,
+	Example: `  # 1. Production Slave with certificates issued via 'rico cluster pki' or 'rico cluster onboard'
+  rico slave start \
+    --master-addr 198.51.100.10:9443 \
+    --zone dmz-banking \
+    --region eu-central-1 \
+    --wire-addr :8443 \
+    --mtls-ca .rric00/pki/ca.crt \
+    --mtls-cert .rric00/pki/slave-dmz-banking.crt \
+    --mtls-key .rric00/pki/slave-dmz-banking.key
+
+  # 2. Egress-restricted zone with WebSocket reverse tunnel gateway
+  rico slave start \
+    --master-addr 198.51.100.10:9443 \
+    --zone restricted-vpc \
+    --ws-reverse --ws-addr :8444 \
+    --mtls-ca .rric00/pki/ca.crt \
+    --mtls-cert .rric00/pki/slave.crt \
+    --mtls-key .rric00/pki/slave.key
+
+  # 3. Quick local lab Slave sharing auto-generated dev PKI with a local Master
+  rico slave start \
+    --master-addr 127.0.0.1:9443 \
+    --zone lab-a \
+    --mtls-auto-gen-dir .rric00/pki`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runSlaveStart()
 	},

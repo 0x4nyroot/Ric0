@@ -28,15 +28,34 @@ var (
 )
 
 var mcpCmd = &cobra.Command{
-	Use:   "mcp [subcommand]",
+	Use:   "mcp [serve|info]",
 	Short: "Native Go Model Context Protocol (MCP) server for external LLM integration",
 	Long: `Native Go Model Context Protocol (MCP) Server (Protocol Version 2024-11-05).
 Exposes the complete suite of Ric0 commands, MITRE ATT&CK C probe catalogs, fail-closed
 scope enforcement, ephemeral runner lifecycle, and WORM evidence ledger inspection directly
 to external AI models (Antigravity, Gemini CLI, Claude Code, Cursor, Windsurf).
 
+Subcommands:
+  serve   Start the MCP server (default if omitted; aliases: run, start)
+  info    Print all exposed MCP tools (52), resources (10), and prompts (8) (alias: capabilities)
+
 Supports both local stdio transport and concurrent Streamable HTTP/SSE for Agentic Swarms
 routing into a Master/Slave Control Plane over mTLS gRPC.`,
+	Example: `  # Inspect all available MCP tools, resources, and prompts
+  rico mcp info
+
+  # Start MCP server over stdio (for Claude Code, Gemini CLI, Antigravity, Cursor)
+  rico mcp serve
+
+  # Start Streamable HTTP/SSE server for multi-agent swarms
+  rico mcp serve --transport http --http-addr 127.0.0.1:8090 --mcp-token "$RICO_MCP_TOKEN"
+
+  # Route MCP tool calls into a Master Control Plane over mTLS gRPC
+  rico mcp serve \
+    --master-grpc 127.0.0.1:9443 \
+    --mtls-ca .rric00/pki/ca.crt \
+    --mtls-cert .rric00/pki/mcp.crt \
+    --mtls-key .rric00/pki/mcp.key`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runMCPServer(cmd, cmd.Context(), args)
 	},
@@ -127,7 +146,7 @@ func printMCPInfo() error {
 	fmt.Println(" 🛡️  RIC0 NATIVE GO MODEL CONTEXT PROTOCOL (MCP) SERVER")
 	fmt.Println("───────────────────────────────────────────────────────────────────")
 	fmt.Println("  • Protocol Version:   2024-11-05")
-	fmt.Println("  • Transport:          Standard I/O (stdio) JSON-RPC 2.0")
+	fmt.Println("  • Transport:          stdio JSON-RPC 2.0 & Streamable HTTP/SSE")
 	fmt.Println("  • Target Models:      Claude Code, Gemini CLI, Antigravity, Cursor")
 	fmt.Println("  • Intelligence Model: External LLM Recommender & Orchestrator")
 	fmt.Println("  • Architecture:       Pure Native Go Control Plane & Pure C Probes")

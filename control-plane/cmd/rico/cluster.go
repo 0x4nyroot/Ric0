@@ -51,16 +51,44 @@ var (
 var clusterCmd = &cobra.Command{
 	Use:   "cluster",
 	Short: "Manage Master/Slave mTLS PKI and multi-tenant cluster onboarding",
+	Long: `Provision mTLS PKI certificates and tenant workspaces for Master/Slave deployments.
+
+Typical Master/Slave setup workflow:
+  1. Provision PKI + Scope  Run 'rico cluster onboard' (automated) OR 'rico cluster pki init/issue' (manual)
+  2. Start Master Node      Run 'rico server start --role master --grpc-addr :9443 ...'
+  3. Start Regional Slaves  Run 'rico slave start --master-addr <MASTER>:9443 --zone <ZONE> ...'
+  4. Attach C11 Runners     Run 'rico-runner --server <SLAVE_HOST> --port 8443 ...'`,
+	Example: `  # Option A: One-command tenant workspace, scope (PG 5099), and mTLS cert bundle
+  rico cluster onboard \
+    --org "Acme Security" \
+    --zone "dmz-a" \
+    --cidr "10.10.0.0/24" \
+    --master-addr "master.rico.internal:9443"
+
+  # Option B: Manual PKI initialization and per-node certificate issuance
+  rico cluster pki init --out .rric00/pki
+  rico cluster pki issue --ca-dir .rric00/pki --role master --hosts "localhost,127.0.0.1,master.rico.internal"
+  rico cluster pki issue --ca-dir .rric00/pki --role slave --name slave-dmz-a --zone dmz-a
+  rico cluster pki issue --ca-dir .rric00/pki --role mcp --name mcp-client`,
 }
 
 var clusterPKICmd = &cobra.Command{
 	Use:   "pki",
 	Short: "Initialize Cluster CA and issue domain/IP SAN mTLS certificates",
+	Long:  `Manage the ECDSA P-256 Cluster Certificate Authority and issue role-scoped leaf certificates (master, slave, mcp) with DNS and IP SANs.`,
+	Example: `  # 1. Initialize the Cluster CA (writes ca.crt and ca.key)
+  rico cluster pki init --out .rric00/pki
+
+  # 2. Issue certificates for Master, Slave, and MCP nodes
+  rico cluster pki issue --ca-dir .rric00/pki --role master --hosts "localhost,127.0.0.1,master.rico.internal"
+  rico cluster pki issue --ca-dir .rric00/pki --role slave --name slave-dmz-a --zone dmz-a
+  rico cluster pki issue --ca-dir .rric00/pki --role mcp --name mcp-client`,
 }
 
 var clusterPKIInitCmd = &cobra.Command{
 	Use:   "init",
 	Short: "Initialize a persistent ECDSA P-256 Cluster Certificate Authority",
+	Example: `  rico cluster pki init --out .rric00/pki --org "Ric0 Cluster Authority" --days 1095`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runClusterPKIInit()
 	},
@@ -69,6 +97,14 @@ var clusterPKIInitCmd = &cobra.Command{
 var clusterPKIIssueCmd = &cobra.Command{
 	Use:   "issue",
 	Short: "Issue a Master, Slave, or MCP mTLS leaf certificate with real domain/IP SANs",
+	Example: `  # Master node certificate
+  rico cluster pki issue --ca-dir .rric00/pki --role master --hosts "127.0.0.1,master.rico.internal"
+
+  # Regional Slave certificate
+  rico cluster pki issue --ca-dir .rric00/pki --role slave --name slave-dmz-a --zone dmz-a
+
+  # MCP client certificate for AI agent swarms
+  rico cluster pki issue --ca-dir .rric00/pki --role mcp --name mcp-client`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runClusterPKIIssue()
 	},
@@ -77,6 +113,24 @@ var clusterPKIIssueCmd = &cobra.Command{
 var clusterOnboardCmd = &cobra.Command{
 	Use:   "onboard",
 	Short: "Automate tenant workspace/scope registration (PG 5099), persistent key, and mTLS cert bundle",
+	Long: `Provision a complete Master/Slave deployment bundle in one step:
+  - Initializes or reuses the Cluster CA
+  - Generates or loads the persistent Ed25519 Master scope signing key
+  - Registers the tenant workspace and authorized CIDR scope in PostgreSQL (Port 5099)
+  - Issues Master, Slave, and MCP mTLS certificates plus slave.env and onboarding-manifest.json`,
+	Example: `  # Provision a production tenant zone backed by PostgreSQL Port 5099
+  rico cluster onboard \
+    --org "Finance Inventory" \
+    --zone "dmz-banking" \
+    --cidr "10.20.0.0/24" \
+    --master-addr "198.51.100.10:9443"
+
+  # Dry-run onboarding in ephemeral in-memory mode (no PostgreSQL required)
+  rico cluster onboard \
+    --org "Lab Tenant" \
+    --zone "lab-a" \
+    --cidr "127.0.0.1/32" \
+    --dev-memory`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runClusterOnboard(cmd.Context())
 	},

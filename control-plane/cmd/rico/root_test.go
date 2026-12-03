@@ -40,6 +40,35 @@ func TestRootCommand_Flags(t *testing.T) {
 	}
 }
 
+func TestRootCommand_GroupedHelpAndExamples(t *testing.T) {
+	resetFlags(rootCmd)
+	buf := new(bytes.Buffer)
+	rootCmd.SetOut(buf)
+	rootCmd.SetErr(buf)
+	rootCmd.SetArgs([]string{"--help"})
+
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("unexpected error rendering root help: %v", err)
+	}
+
+	out := buf.String()
+	expectedSections := []string{
+		"Choose your operating mode:",
+		"Core Validation & Probes:",
+		"Scope, Forensics & Detection:",
+		"Control Plane & Master/Slave Cluster:",
+		"AI Agent Integration (MCP):",
+		"rico mcp info",
+		"rico server start --role master",
+		"rico slave start",
+	}
+	for _, want := range expectedSections {
+		if !strings.Contains(out, want) {
+			t.Errorf("root --help missing expected text %q", want)
+		}
+	}
+}
+
 func TestVersionCommand_Execution(t *testing.T) {
 	t.Run("default text output", func(t *testing.T) {
 		buf := new(bytes.Buffer)
