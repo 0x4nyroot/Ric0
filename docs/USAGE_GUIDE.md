@@ -353,11 +353,17 @@ Validate whether configured defensive telemetry platforms (CrowdStrike Falcon, M
 ### A) PKI & Tenant Onboarding
 
 ```bash
-# 1. Generate a cluster root CA and mTLS certificate bundle
-./bin/rico cluster pki --out-dir .rric00/pki --domain cluster.rico.internal
+# 1. Initialize the Cluster CA and issue Master/Slave/MCP mTLS certificates
+./bin/rico cluster pki init --out .rric00/pki
+./bin/rico cluster pki issue --ca-dir .rric00/pki --role master --hosts "localhost,127.0.0.1,cluster.rico.internal"
+./bin/rico cluster pki issue --ca-dir .rric00/pki --role slave --name slave-dmz-banking --zone "dmz-banking"
 
-# 2. Provision a workspace and regional certificate bundle
-./bin/rico cluster onboard --org "Finance Inventory" --zone "dmz-banking"
+# 2. Or provision a tenant workspace, authorized CIDR scope (PG 5099), and cert bundle in one command
+./bin/rico cluster onboard \
+  --org "Finance Inventory" \
+  --zone "dmz-banking" \
+  --cidr "10.20.0.0/24" \
+  --master-addr "198.51.100.10:9443"
 ```
 
 ### B) Starting a Regional Slave Node
@@ -368,9 +374,9 @@ Validate whether configured defensive telemetry platforms (CrowdStrike Falcon, M
   --zone "dmz-banking" \
   --region "eu-central-1" \
   --wire-addr :8443 \
-  --mtls-ca .rric00/pki/ca.pem \
-  --mtls-cert .rric00/pki/slave.pem \
-  --mtls-key .rric00/pki/slave-key.pem
+  --mtls-ca .rric00/pki/ca.crt \
+  --mtls-cert .rric00/pki/slave-dmz-banking.crt \
+  --mtls-key .rric00/pki/slave-dmz-banking.key
 ```
 
 ---
@@ -380,11 +386,14 @@ Validate whether configured defensive telemetry platforms (CrowdStrike Falcon, M
 Ric0 provides a native Go MCP server exposing `52` tools, `10` resources, and `8` prompts over `stdio` or streamable HTTP/SSE for AI agents (Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf).
 
 ```bash
-# Start MCP server over standard I/O (stdio)
-./bin/rico mcp run
+# Inspect all exposed MCP tools, resources, and prompts
+./bin/rico mcp info
 
-# Or start over HTTP/SSE transport
-./bin/rico mcp run --addr :9090
+# Start MCP server over standard I/O (stdio)
+./bin/rico mcp serve
+
+# Or start over Streamable HTTP/SSE transport
+./bin/rico mcp serve --transport http --http-addr 127.0.0.1:8090
 ```
 
 ### Example MCP Client Configuration (`claude_desktop_config.json` / `.mcp.json`)
