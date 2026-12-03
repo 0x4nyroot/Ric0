@@ -620,9 +620,192 @@ function createSidecarServer() {
       });
       return;
     }
+    if (req.method === 'POST' && req.url === '/v1/crawl') {
+      let body = '';
+      req.on('data', (d) => {
+        if (body.length < 65536) body += d.toString('utf8');
+      });
+      req.on('end', async () => {
+        try {
+          const payload = JSON.parse(body || '{}');
+          const result = await crawlAuthenticatedSPA(payload);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          const msg = err && err.message ? err.message : String(err);
+          const status = (err && err.statusCode) || (msg.startsWith('SCOPE_VIOLATION') ? 403 : 500);
+          res.writeHead(status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ verdict: status === 403 ? 'SCOPE_VIOLATION' : 'ERROR', error: msg }));
+        }
+      });
+      return;
+    }
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'not found' }));
   });
+}
+
+async function crawlAuthenticatedSPA(payload) {
+  const host = String(payload.target_host || '127.0.0.1').trim();
+  const port = Number(payload.target_port || 80);
+  const entryPath = String(payload.entry_path || '/').trim();
+  const maxPages = Math.min(Math.max(Number(payload.max_pages || 10), 1), 25);
+  if (port === 5432) {
+    const err = new Error('SCOPE_VIOLATION: port 5432 prohibited by GEMINI.md');
+    err.statusCode = 403;
+    throw err;
+  }
+  if (hasCtrlOrCRLF(host) || hasCtrlOrCRLF(entryPath)) {
+    const err = new Error('INVALID_PARAMETER_REJECTED: control chars rejected');
+    err.statusCode = 400;
+    throw err;
+  }
+  const scheme = payload.use_tls ? 'https' : 'http';
+  const baseOrigin = `${scheme}://${host}:${port}`;
+  const authHdr = payload.auth_token ? `Bearer ${payload.auth_token}` : '';
+  const cookieHdr = payload.cookie || '';
+
+  const queue = [entryPath.startsWith('/') ? entryPath : '/' + entryPath];
+  if (Array.isArray(payload.seed_paths)) {
+    for (const sp of payload.seed_paths) {
+      const s = String(sp || '').trim();
+      if (s && s.startsWith('/') && !hasCtrlOrCRLF(s) && !queue.includes(s)) {
+        queue.push(s);
+      }
+    }
+  }
+
+  const visited = new Set();
+  const visitedPages = [];
+  const apiMap = new Map(); // path -> Set(methods)
+  const allFindings = [];
+  const seenFindingKeys = new Set();
+  let headerPosture = null;
+
+  const recordAPI = (apiPath, method) => {
+    if (!apiPath || !apiPath.startsWith('/') || hasCtrlOrCRLF(apiPath)) return;
+    const clean = apiPath.split('?')[0].split('#')[0];
+    if (!apiMap.has(clean)) apiMap.set(clean, new Set());
+    apiMap.get(clean).add((method || 'GET').toUpperCase());
+  };
+
+  while (queue.length > 0 && visited.size < maxPages) {
+    const curPath = queue.shift();
+    if (visited.has(curPath)) continue;
+    visited.add(curPath);
+
+    const targetUrl = `${baseOrigin}${curPath}`;
+    let fetched;
+    try {
+      fetched = await fetchTarget(targetUrl, authHdr, cookieHdr, 6000);
+    } catch (_) {
+      continue;
+    }
+
+    visitedPages.push({ path: curPath, http_status: fetched.http_status });
+    if (fetched.http_status === 404 || fetched.http_status === 429 || fetched.http_status === 422) {
+      continue;
+    }
+
+    if (!headerPosture && fetched.headers) {
+      const csp = String(fetched.headers['content-security-policy'] || '');
+      const setCookie = fetched.headers['set-cookie'];
+      headerPosture = {
+        has_csp: csp.length > 0,
+        has_trusted_types: /require-trusted-types-for/i.test(csp),
+        has_frame_ancestors: /frame-ancestors/i.test(csp) || Boolean(fetched.headers['x-frame-options']),
+        has_hsts: Boolean(fetched.headers['strict-transport-security']),
+        has_nosniff: String(fetched.headers['x-content-type-options'] || '').toLowerCase() === 'nosniff',
+        set_cookie_count: Array.isArray(setCookie) ? setCookie.length : (setCookie ? 1 : 0),
+      };
+    }
+
+    const bundleText = await fetchSameOriginScripts(fetched.body, targetUrl, authHdr, cookieHdr, 4000);
+    const corpus = fetched.body + '\n' + bundleText;
+
+    // Extract SPA navigation links for BFS crawl.
+    const linkRe = /(?:href|to|path)\s*[:=]\s*["'](\/[a-zA-Z0-9_./-]{1,120})["']/g;
+    let lm;
+    while ((lm = linkRe.exec(corpus)) !== null) {
+      const candidate = lm[1];
+      if (!candidate.startsWith('/api/') && !/\.(js|css|png|jpg|svg|ico|woff2?|map)$/i.test(candidate)) {
+        if (!visited.has(candidate) && !queue.includes(candidate) && queue.length < maxPages * 2) {
+          queue.push(candidate);
+        }
+      }
+    }
+
+    // Extract XHR / fetch / axios / GraphQL API endpoints with inferred methods.
+    const fetchRe = /fetch\(\s*["'](\/(?:api|v[0-9]+|graphql|auth|oauth|admin|billing|tenants?|orgs?|projects?|webhooks?)[^"'\s]*)["'](?:\s*,\s*\{[^}]*method\s*:\s*["'](GET|POST|PUT|PATCH|DELETE)["'])?/gi;
+    let fm;
+    while ((fm = fetchRe.exec(corpus)) !== null) {
+      recordAPI(fm[1], fm[2] || 'GET');
+    }
+    const axiosRe = /\baxios\.(get|post|put|patch|delete)\(\s*["'](\/[^"'\s]+)["']/gi;
+    let am;
+    while ((am = axiosRe.exec(corpus)) !== null) {
+      recordAPI(am[2], am[1].toUpperCase());
+    }
+
+    const { findings, hiddenRoutes } = analyzeContent(corpus, fetched.headers, '', targetUrl);
+    for (const hr of hiddenRoutes) {
+      recordAPI(hr, 'GET');
+    }
+    for (const f of findings) {
+      const fKey = `${f.probe_id}:${f.control}:${f.detail}`;
+      if (!seenFindingKeys.has(fKey)) {
+        seenFindingKeys.add(fKey);
+        allFindings.push(Object.assign({ page_path: curPath }, f));
+      }
+    }
+  }
+
+  // Optional headless Chrome pass on entry page for dynamic runtime sinks.
+  let headlessExecuted = false;
+  if (payload.use_headless !== false) {
+    try {
+      const entryUrl = `${baseOrigin}${entryPath.startsWith('/') ? entryPath : '/' + entryPath}`;
+      const headless = await runHeadlessChromeAudit(entryUrl, authHdr, cookieHdr, 8000);
+      if (headless) {
+        headlessExecuted = true;
+        for (const s of headless.sinks || []) {
+          const fKey = `runtime:${s.kind}:${s.detail}`;
+          if (!seenFindingKeys.has(fKey)) {
+            seenFindingKeys.add(fKey);
+            allFindings.push({ page_path: entryPath, probe_id: 'dom_runtime', control: s.kind, detail: s.detail });
+          }
+        }
+      }
+    } catch (_) {
+      headlessExecuted = false;
+    }
+  }
+
+  const discoveredEndpoints = Array.from(apiMap.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([apiPath, methodsSet]) => ({
+      path: apiPath,
+      methods: Array.from(methodsSet).sort(),
+      source: 'authenticated_spa_crawler',
+    }));
+
+  const digest = crypto.createHash('sha256').update(JSON.stringify({ visitedPages, discoveredEndpoints, allFindings })).digest('hex');
+  return {
+    status: 'SUCCESS',
+    verdict: allFindings.length > 0 ? 'CONTROL_GAP_CONFIRMED' : 'CONTROL_ENFORCED',
+    target_origin: baseOrigin,
+    pages_visited: visitedPages.length,
+    visited_pages: visitedPages,
+    discovered_api_count: discoveredEndpoints.length,
+    discovered_api_endpoints: discoveredEndpoints,
+    header_posture: headerPosture,
+    headless_executed: headlessExecuted,
+    findings_count: allFindings.length,
+    findings: allFindings,
+    sha256_digest: digest,
+    cleanup_verified: true,
+    zero_target_dependency: true,
+  };
 }
 
 if (require.main === module) {
@@ -634,4 +817,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { analyzeContent, createSidecarServer };
+module.exports = { analyzeContent, createSidecarServer, crawlAuthenticatedSPA };

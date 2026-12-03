@@ -1,0 +1,43 @@
+schema_version: "1.0"
+playbook_id: "playbook_052"
+name: "B2B SaaS SSO/OIDC/SAML Hygiene, Session Revocation, Webhook & Quota Guard"
+wave: "Dalga 2 (B2B SaaS Suite)"
+domain_family: "weblogic"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "oidc_discovery"
+    probe_id: "appsec_326_well_known_openid_config_audit"
+    params:
+      target_host: "{{scope.target_host}}"
+  - id: "oauth_state_csrf"
+    depends_on: ["oidc_discovery"]
+    probe_id: "weblogic_028"
+    params:
+      target_host: "{{scope.target_host}}"
+      api_prefix: "{{scope.api_prefix}}"
+  - id: "oauth_pkce_enforce"
+    depends_on: ["oauth_state_csrf"]
+    probe_id: "weblogic_029"
+    params:
+      target_host: "{{scope.target_host}}"
+      api_prefix: "{{scope.api_prefix}}"
+  - id: "logout_revocation"
+    depends_on: ["oauth_pkce_enforce"]
+    probe_id: "weblogic_027"
+    params:
+      target_host: "{{scope.target_host}}"
+      api_prefix: "{{scope.api_prefix}}"
+  - id: "webhook_hmac_replay"
+    depends_on: ["logout_revocation"]
+    probe_id: "weblogic_043"
+    params:
+      target_host: "{{scope.target_host}}"
+      api_prefix: "{{scope.api_prefix}}"
+  - id: "quota_billing_guard"
+    depends_on: ["webhook_hmac_replay"]
+    probe_id: "weblogic_059"
+    params:
+      target_host: "{{scope.target_host}}"
+      api_prefix: "{{scope.api_prefix}}"

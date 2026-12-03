@@ -1,0 +1,38 @@
+schema_version: "1.0"
+playbook_id: "playbook_051"
+name: "B2B SaaS Multi-Tenant Isolation, RBAC Matrix & Export Scope Validation"
+wave: "Dalga 2 (B2B SaaS Suite)"
+domain_family: "weblogic"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "tenant_header_context"
+    probe_id: "weblogic_011"
+    params:
+      target_host: "{{scope.target_host}}"
+      api_prefix: "{{scope.api_prefix}}"
+  - id: "rbac_bfla_matrix"
+    depends_on: ["tenant_header_context"]
+    probe_id: "weblogic_012"
+    params:
+      target_host: "{{scope.target_host}}"
+      api_prefix: "{{scope.api_prefix}}"
+  - id: "bulk_export_tenant_filter"
+    depends_on: ["rbac_bfla_matrix"]
+    probe_id: "weblogic_015"
+    params:
+      target_host: "{{scope.target_host}}"
+      api_prefix: "{{scope.api_prefix}}"
+  - id: "async_job_idor_polling"
+    depends_on: ["bulk_export_tenant_filter"]
+    probe_id: "weblogic_044"
+    params:
+      target_host: "{{scope.target_host}}"
+      api_prefix: "{{scope.api_prefix}}"
+  - id: "pagination_cursor_scope"
+    depends_on: ["async_job_idor_polling"]
+    probe_id: "weblogic_046"
+    params:
+      target_host: "{{scope.target_host}}"
+      api_prefix: "{{scope.api_prefix}}"

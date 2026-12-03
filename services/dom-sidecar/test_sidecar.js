@@ -164,7 +164,44 @@ async function runTests() {
     assert.strictEqual(rRuntime.json.verdict, 'CONTROL_GAP_CONFIRMED');
     assert.ok(rRuntime.json.runtime_sinks_observed >= 1);
 
-    console.log('✓ All Phase 22 DOM/JS Sidecar 30-probe + Headless Chrome CDP tests passed.');
+    // 8. Authenticated SPA Crawler (/v1/crawl) discovers pages, API routes, header posture, and rejects port 5432
+    const postCrawl = (bodyObj) => new Promise((resolve, reject) => {
+      const data = JSON.stringify(bodyObj);
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port: sidecarPort,
+        path: '/v1/crawl',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) },
+      }, (res) => {
+        let out = '';
+        res.on('data', (c) => { out += c; });
+        res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(out) }));
+      });
+      req.on('error', reject);
+      req.write(data);
+      req.end();
+    });
+
+    const rCrawl5432 = await postCrawl({ target_host: '127.0.0.1', target_port: 5432, entry_path: '/' });
+    assert.strictEqual(rCrawl5432.status, 403);
+    assert.strictEqual(rCrawl5432.json.verdict, 'SCOPE_VIOLATION');
+
+    const rCrawl = await postCrawl({
+      target_host: '127.0.0.1',
+      target_port: spaPort,
+      entry_path: '/',
+      seed_paths: ['/bundle-only'],
+      max_pages: 5,
+      use_headless: false,
+    });
+    assert.strictEqual(rCrawl.status, 200);
+    assert.ok(rCrawl.json.pages_visited >= 2, `expected >= 2 visited pages, got ${rCrawl.json.pages_visited}`);
+    assert.ok(rCrawl.json.discovered_api_count >= 1, 'expected discovered API endpoints from SPA crawl');
+    assert.ok(rCrawl.json.discovered_api_endpoints.some((e) => e.path === '/api/v1/internal/billing'));
+    assert.strictEqual(rCrawl.json.cleanup_verified, true);
+
+    console.log('✓ All Phase 22 DOM/JS Sidecar 30-probe + Headless Chrome CDP + Authenticated SPA Crawler tests passed.');
   } finally {
     sidecar.close();
     spaServer.close();

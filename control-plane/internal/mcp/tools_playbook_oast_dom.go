@@ -161,6 +161,10 @@ func handlePlaybookRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 					"probe_id":         probeID,
 				}, nil, nil
 			}
+			// Hybrid Control-Plane Go webprobe / DOM sidecar routing for full TLS/HTTP2 B2B SaaS engines.
+			if cpRes, handled, cpErr := dispatchControlPlanePlaybookNode(c, s, probeID, host, targetPort, params); handled {
+				return cpRes, nil, cpErr
+			}
 			execArgs := map[string]any{
 				"plugin_id":   probeID,
 				"target_host": host,
