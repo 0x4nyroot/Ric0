@@ -11,7 +11,7 @@ nodes:
     probe_id: "weblogic_006"
     params:
       target_host: "{{scope.target_host}}"
-      target_port: 8080
+      target_port: \"{{scope.target_port}}\"
   - id: "reverse_state"
     depends_on: ["workflow_skip"]
     probe_id: "weblogic_007"

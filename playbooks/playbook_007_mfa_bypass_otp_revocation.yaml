@@ -11,7 +11,7 @@ nodes:
     probe_id: "weblogic_022"
     params:
       target_host: "{{scope.target_host}}"
-      target_port: 8080
+      target_port: \"{{scope.target_port}}\"
   - id: "otp_rotation"
     depends_on: ["mfa_step_check"]
     probe_id: "weblogic_024"

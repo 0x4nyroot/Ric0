@@ -11,7 +11,7 @@ nodes:
     probe_id: "weblogic_049"
     params:
       target_host: "{{scope.target_host}}"
-      target_port: 8080
+      target_port: \"{{scope.target_port}}\"
   - id: "method_override"
     depends_on: ["shadow_v0"]
     probe_id: "weblogic_050"

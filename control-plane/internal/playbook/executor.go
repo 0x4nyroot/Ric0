@@ -235,7 +235,7 @@ func bindNodeParams(
 	vars map[string]any,
 	nodeResults map[string]map[string]any,
 ) map[string]any {
-	out := make(map[string]any, len(raw)+2)
+	out := make(map[string]any, len(raw)+3)
 	for k, v := range raw {
 		if strVal, ok := v.(string); ok {
 			resolved := resolveTemplate(strVal, targetHost, targetPort, apiPrefix, vars, nodeResults)
@@ -250,6 +250,47 @@ func bindNodeParams(
 			out[k] = v
 		}
 	}
+
+	if existingHost, ok := out["target_host"].(string); !ok || strings.TrimSpace(existingHost) == "" {
+		if strings.TrimSpace(targetHost) != "" {
+			out["target_host"] = strings.TrimSpace(targetHost)
+		}
+	}
+
+	hasValidPort := false
+	if existingPort, exists := out["target_port"]; exists {
+		switch p := existingPort.(type) {
+		case int:
+			if p > 0 {
+				hasValidPort = true
+			}
+		case int64:
+			if p > 0 {
+				out["target_port"] = int(p)
+				hasValidPort = true
+			}
+		case float64:
+			if p > 0 {
+				out["target_port"] = int(p)
+				hasValidPort = true
+			}
+		case string:
+			if parsedPort, err := strconv.Atoi(strings.TrimSpace(p)); err == nil && parsedPort > 0 {
+				out["target_port"] = parsedPort
+				hasValidPort = true
+			}
+		}
+	}
+	if !hasValidPort && targetPort > 0 {
+		out["target_port"] = targetPort
+	}
+
+	if existingPrefix, ok := out["api_prefix"].(string); !ok || strings.TrimSpace(existingPrefix) == "" {
+		if strings.TrimSpace(apiPrefix) != "" {
+			out["api_prefix"] = strings.TrimSpace(apiPrefix)
+		}
+	}
+
 	return out
 }
 

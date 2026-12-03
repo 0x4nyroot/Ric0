@@ -11,7 +11,7 @@ nodes:
     probe_id: "appsec_076_graphql_introspection"
     params:
       target_host: "{{scope.target_host}}"
-      target_port: 8080
+      target_port: \"{{scope.target_port}}\"
   - id: "apq_enforce"
     depends_on: ["introspection"]
     probe_id: "weblogic_047"

@@ -11,7 +11,7 @@ nodes:
     probe_id: "client_011"
     params:
       target_host: "{{scope.target_host}}"
-      target_port: 8080
+      target_port: \"{{scope.target_port}}\"
   - id: "mw_subrequest"
     depends_on: ["rsc_flight"]
     probe_id: "appsec_369_nextjs_middleware_subrequest_bypass"

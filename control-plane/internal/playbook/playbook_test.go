@@ -293,3 +293,92 @@ func TestBindNodeParams_TargetPortCoercedToInt(t *testing.T) {
 		t.Fatalf("expected target_port 10088, got %d", port)
 	}
 }
+
+func TestBindNodeParams_InheritsScopePortHostAndAPIPrefix(t *testing.T) {
+	// Node omitting target_host, target_port, and api_prefix must inherit from RunOptions.
+	bound := bindNodeParams(
+		map[string]any{
+			"target_path": "/api/v1/coupons/apply",
+		},
+		"10.0.0.42",
+		3443,
+		"/v2",
+		nil,
+		nil,
+	)
+	if bound["target_host"] != "10.0.0.42" {
+		t.Fatalf("expected inherited target_host '10.0.0.42', got %v", bound["target_host"])
+	}
+	if port, ok := bound["target_port"].(int); !ok || port != 3443 {
+		t.Fatalf("expected inherited target_port int(3443), got %T(%v)", bound["target_port"], bound["target_port"])
+	}
+	if bound["api_prefix"] != "/v2" {
+		t.Fatalf("expected inherited api_prefix '/v2', got %v", bound["api_prefix"])
+	}
+
+	// Explicit node-level override must still take precedence over RunOptions.
+	override := bindNodeParams(
+		map[string]any{
+			"target_port": 9443,
+		},
+		"10.0.0.42",
+		3443,
+		"",
+		nil,
+		nil,
+	)
+	if port, ok := override["target_port"].(int); !ok || port != 9443 {
+		t.Fatalf("expected explicit node override target_port int(9443), got %T(%v)", override["target_port"], override["target_port"])
+	}
+}
+
+func TestAllPlaybooks_ForwardCustomTargetPortWithout8080Fallback(t *testing.T) {
+	pbs, err := LoadPlaybooksFromDir("../../../playbooks")
+	if err != nil {
+		t.Fatalf("LoadPlaybooksFromDir failed: %v", err)
+	}
+	if len(pbs) < 52 {
+		t.Fatalf("expected at least 52 playbooks, got %d", len(pbs))
+	}
+
+	const customPort = 13370
+	for _, pb := range pbs {
+		for _, node := range pb.Nodes {
+			if rawPort, exists := node.Params["target_port"]; exists {
+				if p, ok := rawPort.(int); ok && p == 8080 {
+					t.Errorf("playbook %s node %s has hardcoded target_port: 8080 (must use {{scope.target_port}})",
+						pb.PlaybookID, node.ID)
+				}
+			}
+		}
+
+		var seenPorts []int
+		res, execErr := Execute(context.Background(), pb, RunOptions{
+			PlaybookRunID: "pb-port-test-" + pb.PlaybookID,
+			TargetHost:    "127.0.0.1",
+			TargetPort:    customPort,
+			APIprefix:     "/custom-api",
+			ProbeExecutor: func(ctx context.Context, probeID, targetHost string, params map[string]any) (map[string]any, func(context.Context) error, error) {
+				port, ok := params["target_port"].(int)
+				if !ok {
+					t.Errorf("playbook %s probe %s did not receive int target_port (got %T=%v)",
+						pb.PlaybookID, probeID, params["target_port"], params["target_port"])
+				}
+				seenPorts = append(seenPorts, port)
+				return map[string]any{"verdict": "CONTROL_ENFORCED", "cleanup_verified": true}, nil, nil
+			},
+		})
+		if execErr != nil {
+			t.Fatalf("Execute(%s) failed: %v", pb.PlaybookID, execErr)
+		}
+		if len(seenPorts) == 0 {
+			t.Errorf("playbook %s executed 0 nodes", pb.PlaybookID)
+		}
+		for idx, gotPort := range seenPorts {
+			if gotPort != customPort {
+				t.Errorf("playbook %s step %d received target_port=%d, want %d (status=%s)",
+					pb.PlaybookID, idx, gotPort, customPort, res.Status)
+			}
+		}
+	}
+}

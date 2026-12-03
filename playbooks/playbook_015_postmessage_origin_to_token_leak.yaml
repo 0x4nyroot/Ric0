@@ -11,7 +11,7 @@ nodes:
     probe_id: "client_004"
     params:
       target_host: "{{scope.target_host}}"
-      target_port: 8080
+      target_port: \"{{scope.target_port}}\"
   - id: "pm_wildcard"
     depends_on: ["pm_origin"]
     probe_id: "client_005"

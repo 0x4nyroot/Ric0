@@ -11,7 +11,7 @@ nodes:
     probe_id: "weblogic_019"
     params:
       target_host: "{{scope.target_host}}"
-      target_port: 8080
+      target_port: \"{{scope.target_port}}\"
   - id: "host_poison"
     depends_on: ["token_entropy"]
     probe_id: "weblogic_020"

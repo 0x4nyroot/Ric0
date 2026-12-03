@@ -11,7 +11,7 @@ nodes:
     probe_id: "client_022"
     params:
       target_host: "{{scope.target_host}}"
-      target_port: 8080
+      target_port: \"{{scope.target_port}}\"
   - id: "sw_scope"
     depends_on: ["sri_check"]
     probe_id: "client_013"

@@ -11,7 +11,7 @@ nodes:
     probe_id: "client_008"
     params:
       target_host: "{{scope.target_host}}"
-      target_port: 8080
+      target_port: \"{{scope.target_port}}\"
   - id: "webpack_routes"
     depends_on: ["sourcemap_check"]
     probe_id: "client_009"

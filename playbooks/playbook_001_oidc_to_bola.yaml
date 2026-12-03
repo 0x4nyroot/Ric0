@@ -11,7 +11,7 @@ nodes:
     probe_id: "appsec_326_well_known_openid_config_audit"
     params:
       target_host: "{{scope.target_host}}"
-      target_port: 8080
+      target_port: \"{{scope.target_port}}\"
   - id: "pkce_check"
     depends_on: ["discover_api"]
     when: "nodes.discover_api.verdict == 'CONTROL_GAP_CONFIRMED' || nodes.discover_api.evidence.token_endpoint != ''"

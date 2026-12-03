@@ -11,7 +11,7 @@ nodes:
     probe_id: "appsec_326_well_known_openid_config_audit"
     params:
       target_host: "{{scope.target_host}}"
-      target_port: 8080
+      target_port: \"{{scope.target_port}}\"
   - id: "alg_confusion"
     depends_on: ["oidc_discover"]
     probe_id: "weblogic_034"

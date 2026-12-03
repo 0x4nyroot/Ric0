@@ -11,7 +11,7 @@ nodes:
     probe_id: "weblogic_035"
     params:
       target_host: "{{scope.target_host}}"
-      target_port: 8080
+      target_port: \"{{scope.target_port}}\"
   - id: "assertion_replay"
     depends_on: ["saml_xsw"]
     probe_id: "weblogic_036"

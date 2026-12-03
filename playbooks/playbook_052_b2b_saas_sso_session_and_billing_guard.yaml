@@ -11,33 +11,39 @@ nodes:
     probe_id: "appsec_326_well_known_openid_config_audit"
     params:
       target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
   - id: "oauth_state_csrf"
     depends_on: ["oidc_discovery"]
     probe_id: "weblogic_028"
     params:
       target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
       api_prefix: "{{scope.api_prefix}}"
   - id: "oauth_pkce_enforce"
     depends_on: ["oauth_state_csrf"]
     probe_id: "weblogic_029"
     params:
       target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
       api_prefix: "{{scope.api_prefix}}"
   - id: "logout_revocation"
     depends_on: ["oauth_pkce_enforce"]
     probe_id: "weblogic_027"
     params:
       target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
       api_prefix: "{{scope.api_prefix}}"
   - id: "webhook_hmac_replay"
     depends_on: ["logout_revocation"]
     probe_id: "weblogic_043"
     params:
       target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
       api_prefix: "{{scope.api_prefix}}"
   - id: "quota_billing_guard"
     depends_on: ["webhook_hmac_replay"]
     probe_id: "weblogic_059"
     params:
       target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
       api_prefix: "{{scope.api_prefix}}"

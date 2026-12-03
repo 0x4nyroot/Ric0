@@ -161,14 +161,22 @@ func handlePlaybookRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 					"probe_id":         probeID,
 				}, nil, nil
 			}
+			effectivePort := targetPort
+			if p, ok, _ := parsePortArg(params["target_port"]); ok {
+				effectivePort = p
+			}
 			// Hybrid Control-Plane Go webprobe / DOM sidecar routing for full TLS/HTTP2 B2B SaaS engines.
-			if cpRes, handled, cpErr := dispatchControlPlanePlaybookNode(c, s, probeID, host, targetPort, params); handled {
+			if cpRes, handled, cpErr := dispatchControlPlanePlaybookNode(c, s, probeID, host, effectivePort, params); handled {
 				return cpRes, nil, cpErr
 			}
 			execArgs := map[string]any{
 				"plugin_id":   probeID,
 				"target_host": host,
+				"target_port": effectivePort,
 				"parameters":  params,
+			}
+			if apiPrefix != "" {
+				execArgs["api_prefix"] = apiPrefix
 			}
 			if useCluster {
 				for _, ck := range []string{"zone", "slave_id", "scope_id", "workspace_id"} {
