@@ -415,6 +415,7 @@ See [Native Go MCP Server Architecture](architecture/native_go_mcp_server.md) fo
 
 ## 15. Troubleshooting & Quick Tips
 
+- **Environment Readiness Check:** Run `./bin/rico doctor` (or `./bin/rico doctor --mcp-config` for a ready-to-copy MCP JSON snippet) to verify binaries, plugin/playbook catalogs, MCP capabilities, and PostgreSQL Port `5099` compliance in one read-only pass.
 - **Database Connection Refused:** Verify PostgreSQL is running on **Port `5099`** (`./bin/rico db ping`). Port `5432` is intentionally rejected.
 - **`SCOPE_VIOLATION` Errors:** Authorize the target IP or CIDR via `./bin/rico scope create` before dispatching probes.
 - **Memory Safety Audits:** Run `make -C runner test_asan_strict` to verify zero leaks and zero undefined behavior in C11 probes.

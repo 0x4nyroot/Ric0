@@ -46,7 +46,11 @@ Choose your operating mode:
   3. Standalone Server  Run the Control Plane API + Wire v3 runner listener on a single host
   4. Master / Slave     Orchestrate distributed multi-zone validation over mTLS gRPC`,
 			banner, len(mcp.BuiltinTools()), len(mcp.BuiltinResources()), len(mcp.BuiltinPrompts())),
-		Example: `  # 1. Direct CLI validation
+		Example: `  # 0. Check local readiness & print MCP config snippet
+  rico doctor
+  rico doctor --mcp-config
+
+  # 1. Direct CLI validation
   rico plugin list --tactic discovery
   rico scope create --name "staging" --cidr "192.0.2.0/24" --window-hours 24
   rico test run --plugin <PLUGIN_ID> --target 192.0.2.10
