@@ -14,6 +14,7 @@
 </p>
 
 <p align="center">
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Version-4.0.0-9333ea.svg" alt="Version: 4.0.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
   <a href="control-plane/go.mod"><img src="https://img.shields.io/badge/Control%20Plane-Go%201.23+-00ADD8.svg" alt="Go 1.23+" /></a>
   <a href="runner/"><img src="https://img.shields.io/badge/Ephemeral%20Runner-Pure%20C11-555555.svg" alt="Pure C11 Runner" /></a>

@@ -1,19 +1,19 @@
 # skills/skills.yaml
 # =============================================================================
-# Rric00 AI Model Skill Discovery Manifest (Unified Engine Bindings)
+# Ric0 AI Model Skill Discovery Manifest (Unified Engine Bindings)
 # Compatible with Google Antigravity 2.0, Gemini CLI, Claude Code, and Cursor
 # =============================================================================
 schema_version: "1.0"
-platform: "Rric00 (Rico) - Evidence-Driven Security Validation Platform"
+platform: "Ric0 — Evidence-Driven Security Validation Platform"
 compliance_rules: "GEMINI.md (Port 5099, Fail-Closed Scope, Zero Residue)"
 
 skills:
   - name: "rric00-security-operator"
-    display_name: "Rric00 Security Operator (Purple-Team)"
+    display_name: "Ric0 Security Operator (Purple-Team)"
     version: "2.0.0"
     path: "skills/rric00-security-operator"
     entrypoint: "SKILL.md"
-    description: "Enterprise purple-team operator skill for Rric00. Orchestrates 1,193 native C11 probes, 50 DAG playbooks (playbook_001..050), and 52 Rico MCP tools with fail-closed scope tokens, OAST correlation, and WORM-locked forensic evidence adhering strictly to GEMINI.md."
+    description: "Enterprise purple-team operator skill for Ric0. Orchestrates 1,191 compiled pure C11 probes (1,192 manifests), 50 DAG playbooks (playbook_001..050), and 52 Rico MCP tools with fail-closed scope tokens, OAST correlation, and WORM-locked forensic evidence adhering strictly to GEMINI.md."
     runtimes:
       - "antigravity-2.0"
       - "gemini-cli"
@@ -34,11 +34,11 @@ skills:
       dual_tier_safety: ["safe_readonly", "controlled_canary_rollback"]
 
   - name: "rric00-plugin-developer"
-    display_name: "Rric00 Plugin Developer"
+    display_name: "Ric0 Plugin Developer"
     version: "2.0.0"
     path: "skills/rric00-plugin-developer"
     entrypoint: "SKILL.md"
-    description: "Autonomous Rric00 security validation plugin developer skill. Guides AI models and developers in authoring deterministic, zero-residue MITRE ATT&CK and domain-family native C11 validation probes adhering to Schema Version 3.1 and the 5-phase C SDK v4 lifecycle (rico_probe_v4.h) without mocks or stubs."
+    description: "Autonomous Ric0 security validation plugin developer skill. Guides AI models and developers in authoring deterministic, zero-residue MITRE ATT&CK and domain-family native C11 validation probes adhering to Schema Version 3.1 and the 5-phase C SDK v4 lifecycle (rico_probe_v4.h) without mocks or stubs."
     runtimes:
       - "antigravity-2.0"
       - "gemini-cli"
@@ -68,7 +68,7 @@ skills:
         - "execution_strategy"
 
   - name: "rric00-claude-red-bridge"
-    display_name: "Rric00 Claude Red Offensive Intelligence Bridge"
+    display_name: "Ric0 Claude Red Offensive Intelligence Bridge"
     version: "1.0.0"
     path: "skills/rric00-claude-red-bridge"
     entrypoint: "SKILL.md"
@@ -95,7 +95,7 @@ skills:
         - "Persistent rootkit / driver hooking"
 
   - name: "rric00-playbook-architect"
-    display_name: "Rric00 Playbook Architect"
+    display_name: "Ric0 Playbook Architect"
     version: "1.0.0"
     path: "skills/rric00-playbook-architect"
     entrypoint: "SKILL.md"
@@ -112,7 +112,7 @@ skills:
       rollback_policy: "lifo"
 
   - name: "rric00-appsec-api-validator"
-    display_name: "Rric00 AppSec & API Validator"
+    display_name: "Ric0 AppSec & API Validator"
     version: "1.0.0"
     path: "skills/rric00-appsec-api-validator"
     entrypoint: "SKILL.md"
@@ -129,7 +129,7 @@ skills:
       appsec_fail_closed_statuses: [404, 429, 422]
 
   - name: "rric00-detection-engineer"
-    display_name: "Rric00 Detection Engineer"
+    display_name: "Ric0 Detection Engineer"
     version: "1.0.0"
     path: "skills/rric00-detection-engineer"
     entrypoint: "SKILL.md"
@@ -144,7 +144,7 @@ skills:
       fail_closed_scope: true
 
   - name: "rric00-ad-cloud-k8s-validator"
-    display_name: "Rric00 AD, Cloud & Kubernetes Validator"
+    display_name: "Ric0 AD, Cloud & Kubernetes Validator"
     version: "1.0.0"
     path: "skills/rric00-ad-cloud-k8s-validator"
     entrypoint: "SKILL.md"
@@ -160,7 +160,7 @@ skills:
       zero_residue_required: true
 
   - name: "rric00-forensic-auditor"
-    display_name: "Rric00 Forensic Auditor"
+    display_name: "Ric0 Forensic Auditor"
     version: "1.0.0"
     path: "skills/rric00-forensic-auditor"
     entrypoint: "SKILL.md"

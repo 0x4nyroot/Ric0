@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
-## [Unreleased]
+## [4.0.0] — Open-Source Platform Release
 
 ### Added
 - **Open-Source Documentation & Governance Suite:** Added MIT [`LICENSE`](LICENSE), [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and reorganized [`docs/`](docs/README.md) with clean English architecture, threat model, usage, lab, coverage matrix, and benchmark guides.

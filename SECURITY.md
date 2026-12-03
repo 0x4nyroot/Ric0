@@ -12,12 +12,12 @@ Ric0 is an **Evidence-Driven Security Validation Platform** designed exclusively
 
 ## Supported Versions
 
-During the current architecture transformation and pre-1.0 release phase, security fixes are applied to the primary active development branch:
+Security fixes are applied to the current major release line:
 
-| Version / Branch | Supported |
+| Version | Supported |
 | :--- | :---: |
-| `main` / latest release | Yes |
-| Older snapshots / archived code | No |
+| `4.0.x` | Yes |
+| `< 4.0.0` | No |
 
 ---
 
