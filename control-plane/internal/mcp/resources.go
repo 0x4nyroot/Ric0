@@ -24,7 +24,7 @@ type RegisteredResource struct {
 
 // BuiltinResources returns all static and dynamic resources exposed by Rico MCP.
 func BuiltinResources() []RegisteredResource {
-	return []RegisteredResource{
+	base := []RegisteredResource{
 		{
 			Resource: Resource{
 				URI:         "rico://rules/gemini",
@@ -116,6 +116,7 @@ func BuiltinResources() []RegisteredResource {
 			Handler: handleResourceDetectionProviders,
 		},
 	}
+	return append(base, phase5Resources()...)
 }
 
 func handleResourceGeminiRules(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {

@@ -16,7 +16,7 @@ type RegisteredPrompt struct {
 
 // BuiltinPrompts returns all prompt workflows exposed by Rico MCP.
 func BuiltinPrompts() []RegisteredPrompt {
-	return []RegisteredPrompt{
+	base := []RegisteredPrompt{
 		{
 			Prompt: Prompt{
 				Name:        "security_posture_validation",
@@ -165,6 +165,7 @@ func BuiltinPrompts() []RegisteredPrompt {
 			Handler: handlePromptAuthorDAGPlaybook,
 		},
 	}
+	return append(base, phase5Prompts()...)
 }
 
 func handlePromptSecurityValidation(ctx context.Context, s *Server, args map[string]string) (*GetPromptResult, error) {

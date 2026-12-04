@@ -170,11 +170,11 @@ func TestMCP_PromptsAndResourcesExtended(t *testing.T) {
 	if err := json.Unmarshal(pBytes, &pResp); err != nil {
 		t.Fatalf("unmarshal prompts/list: %v", err)
 	}
-	if len(pResp.Result.Prompts) != 8 {
-		t.Fatalf("expected 8 prompts, got %d", len(pResp.Result.Prompts))
+	if len(pResp.Result.Prompts) != 24 {
+		t.Fatalf("expected 24 prompts, got %d", len(pResp.Result.Prompts))
 	}
 
-	// resources/list should include 10 resources
+	// resources/list should include 37 resources
 	rBytes, err := srv.HandleMessage(context.Background(), []byte(`{"jsonrpc":"2.0","id":11,"method":"resources/list"}`))
 	if err != nil {
 		t.Fatalf("resources/list failed: %v", err)
@@ -185,8 +185,8 @@ func TestMCP_PromptsAndResourcesExtended(t *testing.T) {
 	if err := json.Unmarshal(rBytes, &rResp); err != nil {
 		t.Fatalf("unmarshal resources/list: %v", err)
 	}
-	if len(rResp.Result.Resources) != 10 {
-		t.Fatalf("expected 10 resources, got %d", len(rResp.Result.Resources))
+	if len(rResp.Result.Resources) != 37 {
+		t.Fatalf("expected 37 resources, got %d", len(rResp.Result.Resources))
 	}
 
 	// Read rico://detection/providers resource
