@@ -1,0 +1,35 @@
+schema_version: "1.0"
+playbook_id: "playbook_028"
+name: "AD Detection Engineering Validation (MDI / SIEM Honeypot & SAMR/SMB Correlation)"
+wave: "Dalga 2A (Faz 23)"
+domain_family: "ad"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "canary_honeypot"
+    probe_id: "ad_052"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "smb2_null_enum"
+    depends_on: ["canary_honeypot"]
+    when: "nodes.canary_honeypot.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_043"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "samr_remote_enum"
+    depends_on: ["smb2_null_enum"]
+    when: "nodes.smb2_null_enum.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_049"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "mssql_trust_audit"
+    depends_on: ["samr_remote_enum"]
+    when: "nodes.samr_remote_enum.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_051"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"

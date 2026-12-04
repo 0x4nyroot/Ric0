@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/rric00/control-plane/internal/manifest"
+	"github.com/rric00/control-plane/internal/store/repository"
 )
 
 // ResourceHandler loads and returns resource content.
@@ -22,7 +24,7 @@ type RegisteredResource struct {
 
 // BuiltinResources returns all static and dynamic resources exposed by Rico MCP.
 func BuiltinResources() []RegisteredResource {
-	return []RegisteredResource{
+	base := []RegisteredResource{
 		{
 			Resource: Resource{
 				URI:         "rico://rules/gemini",
@@ -95,7 +97,26 @@ func BuiltinResources() []RegisteredResource {
 			},
 			Handler: handleResourceOASTInteractions,
 		},
+		{
+			Resource: Resource{
+				URI:         "rico://ledger/latest",
+				Name:        "WORM Audit Ledger Latest Blocks",
+				Description: "Latest immutable SHA-256 WORM audit ledger blocks and block count from PostgreSQL (Port 5099).",
+				MimeType:    "application/json",
+			},
+			Handler: handleResourceLedgerLatest,
+		},
+		{
+			Resource: Resource{
+				URI:         "rico://detection/providers",
+				Name:        "Configured SIEM/EDR Detection Providers",
+				Description: "List of registered SIEM/EDR detection providers (Splunk, Wazuh, CrowdStrike, Defender, MDI) and initialization warnings.",
+				MimeType:    "application/json",
+			},
+			Handler: handleResourceDetectionProviders,
+		},
 	}
+	return append(base, phase5Resources()...)
 }
 
 func handleResourceGeminiRules(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
@@ -179,7 +200,7 @@ The unified catalog contains **%d** native compiled C validation probes (linked 
 - TA0011: Command and Control
 - TA0040: Impact
 
-Each compiled C probe links against plugins/sdk/c/include/rico_probe.h and executes in memory within the Ephemeral Runner with bounded arena allocation.
+Each compiled C probe links against plugins/sdk/c/include/rico_probe.h and plugins/sdk/c/include/rico_probe_v4.h (Schema v3.1, 8 domain families: weblogic, client, ad, net, cloud, k8s, cicd, proto) and executes in memory within the Ephemeral Runner with bounded arena allocation. Multi-step scenarios are orchestrated via 50 DAG playbooks (rico://playbooks).
 `, nativeCount, totalCount)
 	return &ResourceContent{
 		URI:      uri,
@@ -232,6 +253,72 @@ func handleResourceOASTInteractions(ctx context.Context, s *Server, uri string) 
 	raw, err := json.MarshalIndent(map[string]any{
 		"run_id":       runID,
 		"interactions": interactions,
+	}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return &ResourceContent{
+		URI:      uri,
+		MimeType: "application/json",
+		Text:     string(raw),
+	}, nil
+}
+
+func handleResourceLedgerLatest(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
+	poolCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	pool, cfg, err := s.getDBPool(poolCtx)
+	if err != nil {
+		raw, _ := json.MarshalIndent(map[string]any{
+			"available": false,
+			"db_port":   cfg.Port,
+			"error":     err.Error(),
+		}, "", "  ")
+		return &ResourceContent{
+			URI:      uri,
+			MimeType: "application/json",
+			Text:     string(raw),
+		}, nil
+	}
+
+	ledgerRepo := repository.NewAuditLedgerRepository(pool)
+	total, _ := ledgerRepo.CountBlocks(poolCtx)
+	latest, _ := ledgerRepo.GetLatestBlock(poolCtx)
+	entries, _ := ledgerRepo.ReadChain(poolCtx, 0, 10)
+	raw, err := json.MarshalIndent(map[string]any{
+		"available":    true,
+		"db_port":      cfg.Port,
+		"total_blocks": total,
+		"latest_block": latest,
+		"entries":      entries,
+	}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return &ResourceContent{
+		URI:      uri,
+		MimeType: "application/json",
+		Text:     string(raw),
+	}, nil
+}
+
+func handleResourceDetectionProviders(ctx context.Context, s *Server, uri string) (*ResourceContent, error) {
+	eng, initErrs := s.getDetectionEngine()
+	providers := eng.Providers()
+	names := make([]string, 0, len(providers))
+	for _, p := range providers {
+		names = append(names, string(p))
+	}
+	warnings := make([]string, 0, len(initErrs))
+	for _, e := range initErrs {
+		if e != nil {
+			warnings = append(warnings, e.Error())
+		}
+	}
+	raw, err := json.MarshalIndent(map[string]any{
+		"providers":     names,
+		"count":         len(names),
+		"init_warnings": warnings,
 	}, "", "  ")
 	if err != nil {
 		return nil, err

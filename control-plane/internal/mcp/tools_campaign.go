@@ -126,6 +126,75 @@ func firstFlatFieldName(candidates []string) string {
 	return ""
 }
 
+func endpointSupportsReadMethod(ep discoveredEndpoint) bool {
+	if len(ep.Methods) == 0 {
+		return true
+	}
+	for _, m := range ep.Methods {
+		switch strings.ToUpper(strings.TrimSpace(m)) {
+		case "GET", "HEAD", "OPTIONS":
+			return true
+		}
+	}
+	return false
+}
+
+func isGetOnlyCampaignProbe(pid string) bool {
+	low := strings.ToLower(pid)
+	for _, tok := range []string{
+		"cache_poison", "sec_header_", "ratelimit_x_real_ip",
+		"clickjacking", "cors_preflight", "cors_private_network",
+	} {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseClampedMillisArg(raw any, maxMs int) int {
+	if raw == nil {
+		return 0
+	}
+	var ms int
+	switch v := raw.(type) {
+	case float64:
+		ms = int(v)
+	case int:
+		ms = v
+	case int64:
+		ms = int(v)
+	default:
+		return 0
+	}
+	if ms < 0 {
+		return 0
+	}
+	if ms > maxMs {
+		return maxMs
+	}
+	return ms
+}
+
+func isProbeResultRateLimited(probeRes map[string]any) bool {
+	tel, ok := probeRes["telemetry"].(map[string]any)
+	if !ok || tel == nil {
+		return false
+	}
+	if v, ok := tel["verdict"].(string); ok && strings.EqualFold(v, "RATE_LIMITED_429") {
+		return true
+	}
+	switch s := tel["http_status"].(type) {
+	case int:
+		return s == 429
+	case int64:
+		return s == 429
+	case float64:
+		return int(s) == 429
+	}
+	return false
+}
+
 // buildCampaignProbeOverrides computes per-probe route and OpenAPI schema parameter overrides
 // shared by both local C runner campaigns and Master/Slave sharded cluster campaigns.
 func buildCampaignProbeOverrides(
@@ -141,12 +210,14 @@ func buildCampaignProbeOverrides(
 		"target_path": targetPath,
 	}
 	ep, ok := discoveredByPath[targetPath]
-	if !ok || !acceptsCampaignFieldBinding(pid) {
+	if !ok {
 		return overrides
 	}
-
 	if _, hasM := baseParams["http_method"]; !hasM && ep.PreferredMethod != "" {
 		overrides["http_method"] = ep.PreferredMethod
+	}
+	if !acceptsCampaignFieldBinding(pid) {
+		return overrides
 	}
 	_, hasJF := baseParams["json_field"]
 	_, hasPN := baseParams["param_name"]
@@ -340,6 +411,8 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 	if probeLimit > 300 {
 		probeLimit = 300
 	}
+	probeDelayMs := parseClampedMillisArg(args["probe_delay_ms"], 10000)
+	backoff429Ms := parseClampedMillisArg(args["backoff_on_429_ms"], 15000)
 
 	autoDiscover, _ := args["auto_discover"].(bool)
 	explicitPaths, pathErr := parseStringArrayArg(args["target_paths"])
@@ -387,10 +460,28 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 	if len(pluginIDs) == 0 {
 		if len(discovered) > 0 {
 			for _, ep := range discovered {
+				readOK := endpointSupportsReadMethod(ep)
+				addedForEp := 0
 				for _, rec := range ep.RecommendedProbes {
+					if !readOK && isGetOnlyCampaignProbe(rec) {
+						continue
+					}
 					execItems = append(execItems, campaignExecItem{pluginID: rec, targetPath: ep.Path})
+					addedForEp++
 					if len(execItems) >= probeLimit {
 						break
+					}
+				}
+				if addedForEp == 0 && !readOK && len(execItems) < probeLimit {
+					for _, fallback := range []string{
+						"plugin-appsec-367-http_keepalive_cl0_connection_desync",
+						"plugin-appsec-355-api_mass_assignment_nested_owner",
+						"plugin-appsec-261-sqli_unicode_escape_json_waf_bypass",
+					} {
+						execItems = append(execItems, campaignExecItem{pluginID: fallback, targetPath: ep.Path})
+						if len(execItems) >= probeLimit {
+							break
+						}
 					}
 				}
 				if len(execItems) >= probeLimit {
@@ -486,10 +577,18 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 	results := make([]map[string]any, 0, len(execItems))
 	succeeded := 0
 	failed := 0
+	rateLimitedCount := 0
 	allClean := true
 	anyResidue := false
 
-	for _, item := range execItems {
+	for idx, item := range execItems {
+		if idx > 0 && probeDelayMs > 0 {
+			select {
+			case <-ctx.Done():
+				return errorResult("campaign_run: context canceled during probe_delay_ms pacing"), nil
+			case <-time.After(time.Duration(probeDelayMs) * time.Millisecond):
+			}
+		}
 		pid := item.pluginID
 		runParamsJSON := paramsJSON
 		if overrides := buildCampaignProbeOverrides(mergedParams, pid, item.targetPath, discoveredByPath); len(overrides) > 0 {
@@ -547,6 +646,17 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 			entry["telemetry"] = tel
 		}
 		results = append(results, entry)
+
+		if isProbeResultRateLimited(probeRes) {
+			rateLimitedCount++
+			if backoff429Ms > 0 && idx+1 < len(execItems) {
+				select {
+				case <-ctx.Done():
+					return errorResult("campaign_run: context canceled during backoff_on_429_ms"), nil
+				case <-time.After(time.Duration(backoff429Ms) * time.Millisecond):
+				}
+			}
+		}
 	}
 
 	campaignStatus := "COMPLETED"
@@ -576,6 +686,7 @@ func handleCampaignRun(ctx context.Context, s *Server, args map[string]any) (*Ca
 		"executed_probes":         len(results),
 		"succeeded":               succeeded,
 		"failed":                  failed,
+		"rate_limited_count":      rateLimitedCount,
 		"runs_in_campaign":        dbRunsCount,
 		"cleanup_success":         allClean && !anyResidue,
 		"system_residue_detected": anyResidue,

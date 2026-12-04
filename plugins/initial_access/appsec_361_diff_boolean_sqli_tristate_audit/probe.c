@@ -30,8 +30,8 @@ static int probe_appsec_361_diff_boolean_sqli_tristate_audit_execute(rico_probe_
     int target_port = 8081;
     int timeout_sec = 4;
     char base_path[512] = {0};
-    char true_path[512] = {0};
-    char false_path[512] = {0};
+    char true_path[640] = {0};
+    char false_path[640] = {0};
 
     if (ctx->params_json && ctx->params_json[0] != '\0') {
         rico_probe_param_get_str(ctx->params_json, "target_host", target_host, sizeof(target_host), "127.0.0.1");
@@ -41,11 +41,34 @@ static int probe_appsec_361_diff_boolean_sqli_tristate_audit_execute(rico_probe_
         if (t > 0 && t <= 30) timeout_sec = (int)t;
     }
 
-    if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/items?q=canary1", base_path, sizeof(base_path)) != RICO_PROBE_OK ||
-        rico_probe_resolve_http_path(ctx->params_json, "/api/v1/items?q=canary1'%20AND%20'1'%3D'1", true_path, sizeof(true_path)) != RICO_PROBE_OK ||
-        rico_probe_resolve_http_path(ctx->params_json, "/api/v1/items?q=canary1'%20AND%20'1'%3D'2", false_path, sizeof(false_path)) != RICO_PROBE_OK) {
+    if (target_port == 5432) {
+        char esc_h[256];
+        rico_probe_json_escape(target_host, strlen(target_host), esc_h, sizeof(esc_h));
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-361\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 esc_h);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
+    }
+
+    if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/items?q=canary1", base_path, sizeof(base_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
         return RICO_PROBE_ERR_FAILED;
+    }
+    if (strchr(base_path, '=') != NULL) {
+        int tn = snprintf(true_path, sizeof(true_path), "%s'%s", base_path, "%20AND%20'1'%3D'1");
+        int fn = snprintf(false_path, sizeof(false_path), "%s'%s", base_path, "%20AND%20'1'%3D'2");
+        if (tn <= 0 || fn <= 0 || (size_t)tn >= sizeof(true_path) || (size_t)fn >= sizeof(false_path)) {
+            return RICO_PROBE_ERR_INTERNAL;
+        }
+    } else {
+        int tn = snprintf(true_path, sizeof(true_path), "%s?q=canary1'%%20AND%%20'1'%%3D'1", base_path);
+        int fn = snprintf(false_path, sizeof(false_path), "%s?q=canary1'%%20AND%%20'1'%%3D'2", base_path);
+        if (tn <= 0 || fn <= 0 || (size_t)tn >= sizeof(true_path) || (size_t)fn >= sizeof(false_path)) {
+            return RICO_PROBE_ERR_INTERNAL;
+        }
     }
 
     char base_req[1536], true_req[1536], false_req[1536];

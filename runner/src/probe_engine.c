@@ -38,15 +38,30 @@ static bool probe_id_normalized_match(const char *probe_id, const char *target) 
 
     size_t len1 = strlen(p_sub);
     size_t len2 = strlen(t_sub);
-    if (len1 != len2) return false;
-
-    /* Normalize underscores and hyphens (fail-closed, full length match) */
-    for (size_t i = 0; i < len1; i++) {
-        int c1 = (p_sub[i] == '_') ? '-' : tolower((unsigned char)p_sub[i]);
-        int c2 = (t_sub[i] == '_') ? '-' : tolower((unsigned char)t_sub[i]);
-        if (c1 != c2) return false;
+    if (len1 == len2) {
+        /* Normalize underscores and hyphens (fail-closed, full length match) */
+        for (size_t i = 0; i < len1; i++) {
+            int c1 = (p_sub[i] == '_') ? '-' : tolower((unsigned char)p_sub[i]);
+            int c2 = (t_sub[i] == '_') ? '-' : tolower((unsigned char)t_sub[i]);
+            if (c1 != c2) return false;
+        }
+        return true;
     }
-    return true;
+
+    /* Canonical short domain-family ID match: <family>[-_]<NNN> (e.g. weblogic_001, appsec_001, ad_004) */
+    if (len2 >= 6 && len1 > len2 && (p_sub[len2] == '-' || p_sub[len2] == '_') &&
+        (t_sub[len2 - 4] == '-' || t_sub[len2 - 4] == '_') &&
+        isdigit((unsigned char)t_sub[len2 - 3]) &&
+        isdigit((unsigned char)t_sub[len2 - 2]) &&
+        isdigit((unsigned char)t_sub[len2 - 1])) {
+        for (size_t i = 0; i < len2; i++) {
+            int c1 = (p_sub[i] == '_') ? '-' : tolower((unsigned char)p_sub[i]);
+            int c2 = (t_sub[i] == '_') ? '-' : tolower((unsigned char)t_sub[i]);
+            if (c1 != c2) return false;
+        }
+        return true;
+    }
+    return false;
 }
 
 int probe_engine_init(void) {
@@ -262,7 +277,7 @@ int probe_engine_export_catalog_json(const probe_engine_filter_t *filter,
     if (!s_initialized) probe_engine_init();
 
     size_t avail = (arena->capacity > arena->offset) ? (arena->capacity - arena->offset) : 0;
-    size_t cap = (avail < ((size_t)512U * 1024U)) ? avail : ((size_t)512U * 1024U);
+    size_t cap = (avail < ((size_t)1024U * 1024U)) ? avail : ((size_t)1024U * 1024U);
     if (cap < 1024) return -2;
 
     char *buf = (char *)arena_alloc(arena, cap);

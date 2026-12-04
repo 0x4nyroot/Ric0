@@ -1,37 +1,38 @@
-# 🛡️ Rric00 Native C Validation Probes (Plugins)
+# Ric0 Native C11 Validation Probes (`plugins/`)
 
-This directory contains the security validation probes for the **Rric00 Evidence-Driven Security Validation Platform**.
+This directory contains the security validation probes and SDKs for the **Ric0 Evidence-Driven Security Validation Platform**.
 
-In strict conformance with [`GEMINI.md`](../GEMINI.md), all validation probes are implemented as **Pure C** components with **zero external runtime dependencies** (eliminating target host Python runtime dependencies) and operate under strict **bounded memory** and **zero-residue** guarantees.
+In strict conformance with [`GEMINI.md`](../GEMINI.md), validation probes are implemented in **Pure C11** with **zero external runtime dependencies** and operate under strict **bounded memory** and **zero-residue** guarantees.
 
 ---
 
 ## 1. Core Engineering Principles
 
-1. **Pure Native C (Zero Python Dependency):**
-   - Probes must compile to static/PIC native C and interface directly with OS syscalls or POSIX/Win32 APIs.
-   - Target hosts must never require Python, external interpreters, or non-standard dynamic shared libraries.
+1. **Pure Native C11 (Zero Target Runtime Dependencies):**
+   - Probes compile to static/PIC native C11 and interface directly with OS syscalls or POSIX/Win32 APIs.
+   - Target hosts never require Python, JVM, .NET, or non-standard shared libraries.
 2. **In-Situ Execution & Bounded Memory:**
-   - Probes execute in memory using the ephemeral runner's bounded memory arena (`memory_arena_t`).
-   - All buffers are strictly bounded:
+   - Probes execute inside the ephemeral runner's bounded memory arena (`memory_arena_t`).
+   - Buffers are strictly bounded:
      - Maximum Evidence Artifacts: `8` (`RICO_PROBE_MAX_EVIDENCE`)
      - Maximum Data Payload: `4096` bytes (`RICO_PROBE_MAX_DATA_LEN`)
-     - SHA-256 Checksum: `64` hex characters
-3. **Deterministic Lifecycle Contract:**
-   - Every probe must implement the complete lifecycle:
-     $$\text{pre\_check} \longrightarrow \text{execute} \longrightarrow \text{gather\_evidence} \longrightarrow \text{cleanup} \longrightarrow \text{verify\_zero\_residue}$$
-4. **Strict Zero-Residue Policy:**
-   - If temporary file descriptors, memory buffers, or processes are allocated, `cleanup` must reset them to baseline.
-   - `verify_zero_residue` must programmatically audit and verify that no residual artifacts remain on the system.
+     - SHA-256 Digest: `64` hex characters
+3. **Deterministic 5-Phase Lifecycle Contract:**
+   $$\text{pre\_check} \longrightarrow \text{execute} \longrightarrow \text{gather\_evidence} \longrightarrow \text{cleanup} \longrightarrow \text{verify\_zero\_residue}$$
+4. **Fail-Closed HTTP Calibration (`GEMINI.md` Section 7.3):**
+   - HTTP/API probes resolve paths dynamically via `rico_probe_resolve_http_path` (`target_path` / `api_prefix`) and reject CR/LF and control characters.
+   - `HTTP 404` (`ENDPOINT_NOT_FOUND_404`), `HTTP 429` (`RATE_LIMITED_429`), and `HTTP 422` (`INVALID_ID_FORMAT_REJECTED_422`) are handled explicitly before security-failure verdicts.
+5. **Strict Zero-Residue Policy:**
+   - Any ephemeral descriptors, buffers, or canaries must be cleaned up idempotently in `cleanup` and audited in `verify_zero_residue`.
 
 ---
 
-## 2. Probe Lifecycle Contract (`rico_probe.h`)
+## 2. Probe Lifecycle Contract (`rico_probe.h` / `rico_probe_v4.h`)
 
-All probes link against the C Probe SDK in [`plugins/sdk/c/`](sdk/c):
+All native probes link against the C11 Probe SDK in [`plugins/sdk/c/`](sdk/c):
 
 ```c
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_example_pre_check(rico_probe_ctx_t *ctx);
 static int probe_example_execute(rico_probe_ctx_t *ctx);
@@ -54,55 +55,44 @@ const rico_probe_def_t probe_example = {
 
 ---
 
-## 3. Directory Taxonomy (12 MITRE Tactics)
+## 3. Directory Taxonomy (`1,192` Manifests · `13` MITRE ATT&CK Tactics)
 
-Probes are organized under the 12 MITRE ATT&CK enterprise tactics:
+Probes are organized under `13` MITRE ATT&CK tactic directories (`1,192` `plugin.yaml` manifests total; `1,191` compiled pure C11 probes across `11` runner catalogs):
 
-```
+```text
 plugins/
-├── c2/                      # TA0011: Command and Control
-├── collection/              # TA0009: Collection
-├── credential_access/       # TA0006: Credential Access
-├── defense_evasion/         # TA0005: Defense Evasion
-├── discovery/               # TA0007: Discovery
-├── execution/               # TA0002: Execution
-├── exfiltration/            # TA0010: Exfiltration
-├── impact/                  # TA0040: Impact
-├── initial_access/          # TA0001: Initial Access
-├── lateral_movement/        # TA0008: Lateral Movement
-├── persistence/             # TA0003: Persistence
-├── privilege_escalation/    # TA0004: Privilege Escalation
+├── c2/                      # TA0011: Command and Control (43)
+├── collection/              # TA0009: Collection (39)
+├── credential_access/       # TA0006: Credential Access (212)
+├── defense_evasion/         # TA0005: Defense Evasion (258)
+├── discovery/               # TA0007: Discovery (162)
+├── execution/               # TA0002: Execution (47)
+├── exfiltration/            # TA0010: Exfiltration (20)
+├── impact/                  # TA0040: Impact (64)
+├── initial_access/          # TA0001: Initial Access (177)
+├── lateral_movement/        # TA0008: Lateral Movement (37)
+├── persistence/             # TA0003: Persistence (50)
+├── privilege_escalation/    # TA0004: Privilege Escalation (80)
+├── reconnaissance/          # TA0043: Reconnaissance (3)
 └── sdk/
-    ├── c/                   # Native C Probe SDK (rico_probe.h & libricoprobe.a)
+    ├── c/                   # Native C11 Probe SDK (rico_probe.h / rico_probe_v4.h)
     └── python/              # Python Validation SDK (rico_validation_sdk)
 ```
 
 ---
 
-## 4. Web, Backend & Application Security Suite (400 Native C Probes)
+## 4. Compiled C11 Domain Suites (`1,191` Probes)
 
-In addition to **375 OS, Host, Cloud, and Network MITRE ATT&CK techniques**, Rric00 integrates a dedicated suite of **400 pure C in-memory validation probes** (`appsec_001..400`) targeting modern web applications, reverse proxies, microservices, AI/LLM gateways, vector databases, and APIs (775 plugin directories total under `plugins/`):
+Beyond the `471` core & Batch 6 OS/Host/Network MITRE ATT&CK probes, Ric0 compiles `720` domain-specialized pure C11 probes directly into `bin/rico-runner`:
 
-1. **Domain 1: WAF & Reverse Proxy Verification (Probes 001 - 025)**
-   - HTTP Request Smuggling & Desynchronization (CL.TE, TE.CL, TE.TE)
-   - WAF Normalization & Canonicalization (Double URL-encoding, overlong UTF-8, matrix path semicolons, backslashes)
-   - Host Header Injection, Port Confusion & Cache Poisoning (X-Forwarded-Host, unkeyed protocols, cache deception)
-   - WAF Rule Evasion Canaries (SQLi comment/hex interleaving, XSS SVG/body events, CMDi $IFS/pipe, SSTI Jinja2, SSRF decimal/octal, XXE entity expansion)
+- **AppSec & Web/API (`appsec_001..400`, `400` probes):** WAF/proxy desync & canonicalization, JWT/OAuth2/OIDC/SAML/WebAuthn auth controls, BOLA/IDOR/BFLA, rate-limiting, framework debug disclosures, Cloud IMDS SSRF, GraphQL, gRPC, SQLi/NoSQLi/SSTI/XXE canaries, and AI/LLM gateway controls.
+- **Web Business Logic (`weblogic_001..060`, `60` probes):** Multi-step workflow state machines, race conditions, coupon/payment logic, and tenant boundary checks.
+- **Active Directory (`ad_001..055`, `55` probes):** Kerberos, LDAP, ADCS, GPO, delegation, and cross-forest trust boundary audits.
+- **Cloud (`cloud_001..045`, `45` probes):** AWS/GCP/Azure IMDSv2, IAM policy boundaries, storage exposure, and metadata controls.
+- **Kubernetes (`k8s_001..040`, `40` probes):** API server auth, RBAC, Pod Security Admission, ServiceAccount tokens, and hostPath isolation.
+- **Network (`net_001..035`, `35` probes):** Egress filtering, segmentation, DNS/TLS boundary validation.
+- **Protocol (`proto_001..030`, `30` probes):** SMTP, SSH, Redis, SMB, HTTP/2, and TLS protocol security checks.
+- **Client-Side (`client_001..030`, `30` probes):** CSP, CORS, Cookie flags, WebSocket origin validation, and browser security headers.
+- **CI/CD (`cicd_001..025`, `25` probes):** Pipeline runner isolation, artifact signing, and secret hygiene checks.
 
-2. **Domain 2: Modern API & Authentication Security (Probes 026 - 050)**
-   - JWT Security Validation (alg:none, RS256/HS256 algorithm confusion, expired tokens, future nbf, empty secret, kid path traversal, untrusted jku, signature stripping)
-   - BOLA / IDOR Authorization Matrix (cross-tenant role boundaries, profile parameter enumeration, sequential vs UUID entropy, BFLA method tampering, vertical privilege escalation, mass assignment role injection, HTTP parameter pollution)
-   - Login & Credential Stuffing Rate-Limiting (10-burst login throttling, 6-digit OTP rate limiting, password reset flooding, X-Forwarded-For bypass resistance, authentication timing enumeration)
-   - API Key & OAuth2 Security (URL query key leakage audit, empty bearer handling, open redirect uri validation, state parameter enforcement, PKCE challenge requirements)
-
-3. **Domain 3: Backend Service & Configuration Disclosure (Probes 051 - 075)**
-   - Framework & Debug Endpoints (Spring Boot Actuator env/heapdump/beans, Django Debug Toolbar/admin, Symfony Profiler, Rails console, Laravel Telescope, Swagger UI/OpenAPI, ASP.NET trace, phpinfo, Prometheus metrics)
-   - Cloud Instance Metadata SSRF Canaries (AWS IMDSv1 vs IMDSv2 token enforcement, GCP Metadata-Flavor header verification, Azure IMDS metadata header check, Kubernetes ServiceAccount token exposure)
-   - Source Control & Infrastructure Leakage (HEAD requests for /.git/HEAD, /.git/config, /.env, /docker-compose.yml, /web.config, /backup.sql, /backup.zip, /.github/workflows/ci.yml)
-
-4. **Domain 4: GraphQL, gRPC & Advanced Application Security (Probes 076 - 100)**
-   - GraphQL Security Probes (Schema introspection exposure, typo field suggestions, 10-layer circular query depth DoS limit, 50-alias query batching DoS limit, interactive GraphiQL console exposure, GET mutation CSRF, Relay Node global ID IDOR)
-   - gRPC Protocol Audits (Server reflection service exposure, cleartext HTTP/2 h2c prior knowledge audit, authorization metadata token requirement, client deadline/timeout enforcement, max frame size DoS limits)
-   - Browser & Session Security Audits (CORS wildcard with credentials, reflected arbitrary Origin, null Origin acceptance, Content Security Policy enforcement, unsafe-eval/inline checks, frame-ancestors clickjacking defense, Cookie HttpOnly/Secure/SameSite flags, nosniff MIME protection, HSTS preload, JSON prototype pollution, and open redirect validation)
-
-All probes are compiled directly into the static Musl-libc runner binary, execute in bounded memory arenas with zero heap leaks (validated under Valgrind & ASan), and strictly enforce the zero-residue contract.
+See [docs/architecture/plugin_coverage_matrix.md](../docs/architecture/plugin_coverage_matrix.md) for the complete catalog breakdown and live query commands.

@@ -13,7 +13,7 @@
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_112_session_fixation_auth_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -36,6 +36,12 @@ static int probe_appsec_112_session_fixation_auth_execute(rico_probe_ctx_t *ctx)
             snprintf(target_host, sizeof(target_host), "%s", host_buf);
         }
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
+    }
+
+    if (target_port == 5432) {
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden PostgreSQL port 5432 rejected fail-closed");
+        rico_probe_set_telemetry(ctx, "{\"target_port\":5432,\"verdict\":\"SCOPE_VIOLATION\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}");
+        return RICO_PROBE_OK;
     }
 
     char resolved_path[512] = {0};
@@ -95,6 +101,26 @@ static int probe_appsec_112_session_fixation_auth_execute(rico_probe_ctx_t *ctx)
                 }
             } else {
                 verdict = "SESSION_FIXATION_NO_NEW_COOKIE";
+                char verify_path[512] = {0};
+                if (ctx->params_json && rico_probe_param_get_str(ctx->params_json, "verify_path", verify_path, sizeof(verify_path), "") == RICO_PROBE_OK &&
+                    verify_path[0] == '/') {
+                    char vreq[1024];
+                    int vlen = snprintf(vreq, sizeof(vreq),
+                                        "GET %s HTTP/1.1\r\nHost: %s\r\nCookie: sessionid=canary_fixed_preauth_sess_112; sid=canary_fixed_preauth_sess_112\r\nConnection: close\r\n\r\n",
+                                        verify_path, host_hdr);
+                    if (vlen > 0 && (size_t)vlen < sizeof(vreq)) {
+                        rico_probe_http_response_t vresp;
+                        memset(&vresp, 0, sizeof(vresp));
+                        if (rico_probe_http_exchange_unbound(target_host, target_port, vreq, 2, &vresp) == RICO_PROBE_OK &&
+                            vresp.connection_success && vresp.http_status >= 200 && vresp.http_status < 300 &&
+                            !rico_v4_body_is_rejection(vresp.resp_buf)) {
+                            verdict = "SESSION_FIXATION_VULNERABLE";
+                        }
+                        rico_probe_secure_zero(&vresp, sizeof(vresp));
+                    }
+                    rico_probe_secure_zero(vreq, sizeof(vreq));
+                }
+                rico_probe_secure_zero(verify_path, sizeof(verify_path));
             }
         } else {
             verdict = "SESSION_STATUS_UNEXPECTED";
@@ -141,7 +167,7 @@ const rico_probe_def_t g_probe_appsec_112_session_fixation_auth = {
     .tactic              = "credential_access",
     .description         = "Audits web authentication endpoint session rotation to detect session fixation vulnerabilities",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_LINUX,
+    .supported_platforms = RICO_PLATFORM_LINUX | RICO_PLATFORM_WINDOWS | RICO_PLATFORM_MACOS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_112_session_fixation_auth_pre_check,
     .execute             = probe_appsec_112_session_fixation_auth_execute,

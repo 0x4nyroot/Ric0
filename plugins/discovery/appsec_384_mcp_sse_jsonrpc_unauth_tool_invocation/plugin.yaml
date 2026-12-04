@@ -1,10 +1,11 @@
-schema_version: "3.0"
+schema_version: "3.1"
 metadata:
   id: "plugin-appsec-384-mcp_sse_jsonrpc_unauth_tool_invocation"
   name: "Remote HTTP/SSE MCP Server Unauthenticated JSON-RPC tools/list Exposure Audit"
   version: "1.0.0"
   author: "Rric00 Security Lab"
   description: "Sends a JSON-RPC 2.0 tools/list request to HTTP/SSE Model Context Protocol (/mcp) endpoints to verify authentication enforcement before tool discovery."
+  execution_layer: "native_c_probe"
   category: "AI, LLM & RAG Security"
 mitre_attack:
   tactic: "TA0007 - Discovery"
@@ -24,6 +25,8 @@ safety_contract:
   reversibility: "read_only"
   impact_level: "low"
   requires_network: true
+  safety_tier: "safe_readonly"
+  dry_run_supported: true
 parameters:
   target_host:
     type: "string"
@@ -60,6 +63,7 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+  fp_fn_calibrated: true
 execution:
   engine: "native_c_probe"
   symbol: "g_probe_appsec_384_mcp_sse_jsonrpc_unauth_tool_invocation"

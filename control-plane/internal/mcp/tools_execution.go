@@ -71,7 +71,15 @@ func resolveLabTargetContainer(targetHost string, cleanPluginID string, persistA
 		return nil
 	}
 	lowerID := strings.ToLower(cleanPluginID)
-	if strings.HasPrefix(lowerID, "appsec_") || strings.Contains(lowerID, "plugin-appsec-") {
+	if strings.HasPrefix(lowerID, "appsec_") || strings.Contains(lowerID, "plugin-appsec-") ||
+		strings.HasPrefix(lowerID, "weblogic_") || strings.Contains(lowerID, "plugin-weblogic-") ||
+		strings.HasPrefix(lowerID, "client_") || strings.Contains(lowerID, "plugin-client-") ||
+		strings.HasPrefix(lowerID, "ad_") || strings.Contains(lowerID, "plugin-ad-") ||
+		strings.HasPrefix(lowerID, "net_") || strings.Contains(lowerID, "plugin-net-") ||
+		strings.HasPrefix(lowerID, "cloud_") || strings.Contains(lowerID, "plugin-cloud-") ||
+		strings.HasPrefix(lowerID, "k8s_") || strings.Contains(lowerID, "plugin-k8s-") ||
+		strings.HasPrefix(lowerID, "cicd_") || strings.Contains(lowerID, "plugin-cicd-") ||
+		strings.HasPrefix(lowerID, "proto_") || strings.Contains(lowerID, "plugin-proto-") {
 		return nil
 	}
 	if persistArgs != nil {
@@ -299,6 +307,10 @@ func handleExecuteProbe(ctx context.Context, s *Server, args map[string]any) (*C
 	timeoutSec := parseTimeoutArg(args["timeout_seconds"], 30)
 
 	if foundInCatalog && catEntry.ExecutionLayer == "cp_dom_sidecar" {
+		if mergedParams == nil {
+			mergedParams = make(map[string]any)
+		}
+		mergedParams["probe_id"] = cleanPluginID
 		domRes, dErr := callDOMSidecarAudit(ctx, s, targetHost, mergedParams, timeoutSec)
 		if dErr != nil {
 			return errorResult(dErr.Error()), nil

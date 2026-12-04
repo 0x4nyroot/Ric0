@@ -37,27 +37,57 @@ static int probe_t1133_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
 
 #if defined(_WIN32) || defined(RICO_WIN32_SHIM_TEST)
-    return rico_probe_exec_boundary_audit(
-        ctx,
-        "T1133.002",
-        RICO_REG_HKLM,
-        "SOFTWARE\\OpenSSH",
-        "/etc/ssh/sshd_config",
-        "/etc/ssh/ssh_config"
-    );
+        char reg_val[256] = {0};
+    (void)rico_probe_read_reg_str(RICO_REG_HKLM, "SOFTWARE\\OpenSSH", "", reg_val, sizeof(reg_val));
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/ssh/sshd_config", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/ssh/ssh_config", &p2_exists, &p2_blocked);
+    const char *verdict = (reg_val[0] != '\0' && p1_blocked && p2_blocked)
+        ? "CONTROL_ENFORCED"
+        : rico_probe_boundary_verdict(st1, st2);
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"%s\",\"reg_present\":%s,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "T1133.002", reg_val[0] != '\0' ? "true" : "false",
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_secure_zero(reg_val, sizeof(reg_val));
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "%s native registry & path audit: %s", "T1133.002", verdict);
+    return RICO_PROBE_OK;
 #else
     if (ctx->params_json &&
         (strstr(ctx->params_json, "\"target_file_1\"") != NULL ||
          strstr(ctx->params_json, "\"target_file_2\"") != NULL ||
          strstr(ctx->params_json, "\"target_reg_subkey\"") != NULL)) {
-        return rico_probe_exec_boundary_audit(
-            ctx,
-            "T1133.002",
-            RICO_REG_HKLM,
-            "SOFTWARE\\OpenSSH",
-            "/etc/ssh/sshd_config",
-            "/etc/ssh/ssh_config"
-        );
+            char reg_val[256] = {0};
+    (void)rico_probe_read_reg_str(RICO_REG_HKLM, "SOFTWARE\\OpenSSH", "", reg_val, sizeof(reg_val));
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/ssh/sshd_config", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/etc/ssh/ssh_config", &p2_exists, &p2_blocked);
+    const char *verdict = (reg_val[0] != '\0' && p1_blocked && p2_blocked)
+        ? "CONTROL_ENFORCED"
+        : rico_probe_boundary_verdict(st1, st2);
+    char telemetry[1024];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"%s\",\"reg_present\":%s,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "T1133.002", reg_val[0] != '\0' ? "true" : "false",
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_secure_zero(reg_val, sizeof(reg_val));
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "%s native registry & path audit: %s", "T1133.002", verdict);
+    return RICO_PROBE_OK;
     }
 
     /* 1. Empirical Filesystem & DAC Boundary Audit */
@@ -92,14 +122,13 @@ static int probe_t1133_002_execute(rico_probe_ctx_t *ctx) {
 
     /* 4. Optional Kernel Sysctl & Directory Scan Telemetry */
     int sysctl_val = -1;
-    if (""[0] != '\0') {
-        (void)rico_probe_read_sysctl_int("", &sysctl_val);
+    char sysctl_path[256] = {0};
+    if (ctx->params_json && rico_probe_param_get_str(ctx->params_json, "sysctl_path", sysctl_path, sizeof(sysctl_path), "") == RICO_PROBE_OK && sysctl_path[0] != '\0') {
+        (void)rico_probe_read_sysctl_int(sysctl_path, &sysctl_val);
     }
 
     int dir_files = 0, dir_writable = 0;
-    if ("/etc/ssh/sshd_config.d"[0] != '\0') {
-        (void)rico_probe_scan_dir_directive("/etc/ssh/sshd_config.d", NULL, &dir_files, &dir_writable, NULL, NULL, 0);
-    }
+    (void)rico_probe_scan_dir_directive("/etc/ssh/sshd_config.d", NULL, &dir_files, &dir_writable, NULL, NULL, 0);
 
     /* 5. Optional Non-Blocking Wire / Service Protocol Exchange */
     bool wire_probed = false, wire_reachable = false;

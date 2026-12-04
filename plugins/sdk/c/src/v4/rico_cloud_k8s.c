@@ -126,6 +126,45 @@ static void v4_hmac_sha256(const uint8_t *key, size_t key_len, const uint8_t *ms
     rico_probe_secure_zero(opad, sizeof(opad));
 }
 
+void rico_v4_sha256_init(rico_v4_sha256_ctx_t *ctx) {
+    if (!ctx) return;
+    v4_sha256_init((v4_sha256_t *)ctx);
+}
+
+void rico_v4_sha256_update(rico_v4_sha256_ctx_t *ctx, const uint8_t *data, size_t len) {
+    if (!ctx || !data || len == 0) return;
+    v4_sha256_update((v4_sha256_t *)ctx, data, len);
+}
+
+void rico_v4_sha256_final(rico_v4_sha256_ctx_t *ctx, uint8_t digest[32]) {
+    if (!ctx || !digest) return;
+    v4_sha256_final((v4_sha256_t *)ctx, digest);
+}
+
+void rico_v4_sha256(const uint8_t *data, size_t len, uint8_t digest[32]) {
+    if (!digest) return;
+    v4_sha256_t c;
+    v4_sha256_init(&c);
+    if (data && len > 0) {
+        v4_sha256_update(&c, data, len);
+    }
+    v4_sha256_final(&c, digest);
+    rico_probe_secure_zero(&c, sizeof(c));
+}
+
+void rico_v4_hmac_sha256(
+    const uint8_t *key,
+    size_t key_len,
+    const uint8_t *msg,
+    size_t msg_len,
+    uint8_t out[32])
+{
+    if (!out) return;
+    static const uint8_t k_empty = 0;
+    v4_hmac_sha256(key ? key : &k_empty, key ? key_len : 0,
+                   msg ? msg : &k_empty, msg ? msg_len : 0, out);
+}
+
 static void v4_bytes_to_hex(const uint8_t *in, size_t len, char *out) {
     static const char hx[] = "0123456789abcdef";
     for (size_t i = 0; i < len; i++) {
@@ -353,4 +392,38 @@ int rico_jwt_jwks_verify(
         *has_jku_or_x5u_out = true;
     }
     return RICO_PROBE_OK;
+}
+
+int rico_aws_sigv4_sign_url_path(
+    const char *access_key,
+    const char *secret_key,
+    const char *region,
+    const char *service,
+    const char *amz_date,
+    const char *method,
+    const char *full_path,
+    const char *payload_sha256_hex,
+    char *auth_header_out,
+    size_t auth_cap)
+{
+    if (!full_path || full_path[0] == '\0') {
+        return rico_aws_sigv4_sign(access_key, secret_key, region, service, amz_date,
+                                    method, "/", "", payload_sha256_hex, auth_header_out, auth_cap);
+    }
+    const char *q = strchr(full_path, '?');
+    if (!q) {
+        return rico_aws_sigv4_sign(access_key, secret_key, region, service, amz_date,
+                                    method, full_path, "", payload_sha256_hex, auth_header_out, auth_cap);
+    }
+    char uri[256];
+    size_t ulen = (size_t)(q - full_path);
+    if (ulen == 0) {
+        snprintf(uri, sizeof(uri), "/");
+    } else {
+        if (ulen >= sizeof(uri)) ulen = sizeof(uri) - 1U;
+        memcpy(uri, full_path, ulen);
+        uri[ulen] = '\0';
+    }
+    return rico_aws_sigv4_sign(access_key, secret_key, region, service, amz_date,
+                                method, uri, q + 1, payload_sha256_hex, auth_header_out, auth_cap);
 }

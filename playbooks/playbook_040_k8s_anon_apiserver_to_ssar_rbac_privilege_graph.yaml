@@ -1,0 +1,49 @@
+schema_version: "1.0"
+playbook_id: "playbook_040"
+name: "Kubernetes Anonymous API Check to SSAR RBAC Privilege Escalation Graph"
+wave: "Dalga 3 (Faz 25)"
+domain_family: "k8s"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "k8s_anon_api"
+    probe_id: "k8s_001"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "k8s_ssar_escalate"
+    depends_on: ["k8s_anon_api"]
+    when: "nodes.k8s_anon_api.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_002"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "k8s_wildcard_verbs"
+    depends_on: ["k8s_ssar_escalate"]
+    when: "nodes.k8s_ssar_escalate.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_003"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "k8s_secrets_read"
+    depends_on: ["k8s_wildcard_verbs"]
+    when: "nodes.k8s_wildcard_verbs.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_004"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "k8s_pods_exec"
+    depends_on: ["k8s_secrets_read"]
+    when: "nodes.k8s_secrets_read.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_005"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "k8s_impersonate"
+    depends_on: ["k8s_pods_exec"]
+    when: "nodes.k8s_pods_exec.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_006"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"

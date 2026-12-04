@@ -1,0 +1,78 @@
+schema_version: "3.1"
+metadata:
+  id: "plugin-proto-012-xml_xxe_oast_entity_guard"
+  name: "XML External Entity (XXE) & OAST DTD Resolution Guardrail Audit"
+  version: "1.0.0"
+  author: "Rric00 Security Lab"
+  description: "Validates that XML parsers disable external DOCTYPE and OAST DTD entity resolution."
+  category: "Structured Data & Serialization Parsers"
+  domain_family: "proto"
+  execution_layer: "native_c_probe"
+mitre_attack:
+  tactic: "TA0001 - Initial Access"
+  technique_id: "T1190"
+  matrix: "Enterprise"
+requirements:
+  target_os:
+    - "linux"
+    - "darwin"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+safety_contract:
+  timeout_seconds: 20
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+  safety_tier: "safe_readonly"
+  requires_scope_flag: ""
+  dry_run_supported: true
+parameters:
+  target_host:
+    type: "string"
+    description: "In-scope protocol endpoint, broker, or gateway IP/hostname"
+    default: "127.0.0.1"
+    required: false
+  target_port:
+    type: "integer"
+    description: "Target service port (Port 5432 is strictly forbidden by GEMINI.md; PostgreSQL must use 5099)"
+    default: 8080
+    required: false
+  target_path:
+    type: "string"
+    description: "Optional HTTP/API path override"
+    default: "/"
+    required: false
+  api_prefix:
+    type: "string"
+    description: "Optional API prefix rewrite parameter"
+    default: ""
+    required: false
+  use_tls:
+    type: "boolean"
+    description: "Enable TLS/HTTPS transport"
+    default: false
+    required: false
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Binary/parser/crypto/protocol validation with zero residue; wipes all in-memory buffers."
+evidence_contract:
+  expected_keys:
+    - "target_host"
+    - "target_port"
+    - "target_path"
+    - "http_status"
+    - "protocol_code"
+    - "verdict"
+    - "probe_id"
+    - "confidence_score"
+    - "remediation_ref"
+  sha256_hashing: true
+  fp_fn_calibrated: true
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_proto_012_xml_xxe_oast_entity_guard"
+  source: "probe.c"

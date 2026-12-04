@@ -1,0 +1,29 @@
+schema_version: "1.0"
+playbook_id: "playbook_018"
+name: "Third-Party Script SRI, Service Worker Scope, Trusted Types and COOP Tabnabbing Chain"
+wave: "Dalga 1B (Faz 22)"
+domain_family: "client"
+safety_tier: "safe_readonly"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "sri_check"
+    probe_id: "client_022"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: \"{{scope.target_port}}\"
+  - id: "sw_scope"
+    depends_on: ["sri_check"]
+    probe_id: "client_013"
+    params:
+      target_path: "/sw.js"
+  - id: "trusted_types"
+    depends_on: ["sw_scope"]
+    probe_id: "client_017"
+    params:
+      target_path: "/"
+  - id: "tabnabbing_coop"
+    depends_on: ["trusted_types"]
+    probe_id: "client_019"
+    params:
+      target_path: "/"

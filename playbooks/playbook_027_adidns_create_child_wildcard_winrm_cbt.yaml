@@ -1,0 +1,35 @@
+schema_version: "1.0"
+playbook_id: "playbook_027"
+name: "ADIDNS Dynamic Record ACL, Wildcard DNS & WinRM HTTPS CBT Chain"
+wave: "Dalga 2A (Faz 23)"
+domain_family: "ad"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "adidns_create_child"
+    probe_id: "ad_038"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "adidns_wildcard"
+    depends_on: ["adidns_create_child"]
+    when: "nodes.adidns_create_child.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_039"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "gmsa_acl"
+    depends_on: ["adidns_wildcard"]
+    when: "nodes.adidns_wildcard.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_020"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "winrm_https_cbt"
+    depends_on: ["gmsa_acl"]
+    when: "nodes.gmsa_acl.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_050"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"

@@ -20,8 +20,8 @@
 #include "session.h"
 #include "probe_engine.h"
 
-/* Rric00 Ephemeral Runner Sürüm Bilgisi */
-#define RICO_RUNNER_VERSION "3.0.0-phase4"
+/* Ric0 Ephemeral Runner Version */
+#define RICO_RUNNER_VERSION "4.0.0"
 
 /**
  * Varsayılan Gömülü Control Plane Master Ed25519 Açık Anahtarı
@@ -78,7 +78,7 @@ static void runner_cleanup_and_wipe(memory_arena_t *arena, reverse_tunnel_config
  * Ephemeral Runner CLI kullanım parametrelerini ekrana basar.
  */
 static void print_usage(const char *prog) {
-    printf("Rric00 Ephemeral Runner — In-Situ Security Validation Probe\n");
+    printf("Ric0 Ephemeral Runner — In-Situ Security Validation Probe\n");
     printf("Usage:\n");
     printf("  %s [options]\n\n", prog);
     printf("Network Mode (Wire Protocol v3):\n");

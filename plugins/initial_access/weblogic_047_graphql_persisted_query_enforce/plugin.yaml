@@ -1,0 +1,82 @@
+schema_version: "3.1"
+metadata:
+  id: "plugin-weblogic-047-graphql_persisted_query_enforce"
+  name: "GraphQL Automatic Persisted Queries (APQ) Allowlist Enforcement"
+  version: "1.0.0"
+  author: "Rric00 Security Lab"
+  description: "Verifies that production GraphQL endpoints reject arbitrary ad-hoc query strings not registered in the persisted query hash allowlist."
+  category: "API Resilience & GraphQL"
+  domain_family: "weblogic"
+  execution_layer: "native_c_probe"
+mitre_attack:
+  tactic: "TA0001 - Initial Access"
+  technique_id: "T1190"
+  matrix: "Enterprise"
+requirements:
+  target_os:
+    - "linux"
+    - "darwin"
+    - "windows"
+  architectures:
+    - "x86_64"
+    - "arm64"
+  privileges_required: "user"
+safety_contract:
+  timeout_seconds: 20
+  reversibility: "read_only"
+  impact_level: "low"
+  requires_network: true
+  safety_tier: "safe_readonly"
+  requires_scope_flag: ""
+  dry_run_supported: true
+parameters:
+  target_host:
+    type: "string"
+    description: "Target web application host or IP"
+    default: "127.0.0.1"
+    required: false
+  target_port:
+    type: "integer"
+    description: "Target HTTP/HTTPS service port (Port 5432 is strictly forbidden)"
+    default: 8080
+    required: false
+  target_path:
+    type: "string"
+    description: "Optional endpoint path override"
+    default: "/api/v1/graphql"
+    required: false
+  api_prefix:
+    type: "string"
+    description: "Optional API prefix rewrite (e.g. /api/v1 -> /api)"
+    default: ""
+    required: false
+  use_tls:
+    type: "boolean"
+    description: "Enable TLS/HTTPS transport"
+    default: false
+    required: false
+  auth_token:
+    type: "string"
+    description: "Optional Bearer JWT/API token for authenticated requests"
+    default: ""
+    required: false
+cleanup:
+  mandatory: true
+  action_type: "in_situ"
+  description: "Executes LIFO canary state rollback if controlled mutation was used and securely zeros all session/token buffers."
+evidence_contract:
+  expected_keys:
+    - "target_host"
+    - "target_port"
+    - "target_path"
+    - "http_status"
+    - "verdict"
+    - "probe_id"
+    - "confidence_score"
+    - "remediation_ref"
+  sha256_hashing: true
+  fp_fn_calibrated: true
+execution:
+  engine: "native_c_probe"
+  symbol: "g_probe_weblogic_047_graphql_persisted_query_enforce"
+  source: "probe.c"

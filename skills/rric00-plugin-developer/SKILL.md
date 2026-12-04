@@ -1,57 +1,65 @@
 ---
 name: rric00-plugin-developer
-description: "Autonomous Rric00 security validation plugin developer skill. Guides AI models and developers in authoring deterministic, zero-residue MITRE ATT&CK validation plugins adhering to Schema Version 3.0 and the 5-phase Python SDK lifecycle without hallucinations."
+description: "Autonomous Ric0 security validation plugin developer skill. Guides AI models and developers in authoring deterministic, zero-residue MITRE ATT&CK and domain-family native C11 validation plugins adhering to Schema Version 3.1 and C11 SDK v4 (rico_probe_v4.h) without mocks or stubs."
 ---
 
-# 🛠️ Rric00 Plugin Developer (Eklenti Geliştirici Yeteneği)
+# Ric0 Plugin Developer
 
-> **Platform:** Evidence-Driven Security Validation Platform (Kanıta Dayalı Güvenlik Doğrulama Platformu)  
-> **Rol:** Otonom Eklenti Geliştirici ve Doğrulama Mühendisi  
-> **Bağlayıcı Kurallar:** [`GEMINI.md`](../../GEMINI.md) (Mühendislik Dürüstlüğü, Sıfır Kalıntı, Sıfır Uydurma API)
-
----
-
-## 1. Geliştirici Kimliği ve Misyonu
-
-Bu yetenek, AI modellerinin ve mühendislerin Rric00 platformu için kurumsal seviyede MITRE ATT&CK doğrulama eklentisi üretmesini sağlar. AI modellerinin en sık düştüğü hataları (olmayan SDK metotları çağırmak, Go parser'ın reddedeceği manifest alanları uydurmak) ortadan kaldırır.
-
-### Kesinlikle Yasak Olan Uydurma (Hallucinated) API ve Alanlar:
-- ❌ `self.register_file(...)` (Böyle bir metot YOKTUR)
-- ❌ `self.register_command(...)` (Böyle bir metot YOKTUR)
-- ❌ `telemetry_expectations` (Manifest şemasında böyle bir alan YOKTUR)
-- ❌ `agent_hooks` veya `execution_strategy` (Böyle bir alan YOKTUR)
+> **Platform:** Ric0 — Evidence-Driven Security Validation Platform  
+> **Role:** Autonomous Validation Probe & SDK Engineer  
+> **Binding Rules:** [`GEMINI.md`](../../GEMINI.md) (Engineering Honesty, Zero Residue, Fail-Closed HTTP Calibration, Zero Hallucinated APIs)
 
 ---
 
-## 2. Python SDK 5 Aşamalı Yaşam Döngüsü Sözleşmesi
+## 1. Mission & Prohibited Hallucinations
 
-Tüm eklentiler `SecurityValidationPlugin` temel sınıfından türetilmeli ve aşağıdaki 5 metodu eksiksiz uygulamalıdır:
+This skill guides AI agents and engineers in authoring deterministic, zero-residue MITRE ATT&CK and domain-family validation probes (`1,191` compiled pure C11 probes across `11` runner catalogs, plus Python SDK reference plugins).
 
+### Strictly Prohibited Hallucinated APIs & Manifest Fields
+- `self.register_file(...)` — Does **not** exist in `rico_validation_sdk`.
+- `self.register_command(...)` — Does **not** exist in `rico_validation_sdk`.
+- `telemetry_expectations` — Unsupported manifest key (rejected by Go YAML parser).
+- `agent_hooks` / `execution_strategy` — Unsupported manifest keys.
+
+---
+
+## 2. Five-Phase Deterministic Lifecycle Contract
+
+Every validation probe — whether authored in **Pure C11 (`plugins/sdk/c/include/rico_probe_v4.h`)** or the **Python Validation SDK (`rico_validation_sdk`)** — must implement all 5 lifecycle phases:
+
+```text
+  ┌─────────────────────┐
+  │ 1. pre_check()      │ ---> OS, privilege, target parameter & prerequisite check
+  └──────────┬──────────┘
+             │ (pass)
+  ┌──────────▼──────────┐
+  │ 2. execute()        │ ---> Atomic validation check (no persistence / no exploit)
+  └──────────┬──────────┘
+             │
+  ┌──────────▼──────────┐
+  │ 3. gather_evidence()│ ---> Structured evidence + 64-char hex SHA-256 digests
+  └──────────┬──────────┘
+             │
+  ┌──────────▼──────────┐
+  │ 4. cleanup()        │ ---> Idempotent LIFO rollback (runs even on failure)
+  └──────────┬──────────┘
+             │
+  ┌──────────▼──────────┐
+  │ 5. verify_zero_     │ ---> Programmatic audit confirming 0 files/procs/sockets left
+  │    residue()        │
+  └─────────────────────┘
 ```
-  ┌─────────────────┐
-  │ 1. pre_check()  │  ---> İşletim sistemi, yetki ve ikili bağımlılık kontrolü
-  └────────┬────────┘
-           │ (True)
-  ┌────────▼────────┐
-  │  2. execute()   │  ---> Atomik tekniğin icrası (PluginStatus.SUCCESS / FAILED)
-  └────────┬────────┘
-           │
-  ┌────────▼────────┐
-  │ 3. gather_      │  ---> Adli kanıtların toplanması ve SHA-256 hesaplanması
-  │    evidence()   │
-  └────────┬────────┘
-           │
-  ┌────────▼────────┐
-  │  4. cleanup()   │  ---> İki katmanlı geri alma (LIFO stack boşaltma)
-  └────────┬────────┘
-           │
-  ┌────────▼────────┐
-  │ 5. verify_zero_ │  ---> Sistemin tertemiz kaldığının teyidi (0 disk/süreç izi)
-  │    residue()    │
-  └─────────────────┘
-```
 
-### 2.1 Metot İmzaları ve İşlevleri
+### 2.1 Native C11 SDK v4 Contract (`rico_probe_v4.h`)
+
+- Link against `plugins/sdk/c/include/rico_probe_v4.h` with zero external runtime dependencies.
+- Allocate only within the bounded `memory_arena_t`; never leak heap memory under ASan/UBSan or Valgrind.
+- For HTTP/AppSec probes, strictly enforce [`GEMINI.md`](../../GEMINI.md) Section 7.3:
+  - Resolve routes dynamically via `rico_probe_resolve_http_path` (`target_path` and `api_prefix`) and reject CR/LF or control characters.
+  - Handle `HTTP 404` (`ENDPOINT_NOT_FOUND_404`), `HTTP 429` (`RATE_LIMITED_429`), and `HTTP 422` (`INVALID_ID_FORMAT_REJECTED_422`) explicitly before producing vulnerability verdicts.
+- Register new probes in the corresponding `runner/src/probe_catalog_*.inc` and `control-plane/internal/manifest/`.
+
+### 2.2 Python SDK Contract (`rico_validation_sdk`)
 
 ```python
 from typing import Any
@@ -62,80 +70,55 @@ from rico_validation_sdk import (
 )
 
 class MyValidationPlugin(SecurityValidationPlugin):
-    """Eklenti açıklaması ve MITRE ATT&CK eşleşmesi."""
+    """Validation plugin description and MITRE ATT&CK mapping."""
 
     def __init__(self, parameters: dict[str, Any] | None = None, timeout_seconds: int = 30):
         super().__init__(parameters=parameters, timeout_seconds=timeout_seconds)
 
     def validate_parameters(self) -> bool:
-        """(İsteğe bağlı) Parametre tiplerini ve sınırlarını doğrula."""
+        """Optionally validate runtime parameter types and bounds."""
         return True
 
     def pre_check(self) -> bool:
-        """
-        Gereksinimleri ve hedef ortamı kontrol eder.
-        Dönüş: True (uygun) veya False (icra edilmez).
-        """
+        """Verify target prerequisites; return True to proceed."""
         ...
 
     def execute(self) -> str:
-        """
-        Atomik tekniği icra eder.
-        Dönüş: PluginStatus.SUCCESS, PluginStatus.FAILED, veya PluginStatus.BLOCKED_BY_DEFENSE
-        """
+        """Execute atomic check; return PluginStatus.SUCCESS / FAILED / BLOCKED_BY_DEFENSE."""
         ...
 
     def gather_evidence(self) -> list[EvidenceArtifact]:
-        """
-        Toplanan adli kanıtları listeler. Her kanıtın sha256 alanı 64 karakter hex olmalıdır.
-        """
+        """Return forensic artifacts; each sha256 digest must be 64 hex chars."""
         ...
 
     def cleanup(self) -> bool:
-        """
-        Hedef sistemde yapılan geçici değişiklikleri geri alır.
-        Kesinlikle idempotent olmalıdır.
-        Dönüş: True (başarılı).
-        """
+        """Idempotently roll back all ephemeral changes; return True on success."""
         ...
 
     def verify_zero_residue(self) -> bool:
-        """
-        Sistemde herhangi bir artık (dosya, soket, süreç) kalmadığını doğrular.
-        Dönüş: True (sıfır kalıntı onaylandı).
-        """
+        """Verify zero leftover files, sockets, or child processes."""
         ...
 ```
 
 ---
 
-## 3. İki Katmanlı LIFO Temizlik Kancaları ve Sıfır Kalıntı Politikası
+## 3. Two-Layer LIFO Cleanup & Zero-Residue Guarantees
 
-Rric00 platformunda her eklenti **Zero-Residue Policy (Sıfır Kalıntı Politikası)** ile bağlanmıştır.
+### Layer 1: In-Situ LIFO Rollback Hooks (Python SDK)
 
-### 3.1 Katman 1: Python In-Situ LIFO Geri Alma (Rollback Hooks)
-Eklenti geçici bir dosya, port dinleyicisi veya işlem başlattığında bunu **anında** LIFO kancasına kaydetmelidir:
+Register rollback hooks immediately upon creating any ephemeral artifact:
 
 ```python
-# DOĞRU KULLANIM:
 self.cleanup_coordinator.register_hook(
     os.remove, temp_file_path, name=f"remove_temp_file_{temp_file_path}"
 )
-
-# Veya özel bir temizleme fonksiyonu:
-def _kill_subproc():
-    if proc.poll() is None:
-        proc.kill()
-        proc.wait(timeout=2)
-
-self.cleanup_coordinator.register_hook(_kill_subproc, name="terminate_canary_proc")
 ```
 
-> [!IMPORTANT]
-> `CleanupCoordinator` kancaları **LIFO (Last-In, First-Out / Son Giren İlk Çıkar)** mantığıyla işletir. Örneğin dosya oluşturulmadan önce açılan dizin kancası daha önce kaydedilmişse, önce dosya silinir, ardından dizin temizlenir.
+`CleanupCoordinator` executes registered hooks in **LIFO (Last-In, First-Out)** order, ensuring nested files are removed before parent temporary directories.
 
-### 3.2 Katman 2: OS Seviyesi C Ephemeral Runner HAL Temizliği
-Eğer Python süreci segfault veya beklenmeyen bir çökme yaşarsa, C Runner `plugin.yaml` içerisindeki `cleanup.cleanup_commands` listesini icra eder:
+### Layer 2: OS-Level C11 Ephemeral Runner HAL Cleanup
+
+Even on abrupt signals (`SIGINT`/`SIGTERM`), the C11 runner terminates child process groups, runs `cleanup`, wipes sensitive memory (`explicit_bzero` / `SecureZeroMemory`), and executes declared manifest `cleanup.cleanup_commands` where applicable:
 
 ```yaml
 cleanup:
@@ -148,22 +131,10 @@ cleanup:
 
 ---
 
-## 4. Sıfır Kalıntı Doğrulama Sözleşmesi (`verify_zero_residue`)
+## 4. Verification Gates
 
-`cleanup()` çağrıldıktan sonra `verify_zero_residue()` metodu devreye girer:
-1. Oluşturulan tüm geçici dosyaların diskte bulunmadığı teyit edilir (`os.path.exists == False`).
-2. Açılan tüm ağ soketlerinin kapandığı doğrulanır.
-3. Başlatılan alt süreçlerin öldüğü teyit edilir (`poll() is not None`).
-4. Eğer sistemde tek bir artık dosya dahi kalmışsa, metot `False` dönmeli ve `ValidationResult` içinde `system_residue_detected = True` olarak işaretlenmelidir.
+Before merging any new or modified probe:
 
----
-
-## 5. Çift Döngülü Doğrulama Şartı (Double-Cycle Idempotency Gate)
-
-Yeni yazılan veya güncellenen bir eklenti, mevcut 69 eklentilik katalogla birlikte iki kez art arda test edilir:
-```bash
-pytest -v plugins/tests/test_all_plugins.py
-```
-- **Kabul Eşiği:** 69 eklenti × 2 döngü = **138 testin tamamı başarılı** (`138 passed`) olmalıdır.
-- İlk çalıştırmanın ardından ikinci çalıştırmada herhangi bir durum kirliliği (state residue / pollution) veya kilitlenme oluşmamalıdır.
-
+1. **Manifest Validation:** `./bin/rico plugin validate <path/to/plugin.yaml>` and `skills/rric00-plugin-developer/scripts/validate_plugin_manifest.py`.
+2. **Double-Cycle Idempotency:** Execute the probe twice consecutively and confirm `cleanup_success == True` and `system_residue_detected == False` on both cycles.
+3. **C11 Memory Safety & Static Analysis:** Verify zero warnings/leaks under `make -C runner test_asan_strict`, `cppcheck`, and `clang-tidy`.

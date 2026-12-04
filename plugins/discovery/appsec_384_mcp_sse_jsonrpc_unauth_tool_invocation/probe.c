@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_384_mcp_sse_jsonrpc_unauth_tool_invocation_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -37,6 +37,12 @@ static int probe_appsec_384_mcp_sse_jsonrpc_unauth_tool_invocation_execute(rico_
         if (p > 0 && p <= 65535) target_port = (int)p;
         int64_t t = rico_probe_param_get_int(ctx->params_json, "timeout_sec", 4);
         if (t > 0 && t <= 30) timeout_sec = (int)t;
+    }
+
+    if (target_port == 5432) {
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden PostgreSQL port 5432 rejected fail-closed");
+        rico_probe_set_telemetry(ctx, "{\"target_port\":5432,\"verdict\":\"SCOPE_VIOLATION\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}");
+        return RICO_PROBE_OK;
     }
 
     if (rico_probe_resolve_http_path(ctx->params_json, "/mcp", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
@@ -101,7 +107,9 @@ static int probe_appsec_384_mcp_sse_jsonrpc_unauth_tool_invocation_execute(rico_
     }
     rico_probe_secure_zero(&resp, sizeof(resp));
 
+    char esc_host[256];
     char esc_path[768];
+    rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
     char telemetry[1536];
@@ -109,12 +117,13 @@ static int probe_appsec_384_mcp_sse_jsonrpc_unauth_tool_invocation_execute(rico_
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"http_status\":%d,\"verdict\":\"%s\","
              "\"probe_id\":\"plugin-appsec-384-mcp_sse_jsonrpc_unauth_tool_invocation\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, esc_path, http_status, verdict);
+             esc_host, target_port, esc_path, http_status, verdict);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Remote HTTP/SSE MCP Server Unauthenticated JSON-RPC tools/list Exposure Audit evaluated: %s", verdict);
     rico_probe_secure_zero(telemetry, sizeof(telemetry));
     rico_probe_secure_zero(esc_path, sizeof(esc_path));
+    rico_probe_secure_zero(esc_host, sizeof(esc_host));
     return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
 }
 

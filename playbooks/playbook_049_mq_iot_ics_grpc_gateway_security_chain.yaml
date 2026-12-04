@@ -1,0 +1,56 @@
+schema_version: "1.0"
+playbook_id: "playbook_049"
+name: "Mesaj Kuyruğu, Endüstriyel/IoT & gRPC Ağ Geçidi Güvenlik Zinciri"
+wave: "Dalga 4 (Faz 26)"
+domain_family: "proto"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "mqtt_wildcard_auth"
+    probe_id: "proto_005"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "coap_discovery_dtls"
+    depends_on: ["mqtt_wildcard_auth"]
+    when: "nodes.mqtt_wildcard_auth.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_006"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "modbus_readonly_acl"
+    depends_on: ["coap_discovery_dtls"]
+    when: "nodes.coap_discovery_dtls.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_007"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "opcua_sec_none"
+    depends_on: ["modbus_readonly_acl"]
+    when: "nodes.modbus_readonly_acl.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_008"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "kafka_sasl_ssl"
+    depends_on: ["opcua_sec_none"]
+    when: "nodes.opcua_sec_none.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_027"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "amqp_guest_tls"
+    depends_on: ["kafka_sasl_ssl"]
+    when: "nodes.kafka_sasl_ssl.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_028"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "grpc_reflection_mtls"
+    depends_on: ["amqp_guest_tls"]
+    when: "nodes.amqp_guest_tls.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "proto_029"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"

@@ -1,0 +1,35 @@
+schema_version: "1.0"
+playbook_id: "playbook_026"
+name: "LAPS Encryption/ACL, Fine-Grained PSO & Legacy Account Hygiene Audit"
+wave: "Dalga 2A (Faz 23)"
+domain_family: "ad"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "laps_acl"
+    probe_id: "ad_030"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "pso_lockout"
+    depends_on: ["laps_acl"]
+    when: "nodes.laps_acl.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_031"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "uac_pwd_notreqd"
+    depends_on: ["pso_lockout"]
+    when: "nodes.pso_lockout.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_032"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "pre2000_group"
+    depends_on: ["uac_pwd_notreqd"]
+    when: "nodes.uac_pwd_notreqd.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_033"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"

@@ -268,7 +268,7 @@ func handlePluginInfo(ctx context.Context, s *Server, args map[string]any) (*Cal
 	supportedParams := map[string]any{
 		"target_host": map[string]any{"type": "string", "default": "127.0.0.1"},
 	}
-	if strings.HasPrefix(catalogKey, "plugin-appsec-") {
+	if strings.HasPrefix(catalogKey, "plugin-appsec-") || strings.HasPrefix(catalogKey, "plugin-weblogic-") || strings.HasPrefix(catalogKey, "plugin-client-") || strings.HasPrefix(catalogKey, "plugin-ad-") || strings.HasPrefix(catalogKey, "plugin-net-") || strings.HasPrefix(catalogKey, "plugin-cloud-") || strings.HasPrefix(catalogKey, "plugin-k8s-") || strings.HasPrefix(catalogKey, "plugin-cicd-") || strings.HasPrefix(catalogKey, "plugin-proto-") {
 		supportedParams["target_port"] = map[string]any{"type": "integer", "default": 80}
 		if catalogKey != "plugin-appsec-084-grpc_h2c_cleartext" {
 			supportedParams["target_path"] = map[string]any{"type": "string", "description": "Optional HTTP request path override (preserves default query parameters if omitted)"}
@@ -425,12 +425,12 @@ func handlePluginValidate(ctx context.Context, s *Server, args map[string]any) (
 			})
 		}
 
-		// Check for forbidden anti-patterns
-		forbiddenPatterns := []string{
-			"system(", "popen(", "execvp(", "/bin/sh",
+		// Check for forbidden anti-patterns (shell/process invocation calls, avoiding false positives on path-audit constants like "/usr/bin/shred" or read-only token tables)
+		forbiddenCallPatterns := []string{
+			"system(", "popen(", "execvp(", "execl(", "execv(", "execve(", "execlp(", "posix_spawn(",
 		}
 		foundForbidden := []string{}
-		for _, p := range forbiddenPatterns {
+		for _, p := range forbiddenCallPatterns {
 			if strings.Contains(cSource, p) {
 				foundForbidden = append(foundForbidden, p)
 			}

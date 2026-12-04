@@ -37,6 +37,96 @@ bool rico_v4_classify_fail_closed_http(
     size_t verdict_cap
 );
 
+/**
+ * Checks an HTTP 2xx response body for positive control-gap acceptance
+ * indicators (probe-specific key or explicit control_gap:true marker)
+ * while rejecting explicit enforcement/error markers.
+ */
+bool rico_v4_has_acceptance_indicator(
+    const char *resp_buf,
+    const char *probe_specific_key
+);
+
+/**
+ * Returns true if the caller supplied any real authentication context
+ * (auth_token, auth_token_b, auth_header, cookie, cookie_b) in params_json.
+ */
+bool rico_v4_has_caller_auth(const char *params_json);
+
+/** Portable byte-needle finder (zero GNU memmem dependency for MinGW/C11). */
+const uint8_t *rico_v4_find_bytes(
+    const uint8_t *haystack,
+    size_t hay_len,
+    const uint8_t *needle,
+    size_t ndl_len
+);
+
+/** Case-insensitive HTTP response header presence check (searches header block only). */
+bool rico_v4_has_header_ci(
+    const char *resp_buf,
+    const char *header_name
+);
+
+/** Case-insensitive HTTP header value substring check (searches named header line(s)). */
+bool rico_v4_header_contains_ci(
+    const char *resp_buf,
+    const char *header_name,
+    const char *substr
+);
+
+/** Case-sensitive substring search for any candidate needle in response buffer. */
+bool rico_v4_body_contains_any(
+    const char *resp_buf,
+    const char *const needles[],
+    size_t count
+);
+
+/** Returns pointer to HTTP response body (after header CRLFCRLF) or start if headers absent. */
+const char *rico_v4_http_body(const char *resp_buf);
+
+/** True if response body indicates a domain/application-level rejection or error. */
+bool rico_v4_body_is_rejection(const char *resp_buf);
+
+/** Extracts a JSON string value for exact key from HTTP response body. */
+bool rico_v4_json_get_str(
+    const char *resp_buf,
+    const char *key,
+    char *out,
+    size_t out_cap
+);
+
+/** Extracts a numeric JSON value for exact key from HTTP response body. */
+bool rico_v4_json_get_double(
+    const char *resp_buf,
+    const char *key,
+    double *out_val
+);
+
+/** True if HTTP response body contains exact JSON key with boolean true/false value. */
+bool rico_v4_json_has_kv_bool(
+    const char *resp_buf,
+    const char *key,
+    bool expected
+);
+
+/** Extracts the trimmed value of the first matching HTTP response header. */
+bool rico_v4_header_extract(
+    const char *resp_buf,
+    const char *header_name,
+    char *out,
+    size_t out_cap
+);
+
+/** Real HTTP proxy CONNECT probe (RFC 9110) against host:port -> dest_host:dest_port. */
+int rico_v4_http_connect_audit(
+    const char *proxy_host,
+    int proxy_port,
+    const char *dest_host,
+    int dest_port,
+    uint32_t timeout_ms,
+    rico_probe_http_response_t *out_resp
+);
+
 /* ============================================================================
  * MODULE 1: STATEFUL HTTP SESSION & CSRF JAR (v4/rico_http_session.c)
  * ============================================================================ */
@@ -113,6 +203,10 @@ typedef struct {
     int statuses[RICO_V4_MAX_MATRIX_ROLES][RICO_V4_MAX_MATRIX_ENDPOINTS];
     bool gap_detected;
     bool fail_closed_triggered;
+    bool has_caller_auth;
+    bool auth_bypass_detected;
+    bool all_roles_unauth_401;
+    char sample_body[512];
     char verdict[64];
     char summary[256];
 } rico_authz_matrix_result_t;
@@ -125,6 +219,18 @@ int rico_authz_matrix_run(
     const rico_authz_role_t roles[RICO_V4_MAX_MATRIX_ROLES],
     const char *const endpoints[],
     size_t endpoint_count,
+    rico_authz_matrix_result_t *out_res
+);
+
+int rico_authz_matrix_run_with_key(
+    const char *target_host,
+    int target_port,
+    bool use_tls,
+    uint32_t timeout_sec,
+    const rico_authz_role_t roles[RICO_V4_MAX_MATRIX_ROLES],
+    const char *const endpoints[],
+    size_t endpoint_count,
+    const char *probe_specific_key,
     rico_authz_matrix_result_t *out_res
 );
 
@@ -153,6 +259,10 @@ typedef struct {
     bool signing_required;
     bool epa_enforced;
     bool anonymous_allowed;
+    size_t sd_len;
+    uint8_t sd_bytes[512];
+    bool has_attr_value;
+    char matched_attr[256];
     char root_dse_nc[256];
     char diagnostic_msg[256];
 } rico_ldap_audit_result_t;
@@ -325,6 +435,44 @@ int rico_http3_quic_probe(
     bool *quic_replied_out
 );
 
+int rico_tls_probe_alpn(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    const char *alpn_proto,
+    bool *alpn_negotiated_out,
+    bool *tls_ok_out
+);
+
+int rico_mqtt_probe_unauth(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    bool *connack_ok_out
+);
+
+int rico_coap_probe_wellknown(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    bool *replied_out
+);
+
+int rico_modbus_probe_fc03(
+    const char *host,
+    int port,
+    uint8_t unit_id,
+    uint32_t timeout_ms,
+    bool *fc03_ok_out
+);
+
+int rico_opcua_probe_hello(
+    const char *host,
+    int port,
+    uint32_t timeout_ms,
+    bool *ack_ok_out
+);
+
 /* ============================================================================
  * MODULE 7: CLOUD SigV4 / OAuth2 / K8s API HELPER (v4/rico_cloud_k8s.c)
  * ============================================================================ */
@@ -338,6 +486,20 @@ int rico_aws_sigv4_sign(
     const char *method,
     const char *canonical_uri,
     const char *canonical_query,
+    const char *payload_sha256_hex,
+    char *auth_header_out,
+    size_t auth_cap
+);
+
+/** Splits full_path ("/uri?query") at '?' and signs canonical URI + query via rico_aws_sigv4_sign. */
+int rico_aws_sigv4_sign_url_path(
+    const char *access_key,
+    const char *secret_key,
+    const char *region,
+    const char *service,
+    const char *amz_date,
+    const char *method,
+    const char *full_path,
     const char *payload_sha256_hex,
     char *auth_header_out,
     size_t auth_cap
@@ -417,6 +579,15 @@ int rico_multipart_build(
     size_t *out_len
 );
 
+/** Builds a POSIX ustar TAR archive (1024+512 bytes) containing a symlink entry (typeflag='2'). */
+int rico_tar_build_symlink_canary(
+    const char *link_name,
+    const char *link_target,
+    uint8_t *out_tar,
+    size_t out_cap,
+    size_t *out_len
+);
+
 int rico_pe_elf_audit(
     const uint8_t *bin_buf,
     size_t bin_len,
@@ -469,6 +640,105 @@ int rico_oast_poll_cp(
     uint32_t timeout_sec,
     bool *interaction_observed_out
 );
+
+/* ============================================================================
+ * MODULE 10: PURE-C11 TLS 1.3 STATIC TRANSPORT (v4/rico_tls13_static.c)
+ * ============================================================================ */
+
+typedef struct {
+    uint32_t state[8];
+    uint64_t count;
+    uint8_t buf[64];
+} rico_v4_sha256_ctx_t;
+
+void rico_v4_sha256_init(rico_v4_sha256_ctx_t *ctx);
+
+void rico_v4_sha256_update(
+    rico_v4_sha256_ctx_t *ctx,
+    const uint8_t *data,
+    size_t len
+);
+
+void rico_v4_sha256_final(
+    rico_v4_sha256_ctx_t *ctx,
+    uint8_t digest[32]
+);
+
+void rico_v4_sha256(
+    const uint8_t *data,
+    size_t len,
+    uint8_t digest[32]
+);
+
+void rico_v4_hmac_sha256(
+    const uint8_t *key,
+    size_t key_len,
+    const uint8_t *msg,
+    size_t msg_len,
+    uint8_t out[32]
+);
+
+typedef struct {
+    int sock;
+    bool handshake_ok;
+    bool closed;
+    uint8_t c_ap_key[32];
+    uint8_t c_ap_iv[12];
+    uint64_t c_ap_seq;
+    uint8_t s_ap_key[32];
+    uint8_t s_ap_iv[12];
+    uint64_t s_ap_seq;
+    char selected_alpn[64];
+    uint8_t rx_buf[16640];
+    size_t rx_off;
+    size_t rx_len;
+} rico_v4_tls13_conn_t;
+
+int rico_v4_tls13_connect(
+    int sock,
+    const char *server_name,
+    const uint8_t *alpn_wire,
+    size_t alpn_len,
+    rico_v4_tls13_conn_t *conn,
+    char *err_out,
+    size_t err_cap
+);
+
+int rico_v4_tls13_write(
+    rico_v4_tls13_conn_t *conn,
+    const uint8_t *data,
+    size_t len
+);
+
+int rico_v4_tls13_read(
+    rico_v4_tls13_conn_t *conn,
+    uint8_t *out,
+    size_t out_cap
+);
+
+void rico_v4_tls13_close(rico_v4_tls13_conn_t *conn);
+
+int rico_v4_tls13_http_exchange(
+    int sock,
+    const char *target_host,
+    const char *http_req,
+    size_t req_len,
+    rico_probe_http_response_t *out_resp
+);
+
+void *rico_v4_tls13_open_handle(
+    int sock,
+    const char *server_name,
+    const uint8_t *alpn_wire,
+    size_t alpn_len,
+    char *alpn_out,
+    size_t alpn_cap,
+    char *err_out,
+    size_t err_cap
+);
+int rico_v4_tls13_handle_write(void *handle, const void *buf, int len);
+int rico_v4_tls13_handle_read(void *handle, void *buf, int len);
+void rico_v4_tls13_handle_free(void *handle);
 
 #ifdef __cplusplus
 }

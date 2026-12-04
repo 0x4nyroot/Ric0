@@ -1,0 +1,49 @@
+schema_version: "1.0"
+playbook_id: "playbook_032"
+name: "Remote Access & OOB Management Hardening (SSH + RDP NLA + VNC + IPMI + IKEv2)"
+wave: "Dalga 2B (Faz 24)"
+domain_family: "net"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "ssh_ciphers"
+    probe_id: "net_010"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "ssh_auth_methods"
+    depends_on: ["ssh_ciphers"]
+    when: "nodes.ssh_ciphers.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_011"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "rdp_nla_tls"
+    depends_on: ["ssh_auth_methods"]
+    when: "nodes.ssh_auth_methods.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_012"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "vnc_auth_tls"
+    depends_on: ["rdp_nla_tls"]
+    when: "nodes.rdp_nla_tls.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_013"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "ipmi_cipher0"
+    depends_on: ["vnc_auth_tls"]
+    when: "nodes.vnc_auth_tls.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_031"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "ikev2_transforms"
+    depends_on: ["ipmi_cipher0"]
+    when: "nodes.ipmi_cipher0.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_032"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"

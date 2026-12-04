@@ -7,13 +7,18 @@ import (
 )
 
 func TestLoadConfigFromEnv_Defaults(t *testing.T) {
-	// Clean environment
-	os.Unsetenv("RICO_DB_HOST")
-	os.Unsetenv("RICO_DB_PORT")
-	os.Unsetenv("RICO_DB_NAME")
-	os.Unsetenv("RICO_DB_USER")
-	os.Unsetenv("RICO_DB_PASSWORD")
-	os.Unsetenv("RICO_DB_SSLMODE")
+	// Clean environment while preserving outer RICO_DB_* values for subsequent tests
+	for _, k := range []string{
+		"RICO_DB_HOST",
+		"RICO_DB_PORT",
+		"RICO_DB_NAME",
+		"RICO_DB_USER",
+		"RICO_DB_PASSWORD",
+		"RICO_DB_SSLMODE",
+	} {
+		t.Setenv(k, "")
+		_ = os.Unsetenv(k)
+	}
 
 	cfg, err := LoadConfigFromEnv()
 	if err != nil {

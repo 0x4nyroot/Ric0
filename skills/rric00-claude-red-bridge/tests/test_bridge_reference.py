@@ -1,6 +1,6 @@
 import os
 
-CANONICAL_CLAUDE_RED_PATH = "/home/mehmet/.gemini/config/skills/claude-red"
+CANONICAL_CLAUDE_RED_PATH = os.path.expanduser("~/.gemini/config/skills/claude-red")
 
 
 def resolve_claude_red_path() -> str:
@@ -35,10 +35,10 @@ def test_bridge_skill_md_references_canonical_path():
 
     assert "claude-red" in content
     assert "78" in content
-    assert "Aksiyom 1" in content
-    assert "Aksiyom 2" in content
-    assert "Aksiyom 3" in content
-    assert "Aksiyom 4" in content
+    assert "Axiom 1" in content
+    assert "Axiom 2" in content
+    assert "Axiom 3" in content
+    assert "Axiom 4" in content
 
 
 def test_reference_directory_graceful_fallback(tmp_path):

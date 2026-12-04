@@ -340,14 +340,114 @@ func TestWazuhProvider_LiveIntegration(t *testing.T) {
 		t.Skip("RICO_LIVE_WAZUH_URL not set; skipping live Wazuh API integration test")
 	}
 	provider, err := NewWazuhProvider(WazuhConfig{
-		BaseURL:  baseURL,
-		Username: os.Getenv("RICO_LIVE_WAZUH_USER"),
-		Password: os.Getenv("RICO_LIVE_WAZUH_PASSWORD"),
+		BaseURL:            baseURL,
+		AlertsURL:          os.Getenv("RICO_LIVE_WAZUH_ALERTS_URL"),
+		IndexerURL:         os.Getenv("RICO_LIVE_WAZUH_INDEXER_URL"),
+		Username:           os.Getenv("RICO_LIVE_WAZUH_USER"),
+		Password:           os.Getenv("RICO_LIVE_WAZUH_PASSWORD"),
+		InsecureSkipVerify: envBool("RICO_WAZUH_INSECURE_TLS", true),
 	})
 	if err != nil {
 		t.Fatalf("NewWazuhProvider failed: %v", err)
 	}
 	if err := provider.Ping(context.Background()); err != nil {
 		t.Fatalf("live Wazuh Ping failed: %v", err)
+	}
+}
+
+func TestWazuhProvider_AlertsURLAndIndexerURL_Wazuh4x(t *testing.T) {
+	mgrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/security/user/authenticate":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"token":"mgr_jwt"},"error":0}`))
+		case "/alerts":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"detail":"Not Found"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mgrSrv.Close()
+
+	// 1. Direct manager /alerts 404 fails closed with actionable error
+	prov404, err := NewWazuhProvider(WazuhConfig{BaseURL: mgrSrv.URL, Username: "u", Password: "p"})
+	if err != nil {
+		t.Fatalf("NewWazuhProvider: %v", err)
+	}
+	if _, err := prov404.QueryDetections(context.Background(), DetectionQuery{RunID: "r1", TechniqueID: "T1082", StartTime: time.Now().Add(-time.Minute)}); err == nil {
+		t.Fatal("expected 404 on Wazuh 4.x /alerts without AlertsURL/IndexerURL to fail closed")
+	}
+
+	// 2. AlertsURL path with Wazuh 4.x +0000 timestamp
+	alertsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/alerts" {
+			http.NotFound(w, r)
+			return
+		}
+		ts := time.Now().UTC().Format("2006-01-02T15:04:05.000-0700")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"affected_items": []map[string]any{{
+					"id":        "1733179000.1234",
+					"timestamp": ts,
+					"rule": map[string]any{
+						"id":          554,
+						"level":       7,
+						"description": "File added to the system.",
+						"mitre":       map[string]any{"id": []string{"T1505"}},
+					},
+					"agent": map[string]any{"id": "001", "name": "rico-target-linux-standard", "ip": "172.38.0.9"},
+				}},
+			},
+		})
+	}))
+	defer alertsSrv.Close()
+
+	provAlerts, err := NewWazuhProvider(WazuhConfig{BaseURL: mgrSrv.URL, AlertsURL: alertsSrv.URL, Username: "u", Password: "p"})
+	if err != nil {
+		t.Fatalf("NewWazuhProvider alerts: %v", err)
+	}
+	recs, err := provAlerts.QueryDetections(context.Background(), DetectionQuery{RunID: "r2", TechniqueID: "T1505", StartTime: time.Now().Add(-time.Minute)})
+	if err != nil || len(recs) != 1 || recs[0].AlertID != "1733179000.1234" {
+		t.Fatalf("expected 1 alert via AlertsURL, got recs=%+v err=%v", recs, err)
+	}
+
+	// 3. IndexerURL OpenSearch _search path
+	idxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/wazuh-alerts-*/_search" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"hits": map[string]any{
+				"hits": []map[string]any{{
+					"_id": "idx-1",
+					"_source": map[string]any{
+						"id":        "idx-alert-1",
+						"timestamp": time.Now().UTC().Format("2006-01-02T15:04:05.000-0700"),
+						"rule": map[string]any{
+							"id":          550,
+							"level":       10,
+							"description": "Integrity checksum changed.",
+							"mitre":       map[string]any{"id": []string{"T1565"}},
+						},
+						"agent": map[string]any{"id": "001", "name": "linux-std", "ip": "172.38.0.9"},
+					},
+				}},
+			},
+		})
+	}))
+	defer idxSrv.Close()
+
+	provIdx, err := NewWazuhProvider(WazuhConfig{BaseURL: mgrSrv.URL, IndexerURL: idxSrv.URL, Username: "u", Password: "p"})
+	if err != nil {
+		t.Fatalf("NewWazuhProvider indexer: %v", err)
+	}
+	idxRecs, err := provIdx.QueryDetections(context.Background(), DetectionQuery{RunID: "r3", TechniqueID: "T1565", StartTime: time.Now().Add(-time.Minute)})
+	if err != nil || len(idxRecs) != 1 || idxRecs[0].AlertID != "idx-alert-1" {
+		t.Fatalf("expected 1 alert via IndexerURL, got recs=%+v err=%v", idxRecs, err)
 	}
 }

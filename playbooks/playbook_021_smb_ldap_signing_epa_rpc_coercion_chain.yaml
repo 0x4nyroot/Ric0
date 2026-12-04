@@ -1,0 +1,56 @@
+schema_version: "1.0"
+playbook_id: "playbook_021"
+name: "SMB/LDAP Signing, EPA/MIC Enforcement & RPC Coercion Filter Chain"
+wave: "Dalga 2A (Faz 23)"
+domain_family: "ad"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "smb2_signing"
+    probe_id: "ad_040"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "ldap_signing"
+    depends_on: ["smb2_signing"]
+    when: "nodes.smb2_signing.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_002"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "ldaps_epa"
+    depends_on: ["ldap_signing"]
+    when: "nodes.ldap_signing.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_003"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "ntlm_mic_epa"
+    depends_on: ["ldaps_epa"]
+    when: "nodes.ldaps_epa.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_045"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "rpc_efsrpc"
+    depends_on: ["ntlm_mic_epa"]
+    when: "nodes.ntlm_mic_epa.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_046"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "rpc_spoolss"
+    depends_on: ["rpc_efsrpc"]
+    when: "nodes.rpc_efsrpc.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_047"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "rpc_dfsnm"
+    depends_on: ["rpc_spoolss"]
+    when: "nodes.rpc_spoolss.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_048"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"

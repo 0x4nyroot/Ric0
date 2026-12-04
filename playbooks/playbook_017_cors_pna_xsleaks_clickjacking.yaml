@@ -1,0 +1,29 @@
+schema_version: "1.0"
+playbook_id: "playbook_017"
+name: "CORS Credentials Reflection, Private Network Access, XS-Leaks CORP and Frame-Ancestors"
+wave: "Dalga 1B (Faz 22)"
+domain_family: "client"
+safety_tier: "safe_readonly"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "cors_cred"
+    probe_id: "client_020"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: \"{{scope.target_port}}\"
+  - id: "cors_pna"
+    depends_on: ["cors_cred"]
+    probe_id: "client_021"
+    params:
+      target_path: "/api/v1/internal/status"
+  - id: "xs_leaks_corp"
+    depends_on: ["cors_pna"]
+    probe_id: "client_023"
+    params:
+      target_path: "/api/v1/search?q=canary"
+  - id: "frame_ancestors"
+    depends_on: ["xs_leaks_corp"]
+    probe_id: "client_018"
+    params:
+      target_path: "/account/settings"

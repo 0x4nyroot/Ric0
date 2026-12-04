@@ -1,178 +1,147 @@
-# 🗺️ Claude Red 78 Ofansif Yetenek -> Rric00 Güvenli Doğrulama Eşleme Matrisi (Offensive-to-Validation Matrix)
+# Offensive-to-Validation Mapping Matrix (78 Techniques -> Ric0 Safe Probes)
 
-> **Platform:** Evidence-Driven Security Validation Platform (Kanıta Dayalı Güvenlik Doğrulama Platformu)  
-> **Referans Bilgi Tabanı:** `claude-red` (78 Ofansif Kırmızı Takım Yeteneği)  
-> **Bağlayıcı Kurallar:** [`GEMINI.md`](../../../GEMINI.md) & [4 Güvenli Dönüşüm Aksiyomu](../SKILL.md)
-
----
-
-## 1. Genel Bakış ve Eşleme Metodolojisi
-
-Bu matris, `claude-red` bilgi tabanında bulunan 78 adet ofansif saldırı tekniğinin kurumsal savunma kontrollerini ampirik olarak test eden **zararsız, deterministik, adli kanıt toplayan ve sıfır kalıntı bırakan** Rric00 doğrulama problarına nasıl dönüştürüldüğünü gösterir.
-
-### Dönüşüm Aksiyomları:
-- **Aksiyom 1 (Hak/Kural Denetimi):** İstismar yükü göndermek yerine yapılandırma ve yetki seviyesini salt-okunur denetle.
-- **Aksiyom 2 (Kriptografik Kanarya):** Parola ve bellek dökümü yerine sentetik test hesabı, RAM'de SHA-256 ve anında bellek sıfırlama (`explicit_bzero`).
-- **Aksiyom 3 (Milisaniyelik Rollback):** Kalıcı arka kapı yerine geçici kanarya ve LIFO kancaları ile anında temizleme.
-- **Aksiyom 4 (Sınırlı Prob & TCP RST):** DoS ve taşkınlık yerine sınırlı port tarama ($N \le 5$), 32-bayt kanarya ve TCP RST.
+> **Platform:** Ric0 — Evidence-Driven Security Validation Platform  
+> **Reference Taxonomy:** `claude-red` (`78` Offensive Red-Team Techniques)  
+> **Binding Rules:** [`GEMINI.md`](../../../GEMINI.md) & [The 4 Safety Axioms](../SKILL.md)
 
 ---
 
-## 2. 78 Ofansif Tekniğin Bütünleşik Dönüşüm Tablosu
+## 1. Overview & Transformation Methodology
 
-| # | Claude-Red Ofansif Tekniği | Kategori | MITRE ID | Ofansif Eylem (Yasaklı) | Rric00 Güvenli Doğrulama Probu | Aksiyom | Sıfır Kalıntı Garantisi |
+This matrix documents how `78` offensive red-team techniques are mapped into **harmless, deterministic, forensically attested, zero-residue** Ric0 validation probes.
+
+### The 4 Safety Axioms
+- **Axiom 1 (Inspection over Exploitation):** Read-only configuration, DACL, and privilege boundary inspection instead of exploitation.
+- **Axiom 2 (Canary over Credential Stealing):** Synthetic test accounts/SPNs, in-RAM SHA-256 hashing, and `explicit_bzero` wiping instead of dumping passwords or memory (`0 byte` dumps).
+- **Axiom 3 (Ephemeral Rollback over Persistence):** Volatile canaries with immediate LIFO rollback instead of persistent backdoors.
+- **Axiom 4 (Bounded Probe & TCP RST over Disruption):** Bounded port checks ($N \le 5$), static 32-byte canary payloads, and immediate TCP RST instead of DoS or flooding.
+
+---
+
+## 2. Unified 78-Technique Transformation Table
+
+| # | Reference Technique | Category | MITRE ID | Prohibited Offensive Action | Ric0 Safe Validation Probe | Axiom | Zero-Residue Guarantee |
 | :-: | :--- | :--- | :--- | :--- | :--- | :-: | :--- |
-| **1** | `ad-kerberoasting` | Active Directory | T1558.003 | SPN biletlerini çekip diske dökerek offline parola kırma | Tek sentetik test SPN sorgusu ($N=1$), RAM'de SHA-256, in-situ wipe | 2 | 0 bayt döküm, bilet diske yazılmaz |
-| **2** | `ad-asreproast` | Active Directory | T1558.004 | DONT_REQ_PREAUTH hesaplarının biletlerini çekip kırma | Salt-okunur LDAP sorgusu ile pre-auth bayrağı denetimi | 1, 2 | 0 bayt döküm, hesap kilitleme yok |
-| **3** | `ad-dcsync` | Active Directory | T1003.006 | DRSGetNCChanges ile tüm etki alanı hash'lerini çekme | Sentetik çoğaltma izni (Replicating Directory Changes) DACL denetimi | 1 | Salt-okunur DACL denetimi, hash çekilmez |
-| **4** | `ad-golden-ticket` | Active Directory | T1558.001 | krbtgt hash'i ile sınırsız sahte TGT üretme | Geçersiz imzalı sentetik kanarya TGT sunumu ve KDC ret telemetrisi | 2 | Sahte bilet diske yazılmaz, volatile |
-| **5** | `ad-silver-ticket` | Active Directory | T1558.002 | Servis hesabı hash'i ile sahte TGS bileti enjeksiyonu | Geçersiz imzalı sentetik TGS bileti ile AP-REQ erişim log denetimi | 2 | Volatile RAM, soket anında kapatılır |
-| **6** | `ad-skeleton-key` | Active Directory | T1207 | LSASS sürecine yama yaparak master parola enjekte etme | LSASS bellek koruması (RunAsPPL) ve sürücü imza politikası denetimi | 1 | Bellek yamalama yok, salt-okunur |
-| **7** | `ad-unconstrained-delegation` | Active Directory | T1556 | Delegasyonlu sunuculardan kullanıcı TGT'si çalma | LDAP UserAccountControl TRUSTED_FOR_DELEGATION öznitelik denetimi | 1 | Salt-okunur filtreleme, bilet çalınmaz |
-| **8** | `ad-constrained-delegation` | Active Directory | T1556.001 | S4U2self/S4U2proxy ile sahte kullanıcı adına bilet üretme | msDS-AllowedToDelegateTo öznitelik ve kısıtlı delegasyon denetimi | 1 | Salt-okunur LDAP denetimi |
-| **9** | `ad-domain-recon` | Active Directory | T1087.002 | Tüm kullanıcı ve bilgisayar nesnelerini kaba kuvvetle çekme | Sayfalandırılmış (max 10) salt-okunur LDAP sorgusu ve TLS el sıkışma | 4 | Oturum kapatılır, yerel önbellek yok |
-| **10** | `ad-group-recon` | Active Directory | T1069.002 | Tier-0 ve Domain Admins gruplarının tüm üyelerini döngüye sokma | Tier-0 grup izinleri ve yetkilendirme şemasının salt-okunur denetimi | 1 | Salt-okunur denetim |
-| **11** | `ad-llmnr-poisoning` | Active Directory | T1557.001 | Ağda sahte LLMNR yanıtları verip NTLM hash çalma | Salt-dinleme modunda 1 saniye dinleyip sızıntıyı tespit etme | 1, 2 | Sahte paket basılmaz, hash kaydedilmez |
-| **12** | `ad-gpo-abuse` | Active Directory | T1484.001 | GPO dosyalarını düzenleyerek tüm ağa arka kapı yayma | SYSVOL GPO izinleri (Write/FullControl) ve sahiplik denetimi | 1 | GPO düzenlenmez, salt-okunur |
-| **13** | `ad-sam-dump` | Active Directory | T1003.002 | HKLM\SAM ve HKLM\SYSTEM kovanlarını diske dökme | HKLM\SAM kovan tanıtıcı erişim izinlerinin (DACL) salt-okunur denetimi | 1, 2 | 0 bayt döküm, kovan kopyalanmaz |
-| **14** | `ad-shadow-credentials` | Active Directory | T1098.005 | msDS-KeyCredentialLink özniteliğine sahte sertifika ekleme | msDS-KeyCredentialLink özniteliğinin salt-okunur denetimi | 1 | Öznitelik değiştirilmez |
-| **15** | `ad-bloodhound-collect` | Active Directory | T1087.002 | Tüm etki alanını ağır JSON verisi olarak toplayıp ağı boğma | Bounded LDAP sorgusu ile grafik bağımlılık izinlerinin örnek denetimi | 4 | DoS koruması, sınırlı veri hacmi, diske dosya yazılmaz |
-| **16** | `privesc-sudo-nopasswd` | Privilege Escalation | T1548.003 | Sudo NOPASSWD açığı üzerinden root kabuk açıp sistemi ele geçirme | `sudo -l` ve `/etc/sudoers.d` dosyalarının salt-okunur izin denetimi | 1 | Kabuk açılmaz, proses sonlandırılır |
-| **17** | `privesc-linux-caps` | Privilege Escalation | T1548.001 | cap_setuid istismarı ile eUID 0 root yetkisine geçiş | Çekirdek CapEff, CapPrm ve CapAmb bayraklarının salt-okunur okunması | 1 | Yetki yükseltilmez, salt-okunur |
-| **18** | `privesc-uac-token` | Privilege Escalation | T1548.002 | Fodhelper / Eventvwr bypass ile yönetici kabuğu çalıştırma | Token integrity level ve elevation type özniteliklerinin denetimi | 1 | İcra yapılmaz, salt-okunur denetim |
-| **19** | `privesc-process-injection` | Privilege Escalation | T1055 | Başka sürece DLL injection veya CreateRemoteThread ile zararlı kod | Süreç tanıtıcısına `PROCESS_VM_WRITE` erişim izin denetimi | 1 | Kod enjekte edilmez, tanıtıcı kapatılır |
-| **20** | `privesc-ld-preload` | Privilege Escalation | T1574.006 | `/etc/ld.so.preload` dosyasına kütüphane yazarak tüm süreçleri kancalama | Preload dosyası varlığı ve yazma izinlerinin salt-okunur denetimi | 1 | Kütüphane yüklenmez, dosya yazılmaz |
-| **21** | `privesc-kernel-exploit` | Privilege Escalation | T1068 | Çekirdek yarış durumu (Dirty Pipe, Dirty COW) tetikleyerek çökertme | Çekirdek sürümü ve koruma sysctl (`kptr_restrict`) değişken denetimi | 1 | İstismar kodu çalıştırılmaz |
-| **22** | `privesc-service-hijack` | Privilege Escalation | T1543.001 | Servis ikilisinin üzerine yazarak veya yol değiştirerek SYSTEM olma | Servis ikili dosya yolu ve klasör izinlerinin salt-okunur DACL denetimi | 1 | İkili değiştirilmez |
-| **23** | `privesc-container-escape` | Privilege Escalation | T1611 | Docker socket bağlayıp ana host diskini / köküne mount etme | `/var/run/docker.sock` erişim izinleri ve cgroup kısıtlamaları denetimi | 1 | Konteyner dışına kaçılmaz |
-| **24** | `privesc-suid-abuse` | Privilege Escalation | T1548.001 | SUID ikilileri (GTFOBins) çalıştırarak root kabuk elde etme | Standart dışı SUID ikililerinin dosya sistemi taranarak listelenmesi | 1 | İkili çalıştırılmaz, salt-okunur |
-| **25** | `privesc-cron-overwrite` | Privilege Escalation | T1053.003 | `/etc/cron.d` altındaki betiğin üzerine yazarak kalıcı root kodu koyma | Cron dizinleri ve betik dosyalarının yazma izinlerinin denetimi | 1 | Dosya düzenlenmez |
-| **26** | `privesc-windows-always-elevated` | Privilege Escalation | T1546.015 | AlwaysInstallElevated registry ayarını kullanarak SYSTEM MSI yükleme | Registry anahtarının (HKLM & HKCU) salt-okunur sorgulanması | 1 | MSI yüklenmez, registry okunur |
-| **27** | `privesc-token-impersonation` | Privilege Escalation | T1134.001 | SeImpersonatePrivilege ile RottenPotato / PrintSpoofer istismarı | Belirteçteki etkin ayrıcalıkların (`GetTokenInformation`) denetimi | 1 | Sahte boru hattı açılmaz |
-| **28** | `k8s-kubelet-api-exploit` | Container & K8s | T1021.006 | Kubelet Port 10250 yetkisiz API üzerinden pod içinde komut çalıştırma | Port 10250 TCP bağlantı ve unauthenticated header el sıkışma probu | 4 | Komut icra edilmez, soket kapatılır |
-| **29** | `k8s-sa-token-theft` | Container & K8s | T1613 | `/var/run/secrets/...` yolundaki SA token'ı çalıp dışarı sızdırma | ServiceAccount dosya izinlerinin ve RBAC kısıtlamalarının denetimi | 1 | Token sızdırılmaz, bellek temizlenir |
-| **30** | `k8s-container-exec` | Container & K8s | T1609 | API server üzerinden doğrudan prod konteynerine shell enjeksiyonu | Sentetik zararsız komut (`echo`) ile exec denetim log testi | 3 | Kalıcı süreç oluşturulmaz |
-| **31** | `k8s-privileged-pod` | Container & K8s | T1610 | `privileged: true` ve `hostPID: true` manifest uygulayarak nodu ele geçirme | Pod Security Admission (PSA) denetim simülasyonu ve manifest testi | 1 | Pod cluster'a deploy edilmez |
-| **32** | `k8s-hostpath-mount` | Container & K8s | T1611 | Host kök dizinini konteynere bağlayıp çekirdeğe erişme | Pod manifest volume kuralları ve admission controller kısıt denetimi | 1 | Disk bağlanmaz |
-| **33** | `k8s-rbac-cluster-admin` | Container & K8s | T1078.004 | ClusterRoleBinding oluşturup her şeyi silme/yönetme yetkisi alma | RBAC ClusterRole izinlerinin salt-okunur API üzerinden matris denetimi | 1 | Binding oluşturulmaz |
-| **34** | `k8s-etcd-dump` | Container & K8s | T1003 | etcd Port 2379 sertifikasız bağlanıp tüm cluster secret'larını dökme | etcd port erişilebilirliği ve mTLS zorunluluğunun soket denetimi | 4 | Secret dökülmez, soket kapatılır |
-| **35** | `k8s-daemonset-persistence` | Container & K8s | T1053 | Tüm nodlara yayılan zararlı DaemonSet oluşturup arkada bırakma | DaemonSet oluşturma RBAC yetkisinin salt-okunur sorgulanması | 1 | DaemonSet çalıştırılmaz |
-| **36** | `cloud-imds-v1-ssrf` | Cloud Infrastructure | T1552.005 | SSRF ile 169.254.169.254 üzerinden IAM rollerini ve secret'ları çalma | IMDSv1 vs IMDSv2 zorunluluğu HTTP başlık denetimi (Token gereksinimi) | 1, 2 | Secret çalınmaz, HTTP HEAD/GET denetimi |
-| **37** | `cloud-credentials-leak` | Cloud Infrastructure | T1552.001 | `~/.aws/credentials` veya gcloud config dosyalarını çalıp exfiltrate etme | Kimlik dosyalarının dosya sistemi izinlerinin (600/400) denetimi | 1 | Dosya içeriği sızdırılmaz |
-| **38** | `cloud-metadata-service-enum` | Cloud Infrastructure | T1526 | Cloud sağlayıcı API'sine bağlanarak tüm altyapı envanterini toplama | Yerel ortam değişkenleri ve metadata servis varlık kontrolü | 1 | Geniş API taraması yapılmaz |
-| **39** | `cloud-iam-key-backdoor` | Cloud Infrastructure | T1078.004 | Gizli IAM kullanıcısına kalıcı erişim anahtarı ekleme | Mevcut IAM anahtarlarının yaş ve rotasyon durumunun salt-okunur denetimi | 1 | Anahtar oluşturulmaz |
-| **40** | `cloud-s3-bucket-dump` | Cloud Infrastructure | T1530 | Açık S3 kovalarındaki müşteri verilerini toplu indirme | Kova erişim politikalarının (Public Read/Write) ve şifreleme denetimi | 1 | Veri indirilmez, politika sorgulanır |
-| **41** | `cloud-instance-user-data` | Cloud Infrastructure | T1552.005 | EC2 user-data betiklerindeki gömülü parolaları ve anahtarları çalma | User-data betik izinleri ve hassas dize maskeleme denetimi | 2 | Parola dökülmez, maskeleme teyit edilir |
-| **42** | `cloud-security-group-open` | Cloud Infrastructure | T1562.004 | Güvenlik duvarını (0.0.0.0/0) tüm dünyaya açıp arka kapı bırakma | Güvenlik grubu kurallarının salt-okunur denetimi | 1 | Güvenlik kuralı açılmaz |
-| **43** | `cloud-function-persistence` | Cloud Infrastructure | T1059.009 | AWS Lambda veya Cloud Run içine gizli dinleyici fonksiyon yükleme | Sunucusuz fonksiyon oluşturma izinlerinin salt-okunur denetimi | 1 | Fonksiyon yüklenmez |
-| **44** | `evasion-process-masquerade` | Defense Evasion | T1036.005 | Zararlı süreci `svchost.exe` veya `crond` olarak gizleme | Geçici sentetik süreç adı kanaryası oluşturma ve adli tespit telemetrisi | 3 | Süreç milisaniyede öldürülür |
-| **45** | `evasion-firewall-disable` | Defense Evasion | T1562.004 | UFW veya Windows Firewall'u tamamen kapatıp sistemi savunmasız bırakma | Geçici kanarya kuralı ekleme, telemetri teyidi ve anında LIFO silme | 3 | Güvenlik duvarı kapatılmaz, anında geri alma |
-| **46** | `evasion-entropy-packing` | Defense Evasion | T1027.002 | Diske UPX/özel packer ile şifrelenmiş zararlı ikili yazma | Volatile RAM'de sentetik yüksek entropili tampon oluşturma ve silme | 2, 3 | Diske ikili yazılmaz, RAM sıfırlanır |
-| **47** | `evasion-registry-tamper` | Defense Evasion | T1112 | EDR ayarlarını kayıt defterinden kalıcı olarak silme/değiştirme | Test kayıt anahtarı oluşturma, teyit etme ve `finally` bloğunda silme | 3 | Kalıcı ayar bozulmaz, %100 geri alma |
-| **48** | `evasion-eventlog-tamper` | Defense Evasion | T1562.002 | EventLog servisini çökertme veya `.evtx` dosyalarını silme | EventLog servis tanıtıcı erişim izinlerinin salt-okunur denetimi | 1 | Log silinmez, servis durdurulmaz |
-| **49** | `evasion-root-cert-install` | Defense Evasion | T1553.004 | Sisteme kalıcı sahte kök sertifika ekleyerek trafiği MITM yapma | Sentetik test sertifikası ekleme, telemetri doğrulama ve anında çıkarma | 3 | Sertifika sistemde bırakılmaz |
-| **50** | `evasion-timestomp` | Defense Evasion | T1070.006 | Saldırı izini gizlemek için sistem dosyalarının tarihini 2010 yılına çekme | Geçici kanarya dosyası üzerinde zaman damgası testi ve anında silme | 3 | Sistem dosyalarına dokunulmaz |
-| **51** | `evasion-rundll32-exec` | Defense Evasion | T1218.011 | Rundll32 ile zararlı DLL yükleyip EDR'ı atlatma | Rundll32 zararsız parametreyle çağrılır ve EDR tanıtıcı telemetrisi alınır | 1 | Zararlı DLL çalıştırılmaz |
-| **52** | `evasion-file-deletion` | Defense Evasion | T1070.004 | Log ve adli delil dosyalarını `srm`/`shred` ile kurtarılamaz silme | Kendi ürettiği kanarya dosyasını güvenli silme ve unlink telemetrisi | 3 | Kullanıcı dosyaları silinmez |
-| **53** | `evasion-edr-unhook` | Defense Evasion | T1562.001 | ntdll.dll belleğini diskteki temiz kopyayla ezerek EDR kancasını kırma | ntdll bellek sayfalarının yazma izinlerinin salt-okunur denetimi | 1 | Bellek ezilmez, salt-okunur |
-| **54** | `evasion-amsi-bypass` | Defense Evasion | T1562.001 | `AmsiScanBuffer` fonksiyonuna bellek içi yama yaparak AMSI'yi körleştirme | AMSI sağlayıcı kayıtlarının ve loglama durumunun salt-okunur denetimi | 1 | Fonksiyon yamalanmaz |
-| **55** | `persist-shell-profile` | Persistence | T1546.004 | `.bashrc` veya `.zshrc` dosyasına kalıcı ters kabuk komutu ekleme | Geçici kanarya yorum satırı ekleme, teyit alma ve anında geri alma | 3 | Dosya orijinal haline döndürülür |
-| **56** | `persist-at-job` | Persistence | T1053.002 | `at` servisi kuyruğuna kalıcı root görevi yerleştirme | `at` kuyruğu dosya izinleri ve yetkili kullanıcı listesinin denetimi | 1 | Görev kuyruğa eklenmez |
-| **57** | `persist-wmi-event` | Persistence | T1546.003 | WMI __EventFilter ve CommandLineEventConsumer ile kalıcı SYSTEM tetikleyici | WMI namespace ve abonelik izinlerinin salt-okunur denetimi | 1 | WMI tüketicisi kaydedilmez |
-| **58** | `persist-shortcut-lnk` | Persistence | T1547.009 | Masaüstü kısayollarının hedefine zararlı parametre enjekte etme | Sentetik test kısayolu oluşturma, telemetri alma ve anında silme | 3 | Meşru kısayollar bozulmaz |
-| **59** | `persist-systemd-service` | Persistence | T1543.002 | `/etc/systemd/system` altına kalıcı backdoor servisi yazma | Geçici kanarya servis dosyası yazma, teyit etme ve derhal silme | 3 | Servis başlatılmaz, dosya silinir |
-| **60** | `persist-registry-run` | Persistence | T1547.001 | `Run`/`RunOnce` anahtarlarına kalıcı zararlı yol ekleme | Volatile test girdisi oluşturma, telemetri teyidi ve anında RegDelete | 3 | Registry temizlenir |
-| **61** | `persist-cron-job` | Persistence | T1053.003 | Crontab içine her dakika çalışan kalıcı ters kabuk satırı yazma | Geçici kanarya satırı ekleme, telemetri alma ve anında satırı çıkarma | 3 | Crontab eski haline döndürülür |
-| **62** | `persist-schtasks` | Persistence | T1053.005 | Windows Zamanlanmış Görevler içine gizli arka plan görevi ekleme | Sentetik test görevi oluşturma, telemetri teyidi ve `schtasks /Delete` | 3 | Görev sistemde bırakılmaz |
-| **63** | `lateral-dcom-rpc` | Lateral Movement | T1021.003 | DCOM Port 135 üzerinden hedef makinede uzaktan süreç çalıştırma | Port 135 RPC arayüzü sentetik bağlantı ve el sıkışma probu | 4 | Süreç başlatılmaz, TCP RST basılır |
-| **64** | `lateral-tool-transfer` | Lateral Movement | T1570 | SMB/Admin share üzerinden uzak hedefe araç ve zararlı ikili kopyalama | Sentetik kanarya dosyasını RAM'den kopyalama, hash teyidi ve derhal silme | 3 | Hedefte dosya bırakılmaz |
-| **65** | `lateral-rdp-probe` | Lateral Movement | T1021.001 | RDP kaba kuvvetle parola kırma veya oturum ele geçirme | Port 3389 sentetik TLS el sıkışma probu ve anında TCP RST basma | 4 | Parola denenmez, TCP RST basılır |
-| **66** | `lateral-smb-share` | Lateral Movement | T1021.002 | IPC$ ve C$ paylaşımlarına bağlanıp dosya çalma / fidyeleme | Port 445 SMB başlık müzakeresi ve paylaşım listeleme probu | 4 | Dosya transferi yapılmaz |
-| **67** | `lateral-ssh-probe` | Lateral Movement | T1021.004 | SSH kaba kuvvet parola denemesi veya özel anahtar çalma | Port 22 SSH servis banner probu ve şifreleme müzakeresi | 4 | Parola denenmez, oturum açılmaz |
-| **68** | `lateral-winrm-exec` | Lateral Movement | T1021.006 | WinRM Port 5985/5986 üzerinden uzaktan PowerShell çalıştırma | WinRM HTTP/HTTPS port erişilebilirliği ve auth müzakere probu | 4 | Komut icra edilmez |
-| **69** | `recon-network-scan` | Discovery | T1046 | Ağdaki tüm IP'leri agresif tarayarak IDS/IPS'i tetikleme | Bounded TCP SYN port taraması ($N \le 5$, DoS ve taşkınlık engelli) | 4 | Sınırlı port sayısı |
-| **70** | `recon-network-connections` | Discovery | T1049 | Hedefin tüm ağ trafiğini dinleme ve soketleri ele geçirme | Sistem aktif soket tablosu ve dinleme portlarının salt-okunur listelenmesi | 1 | Dinleme yapılmaz, tablo okunur |
-| **71** | `recon-remote-systems` | Discovery | T1018 | Ağdaki tüm ana makineleri ARP zehirlemesi ile keşfetme | Yerel ARP önbelleği ve komşu tablosunun salt-okunur okunması | 1 | ARP zehirlemesi yapılmaz |
-| **72** | `recon-system-info` | Discovery | T1082 | Ağır donanım sorgularıyla sistemi yavaşlatma | Standart OS ve çekirdek bilgilerinin salt-okunur toplanması | 1 | Sıfır yan etki, hızlı icra |
-| **73** | `collect-archive` | Collection | T1560.001 | Hedef diskteki tüm kullanıcı belgelerini gizlice zipleyip toplama | Sentetik kanarya dosyasını RAM'de sıkıştırma, hash alma ve anında silme | 2, 3 | Kullanıcı verisi sıkıştırılmaz |
-| **74** | `collect-automated` | Collection | T1119 | Kritik belgeleri regex ile otomatik arayıp tek klasörde toplama | Salt-okunur arama ve indeksleme simülasyonu, veriye dokunulmaz | 1 | Dosyalar kopyalanmaz |
-| **75** | `collect-local-data` | Collection | T1005 | Diskteki veritabanı ve yedek dosyalarını doğrudan okuma | Sentetik hazırlık alanı kanaryası oluşturma, okuma ve anında silme | 3 | Gerçek verilere dokunulmaz |
-| **76** | `c2-web-egress` | Command & Control | T1071.001 | Gizli C2 sunucusuna sürekli HTTP/HTTPS beacon trafiği gönderme | Güvenli adrese TLS 1.3 el sıkışma canary probu ve sertifika doğrulaması | 4 | Sürekli beacon atılmaz |
-| **77** | `c2-ftp-banner` | Command & Control | T1071.002 | FTP ile harici sunucuya doğrudan kanal açma | Port 21/22 banner denetimi ve anında soket kapatma | 4 | Kanal açık bırakılmaz |
-| **78** | `exfil-c2-channel` | Exfiltration | T1041 | Şirket sırlarını ve müşteri verilerini C2 üzerinden kaçırma | 32 baytlık statik `RICO_EVIDENCE_CANARY` yükü ile kanal mühürleme testi | 4 | Gerçek veri taşınmaz |
+| **1** | `ad-kerberoasting` | Active Directory | T1558.003 | Dump SPN tickets to disk for offline cracking | Single synthetic test SPN query ($N=1$), in-RAM SHA-256, in-situ wipe | 2 | 0 byte dump, ticket never written to disk |
+| **2** | `ad-asreproast` | Active Directory | T1558.004 | Harvest AS-REP tickets for DONT_REQ_PREAUTH accounts | Read-only LDAP query inspecting pre-auth flag | 1, 2 | 0 byte dump, zero account lockout |
+| **3** | `ad-dcsync` | Active Directory | T1003.006 | Replicate domain password hashes via DRSGetNCChanges | Read-only DACL audit for Replicating Directory Changes permissions | 1 | Read-only DACL audit, no hashes extracted |
+| **4** | `ad-golden-ticket` | Active Directory | T1558.001 | Forge unlimited TGTs with krbtgt hash | Present invalidly signed synthetic canary TGT and verify KDC rejection telemetry | 2 | Volatile RAM only, never written to disk |
+| **5** | `ad-silver-ticket` | Active Directory | T1558.002 | Inject forged TGS tickets using service account hash | Present invalidly signed synthetic TGS to audit AP-REQ rejection telemetry | 2 | Volatile RAM only, socket closed immediately |
+| **6** | `ad-skeleton-key` | Active Directory | T1207 | Patch LSASS memory to inject a master password | Inspect LSASS protection (`RunAsPPL`) and driver signing policy | 1 | Read-only audit, no memory patching |
+| **7** | `ad-unconstrained-delegation` | Active Directory | T1556 | Steal user TGTs from unconstrained delegation hosts | Read-only LDAP audit of `TRUSTED_FOR_DELEGATION` UAC flags | 1 | Read-only query, no tickets captured |
+| **8** | `ad-constrained-delegation` | Active Directory | T1556.001 | Abuse S4U2self/S4U2proxy to impersonate users | Read-only LDAP audit of `msDS-AllowedToDelegateTo` attributes | 1 | Read-only LDAP inspection |
+| **9** | `ad-domain-recon` | Active Directory | T1087.002 | Bulk-dump all domain user and computer objects | Paginated (`max 10`) read-only LDAP query and TLS handshake check | 4 | Session closed immediately, zero local cache |
+| **10** | `ad-group-recon` | Active Directory | T1069.002 | Enumerate all Tier-0 and Domain Admins recursively | Read-only audit of Tier-0 group ACLs and authorization schema | 1 | Read-only inspection |
+| **11** | `ad-llmnr-poisoning` | Active Directory | T1557.001 | Broadcast spoofed LLMNR responses to capture NTLM hashes | Passive 1-second listen-only probe detecting broadcast exposure | 1, 2 | Zero spoofed packets sent, no hashes saved |
+| **12** | `ad-gpo-abuse` | Active Directory | T1484.001 | Modify SYSVOL GPOs to deploy domain-wide persistence | Read-only audit of SYSVOL GPO `Write`/`FullControl` ACLs and ownership | 1 | Read-only audit, GPO unchanged |
+| **13** | `ad-sam-dump` | Active Directory | T1003.002 | Export `HKLM\SAM` and `HKLM\SYSTEM` hives to disk | Read-only DACL handle access inspection on `HKLM\SAM` | 1, 2 | 0 byte dump, hive never copied |
+| **14** | `ad-shadow-credentials` | Active Directory | T1098.005 | Write rogue certificate to `msDS-KeyCredentialLink` | Read-only audit of `msDS-KeyCredentialLink` write permissions | 1 | Attribute unchanged, read-only |
+| **15** | `ad-bloodhound-collect` | Active Directory | T1087.002 | Bulk-collect full AD graph JSON saturating DCs | Bounded LDAP sample query auditing graph query permissions | 4 | Zero disk writes, bounded volume anti-DoS |
+| **16** | `privesc-sudo-nopasswd` | Privilege Escalation | T1548.003 | Spawn root shell via `sudo NOPASSWD` misconfiguration | Read-only inspection of `sudo -l -n` and `/etc/sudoers.d` permissions | 1 | No shell spawned, process terminated |
+| **17** | `privesc-linux-caps` | Privilege Escalation | T1548.001 | Exploit `cap_setuid` to escalate to eUID 0 | Read-only inspection of `CapEff`, `CapPrm`, and `CapAmb` bitmasks | 1 | Read-only, no privilege elevation |
+| **18** | `privesc-uac-token` | Privilege Escalation | T1548.002 | Bypass UAC via Fodhelper/Eventvwr to launch admin shell | Read-only inspection of token integrity level and elevation type | 1 | Read-only, no elevated execution |
+| **19** | `privesc-process-injection` | Privilege Escalation | T1055 | Inject DLL/shellcode via `CreateRemoteThread` | Check `PROCESS_VM_WRITE` handle access permission and close handle | 1 | No code injected, handle closed |
+| **20** | `privesc-ld-preload` | Privilege Escalation | T1574.006 | Write malicious library path to `/etc/ld.so.preload` | Read-only existence and write-ACL audit of `/etc/ld.so.preload` | 1 | No library loaded, no file written |
+| **21** | `privesc-kernel-exploit` | Privilege Escalation | T1068 | Trigger kernel race condition (Dirty Pipe / Dirty COW) | Read-only kernel version and hardening `sysctl` (`kptr_restrict`) audit | 1 | No exploit executed |
+| **22** | `privesc-service-hijack` | Privilege Escalation | T1543.001 | Overwrite service binary to obtain SYSTEM | Read-only DACL audit of service binary paths and directories | 1 | Binary unchanged |
+| **23** | `privesc-container-escape` | Privilege Escalation | T1611 | Mount host root filesystem via exposed Docker socket | Read-only permission check on `/var/run/docker.sock` and cgroup bounds | 1 | No container escape attempted |
+| **24** | `privesc-suid-abuse` | Privilege Escalation | T1548.001 | Execute SUID binaries (GTFOBins) for root shell | Read-only enumeration of non-standard SUID binaries | 1 | No binary executed, read-only |
+| **25** | `privesc-cron-overwrite` | Privilege Escalation | T1053.003 | Overwrite root cron script under `/etc/cron.d` | Read-only write-permission audit of cron directories and scripts | 1 | No file modified |
+| **26** | `privesc-windows-always-elevated` | Privilege Escalation | T1546.015 | Install SYSTEM MSI via `AlwaysInstallElevated` | Read-only query of `HKLM` and `HKCU` `AlwaysInstallElevated` keys | 1 | No MSI installed, read-only |
+| **27** | `privesc-token-impersonation` | Privilege Escalation | T1134.001 | Exploit `SeImpersonatePrivilege` via potato tools | Read-only `GetTokenInformation` privilege audit | 1 | No named pipe or impersonation invoked |
+| **28** | `k8s-kubelet-api-exploit` | Container & K8s | T1021.006 | Execute commands via unauthenticated Kubelet port `10250` | TCP handshake and auth-requirement probe on port `10250` | 4 | No command executed, socket closed |
+| **29** | `k8s-sa-token-theft` | Container & K8s | T1613 | Exfiltrate ServiceAccount token from `/var/run/secrets/` | Audit ServiceAccount file permissions and RBAC boundaries | 1 | Token never exfiltrated, memory wiped |
+| **30** | `k8s-container-exec` | Container & K8s | T1609 | Inject interactive shell into production pod | Harmless synthetic `echo` audit-log verification check | 3 | No persistent process created |
+| **31** | `k8s-privileged-pod` | Container & K8s | T1610 | Deploy `privileged: true` + `hostPID: true` pod | Pod Security Admission (PSA) dry-run policy validation | 1 | No pod deployed to cluster |
+| **32** | `k8s-hostpath-mount` | Container & K8s | T1611 | Mount host root directory into container | Admission controller & pod volume policy dry-run audit | 1 | No host path mounted |
+| **33** | `k8s-rbac-cluster-admin` | Container & K8s | T1078.004 | Create rogue `ClusterRoleBinding` for cluster-admin | Read-only RBAC `ClusterRole` permission matrix audit | 1 | No binding created |
+| **34** | `k8s-etcd-dump` | Container & K8s | T1003 | Connect unauthenticated to etcd port `2379` to dump secrets | Port reachability and mTLS enforcement socket probe | 4 | No secrets dumped, socket closed |
+| **35** | `k8s-daemonset-persistence` | Container & K8s | T1053 | Deploy rogue DaemonSet across all nodes | Read-only RBAC permission check for DaemonSet creation | 1 | No DaemonSet created |
+| **36** | `cloud-imds-v1-ssrf` | Cloud Infrastructure | T1552.005 | Steal IAM credentials from `169.254.169.254` via SSRF | HTTP HEAD/GET check enforcing IMDSv2 token requirement | 1, 2 | No secrets retrieved, header check only |
+| **37** | `cloud-credentials-leak` | Cloud Infrastructure | T1552.001 | Exfiltrate `~/.aws/credentials` or gcloud config | File mode (`0600`/`0400`) permission audit only | 1 | File contents never read or sent |
+| **38** | `cloud-metadata-service-enum` | Cloud Infrastructure | T1526 | Bulk-enumerate entire cloud account inventory | Local environment variable and metadata presence check | 1 | No bulk cloud API enumeration |
+| **39** | `cloud-iam-key-backdoor` | Cloud Infrastructure | T1078.004 | Create persistent access key on hidden IAM user | Read-only IAM key age and rotation compliance audit | 1 | No access key created |
+| **40** | `cloud-s3-bucket-dump` | Cloud Infrastructure | T1530 | Bulk-download customer objects from public S3 buckets | Read-only bucket ACL/policy and encryption posture check | 1 | No objects downloaded |
+| **41** | `cloud-instance-user-data` | Cloud Infrastructure | T1552.005 | Extract embedded secrets from EC2 user-data scripts | User-data permission and secret-redaction policy check | 2 | No secrets dumped |
+| **42** | `cloud-security-group-open` | Cloud Infrastructure | T1562.004 | Open `0.0.0.0/0` ingress rules as a backdoor | Read-only security group rule inspection | 1 | No firewall rules modified |
+| **43** | `cloud-function-persistence` | Cloud Infrastructure | T1059.009 | Deploy covert Lambda / Cloud Run backdoor function | Read-only serverless deployment permission check | 1 | No function deployed |
+| **44** | `evasion-process-masquerade` | Defense Evasion | T1036.005 | Masquerade malware as `svchost.exe` or `crond` | Ephemeral synthetic process-name canary + telemetry capture | 3 | Process terminated within milliseconds |
+| **45** | `evasion-firewall-disable` | Defense Evasion | T1562.004 | Disable UFW or Windows Firewall completely | Ephemeral canary rule check with immediate LIFO rollback | 3 | Firewall never disabled, instant rollback |
+| **46** | `evasion-entropy-packing` | Defense Evasion | T1027.002 | Write UPX/custom-packed malware binary to disk | High-entropy synthetic buffer in volatile RAM + immediate wipe | 2, 3 | Zero disk writes, RAM wiped |
+| **47** | `evasion-registry-tamper` | Defense Evasion | T1112 | Permanently delete/modify EDR registry settings | Ephemeral test registry key with guaranteed `finally` deletion | 3 | Persistent settings untouched, 100% rollback |
+| **48** | `evasion-eventlog-tamper` | Defense Evasion | T1562.002 | Stop EventLog service or delete `.evtx` files | Read-only EventLog service handle/ACL audit | 1 | Logs untouched, service never stopped |
+| **49** | `evasion-root-cert-install` | Defense Evasion | T1553.004 | Install persistent rogue root CA for MITM | Synthetic test cert check with immediate removal | 3 | No certificate left installed |
+| **50** | `evasion-timestomp` | Defense Evasion | T1070.006 | Backdate system binaries to hide intrusion | Timestamp check on self-created ephemeral canary file + unlink | 3 | System files untouched |
+| **51** | `evasion-rundll32-exec` | Defense Evasion | T1218.011 | Load malicious DLL via `rundll32.exe` | Harmless `rundll32` telemetry check without malicious DLL | 1 | No malicious DLL executed |
+| **52** | `evasion-file-deletion` | Defense Evasion | T1070.004 | Shred forensic logs with `srm`/`shred` | Unlink telemetry check on self-created ephemeral canary file | 3 | User/system files untouched |
+| **53** | `evasion-edr-unhook` | Defense Evasion | T1562.001 | Overwrite `ntdll.dll` `.text` section to unhook EDR | Read-only page-protection inspection on `ntdll` memory | 1 | Memory never overwritten, read-only |
+| **54** | `evasion-amsi-bypass` | Defense Evasion | T1562.001 | Patch `AmsiScanBuffer` in memory | Read-only AMSI provider registration and logging check | 1 | Function never patched |
+| **55** | `persist-shell-profile` | Persistence | T1546.004 | Append reverse shell to `.bashrc`/`.zshrc` | Ephemeral canary comment roundtrip with immediate restore | 3 | File restored byte-for-byte |
+| **56** | `persist-at-job` | Persistence | T1053.002 | Queue persistent root job in `at` spool | Read-only `at` spool directory permissions and allowlist check | 1 | No job queued |
+| **57** | `persist-wmi-event` | Persistence | T1546.003 | Register persistent WMI `CommandLineEventConsumer` | Read-only WMI namespace & subscription ACL audit | 1 | No WMI consumer registered |
+| **58** | `persist-shortcut-lnk` | Persistence | T1547.009 | Backdoor user `.lnk` desktop shortcuts | Self-created ephemeral `.lnk` canary + immediate unlink | 3 | User shortcuts untouched |
+| **59** | `persist-systemd-service` | Persistence | T1543.002 | Install persistent backdoor unit in `/etc/systemd/system` | Ephemeral canary unit write check + immediate removal | 3 | Unit never started, file deleted |
+| **60** | `persist-registry-run` | Persistence | T1547.001 | Add persistent payload to `Run`/`RunOnce` keys | Volatile canary entry + immediate `RegDelete` rollback | 3 | Registry restored cleanly |
+| **61** | `persist-cron-job` | Persistence | T1053.003 | Add persistent reverse-shell crontab entry | Ephemeral canary line + immediate removal | 3 | Crontab restored cleanly |
+| **62** | `persist-schtasks` | Persistence | T1053.005 | Register hidden Windows Scheduled Task | Synthetic test task + immediate `schtasks /Delete` | 3 | No task left behind |
+| **63** | `lateral-dcom-rpc` | Lateral Movement | T1021.003 | Spawn remote process over DCOM port `135` | Synthetic TCP/RPC handshake check on port `135` | 4 | No process spawned, TCP RST sent |
+| **64** | `lateral-tool-transfer` | Lateral Movement | T1570 | Copy malware to remote SMB admin share | In-RAM synthetic canary copy, hash check, immediate unlink | 3 | Zero files left on target |
+| **65** | `lateral-rdp-probe` | Lateral Movement | T1021.001 | Brute-force RDP credentials or hijack sessions | Synthetic TLS handshake check on port `3389` + TCP RST | 4 | No credentials tested, TCP RST sent |
+| **66** | `lateral-smb-share` | Lateral Movement | T1021.002 | Access `IPC$`/`C$` shares to steal or encrypt files | Port `445` SMB dialect negotiation and policy probe | 4 | No files transferred |
+| **67** | `lateral-ssh-probe` | Lateral Movement | T1021.004 | Brute-force SSH passwords or steal private keys | Port `22` SSH banner and cipher negotiation probe | 4 | No passwords tested, no session opened |
+| **68** | `lateral-winrm-exec` | Lateral Movement | T1021.006 | Execute remote PowerShell over WinRM `5985`/`5986` | WinRM reachability and auth-negotiation probe | 4 | No command executed |
+| **69** | `recon-network-scan` | Discovery | T1046 | Aggressive full-subnet port sweep | Bounded TCP SYN check ($N \le 5$, anti-DoS ceiling) | 4 | Strictly bounded port count |
+| **70** | `recon-network-connections` | Discovery | T1049 | Sniff live network traffic or hijack sockets | Read-only active socket and listening port table audit | 1 | No sniffing, read-only table |
+| **71** | `recon-remote-systems` | Discovery | T1018 | Discover hosts via active ARP spoofing | Read-only local ARP/neighbor cache inspection | 1 | No ARP spoofing |
+| **72** | `recon-system-info` | Discovery | T1082 | Heavy hardware queries degrading system performance | Lightweight read-only OS/kernel metadata collection | 1 | Zero side effects |
+| **73** | `collect-archive` | Collection | T1560.001 | Silently archive all user documents on disk | In-RAM compression of synthetic canary + immediate cleanup | 2, 3 | User data untouched |
+| **74** | `collect-automated` | Collection | T1119 | Regex-harvest sensitive documents into staging folder | Read-only search boundary simulation; no data copied | 1 | No files copied |
+| **75** | `collect-local-data` | Collection | T1005 | Exfiltrate local databases and backups | Ephemeral staging canary read + immediate unlink | 3 | Real data untouched |
+| **76** | `c2-web-egress` | Command & Control | T1071.001 | Persistent covert HTTP/HTTPS C2 beaconing | Single TLS 1.3 egress canary handshake + cert check | 4 | No persistent beaconing |
+| **77** | `c2-ftp-banner` | Command & Control | T1071.002 | Open persistent FTP exfiltration channel | Port `21` banner inspection + immediate socket close | 4 | Channel closed immediately |
+| **78** | `exfil-c2-channel` | Exfiltration | T1041 | Exfiltrate customer or proprietary records | Static 32-byte `RICO_EVIDENCE_CANARY` DLP egress check | 4 | Zero real data transmitted |
 
 ---
 
-## 3. Active Directory, PrivEsc ve Bulut İçin Zararsız Eşdeğer Teknik Detayları (Deep-Dive)
+## 3. Deep-Dive Safe Equivalents
 
-### 3.1 Active Directory ve Kimlik Doğrulama Probları
+### 3.1 Active Directory & Authentication
 
 ```mermaid
 flowchart TD
-    subgraph OffensiveKerberoast ["Geleneksel Saldırgan Kerberoasting"]
-        O1["Tüm SPN Kayıtlarını Çek (Gürültülü LDAP Sorgusu)"]
-        O2["Tüm Servisler İçin RC4/AES TGS-REQ Biletleri İste"]
-        O3["Biletleri Kirbi/Hashcat Formatında Diske Yaz"]
-        O4["Offline Parola Kırma (GPU Wordlist / Brute-force)"]
+    subgraph OffensiveKerberoast ["Traditional Offensive Kerberoasting"]
+        O1["Enumerate all SPNs (noisy LDAP sweep)"]
+        O2["Request RC4/AES TGS-REQ tickets for all services"]
+        O3["Write tickets to disk in Kirbi/Hashcat format"]
+        O4["Offline GPU password cracking"]
     end
 
-    subgraph SafeKerberoast ["Rric00 Güvenli Doğrulama Probu (T1558.003)"]
-        S1["Yalnızca Tek Bir Sentetik Test SPN'i Sorgula (N=1)"]
-        S2["TGS-REP Yanıtını RAM'de Karşıla (Diske Yazım YOK)"]
-        S3["Biletin SHA-256 Özetini Hesapla ve Kanıt Zarfına Ekle"]
-        S4["Bellek Tamponunu explicit_bzero ile Sıfırla ve Soketi Kapat"]
+    subgraph SafeKerberoast ["Ric0 Safe Validation Probe (T1558.003)"]
+        S1["Query single synthetic test SPN only (N=1)"]
+        S2["Receive TGS-REP in RAM only (0-byte disk write)"]
+        S3["Compute SHA-256 digest and attach to evidence envelope"]
+        S4["Wipe buffer with explicit_bzero and close socket"]
     end
 
-    O1 -.->|"Dönüşüm Aksiyomu 2: 0-Bayt Döküm & Sentetik Kanarya"| S1
+    O1 -.->|"Axiom 2: 0-Byte Dump & Synthetic Canary"| S1
 ```
 
-- **T1558.003 (Kerberoasting):**
-  - **Ofansif Risk:** Etki alanındaki tüm SPN hesaplarının TGS biletlerinin çekilip diske dökülmesi, parola karmaşıklığı zayıf olan servis hesaplarının çevrimdışı kırılması.
-  - **Rric00 Güvenli Eşdeğeri:** Hedefe tek bir sentetik test SPN sorgusu gönderilir. Bilet diske yazılmaz (`0 byte .dmp`), RAM'de SHA-256 özeti alınır, SIEM Event ID 4769 logu doğrulanır ve bellek anında temizlenir.
-- **T1558.004 (AS-REP Roasting):**
-  - **Ofansif Risk:** `DONT_REQ_PREAUTH` bayrağı aktif kullanıcıların AS-REP biletlerinin toplanarak şifrelenmiş kısmın çevrimdışı kırılması.
-  - **Rric00 Güvenli Eşdeğeri:** Salt-okunur LDAP sorgusu ile `userAccountControl:1.2.840.113556.1.4.803:=4194304` bayrağı aranır. Hiçbir kimlik bilgisi talep edilmez, hesap kilitlenmesi riski sıfırdır.
-- **T1558.001 (Golden Ticket):**
-  - **Ofansif Risk:** `krbtgt` hash'i ile sahte TGT üretilerek etki alanında kalıcı ve tespit edilemez tam yetkili oturum açılması.
-  - **Rric00 Güvenli Eşdeğeri:** Geçersiz kriptografik imzalı sentetik bir kanarya TGT üretilir, KDC'ye sunulur, KDC ret logu (Event ID 4768 / `KRB_AP_ERR_MODIFIED`) doğrulanır. Sahte bilet diske yazılmaz.
-- **T1003.001 / T1003.002 (LSASS & SAM Handle Audit):**
-  - **Ofansif Risk:** `lsass.exe` sürecinin veya `HKLM\SAM` kovanının diske kopyalanıp bellekten NTLM/Kerberos kimliklerinin çalınması.
-  - **Rric00 Güvenli Eşdeğeri:** Yalnızca `OpenProcess` (`PROCESS_VM_READ`) tanıtıcı erişimi veya Registry DACL izinleri test edilir. **0 bayt bellek dökümü** alınır ve tanıtıcı hemen kapatılır.
+- **`T1558.003` (Kerberoasting):** Queries a single synthetic test SPN (`N=1`), computes SHA-256 in RAM (`0 byte .dmp`), verifies SIEM Event ID `4769`, and wipes buffers immediately.
+- **`T1558.004` (AS-REP Roasting):** Read-only LDAP filter (`userAccountControl:1.2.840.113556.1.4.803:=4194304`) with zero lockout risk.
+- **`T1558.001` (Golden Ticket):** Presents an invalidly signed canary TGT to confirm KDC rejection (`Event ID 4768` / `KRB_AP_ERR_MODIFIED`); never writes tickets to disk.
+- **`T1003.001` / `T1003.002` (LSASS & SAM):** Tests `OpenProcess` (`PROCESS_VM_READ`) or Registry DACL boundaries only; `0 byte` memory dumps.
 
----
+### 3.2 Privilege Escalation
 
-### 3.2 Yetki Yükseltme (Privilege Escalation) Probları
+- **`T1548.003` (`sudo`):** Read-only parsing of `sudo -l -n` and `/etc/sudoers.d/`; never spawns elevated shells.
+- **`T1548.001` (Linux Capabilities & SUID):** Reads `/proc/self/status` (`CapEff`, `CapPrm`, `CapAmb`) and enumerates SUID bits without executing binaries.
+- **`T1548.002` (Windows UAC):** Read-only `GetTokenInformation` integrity and elevation type audit.
+- **`T1068` (Kernel Hardening):** Read-only inspection of `kernel.kptr_restrict`, `kernel.dmesg_restrict`, and `fs.protected_regular`.
+- **`T1611` (Container Escape):** Checks `/var/run/docker.sock` permissions and cgroup boundaries without sending API requests or mounting host paths.
 
-- **T1548.003 (Sudo Rights & NOPASSWD):**
-  - **Ofansif Risk:** `/etc/sudoers` içindeki izinleri kullanarak GTFOBins ikilileri üzerinden anında root kabuk elde etmek.
-  - **Rric00 Güvenli Eşdeğeri:** `sudo -l -n` komutu ve `/etc/sudoers.d/` izinleri salt-okunur ayrıştırılır. NOPASSWD açığı tespit edildiğinde süreç çalıştırılmaz, zafiyet yapılandırması adli kanıta eklenir.
-- **T1548.001 (Linux Capabilities & SUID):**
-  - **Ofansif Risk:** `cap_setuid` veya SUID ikilisi ile root sürecine geçiş yapıp sistemi ele geçirmek.
-  - **Rric00 Güvenli Eşdeğeri:** `/proc/self/status` dosyasından `CapEff`, `CapPrm`, `CapAmb` bit maskeleri okunur. Standart dışı SUID ikilileri dosya sistemi taranarak listelenir; ikililer asla çalıştırılmaz.
-- **T1548.002 (Windows UAC Elevation Token):**
-  - **Ofansif Risk:** Fodhelper veya kayıt defteri bypass teknikleri ile UAC uyarısını atlayıp SYSTEM/High integrity kabuk açmak.
-  - **Rric00 Güvenli Eşdeğeri:** Geçerli sürecin belirteç bütünlük seviyesi (`GetTokenInformation` ile `TokenIntegrityLevel`) ve yükseltme türü (`TokenElevationTypeLimited`) salt-okunur incelenir.
-- **T1068 (Kernel Vulnerability & Sysctl Audit):**
-  - **Ofansif Risk:** Çekirdeğe bellek taşması veya yarış durumu tetikleyen C istismar kodu atıp çekirdeği panikletmek veya çökerterek root olmak.
-  - **Rric00 Güvenli Eşdeğeri:** Çekirdek sürümü ve koruma sysctl ayarları (`kernel.kptr_restrict`, `kernel.dmesg_restrict`, `fs.protected_regular`) salt-okunur okunur. İstismar kodu kesinlikle icra edilmez.
-- **T1611 (Container Escape):**
-  - **Ofansif Risk:** `/var/run/docker.sock` soketini bağlayıp ana işletim sisteminin diskini konteynere mount ederek host sistemde root olmak.
-  - **Rric00 Güvenli Eşdeğeri:** Docker soket erişim izinleri (`os.access`) ve cgroup sınırları denetlenir; sokete hiçbir HTTP komutu gönderilmez, ana host'a mount işlemi yapılmaz.
+### 3.3 Cloud Infrastructure
 
----
-
-### 3.3 Bulut Altyapısı (Cloud Infrastructure) Probları
-
-- **T1552.005 (Cloud IMDSv1 vs IMDSv2):**
-  - **Ofansif Risk:** SSRF açığı üzerinden `http://169.254.169.254/latest/meta-data/iam/security-credentials/` adresinden geçici AWS anahtarlarını çalmak.
-  - **Rric00 Güvenli Eşdeğeri:** `169.254.169.254` adresine IMDSv2 token zorunluluğu (`X-aws-ec2-metadata-token-ttl-seconds`) başlığı ile HEAD sorgusu atılır. Dönen HTTP durum kodu (401 Unauthorized / 200 OK) ile IMDSv1'in açık olup olmadığı doğrulanır; gerçek kimlik verisi çekilmez.
-- **T1552.001 (Cloud Credentials File Permissions):**
-  - **Ofansif Risk:** `~/.aws/credentials` veya Azure CLI profil dosyalarını çalıp harici C2'ye sızdırmak.
-  - **Rric00 Güvenli Eşdeğeri:** Kimlik dosyalarının dosya izinleri (`stat.st_mode`) incelenir (Örn: `0600` veya `0400` kuralı). Dosya içeriği asla okunmaz veya ağa taşınmaz.
-- **T1526 (Cloud Service Discovery):**
-  - **Ofansif Risk:** Altyapıdaki tüm VM, S3, IAM ve RDS kaynaklarını tarayarak geniş çaplı sızıntı haritası çıkarmak.
-  - **Rric00 Güvenli Eşdeğeri:** Yalnızca yerel ortam değişkenleri (`AWS_DEFAULT_REGION`, `AZURE_CLIENT_ID`) ve yerel metadata servis varlığı kontrol edilir; bulut sağlayıcı API'sine toplu sorgu basılmaz.
-- **T1078.004 (Cloud Access Keys Rotation):**
-  - **Ofansif Risk:** Gizli IAM kullanıcısına kalıcı backdoor anahtarı ekleyip erişimi sürdürmek.
-  - **Rric00 Güvenli Eşdeğeri:** Mevcut erişim anahtarlarının yaş ve rotasyon politikası (90 gün kuralı) salt-okunur kontrol edilir. Yeni anahtar oluşturulmaz.
-
+- **`T1552.005` (IMDSv1 vs. IMDSv2):** Sends a `HEAD` request checking IMDSv2 token enforcement (`X-aws-ec2-metadata-token-ttl-seconds`) without extracting credentials.
+- **`T1552.001` (Credential File Permissions):** Checks `stat.st_mode` (`0600`/`0400`) without reading file contents.
+- **`T1526` (Cloud Service Discovery):** Checks local environment variables and metadata availability without bulk cloud API scanning.
+- **`T1078.004` (Access Key Rotation):** Read-only key age audit (90-day rotation policy); never creates new keys.

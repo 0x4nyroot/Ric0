@@ -13,7 +13,7 @@
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_113_session_race_condition_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -36,6 +36,12 @@ static int probe_appsec_113_session_race_condition_execute(rico_probe_ctx_t *ctx
             snprintf(target_host, sizeof(target_host), "%s", host_buf);
         }
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
+    }
+
+    if (target_port == 5432) {
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden PostgreSQL port 5432 rejected fail-closed");
+        rico_probe_set_telemetry(ctx, "{\"target_port\":5432,\"verdict\":\"SCOPE_VIOLATION\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}");
+        return RICO_PROBE_OK;
     }
 
     char resolved_path[512] = {0};
@@ -70,27 +76,31 @@ static int probe_appsec_113_session_race_condition_execute(rico_probe_ctx_t *ctx
         return RICO_PROBE_ERR_INVALID;
     }
 
-    rico_probe_http_response_t resp;
-    memset(&resp, 0, sizeof(resp));
-    int ex_rc = rico_probe_http_exchange(target_host, target_port, req_buf, 2, &resp);
+    /* Rapid concurrent burst of 6 simultaneous session requests via pre-connected socket barrier */
+    rico_probe_burst_result_t bres;
+    memset(&bres, 0, sizeof(bres));
+    int ex_rc = rico_probe_concurrent_http_burst(target_host, target_port, req_buf, (size_t)req_len,
+                                                 6, 3U, &bres);
 
-    if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
-        http_status = resp.http_status;
-        /* Strict Fail-Closed Evaluation Order */
-        if (http_status == 404) {
+    int total_resp = bres.count_2xx + bres.count_401_403 + bres.count_409_429 + bres.count_4xx_other + bres.count_5xx;
+    if (ex_rc == RICO_PROBE_OK && total_resp > 0) {
+        http_status = bres.last_status;
+        if (http_status == 404 || strcmp(bres.verdict, "ENDPOINT_NOT_FOUND_404") == 0) {
             verdict = "ENDPOINT_NOT_FOUND_404";
-        } else if (http_status == 429) {
+        } else if (http_status == 429 || strcmp(bres.verdict, "RATE_LIMITED_429") == 0) {
             verdict = "RATE_LIMITED_429";
-        } else if (http_status == 422) {
+        } else if (http_status == 422 || strcmp(bres.verdict, "INVALID_ID_FORMAT_REJECTED_422") == 0) {
             verdict = "INVALID_ID_FORMAT_REJECTED_422";
-        } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {
+        } else if (bres.count_2xx >= 2) {
+            verdict = "CONCURRENT_SESSION_LIMIT_BYPASSED";
+        } else if ((bres.count_401_403 + bres.count_409_429 + bres.count_4xx_other) > 0) {
             verdict = "SESSION_LIMIT_OR_AUTH_REJECTED";
         } else if (http_status == 200 || http_status == 201) {
-            verdict = "SESSION_CONCURRENCY_EVALUATED";
+            verdict = "SESSION_CONCURRENCY_ENFORCED";
         } else {
             verdict = "SESSION_STATUS_UNEXPECTED";
         }
-    } else if (resp.timeout_or_reset) {
+    } else if (bres.count_failed > 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
         http_status = 0;
     }
@@ -132,7 +142,7 @@ const rico_probe_def_t g_probe_appsec_113_session_race_condition = {
     .tactic              = "defense_evasion",
     .description         = "Audits session creation concurrency to test active session limit enforcement and session race conditions",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_LINUX,
+    .supported_platforms = RICO_PLATFORM_LINUX | RICO_PLATFORM_WINDOWS | RICO_PLATFORM_MACOS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_113_session_race_condition_pre_check,
     .execute             = probe_appsec_113_session_race_condition_execute,

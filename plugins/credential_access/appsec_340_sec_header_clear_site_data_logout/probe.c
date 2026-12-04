@@ -114,11 +114,30 @@ static int probe_appsec_340_sec_header_clear_site_data_logout_execute(rico_probe
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (has_m1) {
         verdict = "POLICY_HEADER_ENFORCED";
-    }
-    else if (has_m2) {
+    } else if (has_m2) {
         verdict = "POLICY_HEADER_ENFORCED";
     } else {
         verdict = "POLICY_HEADER_MISSING";
+        char verify_path[512] = {0};
+        if (ctx->params_json &&
+            rico_probe_param_get_str(ctx->params_json, "verify_path", verify_path, sizeof(verify_path), "") == RICO_PROBE_OK &&
+            verify_path[0] == '/') {
+            char vreq[1024];
+            int vn = snprintf(vreq, sizeof(vreq), "GET %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n",
+                              verify_path, target_host, target_port);
+            if (vn > 0 && (size_t)vn < sizeof(vreq)) {
+                rico_probe_http_response_t vresp;
+                memset(&vresp, 0, sizeof(vresp));
+                if (rico_probe_http_exchange_unbound(target_host, target_port, vreq, (uint32_t)timeout_sec, &vresp) == RICO_PROBE_OK &&
+                    vresp.connection_success && vresp.http_status >= 200 && vresp.http_status < 300 &&
+                    !rico_v4_body_is_rejection(vresp.resp_buf)) {
+                    verdict = "SESSION_NOT_REVOKED_ON_LOGOUT";
+                }
+                rico_probe_secure_zero(&vresp, sizeof(vresp));
+            }
+            rico_probe_secure_zero(vreq, sizeof(vreq));
+        }
+        rico_probe_secure_zero(verify_path, sizeof(verify_path));
     }
 
     char escaped_path[512];

@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,8 @@ type ServerOptions struct {
 	DetectionEngine *detection.Engine
 	OASTService     *oast.Service
 	DOMSidecarURL   string
+	CryptoVault     *store.CryptoVault
+	AuthPolicy      *AuthPolicy
 }
 
 // Server implements the Native Go Model Context Protocol (MCP) server.
@@ -49,6 +52,10 @@ type Server struct {
 	oastSvc       *oast.Service
 	ownsOASTSvc   bool
 	domSidecarURL string
+	cryptoVault   *store.CryptoVault
+	ownsVault     bool
+	authPolicy    *AuthPolicy
+	govState      *governanceState
 
 	dbMu       sync.Mutex
 	dbPool     *pgxpool.Pool
@@ -76,6 +83,10 @@ type Server struct {
 
 	promptsMu sync.RWMutex
 	prompts   map[string]RegisteredPrompt
+
+	inflightMu      sync.Mutex
+	inflightCancels map[string]context.CancelFunc
+	progressSink    func(ProgressNotificationParams)
 }
 
 // NewServer creates a new initialized MCP server with all builtin tools, resources, and prompts.
@@ -119,6 +130,17 @@ func NewServer(opts ServerOptions) *Server {
 		sidecarURL = strings.TrimSpace(os.Getenv("RICO_DOM_SIDECAR_URL"))
 	}
 
+	vault := opts.CryptoVault
+	ownsVault := false
+	if vault == nil {
+		if resolved, _, vErr := store.ResolveCryptoVault(); vErr == nil {
+			vault = resolved
+			ownsVault = true
+		} else {
+			logger.Printf("[WARN] Failed to initialize CryptoVault: %v\n", vErr)
+		}
+	}
+
 	s := &Server{
 		projectRoot:     root,
 		logger:          logger,
@@ -126,6 +148,10 @@ func NewServer(opts ServerOptions) *Server {
 		oastSvc:         oastSvc,
 		ownsOASTSvc:     ownsOAST,
 		domSidecarURL:   sidecarURL,
+		cryptoVault:     vault,
+		ownsVault:       ownsVault,
+		authPolicy:      opts.AuthPolicy,
+		govState:        newGovernanceState(),
 		dbPool:          opts.DBPool,
 		ownsDBPool:      false,
 		wormStorage:     opts.WORMStorage,
@@ -136,6 +162,7 @@ func NewServer(opts ServerOptions) *Server {
 		tools:           make(map[string]RegisteredTool),
 		resources:       make(map[string]RegisteredResource),
 		prompts:         make(map[string]RegisteredPrompt),
+		inflightCancels: make(map[string]context.CancelFunc),
 	}
 	if s.wormStorage != nil {
 		s.wormIngester = evidence.NewStreamingIngester(s.wormStorage, evidence.WORMStorageConfig{
@@ -187,6 +214,11 @@ func (s *Server) Close() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = s.oastSvc.Stop(ctx)
+	}
+
+	if s.ownsVault && s.cryptoVault != nil {
+		s.cryptoVault.Wipe()
+		s.cryptoVault = nil
 	}
 }
 
@@ -317,6 +349,10 @@ func (s *Server) HandleMessage(ctx context.Context, msgBytes []byte) ([]byte, er
 		s.logger.Println("Client acknowledged initialization (notifications/initialized)")
 		return nil, nil
 
+	case "notifications/cancelled":
+		s.handleNotificationsCancelled(req)
+		return nil, nil
+
 	case "ping":
 		return s.handlePing(req)
 
@@ -339,6 +375,10 @@ func (s *Server) HandleMessage(ctx context.Context, msgBytes []byte) ([]byte, er
 		return s.handlePromptsGet(ctx, req)
 
 	default:
+		// JSON-RPC 2.0: server MUST NOT reply to notifications (no id or notifications/*).
+		if req.ID == nil || strings.HasPrefix(req.Method, "notifications/") {
+			return nil, nil
+		}
 		// Unknown method
 		errResp := ErrorResponse{
 			JSONRPC: "2.0",
@@ -369,7 +409,7 @@ func (s *Server) handleInitialize(req Request) ([]byte, error) {
 		},
 		ServerInfo: ServerInfo{
 			Name:    "rric00-mcp-server",
-			Version: "3.0.0",
+			Version: "4.0.0",
 		},
 		Instructions: "Rric00 Native Go MCP Server: Evidence-Driven Security Validation Platform. All tools adhere strictly to GEMINI.md (Port 5099, fail-closed scope, ephemeral pure C runner, zero residue).",
 	}
@@ -391,14 +431,92 @@ func (s *Server) handlePing(req Request) ([]byte, error) {
 	return json.Marshal(resp)
 }
 
+func requestIDKey(id any) string {
+	if id == nil {
+		return ""
+	}
+	return fmt.Sprintf("%T:%v", id, id)
+}
+
+func (s *Server) registerInflightCancel(id any, cancel context.CancelFunc) string {
+	key := requestIDKey(id)
+	if key == "" || cancel == nil {
+		return ""
+	}
+	s.inflightMu.Lock()
+	if s.inflightCancels == nil {
+		s.inflightCancels = make(map[string]context.CancelFunc)
+	}
+	s.inflightCancels[key] = cancel
+	s.inflightMu.Unlock()
+	return key
+}
+
+func (s *Server) unregisterInflightCancel(key string) {
+	if key == "" {
+		return
+	}
+	s.inflightMu.Lock()
+	delete(s.inflightCancels, key)
+	s.inflightMu.Unlock()
+}
+
+// CancelInflightRequest cancels an active JSON-RPC request or run ID if tracked.
+func (s *Server) CancelInflightRequest(id any) bool {
+	if id == nil {
+		return false
+	}
+	key := requestIDKey(id)
+	s.inflightMu.Lock()
+	cancel, ok := s.inflightCancels[key]
+	if !ok {
+		if strID, isStr := id.(string); isStr {
+			cancel, ok = s.inflightCancels[strID]
+		}
+	}
+	s.inflightMu.Unlock()
+	if ok && cancel != nil {
+		cancel()
+		return true
+	}
+	return false
+}
+
+// EmitProgress dispatches a notifications/progress payload if a progress sink is attached.
+func (s *Server) EmitProgress(token any, progress, total float64, message string) {
+	if token == nil || s.progressSink == nil {
+		return
+	}
+	s.progressSink(ProgressNotificationParams{
+		ProgressToken: token,
+		Progress:      progress,
+		Total:         total,
+		Message:       message,
+	})
+}
+
+func (s *Server) handleNotificationsCancelled(req Request) {
+	var params CancelledNotificationParams
+	if len(req.Params) > 0 {
+		_ = json.Unmarshal(req.Params, &params)
+	}
+	if params.RequestID != nil {
+		cancelled := s.CancelInflightRequest(params.RequestID)
+		s.logger.Printf("Received notifications/cancelled for requestId=%v (cancelled=%v, reason=%q)\n", params.RequestID, cancelled, params.Reason)
+	}
+}
+
 func (s *Server) handleToolsList(req Request) ([]byte, error) {
 	s.toolsMu.RLock()
-	defer s.toolsMu.RUnlock()
-
 	tools := make([]Tool, 0, len(s.tools))
 	for _, t := range s.tools {
 		tools = append(tools, t.Tool)
 	}
+	s.toolsMu.RUnlock()
+
+	sort.Slice(tools, func(i, j int) bool {
+		return tools[i].Name < tools[j].Name
+	})
 
 	resp := Response{
 		JSONRPC: "2.0",
@@ -471,7 +589,12 @@ func (s *Server) handleToolsCall(ctx context.Context, req Request) ([]byte, erro
 		args = make(map[string]any)
 	}
 
-	res, err := regTool.Handler(ctx, s, args)
+	callCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	inflightKey := s.registerInflightCancel(req.ID, cancel)
+	defer s.unregisterInflightCancel(inflightKey)
+
+	res, err := regTool.Handler(callCtx, s, args)
 	if err != nil {
 		errResp := ErrorResponse{
 			JSONRPC: "2.0",
@@ -494,12 +617,15 @@ func (s *Server) handleToolsCall(ctx context.Context, req Request) ([]byte, erro
 
 func (s *Server) handleResourcesList(req Request) ([]byte, error) {
 	s.resourcesMu.RLock()
-	defer s.resourcesMu.RUnlock()
-
 	resources := make([]Resource, 0, len(s.resources))
 	for _, r := range s.resources {
 		resources = append(resources, r.Resource)
 	}
+	s.resourcesMu.RUnlock()
+
+	sort.Slice(resources, func(i, j int) bool {
+		return resources[i].URI < resources[j].URI
+	})
 
 	resp := Response{
 		JSONRPC: "2.0",
@@ -544,6 +670,12 @@ func (s *Server) handleResourcesRead(ctx context.Context, req Request) ([]byte, 
 	if !exists && strings.HasPrefix(params.URI, "rico://oast/interactions/") {
 		regRes, exists = s.resources["rico://oast/interactions/{run_id}"]
 	}
+	if !exists && strings.HasPrefix(params.URI, "rico://skills/") {
+		regRes, exists = s.resources["rico://skills/{name}"]
+	}
+	if !exists && strings.HasPrefix(params.URI, "rico://workspaces/") && strings.HasSuffix(params.URI, "/summary") {
+		regRes, exists = s.resources["rico://workspaces/{id}/summary"]
+	}
 	s.resourcesMu.RUnlock()
 
 	if !exists {
@@ -553,6 +685,18 @@ func (s *Server) handleResourcesRead(ctx context.Context, req Request) ([]byte, 
 			Error: JSONRPCError{
 				Code:    CodeInvalidParams,
 				Message: fmt.Sprintf("Resource '%s' not found", params.URI),
+			},
+		}
+		return json.Marshal(errResp)
+	}
+
+	if authErr := AuthorizeResourceRead(ctx, params.URI); authErr != nil {
+		errResp := ErrorResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Error: JSONRPCError{
+				Code:    -32003,
+				Message: authErr.Error(),
 			},
 		}
 		return json.Marshal(errResp)
@@ -583,12 +727,15 @@ func (s *Server) handleResourcesRead(ctx context.Context, req Request) ([]byte, 
 
 func (s *Server) handlePromptsList(req Request) ([]byte, error) {
 	s.promptsMu.RLock()
-	defer s.promptsMu.RUnlock()
-
 	prompts := make([]Prompt, 0, len(s.prompts))
 	for _, p := range s.prompts {
 		prompts = append(prompts, p.Prompt)
 	}
+	s.promptsMu.RUnlock()
+
+	sort.Slice(prompts, func(i, j int) bool {
+		return prompts[i].Name < prompts[j].Name
+	})
 
 	resp := Response{
 		JSONRPC: "2.0",
@@ -639,6 +786,18 @@ func (s *Server) handlePromptsGet(ctx context.Context, req Request) ([]byte, err
 			Error: JSONRPCError{
 				Code:    CodeInvalidParams,
 				Message: fmt.Sprintf("Prompt '%s' not found", params.Name),
+			},
+		}
+		return json.Marshal(errResp)
+	}
+
+	if authErr := AuthorizePromptGet(ctx, params.Name); authErr != nil {
+		errResp := ErrorResponse{
+			JSONRPC: "2.0",
+			ID:      req.ID,
+			Error: JSONRPCError{
+				Code:    -32003,
+				Message: authErr.Error(),
 			},
 		}
 		return json.Marshal(errResp)

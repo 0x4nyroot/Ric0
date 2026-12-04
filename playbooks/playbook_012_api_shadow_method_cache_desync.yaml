@@ -1,0 +1,34 @@
+schema_version: "1.0"
+playbook_id: "playbook_012"
+name: "API Shadow Version, Method Override, Cache Deception and Keep-Alive Desync"
+wave: "Dalga 1A (Faz 21)"
+domain_family: "weblogic"
+safety_tier: "safe_readonly"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "shadow_v0"
+    probe_id: "weblogic_049"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: \"{{scope.target_port}}\"
+  - id: "method_override"
+    depends_on: ["shadow_v0"]
+    probe_id: "weblogic_050"
+    params:
+      target_path: "/api/v1/admin/config"
+  - id: "cache_deception"
+    depends_on: ["method_override"]
+    probe_id: "weblogic_051"
+    params:
+      target_path: "/api/v1/account/profile/nonexistent.css"
+  - id: "cache_poison"
+    depends_on: ["cache_deception"]
+    probe_id: "weblogic_052"
+    params:
+      target_path: "/api/v1/public/config"
+  - id: "keepalive_desync"
+    depends_on: ["cache_poison"]
+    probe_id: "weblogic_053"
+    params:
+      target_path: "/api/v1/health"

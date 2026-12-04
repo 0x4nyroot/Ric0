@@ -1,60 +1,66 @@
-# 🤖 Rric00 AI Model Skill Suite (Yapay Zeka Yetenek Mimarisi)
+# Ric0 AI Agent Skill Suite (`skills/`)
 
-> **Platform:** Evidence-Driven Security Validation Platform (Kanıta Dayalı Güvenlik Doğrulama Platformu)  
-> **Aşama:** Faz 15 — 69 Eklentilik Katalog, Claude Red İstihbarat Köprüsü ve Otonom AI Yetenekleri  
-> **Bağlayıcı Kurallar:** [`GEMINI.md`](../GEMINI.md) (Mühendislik Dürüstlüğü, Sıfır Kalıntı, Port 5099 Kuralı)
-
----
-
-## 1. Genel Bakış ve Mimari Amaç
-
-Rric00 AI Skill Suite; yapay zeka modellerinin (Google Antigravity, Gemini CLI, Anthropic Claude, Cursor IDE) platform üzerinde deterministik, kurallara bağlı ve sıfır hata toleranslı çalışmasını sağlayan yetenek ve yönerge katmanıdır.
-
-Bu mimari, AI modellerinin güvenlik doğrulama süreçlerinde sıkça yaptığı 5 sistemik hatayı önler:
-1. **Manifest Şema Uydurma (Hallucination):** Go YAML parser (`control-plane/internal/manifest/manifest.go`) tarafından desteklenmeyen hayali alanların eklenmesini engeller.
-2. **Uydurma SDK Metotları:** Python SDK'da (`rico_validation_sdk`) tanımlı olmayan metotların çağrılmasını engeller.
-3. **Kalıcı Zararlı Kod Üretimi:** Ofansif araçların kopyalanıp hedef sisteme kalıcı arka kapı veya tehlikeli bellek dökümü bırakmasını engeller.
-4. **Meşru Bozulmayı Başarı Gösterme:** Probe çalışırken sistem gecikmesi veya kaynak tüketimi fırladığında bunu objektif `degradation_report` olarak kayıt altına alır.
-5. **Standart Veritabanı Portu Hatası:** PostgreSQL bağlantılarında standart `5432` yerine kesinlikle `5099` portunun kullanılmasını zorunlu kılar.
+> **Platform:** Ric0 — Evidence-Driven Security Validation Platform  
+> **Catalog Scope:** `24` AI Agent Skills · `1,192` Plugin Manifests (`1,191` Compiled Pure C11 Probes) · `52` DAG Playbooks · `85` MCP Tools · `37` MCP Resources · `24` MCP Prompts  
+> **Binding Rules:** [`GEMINI.md`](../GEMINI.md) (Engineering Honesty, Zero Residue, Fail-Closed Scope, Mandatory PostgreSQL Port `5099`)
 
 ---
 
-## 2. Yetenek (Skill) Dizin Yapısı
+## 1. Overview & Purpose
 
+The **Ric0 AI Skill Suite** provides structured, deterministic policy manuals and verification scripts for AI coding and security agents (Antigravity, Gemini CLI, Claude Code, Cursor, Windsurf).
+
+These skills eliminate five systemic failure modes when AI agents operate on security validation platforms:
+1. **Schema Hallucination:** Prevents inventing unsupported YAML fields rejected by the Go manifest parser (`control-plane/internal/manifest/manifest.go`).
+2. **Invented SDK APIs:** Enforces exact C11 SDK v4 (`rico_probe_v4.h`) and Python SDK (`rico_validation_sdk`) lifecycle contracts.
+3. **Unsafe Offensive Code:** Blocks persistent backdoors, raw memory dumps, and destructive exploitation via the 4 Safety Axioms.
+4. **Silent Degradation Reporting:** Requires objective `degradation_report` output whenever target latency or resource utilization spikes.
+5. **Database Port Violations:** Strictly enforces PostgreSQL **Port `5099`** and rejects default port `5432`.
+
+---
+
+## 2. Skill Catalog (`24` Skills)
+
+All `24` skills are indexed in [`skills/skills.yaml`](skills.yaml) and exposed dynamically via the Native Go MCP server (`rico://skills/{name}` and `rico_skills_list`).
+
+### Core Platform Skills (`8`)
+
+| Skill Directory | Focus Area |
+| :--- | :--- |
+| **`rric00-security-operator`** | Purple-team operator workflow across `rico` CLI and `85` MCP tools under fail-closed scope controls |
+| **`rric00-plugin-developer`** | Deterministic, zero-residue C11 (`rico_probe_v4.h`) & YAML v3.1 probe authoring without stubs |
+| **`rric00-claude-red-bridge`** | Safe offensive-to-validation translation adhering to the 4 Safety Axioms |
+| **`rric00-playbook-architect`** | Multi-stage YAML DAG playbook design and validation (`playbooks/playbook_001..052_*.yaml`) |
+| **`rric00-appsec-api-validator`** | Calibrated AppSec/API validation enforcing `GEMINI.md` Section 7.3 (`404`/`429`/`422`) |
+| **`rric00-detection-engineer`** | Closed-loop SIEM/EDR/XDR correlation (Wazuh, CrowdStrike, Defender, Splunk) |
+| **`rric00-ad-cloud-k8s-validator`** | Safe canary validation for Active Directory, Cloud IAM/IMDSv2, and Kubernetes |
+| **`rric00-forensic-auditor`** | WORM audit ledger hash chains, Ed25519 signatures, and offline RFC 6962 Merkle dossiers |
+
+### B2B SaaS, API, Governance & Continuous Ops Skills (`16`)
+
+| Skill Directory | Focus Area |
+| :--- | :--- |
+| **`rric00-saas-multitenant-auditor`** | `N×N` cross-tenant isolation, Response-Diff authz, and stateful zero-residue CRUD verification |
+| **`rric00-rbac-scope-governor`** | Persistent scope policies, Ed25519 key hygiene, CRL killswitch, and MCP RBAC boundaries |
+| **`rric00-openapi-api-tester`** | OpenAPI 3.x contract synthesis, parameter mapping, and route-calibrated API testing |
+| **`rric00-graphql-grpc-validator`** | GraphQL introspection/depth/authz and gRPC service boundary audits |
+| **`rric00-oauth-oidc-sso-auditor`** | OIDC discovery, PKCE `S256`, JWKS TLS, and SSO session revocation audits |
+| **`rric00-dom-spa-pentester`** | Authenticated SPA crawling (`rico_dom_crawl`), CSP `frame-ancestors`, and SRI posture audits |
+| **`rric00-oast-ssrf-validator`** | Scoped OAST HTTP/DNS/SMTP callbacks and outbound webhook egress SSRF validation |
+| **`rric00-business-logic-race-auditor`** | Bounded concurrency/idempotency-key serialization, quota/seat lock, and workflow state checks |
+| **`rric00-upload-multipart-auditor`** | Multipart file upload `Content-Type`, extension, size, and auth enforcement with benign canaries |
+| **`rric00-asvs-compliance-auditor`** | OWASP ASVS v4.0 / API Security Top 10 evidence aggregation and compliance mapping |
+| **`rric00-continuous-drift-operator`** | Recurring validation schedules (strict 5-field cron), drift baselines, and HMAC alert webhooks |
+| **`rric00-cicd-pipeline-validator`** | CI/CD runner isolation, artifact signing, secret hygiene, and release-gate integration |
+| **`rric00-network-protocol-validator`** | Network segmentation, egress filtering, TLS/SSH/SMTP/Redis/SMB protocol validation |
+| **`rric00-weblogic-enterprise-validator`** | Enterprise web business-logic, BFLA matrix, and multi-step workflow validation |
+| **`rric00-cluster-ops-engineer`** | Master/Slave mTLS PKI provisioning, regional zone onboarding, and cluster health ops |
+| **`rric00-executive-sarif-reporter`** | SARIF 2.1.0 CI/CD security gates and objective executive posture reporting |
+
+---
+
+## 3. Running Skill Verification Suites
+
+```bash
+pytest -v skills/
 ```
-skills/
-├── README.md                              # Bu dosya: Kök mimari ve yetenek rehberi
-├── skills.yaml                            # Antigravity 2.0 & Multi-Engine Discovery Manifestosu
-├── rric00-security-operator/              # Güvenlik Operatörü (Purple-Team) Yeteneği
-│   ├── SKILL.md                          # Operatör ve Purple-Team yönergesi
-│   ├── scripts/                          # Operatör değerlendirme ve denetim betikleri
-│   └── tests/                            # Operatör arayüzü ve kuru-çalıştırma testleri
-├── rric00-plugin-developer/              # Eklenti Geliştirici ve Doğrulama Yeteneği
-│   ├── SKILL.md                          # Eklenti geliştirici ve güvenlik şartnamesi
-│   ├── scripts/                          # İskelet üretici ve katı şema doğrulayıcı
-│   ├── templates/                        # Referans Python SDK ve YAML v3.0 şablonları
-│   └── tests/                            # Geliştirici araçları birim testleri
-└── rric00-claude-red-bridge/              # Ofansif İstihbarat Dönüşüm Köprüsü
-    ├── SKILL.md                          # 4 Güvenli Dönüşüm Aksiyomu yönergesi
-    ├── references/                       # 78 ofansif tekniğin güvenli karşılık matrisi
-    └── tests/                            # Referans ve matris doğrulama testleri
-```
-
----
-
-## 3. Üç Temel AI Yeteneğinin Rolleri
-
-| Yetenek | Hedef Ajan / Rol | Temel Sorumluluk |
-| :--- | :--- | :--- |
-| **`rric00-security-operator`** | Güvenlik Mühendisi, Purple-Team Denetçisi | `rico` CLI komutlarını yürütür, kapsam denetimini (fail-closed) sağlar, kanıtları (WORM) inceler ve objektif raporlar üretir. |
-| **`rric00-plugin-developer`** | Eklenti Geliştiricisi, Simülasyon Ajanı | 5 yaşam döngüsü adımını (`pre_check`, `execute`, `gather_evidence`, `cleanup`, `verify_zero_residue`) ve Schema Version 3.0 YAML sözleşmesini uygular. |
-| **`rric00-claude-red-bridge`** | Güvenlik Araştırmacısı, Tehdit Modelleme Ajanı | `claude-red` altındaki 78 ofansif tekniği 4 Dönüşüm Aksiyomu ile kurumsal ortama uygun, zararsız güvenlik problarına dönüştürür. |
-
----
-
-## 4. Bağlayıcı Güvenlik ve Mühendislik Prensipleri
-
-1. **Fail-Closed Scope Gatekeeper:** İmzalanmamış, zaman aşımına uğramış veya hedef IP/CIDR aralığı dışındaki tüm testler derhal `SCOPE_VIOLATION` hatasıyla kesilmelidir.
-2. **PostgreSQL Port 5099 Kuralı:** Tüm veritabanı sorguları ve bağlantı dizgileri istisnasız `5099` portunu hedeflemelidir (`MandatoryDatabasePort = 5099`).
-3. **Zero-Residue Politikası:** Çalıştırılan hiçbir eklenti hedef sistemde yetim süreç, dosya, ağ soketi veya kayıt defteri girdisi bırakamaz.
-4. **Matematiksel Tutarlılık:** Düşme oranları, süreler ve işlem hızları ($T = N / \text{Rate}$) kesin hesaplanmalı; manipüle edilemez adli çıktılar üretilmelidir.

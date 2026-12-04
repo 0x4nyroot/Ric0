@@ -1,0 +1,50 @@
+schema_version: "1.0"
+playbook_id: "playbook_019"
+name: "AD Discovery to ADCS ESC1-ESC4 & ESC8 Full PKI Posture Validation"
+wave: "Dalga 2A (Faz 23)"
+domain_family: "ad"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "rootdse_check"
+    probe_id: "ad_001"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "adcs_esc1"
+    depends_on: ["rootdse_check"]
+    when: "nodes.rootdse_check.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_004"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "adcs_esc2"
+    depends_on: ["adcs_esc1"]
+    when: "nodes.adcs_esc1.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_005"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "adcs_esc3"
+    depends_on: ["adcs_esc2"]
+    when: "nodes.adcs_esc2.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_006"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "adcs_esc4"
+    depends_on: ["adcs_esc3"]
+    when: "nodes.adcs_esc3.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_007"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "adcs_esc8_web"
+    depends_on: ["adcs_esc4"]
+    when: "nodes.adcs_esc4.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "ad_009"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+      target_path: "/certsrv/"

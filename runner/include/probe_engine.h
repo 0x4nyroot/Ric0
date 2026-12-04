@@ -8,7 +8,7 @@
 #include "../../plugins/sdk/c/include/rico_probe.h"
 
 /* Maximum number of native probes registered in the runner engine */
-#define PROBE_ENGINE_MAX_REGISTRY 1024
+#define PROBE_ENGINE_MAX_REGISTRY 2048
 
 /* Output buffer size allocated from arena for probe execution JSON */
 #define PROBE_ENGINE_MAX_OUTPUT_BYTES ((size_t)64U * 1024U)

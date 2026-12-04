@@ -380,7 +380,7 @@ func (s *Service) Stop(ctx context.Context) error {
 
 	var firstErr error
 	if httpSrv != nil {
-		if err := httpSrv.Shutdown(ctx); err != nil && firstErr == nil {
+		if err := httpSrv.Shutdown(ctx); err != nil {
 			firstErr = err
 		}
 	}

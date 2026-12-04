@@ -17,7 +17,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     psmisc \
     iptables \
+    rsyslog \
+    lsb-release \
     && rm -rf /var/lib/apt/lists/*
+
+# Install genuine Wazuh 4.9.0 Agent for real-time FIM, auth & syslog EDR telemetry
+RUN curl -fsSL https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_4.9.0-1_amd64.deb -o /tmp/wazuh-agent.deb && \
+    WAZUH_MANAGER="rico-wazuh-manager" dpkg -i /tmp/wazuh-agent.deb && \
+    rm -f /tmp/wazuh-agent.deb && \
+    mkdir -p /tmp/rric00 && \
+    sed -i 's/<address>.*<\/address>/<address>rico-wazuh-manager<\/address>/' /var/ossec/etc/ossec.conf && \
+    sed -i 's/<protocol>udp<\/protocol>/<protocol>tcp<\/protocol>/' /var/ossec/etc/ossec.conf && \
+    sed -i 's|<directories>/etc,/usr/bin,/usr/sbin</directories>|<directories realtime="yes" check_all="yes">/etc,/usr/bin,/usr/sbin,/var/www,/tmp/rric00</directories>\n    <directories realtime="yes" check_all="yes" restrict="rico_webshell_canary">/tmp</directories>|' /var/ossec/etc/ossec.conf && \
+    sed -i 's|</ossec_config>|  <localfile><log_format>syslog</log_format><location>/var/log/auth.log</location></localfile>\n  <localfile><log_format>syslog</log_format><location>/var/log/syslog</location></localfile>\n</ossec_config>|' /var/ossec/etc/ossec.conf && \
+    touch /var/log/auth.log /var/log/syslog
 
 # Setup non-privileged operator & test users
 RUN useradd -m -s /bin/bash testuser && \
@@ -41,8 +54,9 @@ RUN make -C /app/runner clean && make -C /app/runner && cp /app/runner/bin/rico-
 ENV RICO_SERVER_HOST=rico-control-plane \
     RICO_SERVER_PORT=8443 \
     RICO_PROXY_HOST=rico-egress-proxy \
-    RICO_PROXY_PORT=3128
+    RICO_PROXY_PORT=3128 \
+    WAZUH_MANAGER=rico-wazuh-manager
 
 EXPOSE 22
 
-CMD ["/bin/bash", "-c", "service ssh start && service cron start && echo 'Rric00 Live Linux Target Node Ready' && tail -f /dev/null"]
+CMD ["/bin/bash", "-c", "rsyslogd || true; service ssh start && service cron start && (for i in $(seq 1 20); do if [ ! -s /var/ossec/etc/client.keys ]; then /var/ossec/bin/agent-auth -m rico-wazuh-manager -A rico-target-linux-standard >/dev/null 2>&1 || true; fi; [ -s /var/ossec/etc/client.keys ] && break; sleep 2; done; /var/ossec/bin/wazuh-control start || true) & echo 'Rric00 Live Linux Target Node Ready' && tail -f /dev/null"]

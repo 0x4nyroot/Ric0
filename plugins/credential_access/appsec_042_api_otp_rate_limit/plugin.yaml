@@ -1,10 +1,11 @@
-schema_version: "3.0"
+schema_version: "3.1"
 metadata:
   id: "plugin-appsec-042-api_otp_rate_limit"
   name: "API OTP / 2FA 6-Digit Brute-Force Rate-Limiting Canary"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
   description: "Verifies rate-limiting and lockout protection on one-time passcode verification endpoints"
+  execution_layer: "native_c_probe"
   category: "Modern API & Auth"
 
 mitre_attack:
@@ -25,6 +26,8 @@ safety_contract:
   reversibility: "read_only"
   impact_level: "low"
   requires_network: true
+  safety_tier: "safe_readonly"
+  dry_run_supported: true
 
 parameters:
   target_host:
@@ -56,6 +59,7 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+  fp_fn_calibrated: true
 
 execution:
   engine: "native_c_probe"

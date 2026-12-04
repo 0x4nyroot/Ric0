@@ -98,6 +98,8 @@ static int probe_appsec_036_api_idor_uuid_entropy_execute(rico_probe_ctx_t *ctx)
             verdict = "RATE_LIMITED_429";
         } else if (http_status == 422 || strstr(resp.resp_buf, "422 Unprocessable Entity")) {
             verdict = "INVALID_ID_FORMAT_REJECTED_422";
+        } else if (http_status == 401 && !rico_probe_has_auth_context(ctx->params_json, false)) {
+            verdict = "AUTH_CONTEXT_REQUIRED_401";
         } else if (http_status == 401 || http_status == 403  || strstr(resp.resp_buf, "401 Unauthorized") || strstr(resp.resp_buf, "403 Forbidden") ) {
                         verdict = "SEQUENTIAL_RESOURCE_PROTECTED";
                     } else {

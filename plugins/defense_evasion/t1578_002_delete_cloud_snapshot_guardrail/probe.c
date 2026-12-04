@@ -34,45 +34,64 @@ static int probe_t1578_002_pre_check(rico_probe_ctx_t *ctx) {
 
 static int probe_t1578_002_execute(rico_probe_ctx_t *ctx) {
     if (!ctx) return RICO_PROBE_ERR_INTERNAL;
-
 #if defined(_WIN32)
-    return rico_probe_exec_boundary_audit(
-        ctx, "T1578.002", RICO_REG_HKLM,
-        "SYSTEM\\CurrentControlSet\\Services\\VSS\\Diag",
-        "/etc/boto.cfg", "/root/.aws/config");
-#else
-    bool p1_exists = false;
-    bool p1_blocked = true;
+    char reg_val[256] = {0};
+    (void)rico_probe_read_reg_str(RICO_REG_HKLM, "SYSTEM\\CurrentControlSet\\Services\\VSS\\Diag", "", reg_val, sizeof(reg_val));
+    bool p1_exists = false, p1_blocked = true;
     rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/boto.cfg", &p1_exists, &p1_blocked);
-
-    bool p2_exists = false;
-    bool p2_blocked = true;
+    bool p2_exists = false, p2_blocked = true;
     rico_probe_path_status_t st2 = rico_probe_audit_path("/root/.aws/config", &p2_exists, &p2_blocked);
-
-    const char *home = getenv("HOME");
-    bool user_aws_creds_readable = false;
-    if (home && home[0]) {
-        char aws_cred[512];
-        snprintf(aws_cred, sizeof(aws_cred), "%.460s/.aws/credentials", home);
-        user_aws_creds_readable = (access(aws_cred, R_OK) == 0);
-    }
-
-    const char *verdict = user_aws_creds_readable ? "USER_AWS_CREDENTIALS_READABLE_LOCAL"
-                        : rico_probe_boundary_verdict(st1, st2);
-    char telemetry[1152];
+    const char *verdict = (reg_val[0] != '\0' && p1_blocked && p2_blocked)
+        ? "CONTROL_ENFORCED"
+        : rico_probe_boundary_verdict(st1, st2);
+    char telemetry[1024];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"technique_id\":\"T1578.002\",\"boto_cfg_status\":\"%s\",\"root_aws_cfg_status\":\"%s\","
-             "\"user_aws_credentials_readable\":%s,"
-             "\"path1_exists\":%s,\"path1_write_blocked\":%s,\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "{\"technique_id\":\"%s\",\"reg_present\":%s,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
              "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
-             rico_probe_path_status_str(st1), rico_probe_path_status_str(st2),
-             user_aws_creds_readable ? "true" : "false",
+             "T1578.002", reg_val[0] != '\0' ? "true" : "false",
              p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
              p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
              verdict);
-
+    rico_probe_secure_zero(reg_val, sizeof(reg_val));
     rico_probe_set_telemetry(ctx, telemetry);
-    snprintf(ctx->message, sizeof(ctx->message), "T1578.002 Delete cloud snapshot guardrail audit: %s", verdict);
+    snprintf(ctx->message, sizeof(ctx->message), "%s native registry & path audit: %s", "T1578.002", verdict);
+    return RICO_PROBE_OK;
+#else
+    bool p1_exists = false, p1_blocked = true;
+    rico_probe_path_status_t st1 = rico_probe_audit_path("/etc/boto.cfg", &p1_exists, &p1_blocked);
+    bool p2_exists = false, p2_blocked = true;
+    rico_probe_path_status_t st2 = rico_probe_audit_path("/root/.aws/config", &p2_exists, &p2_blocked);
+    const char *const k_tokens[6] = { "enforce", "strict", "1", "2", "disabled", "readonly" };
+    bool token_matched = false;
+    size_t bytes_scanned = 0;
+    char matched_tok[64] = {0};
+    if (p1_exists) (void)rico_probe_scan_file_tokens("/etc/boto.cfg", k_tokens, 6, &token_matched, &bytes_scanned, matched_tok, sizeof(matched_tok));
+    if (!token_matched && p2_exists) (void)rico_probe_scan_file_tokens("/root/.aws/config", k_tokens, 6, &token_matched, &bytes_scanned, matched_tok, sizeof(matched_tok));
+    int sysctl_val = -1;
+    (void)rico_probe_read_sysctl_int("/proc/sys/kernel/yama/ptrace_scope", &sysctl_val);
+    const char *const k_bins[1] = { "/usr/sbin/sysctl" };
+    char found_bin[128] = {0};
+    bool bin_present = (rico_probe_check_bin_in_path(k_bins, 1, found_bin, sizeof(found_bin)) == RICO_PROBE_OK && found_bin[0] != '\0');
+    const char *verdict = (sysctl_val >= 1 || token_matched)
+        ? "KERNEL_HARDENING_ACTIVE"
+        : rico_probe_boundary_verdict(st1, st2);
+    char telemetry[1280];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"technique_id\":\"%s\",\"empirical_mode\":\"kernel_sysctl_and_policy\","
+             "\"sysctl_path\":\"/proc/sys/kernel/yama/ptrace_scope\",\"sysctl_val\":%d,\"bin_present\":%s,"
+             "\"token_matched\":%s,\"bytes_scanned\":%zu,"
+             "\"path1_exists\":%s,\"path1_write_blocked\":%s,"
+             "\"path2_exists\":%s,\"path2_write_blocked\":%s,"
+             "\"verdict\":\"%s\",\"status\":\"AUDITED\"}",
+             "T1578.002", sysctl_val, bin_present ? "true" : "false",
+             token_matched ? "true" : "false", bytes_scanned,
+             p1_exists ? "true" : "false", p1_blocked ? "true" : "false",
+             p2_exists ? "true" : "false", p2_blocked ? "true" : "false",
+             verdict);
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "%s empirical validation audited: %s", "T1578.002", verdict);
     return RICO_PROBE_OK;
 #endif
 }

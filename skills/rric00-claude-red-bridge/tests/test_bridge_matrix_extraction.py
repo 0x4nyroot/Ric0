@@ -81,8 +81,8 @@ def test_matrix_active_directory_skills_coverage():
 
     # Verify zero password dumps and safe residue guarantees for AD techniques
     safe_residue_keywords = [
-        "0 bayt", "salt-okunur", "volatile", "yazılmaz", "yok",
-        "temiz", "kaydedilmez", "değiştirilmez", "basılmaz"
+        "0 byte", "read-only", "volatile", "never written", "zero",
+        "no hashes", "no tickets", "unchanged", "no memory"
     ]
     for e in ad_entries:
         assert any(

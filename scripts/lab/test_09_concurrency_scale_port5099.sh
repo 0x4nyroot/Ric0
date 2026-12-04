@@ -40,8 +40,8 @@ trap stop_ephemeral_postgres_5099 EXIT
 if [ "${RICO_LIVE_PG_5099:-0}" = "1" ]; then
     log_info "5. Running LIVE PostgreSQL Port 5099 store CRUD, scale & E2E WORM integration suites (-race)..."
     go test -v -race -tags=integration ./internal/store/... ./tests/e2e/... -count=1
-    go run ./cmd/rico-loadbench --mode postgres-5099 --agents 200 --pool-max-conns 25 --db-user "${RICO_DB_USER:-rric00_admin}" --db-pass "${RICO_DB_PASSWORD:-}" --db-name "${RICO_DB_NAME:-rric00_test_db}"
-    go run ./cmd/rico-loadbench --mode postgres-5099 --agents 200 --pool-max-conns 64 --db-user "${RICO_DB_USER:-rric00_admin}" --db-pass "${RICO_DB_PASSWORD:-}" --db-name "${RICO_DB_NAME:-rric00_test_db}"
+    go run ./cmd/rico-loadbench --mode postgres-5099 --agents 200 --pool-max-conns 25 --db-host "${RICO_DB_HOST:-127.0.0.1}" --db-user "${RICO_DB_USER:-rric00_admin}" --db-pass "${RICO_DB_PASSWORD:-}" --db-name "${RICO_DB_NAME:-rric00_test_db}"
+    go run ./cmd/rico-loadbench --mode postgres-5099 --agents 200 --pool-max-conns 64 --db-host "${RICO_DB_HOST:-127.0.0.1}" --db-user "${RICO_DB_USER:-rric00_admin}" --db-pass "${RICO_DB_PASSWORD:-}" --db-name "${RICO_DB_NAME:-rric00_test_db}"
 else
     log_warn "5. Live PostgreSQL Port 5099 test skipped (PostgreSQL not installed and Port 5099 not active)."
 fi

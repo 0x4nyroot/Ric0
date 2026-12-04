@@ -1,0 +1,42 @@
+schema_version: "1.0"
+playbook_id: "playbook_034"
+name: "L2/L3 Kernel Network Defense, BGP GTSM, Untrusted CA Pinning & NDR Detection"
+wave: "Dalga 2B (Faz 24)"
+domain_family: "net"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "ipv6_ra_guard"
+    probe_id: "net_020"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "ipv4_rp_filter"
+    depends_on: ["ipv6_ra_guard"]
+    when: "nodes.ipv6_ra_guard.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_033"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "bgp_gtsm_auth"
+    depends_on: ["ipv4_rp_filter"]
+    when: "nodes.ipv4_rp_filter.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_030"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "tls_ca_pinning"
+    depends_on: ["bgp_gtsm_auth"]
+    when: "nodes.bgp_gtsm_auth.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_034"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "ndr_honeypot_port"
+    depends_on: ["tls_ca_pinning"]
+    when: "nodes.tls_ca_pinning.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_035"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"

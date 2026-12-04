@@ -532,6 +532,26 @@ static const rico_probe_def_t s_probe_t1082 = {
 /* 400 Native C AppSec, Web, Backend & API Probes (Cross-Platform) */
 #include "probe_catalog_appsec.inc"
 
+/* 60 Phase 21 (Wave 1A) Web Business Logic, State Machine & Modern AuthZ Probes */
+#include "probe_catalog_weblogic.inc"
+
+/* 30 Phase 22 (Wave 1B) Client-Side, SPA, DOM, PostMessage & CSP Probes */
+#include "probe_catalog_client.inc"
+
+/* 55 Phase 23 (Wave 2A) Active Directory, Kerberos, ADCS, LDAP & SMB/NTLM Probes */
+#include "probe_catalog_ad.inc"
+
+/* 35 Phase 24 (Wave 2B) Internal Network, L2/L3 & Service Protocol Probes */
+#include "probe_catalog_net.inc"
+
+/* 110 Phase 25 (Wave 3) Cloud IAM (45), Kubernetes (40) & CI/CD Supply Chain (25) Probes */
+#include "probe_catalog_cloud.inc"
+#include "probe_catalog_k8s.inc"
+#include "probe_catalog_cicd.inc"
+
+/* 30 Phase 26 (Wave 4) Binary, Parser, Crypto & Advanced Protocol Probes */
+#include "probe_catalog_proto.inc"
+
 void rico_probe_catalog_register_all(void) {
     probe_engine_register(&s_probe_t1082);
     probe_engine_register(&g_probe_t1190_waf_sqli);
@@ -927,4 +947,24 @@ void rico_probe_catalog_register_all(void) {
 
     /* 400 AppSec Probes registered after core MITRE matrix */
     register_appsec_probes();
+
+    /* 60 Phase 21 (Wave 1A) WebLogic Probes */
+    register_weblogic_probes();
+
+    /* 30 Phase 22 (Wave 1B) Client-Side, SPA, DOM, PostMessage & CSP Probes */
+    register_client_probes();
+
+    /* 55 Phase 23 (Wave 2A) Active Directory, Kerberos, ADCS, LDAP & SMB/NTLM Probes */
+    register_ad_probes();
+
+    /* 35 Phase 24 (Wave 2B) Internal Network, L2/L3 & Service Protocol Probes */
+    register_net_probes();
+
+    /* 110 Phase 25 (Wave 3) Cloud IAM, Kubernetes & CI/CD Supply Chain Probes */
+    register_cloud_probes();
+    register_k8s_probes();
+    register_cicd_probes();
+
+    /* 30 Phase 26 (Wave 4) Binary, Parser, Crypto & Advanced Protocol Probes */
+    register_proto_probes();
 }

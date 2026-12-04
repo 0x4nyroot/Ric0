@@ -1,0 +1,29 @@
+schema_version: "1.0"
+playbook_id: "playbook_003"
+name: "Wallet Double-Spend Burst and Idempotency Conflict Validation"
+wave: "Dalga 1A (Faz 21)"
+domain_family: "weblogic"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "wallet_race"
+    probe_id: "weblogic_005"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: \"{{scope.target_port}}\"
+  - id: "idempotency_conflict"
+    depends_on: ["wallet_race"]
+    probe_id: "weblogic_010"
+    params:
+      target_path: "/api/v1/payments/intent"
+  - id: "negative_refund"
+    depends_on: ["idempotency_conflict"]
+    probe_id: "weblogic_002"
+    params:
+      target_path: "/api/v1/cart/items"
+  - id: "rounding_check"
+    depends_on: ["negative_refund"]
+    probe_id: "weblogic_009"
+    params:
+      target_path: "/api/v1/pricing/quote"

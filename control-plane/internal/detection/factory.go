@@ -109,6 +109,10 @@ func registerNamedProviderFromEnv(engine *Engine, name string) error {
 
 func registerWazuhFromEnv(engine *Engine) error {
 	baseURL := envTrim("RICO_WAZUH_URL")
+	alertsURL := envTrim("RICO_WAZUH_ALERTS_URL")
+	indexerURL := envTrim("RICO_WAZUH_INDEXER_URL")
+	indexerUser := envTrim("RICO_WAZUH_INDEXER_USER")
+	indexerPass := envTrim("RICO_WAZUH_INDEXER_PASSWORD")
 	user := envTrim("RICO_WAZUH_USER")
 	pass := envTrim("RICO_WAZUH_PASSWORD")
 	if baseURL == "" {
@@ -116,6 +120,10 @@ func registerWazuhFromEnv(engine *Engine) error {
 	}
 	prov, err := NewWazuhProvider(WazuhConfig{
 		BaseURL:            baseURL,
+		AlertsURL:          alertsURL,
+		IndexerURL:         indexerURL,
+		IndexerUser:        indexerUser,
+		IndexerPassword:    indexerPass,
 		Username:           user,
 		Password:           pass,
 		InsecureSkipVerify: envBool("RICO_WAZUH_INSECURE_TLS", false),

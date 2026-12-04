@@ -1,122 +1,104 @@
 ---
 name: rric00-security-operator
-description: "Enterprise purple-team operator skill for Rric00. Orchestrates atomic MITRE ATT&CK validation runs, manages fail-closed scope tokens, inspects WORM-locked forensic evidence, and generates objective posture reports adhering strictly to GEMINI.md."
+description: "Enterprise purple-team operator skill for Ric0. Orchestrates atomic MITRE ATT&CK validation runs, manages fail-closed scope tokens, inspects WORM-locked forensic evidence, and generates objective posture reports adhering strictly to GEMINI.md."
 ---
 
-# 🛡️ Rric00 Security Operator (Purple-Team Operatörü)
+# Ric0 Security Operator
 
-> **Platform:** Evidence-Driven Security Validation Platform (Kanıta Dayalı Güvenlik Doğrulama Platformu)  
-> **Rol:** Kurumsal Purple-Team Güvenlik Operatörü  
-> **Bağlayıcı Kurallar:** [`GEMINI.md`](../../GEMINI.md) (Mühendislik Dürüstlüğü, Sıfır Kalıntı, Port 5099 Kuralı)
-
----
-
-## 1. Operatör Kimliği ve Misyonu
-
-Bu yetenek, AI modellerini Rric00 platformunu yöneten kurumsal bir Purple-Team ve güvenlik denetim operatörü olarak konumlandırır. Operatörün birincil görevi:
-- Kurumsal savunma kontrollerini (EDR, SIEM, WAF, DLP, Ağ Segmentasyonu) ampirik ve deterministik olarak test etmek,
-- Geride sıfır kalıntı bırakarak (`verify_zero_residue == True`) adli kesinlikte kanıt toplamak,
-- Çıktıları nesnel ve manipülasyondan uzak biçimde raporlamaktır.
+> **Platform:** Ric0 — Evidence-Driven Security Validation Platform  
+> **Role:** Purple-Team Security Validation Operator  
+> **Binding Rules:** [`GEMINI.md`](../../GEMINI.md) (Engineering Honesty, Zero Residue, Fail-Closed Scope, Mandatory Port `5099`)
 
 ---
 
-## 2. Temel CLI İş Akışları (Control-Plane CLI)
+## 1. Operator Identity & Mission
 
-Operatör tüm işlemleri `control-plane/cmd/rico` ikilisi üzerinden yürütür.
+This skill configures AI agents to act as disciplined purple-team operators on the Ric0 platform:
+- Empirically validate enterprise defensive controls (EDR, SIEM, WAF, DLP, IAM, Kubernetes, network segmentation).
+- Guarantee zero host residue (`verify_zero_residue == True`) and cryptographic evidence fidelity.
+- Produce strictly objective, reproducible reports without inflating metrics or masking operational disruption.
 
-### 2.1 Eklenti Kataloğunu Listeleme
-Doğrulanmış MITRE ATT&CK doğrulama eklentilerini ve parametrelerini listeler:
-```bash
-cd control-plane && go run ./cmd/rico plugin list
-```
-JSON formatında çıktı almak için:
-```bash
-cd control-plane && go run ./cmd/rico plugin list --json
-```
+---
 
-### 2.2 Atomik Test Yürütme ve Adli Kanıt Alma
-Belirli bir eklentiyi atomik olarak icra eder ve yapılandırılmış JSON kanıt çıktısı üretir:
-```bash
-cd control-plane && go run ./cmd/rico test run -p <plugin_id> --json
-```
-Örnekler:
-```bash
-# PowerShell ScriptBlock Logging denetimi (T1059.001)
-cd control-plane && go run ./cmd/rico test run -p plugin-mitre-t1059-001-powershell-logging --json
+## 2. Core CLI Workflows (`bin/rico`)
 
-# Sınırlı Port Tarama Probu (T1046, N <= 5)
-cd control-plane && go run ./cmd/rico test run -p plugin-mitre-t1046-port-scan --json
+### 2.1 Inspect Plugin Catalog
+```bash
+./bin/rico plugin list
+./bin/rico plugin list --json
 ```
 
-### 2.3 Kapsam ve İptal Listesi (CRL) Denetimi
-Yetkilendirilmiş görevlerin acil iptal durumlarını ve revocation kayıtlarını denetler:
+### 2.2 Execute Atomic Validation Probes
 ```bash
-cd control-plane && go run ./cmd/rico scope list-revocations
-```
-Acil durdurma emri vermek (Emergency Revoke):
-```bash
-cd control-plane && go run ./cmd/rico scope revoke --token-id <token_id>
+./bin/rico test run -p <plugin_id> --json
+./bin/rico test run -p plugin-mitre-t1059-001-powershell-logging --json
+./bin/rico test run -p plugin-mitre-t1046-port-scan --json
 ```
 
-### 2.4 Veritabanı ve Altyapı Sağlık Kontrolü
-Veritabanı bağlantısını ve port uygunluğunu doğrular:
+### 2.3 Manage Fail-Closed Scopes & Emergency Revocation (CRL)
 ```bash
-cd control-plane && go run ./cmd/rico db ping
-# veya
-cd control-plane && go run ./cmd/rico db status
+./bin/rico scope list
+./bin/rico scope list-revocations
+./bin/rico scope revoke --token <token_id>
 ```
 
-### 2.5 WORM Kanıt Kasası Denetimi
-Tamper-proof WORM kasasındaki kanıt bloklarını listeleme ve doğrulama:
+### 2.4 Database Health Check (Mandatory Port `5099`)
 ```bash
-cd control-plane && go run ./cmd/rico evidence list --limit 20
+./bin/rico db ping
+./bin/rico db status
+```
+
+### 2.5 WORM Forensic Evidence Audit
+```bash
+./bin/rico evidence list --limit 20
+./bin/rico evidence verify <artifact_id>
 ```
 
 ---
 
-## 3. Katalog Sınırı ve Güvenli İcra İlkeleri
+## 3. Catalog Boundaries, 52 MCP Tools & 50 DAG Playbooks
 
-1. **Yalnızca Doğrulanmış Katalog:** Operatör yalnızca `plugins/` dizininde kayıtlı 69 adet MITRE ATT&CK eklentisini kullanabilir.
-2. **Serbest Kod/Payload Üretmeme:** Operatör hiçbir koşulda katalog dışı rastgele bash/powershell betiği, base64 payload veya yeni ağ hedefi üretemez.
-3. **Parametre Sınırları:** Eklenti parametreleri manifestteki `parameters` şemasına harfiyen uymalıdır. Sınır dışı değerler (`min`/`max` ihlali) reddedilir.
-
----
-
-## 4. Dürüst Raporlama ve Bozulma Değerlendirmesi
-
-[`GEMINI.md Kural 2.4`](../../GEMINI.md) gereğince, bir güvenlik testi hedef sistemde meşru operasyonu yavaşlatır veya aksatırsa bu bir "başarı" sayılamaz:
-- Eğer `duration_ms > 1000ms` veya CPU kullanımı > %80 olursa,
-- Veya ağ paket düşme oranı yükselirse,
-Operatör bu durumu zafer gibi sunamaz; `degradation_report` alanı altında "ölçülebilir meşru operasyonel kesinti / degradation" olarak adli kesinlikle raporlar.
-
----
-
-## 5. Fail-Closed Kapsam Motoru ve İmzalı Token Denetimi
-
-Operatör her görev yürütümünde **Fail-Closed (Varsayılan Olarak Kapalı)** ilkesine tavizsiz uyar:
-
-1. **İki Aşamalı Kapsam Doğrulaması:**
-   - **Aşama 1 (Control Plane):** Görev atanmadan önce hedef IP, CIDR, hostname ve zaman penceresi (`NotBefore` / `NotAfter`) kriptografik olarak doğrulanır ve Ed25519 ile imzalanır.
-   - **Aşama 2 (Runner HAL):** Runner, `target_ip` adresinin fiziksel olarak yerel makine NIC arayüzlerinde (`getifaddrs` / `GetAdaptersAddresses`) var olduğunu teyit eder. Eşleşme yoksa icra derhal durdurulur (`SCOPE_MISMATCH_NIC`).
-2. **DNS Rebinding Koruması (IP Sabitleme):**
-   - Kapsam token'ında ana bilgisayar adı yerine doğrudan doğrulanmış IP adresi sabitlenir (IP pinning).
-3. **Fail-Closed Kesme:**
-   - İmzalanmamış, süresi geçmiş veya kapsam dışı bir hedef tespit edildiğinde operatör işlemi derhal durdurur ve `SCOPE_VIOLATION` hatası üretir. Sessiz hata verme veya esnetme kesinlikle yasaktır.
+1. **Verified Catalog (`1,192` Manifests / `1,191` Compiled Pure C11 Probes + `50` DAG Playbooks):**
+   - Operators run only cataloged probes under `plugins/` (Core & Batch 6 MITRE ATT&CK, `400` AppSec, `60` WebLogic, `55` AD, `45` Cloud, `40` K8s, `35` Network, `30` Protocol, `30` Client, `25` CI/CD) and declarative playbooks (`playbooks/playbook_001..050_*.yaml`).
+   - **Dual Safety Tiers (`safety_tier`):** Default is `safe_readonly`. Probes marked `controlled_canary_rollback` require an Ed25519 Scope Token explicitly granting `allow_controlled_mutation: true`.
+2. **Native Go MCP Server (`52` Tools):**
+   - **Workspace, Target & Scope (`13`):** `rico_workspace_list`, `rico_workspace_create`, `rico_target_discover`, `rico_target_upsert`, `rico_target_list`, `rico_discover_endpoints`, `rico_openapi_inspect`, `rico_scope_validate`, `rico_scope_generate_token`, `rico_scope_inspect`, `rico_scope_list`, `rico_scope_revoke_token`, `rico_scope_revocations_list`.
+   - **Catalog & Playbooks (`8`):** `rico_plugin_catalog`, `rico_plugin_info`, `rico_plugin_validate`, `rico_recommend_probes`, `rico_playbook_list`, `rico_playbook_info`, `rico_playbook_validate`, `rico_playbook_run`.
+   - **Execution & Campaigns (`12`):** `rico_execute_probe`, `rico_run_get`, `rico_run_list`, `rico_run_cancel`, `rico_campaign_plan`, `rico_campaign_create`, `rico_campaign_list`, `rico_campaign_get`, `rico_campaign_run`, `rico_campaign_diff`, `rico_workflow_run`, `rico_dom_audit`.
+   - **Evidence & WORM Ledger (`6`):** `rico_evidence_list`, `rico_evidence_verify`, `rico_evidence_export`, `rico_evidence_dossier`, `rico_ledger_read`, `rico_ledger_verify`.
+   - **Detection & OAST (`8`):** `rico_detection_providers`, `rico_detection_correlate`, `rico_detection_history`, `rico_oast_status`, `rico_oast_listener_start`, `rico_oast_listener_stop`, `rico_oast_register`, `rico_oast_interactions`.
+   - **Diagnostics (`5`):** `rico_runner_status`, `rico_db_status`, `rico_skills_list`, `rico_server_status`, `rico_cluster_status`.
+3. **No Arbitrary Out-of-Catalog Payloads:** Never synthesize uncataloged shell/PowerShell scripts, raw payloads, or unauthorized targets.
+4. **Fail-Closed HTTP Calibration (`GEMINI.md` Section 7.3):** Always pass `target_path` / `api_prefix` where applicable; never report `HTTP 404` (`ENDPOINT_NOT_FOUND_404`), `HTTP 429` (`RATE_LIMITED_429`), or `HTTP 422` (`INVALID_ID_FORMAT_REJECTED_422`) as vulnerabilities.
 
 ---
 
-## 6. Mutlak PostgreSQL Port 5099 Kuralı
+## 4. Honest Reporting & Operational Degradation
 
-[`GEMINI.md Kural 4.1`](../../GEMINI.md) gereğince:
-- Control Plane, veritabanı havuzu ve tüm CLI araçları **kesinlikle `5099` portunu kullanmalıdır.**
-- Standart PostgreSQL portu olan `5432` kullanımı yasaktır ve Control Plane bağlantı sanitizer'ı tarafından fiziksel olarak engellenir.
-- Operatörün konfigürasyon dosyalarında, `.env` tanımlarında veya bağlantı dizgilerinde `5432` tespit etmesi durumunda işlem derhal reddedilir (`DB_PORT_VIOLATION: port must be 5099`).
+Per [`GEMINI.md` Rule 2.4](../../GEMINI.md), if a validation run disrupts legitimate target operations (e.g., excessive latency `duration_ms > 1000ms`, CPU saturation `> 80%`, or elevated packet drops), it must **never** be reported as a success; record it explicitly under `degradation_report`.
 
 ---
 
-## 7. Acil Durum İptal Listesi (CRL) ve Müdahale
+## 5. Fail-Closed Scope & Dual-Stage Token Verification
 
-Görev yürütülürken acil durdurma gerekirse:
-1. `rico scope revoke --token-id <token_id>` komutu ile token iptal edilir.
-2. In-band heartbeat kanalı üzerinden hedef Runner'a iptal sinyali gönderilir.
-3. Runner iki katmanlı LIFO rollback tetikleyerek hedef sistemi sıfır kalıntı ile temizler.
+1. **Stage 1 (Control Plane):** Verifies IP, CIDR, hostname, port, and execution window (`NotBefore` / `NotAfter`) and signs the canonical scope payload with Ed25519.
+2. **Stage 2 (Runner HAL):** Re-verifies the Ed25519 signature, clock drift (`±60 s`), CRL revocation status, and confirms `target_ip` matches a local host NIC (`getifaddrs` / `GetAdaptersAddresses`). Mismatches halt immediately with `SCOPE_MISMATCH_NIC`.
+3. **DNS Rebinding Protection:** Scope tokens pin resolved IP addresses rather than mutable hostnames.
+4. **Zero-Tolerance Halt:** Any unsigned, expired, revoked, or out-of-scope request fails closed with `SCOPE_VIOLATION`.
+
+---
+
+## 6. Mandatory PostgreSQL Port `5099`
+
+Per [`GEMINI.md` Rule 4.1](../../GEMINI.md):
+- PostgreSQL connections must strictly target **Port `5099`**.
+- Port `5432` is rejected fail-closed (`DB_PORT_VIOLATION: port must be 5099`).
+
+---
+
+## 7. Emergency Revocation (CRL Killswitch)
+
+To halt an active execution immediately:
+1. Run `./bin/rico scope revoke --token <token_id>` (or call MCP tool `rico_scope_revoke_token`).
+2. Control Plane propagates the revocation over the in-band heartbeat channel to connected runners.
+3. The runner triggers emergency LIFO rollback and memory wiping, exiting with zero residue.

@@ -1,0 +1,49 @@
+schema_version: "1.0"
+playbook_id: "playbook_042"
+name: "Kubernetes Control Plane, Kubelet 10250/10255, etcd mTLS & Webhook Fail-Closed Policy"
+wave: "Dalga 3 (Faz 25)"
+domain_family: "k8s"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "kubelet_10250_auth"
+    probe_id: "k8s_012"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "kubelet_10255_off"
+    depends_on: ["kubelet_10250_auth"]
+    when: "nodes.kubelet_10250_auth.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_013"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "etcd_2379_mtls"
+    depends_on: ["kubelet_10255_off"]
+    when: "nodes.kubelet_10255_off.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_014"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "csr_approve_rbac"
+    depends_on: ["etcd_2379_mtls"]
+    when: "nodes.etcd_2379_mtls.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_007"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "webhook_write_rbac"
+    depends_on: ["csr_approve_rbac"]
+    when: "nodes.csr_approve_rbac.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_008"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "webhook_fail_policy"
+    depends_on: ["webhook_write_rbac"]
+    when: "nodes.webhook_write_rbac.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "k8s_030"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"

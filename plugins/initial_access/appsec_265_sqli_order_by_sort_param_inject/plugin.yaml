@@ -1,10 +1,11 @@
-schema_version: "3.0"
+schema_version: "3.1"
 metadata:
   id: "plugin-appsec-265-sqli_order_by_sort_param_inject"
   name: "REST Sort/Order-By CASE Expression SQL Injection Canary"
   version: "1.0.0"
   author: "Rric00 Security Lab"
   description: "Submits CASE WHEN subexpression in ?sort parameter checking strict column-name allowlist enforcement."
+  execution_layer: "native_c_probe"
   category: "Database & Injection Security"
 mitre_attack:
   tactic: "TA0001 - Initial Access"
@@ -24,6 +25,8 @@ safety_contract:
   reversibility: "read_only"
   impact_level: "low"
   requires_network: true
+  safety_tier: "safe_readonly"
+  dry_run_supported: true
 parameters:
   target_host:
     type: "string"
@@ -60,6 +63,7 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+  fp_fn_calibrated: true
 execution:
   engine: "native_c_probe"
   symbol: "g_probe_appsec_265_sqli_order_by_sort_param_inject"

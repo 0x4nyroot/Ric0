@@ -1,0 +1,59 @@
+name: Validation Probe / Playbook Request
+description: Propose a new deterministic, zero-residue C11 validation probe or DAG playbook.
+title: "[Probe]: "
+labels: ["enhancement", "probe"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ric0 probes must adhere to the **4 Safety Axioms** and **`GEMINI.md`**: read-only inspection or reversible synthetic canaries only, zero persistence, `0-byte` credential dumps, and bounded network volume.
+
+  - type: dropdown
+    id: domain
+    attributes:
+      label: Target Domain
+      options:
+        - MITRE ATT&CK Enterprise (OS / Host)
+        - AppSec & Modern APIs (WAF / Auth / GraphQL / gRPC)
+        - Web Business Logic
+        - Active Directory / Kerberos
+        - Cloud Infrastructure (AWS / GCP / Azure)
+        - Kubernetes / Containers
+        - Network Segmentation / Protocols
+        - Client-Side / Browser / DOM
+        - CI/CD Pipeline Security
+        - Multi-Stage DAG Playbook
+    validations:
+      required: true
+
+  - type: input
+    id: mitre
+    attributes:
+      label: MITRE ATT&CK Technique ID (if applicable)
+      placeholder: "e.g., T1558.003 or N/A for AppSec/Logic"
+
+  - type: textarea
+    id: control
+    attributes:
+      label: Defensive Control Under Test
+      description: What security control (EDR, SIEM, WAF, RBAC, IAM, DLP) should this probe empirically validate?
+    validations:
+      required: true
+
+  - type: textarea
+    id: safe_design
+    attributes:
+      label: Safe Zero-Residue Verification Approach
+      description: Describe how to validate the control safely without destructive exploitation, credential dumping, or persistence.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: safety_confirm
+    attributes:
+      label: Safety Contract Confirmation
+      options:
+        - label: This proposal does NOT require persistent backdoors, destructive exploits, or real credential dumps.
+          required: true
+        - label: Any ephemeral canary can be rolled back idempotently with `verify_zero_residue`.
+          required: true

@@ -1,0 +1,29 @@
+schema_version: "1.0"
+playbook_id: "playbook_004"
+name: "Order State Machine Transition and Currency Arbitrage Audit"
+wave: "Dalga 1A (Faz 21)"
+domain_family: "weblogic"
+safety_tier: "controlled_canary_rollback"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "workflow_skip"
+    probe_id: "weblogic_006"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: \"{{scope.target_port}}\"
+  - id: "reverse_state"
+    depends_on: ["workflow_skip"]
+    probe_id: "weblogic_007"
+    params:
+      target_path: "/api/v1/orders/canary/transition"
+  - id: "currency_switch"
+    depends_on: ["reverse_state"]
+    probe_id: "weblogic_008"
+    params:
+      target_path: "/api/v1/payments/settle"
+  - id: "audit_correlation"
+    depends_on: ["currency_switch"]
+    probe_id: "weblogic_060"
+    params:
+      target_path: "/api/v1/audit/ping"

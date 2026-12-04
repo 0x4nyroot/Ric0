@@ -1,0 +1,35 @@
+schema_version: "1.0"
+playbook_id: "playbook_029"
+name: "DNS Infrastructure Hardening (AXFR + Open Recursion + Dangling CNAME + DNSSEC)"
+wave: "Dalga 2B (Faz 24)"
+domain_family: "net"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "dns_axfr"
+    probe_id: "net_001"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "dns_recursion"
+    depends_on: ["dns_axfr"]
+    when: "nodes.dns_axfr.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_002"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "dns_dangling_cname"
+    depends_on: ["dns_recursion"]
+    when: "nodes.dns_recursion.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_003"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "dns_dnssec"
+    depends_on: ["dns_dangling_cname"]
+    when: "nodes.dns_dangling_cname.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_004"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"

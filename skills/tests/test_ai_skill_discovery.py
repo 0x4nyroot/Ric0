@@ -29,24 +29,47 @@ def parse_skill_frontmatter(skill_md_path: str):
     return meta, content[match.end():]
 
 
-def test_skills_manifest_integrity():
-    """Verify that skills.yaml is valid and declares all three core skills."""
-    manifest = load_skills_manifest()
-    assert manifest["schema_version"] == "1.0"
-    assert "skills" in manifest
-    assert len(manifest["skills"]) == 3
-
-    skill_names = [s["name"] for s in manifest["skills"]]
-    assert "rric00-security-operator" in skill_names
-    assert "rric00-plugin-developer" in skill_names
-    assert "rric00-claude-red-bridge" in skill_names
-
-
-@pytest.mark.parametrize("skill_name", [
+ALL_EXPECTED_SKILLS = [
     "rric00-security-operator",
     "rric00-plugin-developer",
     "rric00-claude-red-bridge",
-])
+    "rric00-playbook-architect",
+    "rric00-appsec-api-validator",
+    "rric00-detection-engineer",
+    "rric00-ad-cloud-k8s-validator",
+    "rric00-forensic-auditor",
+    "rric00-saas-multitenant-auditor",
+    "rric00-rbac-scope-governor",
+    "rric00-openapi-api-tester",
+    "rric00-graphql-grpc-validator",
+    "rric00-oauth-oidc-sso-auditor",
+    "rric00-dom-spa-pentester",
+    "rric00-oast-ssrf-validator",
+    "rric00-business-logic-race-auditor",
+    "rric00-upload-multipart-auditor",
+    "rric00-asvs-compliance-auditor",
+    "rric00-continuous-drift-operator",
+    "rric00-cicd-pipeline-validator",
+    "rric00-network-protocol-validator",
+    "rric00-weblogic-enterprise-validator",
+    "rric00-cluster-ops-engineer",
+    "rric00-executive-sarif-reporter",
+]
+
+
+def test_skills_manifest_integrity():
+    """Verify that skills.yaml is valid and declares all 24 skills."""
+    manifest = load_skills_manifest()
+    assert manifest["schema_version"] == "1.0"
+    assert "skills" in manifest
+    assert len(manifest["skills"]) == 24
+
+    skill_names = [s["name"] for s in manifest["skills"]]
+    for expected in ALL_EXPECTED_SKILLS:
+        assert expected in skill_names
+
+
+@pytest.mark.parametrize("skill_name", ALL_EXPECTED_SKILLS)
 def test_skill_frontmatter_and_discovery_spec(skill_name):
     """Verify that each skill directory contains a compliant SKILL.md with valid frontmatter."""
     skill_dir = os.path.join(SKILLS_ROOT, skill_name)

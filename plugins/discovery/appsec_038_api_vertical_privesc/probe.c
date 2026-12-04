@@ -99,6 +99,8 @@ static int probe_appsec_038_api_vertical_privesc_execute(rico_probe_ctx_t *ctx) 
             verdict = "ENDPOINT_NOT_FOUND_404";
         } else if (http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")) {
             verdict = "RATE_LIMITED_429";
+        } else if (http_status == 401 && !rico_probe_has_auth_context(ctx->params_json, false)) {
+            verdict = "AUTH_CONTEXT_REQUIRED_401";
         } else if (http_status == 401 || http_status == 403  || strstr(resp.resp_buf, "403 Forbidden") || strstr(resp.resp_buf, "401 Unauthorized")) {
                         verdict = "ADMIN_ENDPOINT_PROTECTED_403";
                     } else {

@@ -3,7 +3,6 @@
 # =============================================================================
 # Rric00 (Rico) - Phase 14B Enterprise MITRE ATT&CK Acceptance Smoke Test
 # GEMINI.md Compliance: Fail-Closed, Zero-Residue, 100% Reversible, Port 5099
-# Co-authored-by: Mehmet8-Dev <mehmetokur756@gmail.com>
 # =============================================================================
 set -euo pipefail
 

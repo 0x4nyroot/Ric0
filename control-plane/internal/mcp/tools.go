@@ -15,9 +15,9 @@ type RegisteredTool struct {
 	Handler ToolHandler
 }
 
-// BuiltinTools returns all 25 native Rico MCP tools.
+// BuiltinTools returns all native Rico MCP tools.
 func BuiltinTools() []RegisteredTool {
-	return []RegisteredTool{
+	tools := []RegisteredTool{
 		{
 			Tool: Tool{
 				Name:        "rico_scope_validate",
@@ -634,6 +634,7 @@ func BuiltinTools() []RegisteredTool {
 						"target_paths": {
 							Type:        "array",
 							Description: "Optional list of concrete HTTP routes to test across campaign probes (overrides default paths)",
+							Items:       &PropertyDef{Type: "string", Description: "HTTP route path"},
 						},
 						"parameters": {
 							Type:        "string",
@@ -643,6 +644,14 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "integer",
 							Description: "Per-probe execution timeout in seconds (default: 30)",
 						},
+						"probe_delay_ms": {
+							Type:        "integer",
+							Description: "Optional pacing delay in milliseconds between sequential probes (0-10000, default: 0) to avoid tripping staging rate limiters",
+						},
+						"backoff_on_429_ms": {
+							Type:        "integer",
+							Description: "Optional additional backoff delay in milliseconds when a probe receives HTTP 429 / RATE_LIMITED_429 (0-15000, default: 0)",
+						},
 						"limit": {
 							Type:        "integer",
 							Description: "Maximum number of probes to auto-select from campaign mitre_profile when plugins is omitted (default: 10, max: 300)",
@@ -650,10 +659,12 @@ func BuiltinTools() []RegisteredTool {
 						"plugins": {
 							Type:        "array",
 							Description: "Optional list of plugin IDs or MITRE technique IDs to execute sequentially",
+							Items:       &PropertyDef{Type: "string", Description: "Plugin ID or MITRE technique ID"},
 						},
 						"targets": {
 							Type:        "array",
 							Description: "Optional array of targets (strings or objects with target_host/zone/slave_id/runner_target_ip) for sharded cluster campaigns",
+							Items:       &PropertyDef{Type: "object", Description: "Target host string or target routing object", AdditionalProperties: true},
 						},
 						"zone": {
 							Type:        "string",
@@ -721,12 +732,14 @@ func BuiltinTools() []RegisteredTool {
 							Description: "Optional default Cookie header for workflow requests",
 						},
 						"vars": {
-							Type:        "object",
-							Description: "Optional initial workflow variable bindings referenced via {{var}}",
+							Type:                 "object",
+							Description:          "Optional initial workflow variable bindings referenced via {{var}}",
+							AdditionalProperties: true,
 						},
 						"steps": {
 							Type:        "array",
 							Description: "Ordered workflow steps ({name, method, path, headers, body, extract_json, extract_header, extract_cookie, concurrency, assert_status})",
+							Items:       &PropertyDef{Type: "object", Description: "Workflow step definition", AdditionalProperties: true},
 						},
 						"scope_token": {
 							Type:        "string",
@@ -1068,7 +1081,641 @@ func BuiltinTools() []RegisteredTool {
 			},
 			Handler: handleDOMAudit,
 		},
+		{
+			Tool: Tool{
+				Name:        "rico_dom_crawl",
+				Description: "Run authenticated SPA BFS crawler via Control-Plane DOM Sidecar to discover same-origin pages, XHR/Fetch/GraphQL endpoints, security header posture, and client-side findings.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"target_host":     {Type: "string", Description: "Target web host or IP"},
+						"target_port":     {Type: "integer", Description: "Target TCP port (port 5432 prohibited)"},
+						"use_tls":         {Type: "boolean", Description: "Use HTTPS/TLS"},
+						"entry_path":      {Type: "string", Description: "Initial SPA path (default: /)"},
+						"seed_paths":      {Type: "array", Items: &PropertyDef{Type: "string"}, Description: "Additional seed paths to crawl"},
+						"max_pages":       {Type: "integer", Description: "Max pages to visit (1-25, default 10)"},
+						"auth_token":      {Type: "string", Description: "Optional Bearer token"},
+						"cookie":          {Type: "string", Description: "Optional Cookie header"},
+						"use_headless":    {Type: "boolean", Description: "Run headless Chrome CDP sink pass (default true)"},
+						"timeout_seconds": {Type: "integer", Description: "Request timeout in seconds"},
+						"scope_token":     {Type: "string", Description: "Signed Ed25519 scope authorization token"},
+						"zone":            {Type: "string", Description: "Optional regional zone"},
+					},
+				},
+			},
+			Handler: handleDOMCrawl,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_saas_authz_diff",
+				Description: "Run multi-tenant and multi-role Response-Diff Authorization verification over full TLS/HTTP2 with JSON structural similarity, canary leak detection, header override checks, and false-positive guards.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"target_host":     {Type: "string", Description: "Target SaaS host or IP"},
+						"target_port":     {Type: "integer", Description: "Target TCP port (port 5432 prohibited)"},
+						"use_tls":         {Type: "boolean", Description: "Use HTTPS/TLS (HTTP/2 enabled by default)"},
+						"enable_http2":    {Type: "boolean", Description: "Enable HTTP/2 negotiation (default true)"},
+						"profiles":        {Type: "array", Items: &PropertyDef{Type: "object"}, Description: "List of AuthProfile objects (anonymous, tenant_a_member, tenant_a_admin, tenant_b_member, etc.)"},
+						"targets":         {Type: "array", Items: &PropertyDef{Type: "object"}, Description: "List of AuthzDiffTarget endpoints with owner_profile, canary_tokens, allowed_roles, and optional mutating_header_overrides"},
+						"timeout_seconds": {Type: "integer", Description: "Per-request timeout in seconds"},
+						"scope_token":     {Type: "string", Description: "Signed Ed25519 scope authorization token"},
+						"zone":            {Type: "string", Description: "Optional regional zone"},
+					},
+					Required: []string{"target_host", "profiles", "targets"},
+				},
+			},
+			Handler: handleSaaSAuthzDiff,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_saas_crud_isolation",
+				Description: "Run stateful zero-residue multi-tenant CRUD isolation verification (Create as Owner -> Cross-Tenant Read/Update/Delete -> Guaranteed Owner Cleanup) from explicit plans or auto-planned from OpenAPI.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"target_host":          {Type: "string", Description: "Target SaaS host or IP"},
+						"target_port":          {Type: "integer", Description: "Target TCP port (port 5432 prohibited)"},
+						"use_tls":              {Type: "boolean", Description: "Use HTTPS/TLS"},
+						"openapi_path":         {Type: "string", Description: "Optional OpenAPI/Swagger path for automatic CRUD planning when plans is omitted"},
+						"profiles":             {Type: "array", Items: &PropertyDef{Type: "object"}, Description: "List of AuthProfile objects"},
+						"owner_profile":        {Type: "string", Description: "Profile name that creates and cleans up test resources"},
+						"cross_tenant_profile": {Type: "string", Description: "Foreign tenant profile name tested for unauthorized access"},
+						"plans":                {Type: "array", Items: &PropertyDef{Type: "object"}, Description: "Optional explicit CRUDResourcePlan list"},
+						"timeout_seconds":      {Type: "integer", Description: "Per-request timeout in seconds"},
+						"scope_token":          {Type: "string", Description: "Signed Ed25519 scope authorization token"},
+						"zone":                 {Type: "string", Description: "Optional regional zone"},
+					},
+					Required: []string{"target_host", "profiles", "owner_profile", "cross_tenant_profile"},
+				},
+			},
+			Handler: handleSaaSCRUDIsolation,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_saas_quota_audit",
+				Description: "Validate concurrent idempotency-key serialization and quota/seat lock enforcement on a real authenticated SaaS endpoint over TLS/HTTP2.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"target_host":        {Type: "string", Description: "Target SaaS host or IP"},
+						"target_port":        {Type: "integer", Description: "Target TCP port (port 5432 prohibited)"},
+						"use_tls":            {Type: "boolean", Description: "Use HTTPS/TLS"},
+						"profile":            {Type: "object", Description: "Authenticated AuthProfile object"},
+						"method":             {Type: "string", Description: "HTTP method (default POST)"},
+						"path":               {Type: "string", Description: "Target API path"},
+						"content_type":       {Type: "string", Description: "Content-Type header (default application/json)"},
+						"body":               {Type: "string", Description: "Request payload body"},
+						"idempotency_header": {Type: "string", Description: "Optional idempotency header name (e.g. Idempotency-Key)"},
+						"idempotency_key":    {Type: "string", Description: "Optional shared idempotency key value"},
+						"concurrency":        {Type: "integer", Description: "Concurrent burst size (2-16, default 6)"},
+						"max_allowed_2xx":    {Type: "integer", Description: "Maximum allowed distinct 2xx executions (default 1)"},
+						"cleanup_method":     {Type: "string", Description: "Optional cleanup HTTP method (default DELETE)"},
+						"cleanup_path":       {Type: "string", Description: "Optional cleanup path for zero-residue teardown"},
+						"timeout_seconds":    {Type: "integer", Description: "Request timeout in seconds"},
+						"scope_token":        {Type: "string", Description: "Signed Ed25519 scope authorization token"},
+						"zone":               {Type: "string", Description: "Optional regional zone"},
+					},
+					Required: []string{"target_host", "path", "profile"},
+				},
+			},
+			Handler: handleSaaSQuotaAudit,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_saas_posture_audit",
+				Description: "Validate B2B SaaS security headers, cookie attributes, CORS credential reflection, GraphQL introspection policy, and incoming webhook HMAC signature verification.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"target_host":              {Type: "string", Description: "Target SaaS host or IP"},
+						"target_port":              {Type: "integer", Description: "Target TCP port (port 5432 prohibited)"},
+						"use_tls":                  {Type: "boolean", Description: "Use HTTPS/TLS"},
+						"profile":                  {Type: "object", Description: "Optional AuthProfile object"},
+						"app_path":                 {Type: "string", Description: "App/API path for header, cookie, and CORS checks (default /)"},
+						"graphql_path":             {Type: "string", Description: "Optional GraphQL endpoint path for introspection policy check"},
+						"webhook_receive_path":     {Type: "string", Description: "Optional incoming webhook path for HMAC signature check"},
+						"webhook_signature_header": {Type: "string", Description: "Webhook signature header name (default X-Webhook-Signature)"},
+						"cors_probe_origin":        {Type: "string", Description: "Untrusted Origin header value for CORS reflection check"},
+						"timeout_seconds":          {Type: "integer", Description: "Request timeout in seconds"},
+						"scope_token":              {Type: "string", Description: "Signed Ed25519 scope authorization token"},
+						"zone":                     {Type: "string", Description: "Optional regional zone"},
+					},
+					Required: []string{"target_host"},
+				},
+			},
+			Handler: handleSaaSPostureAudit,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_saas_asvs_report",
+				Description: "Aggregate B2B SaaS validation reports into an OWASP ASVS v4.0 / API Security Top 10 evidence dossier with deterministic CI/CD release gate verdict (JSON or Markdown).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"target_host":    {Type: "string", Description: "Target host"},
+						"target_port":    {Type: "integer", Description: "Target port"},
+						"environment":    {Type: "string", Description: "Environment label (staging, preprod, ci)"},
+						"authz_diff":     {Type: "object", Description: "Optional AuthzDiffReport output"},
+						"crud_isolation": {Type: "object", Description: "Optional CRUDIsolationReport output"},
+						"quota_idempotency": {Type: "object", Description: "Optional QuotaIdempotencyReport output"},
+						"posture":        {Type: "object", Description: "Optional SaaSPostureReport output"},
+						"gate_policy":    {Type: "object", Description: "Optional CIGatePolicy thresholds"},
+						"format":         {Type: "string", Description: "Output format: json (default) or markdown"},
+					},
+				},
+			},
+			Handler: handleSaaSASVSReport,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_saas_blueprint_generate",
+				Description: "Discover target endpoints (OpenAPI/Swagger + optional SPA crawler routes) and synthesize a target-specific, schema-validated B2B SaaS validation blueprint (CRUD, RBAC/BFLA, Quota/Idempotency, Posture).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"target_host":           {Type: "string", Description: "Target SaaS host or IP"},
+						"target_port":           {Type: "integer", Description: "Target TCP port (port 5432 prohibited)"},
+						"use_tls":               {Type: "boolean", Description: "Use HTTPS/TLS"},
+						"environment":           {Type: "string", Description: "Environment label (staging, preprod, ci)"},
+						"openapi_path":          {Type: "string", Description: "Optional OpenAPI/Swagger path"},
+						"auth_token":            {Type: "string", Description: "Optional Bearer token for authenticated discovery"},
+						"cookie":                {Type: "string", Description: "Optional Cookie header for authenticated discovery"},
+						"owner_profile_name":    {Type: "string", Description: "Owner profile name for synthesized targets"},
+						"admin_profile_name":    {Type: "string", Description: "Admin profile name for RBAC/BFLA targets"},
+						"owner_tenant_id":       {Type: "string", Description: "Owner tenant identifier"},
+						"foreign_tenant_id":     {Type: "string", Description: "Foreign tenant identifier for header override checks"},
+						"canary_tokens":         {Type: "array", Items: &PropertyDef{Type: "string"}, Description: "Owner canary markers"},
+						"foreign_canary_tokens": {Type: "array", Items: &PropertyDef{Type: "string"}, Description: "Foreign tenant canary markers"},
+						"extra_endpoints":       {Type: "array", Items: &PropertyDef{Type: "object"}, Description: "Optional endpoints merged from rico_dom_crawl"},
+						"timeout_seconds":       {Type: "integer", Description: "Request timeout in seconds"},
+						"scope_token":           {Type: "string", Description: "Signed Ed25519 scope authorization token"},
+						"zone":                  {Type: "string", Description: "Optional regional zone"},
+					},
+					Required: []string{"target_host"},
+				},
+			},
+			Handler: handleSaaSBlueprintGenerate,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_saas_blueprint_run",
+				Description: "Discover (if blueprint omitted) and execute a complete live B2B SaaS security validation suite (AuthzDiff + Stateful CRUD + Quota/Idempotency + Posture) returning an OWASP ASVS v4.0 + CI/CD Gate report.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"target_host":           {Type: "string", Description: "Target SaaS host or IP"},
+						"target_port":           {Type: "integer", Description: "Target TCP port (port 5432 prohibited)"},
+						"use_tls":               {Type: "boolean", Description: "Use HTTPS/TLS"},
+						"environment":           {Type: "string", Description: "Environment label (staging, preprod, ci)"},
+						"openapi_path":          {Type: "string", Description: "Optional OpenAPI/Swagger path"},
+						"profiles":              {Type: "array", Items: &PropertyDef{Type: "object"}, Description: "Authenticated AuthProfile list"},
+						"owner_profile":         {Type: "string", Description: "Owner profile name"},
+						"admin_profile":         {Type: "string", Description: "Optional admin profile name"},
+						"cross_tenant_profile":  {Type: "string", Description: "Optional foreign tenant profile name"},
+						"blueprint":             {Type: "object", Description: "Optional pre-generated SaaSBlueprint"},
+						"extra_endpoints":       {Type: "array", Items: &PropertyDef{Type: "object"}, Description: "Optional endpoints merged from rico_dom_crawl"},
+						"canary_tokens":         {Type: "array", Items: &PropertyDef{Type: "string"}, Description: "Owner canary markers"},
+						"foreign_canary_tokens": {Type: "array", Items: &PropertyDef{Type: "string"}, Description: "Foreign tenant canary markers"},
+						"gate_policy":           {Type: "object", Description: "Optional CIGatePolicy thresholds"},
+						"timeout_seconds":       {Type: "integer", Description: "Per-request timeout in seconds"},
+						"scope_token":           {Type: "string", Description: "Signed Ed25519 scope authorization token"},
+						"zone":                  {Type: "string", Description: "Optional regional zone"},
+					},
+					Required: []string{"target_host", "profiles"},
+				},
+			},
+			Handler: handleSaaSBlueprintRun,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_scope_revoke_token",
+				Description: "Permanently revoke an issued scope authorization token by task_id (kill-switch) in the PostgreSQL revocation ledger.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"task_id":    {Type: "string", Description: "Task ID of the scope token to revoke"},
+						"scope_id":   {Type: "string", Description: "Scope identifier (default: scope-default)"},
+						"reason":     {Type: "string", Description: "Audit reason for revocation"},
+						"revoked_by": {Type: "string", Description: "Operator/admin identity performing the revocation"},
+					},
+					Required: []string{"task_id"},
+				},
+			},
+			Handler: handleScopeRevokeToken,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_run_get",
+				Description: "Fetch full details, evidence artifacts, and detection correlation records for a specific validation run UUID or campaign UUID.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"run_id":      {Type: "string", Description: "Validation run UUID"},
+						"campaign_id": {Type: "string", Description: "Campaign UUID (lists all runs in the campaign)"},
+					},
+				},
+			},
+			Handler: handleRunGet,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_run_cancel",
+				Description: "Cancel an active in-flight MCP tool/run request by JSON-RPC request_id or abort a running validation run UUID.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"request_id": {Type: "string", Description: "JSON-RPC request ID of an in-flight call"},
+						"run_id":     {Type: "string", Description: "Validation run UUID to mark ABORTED"},
+						"reason":     {Type: "string", Description: "Cancellation reason"},
+					},
+				},
+			},
+			Handler: handleRunCancel,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_campaign_diff",
+				Description: "Compare two validation campaigns (baseline vs current) to surface detection regressions (DETECTED/BLOCKED -> MISSED) and improvements.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"baseline_campaign_id": {Type: "string", Description: "Baseline campaign UUID"},
+						"current_campaign_id":  {Type: "string", Description: "Current campaign UUID"},
+					},
+					Required: []string{"baseline_campaign_id", "current_campaign_id"},
+				},
+			},
+			Handler: handleCampaignDiff,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_campaign_plan",
+				Description: "Dry-run campaign planner: resolves matching probes, safety tiers, and controlled-mutation requirements without executing any probes.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"target_host":   {Type: "string", Description: "Target host or IP"},
+						"target_port":   {Type: "integer", Description: "Target port"},
+						"tactic":        {Type: "string", Description: "MITRE ATT&CK tactic filter"},
+						"domain_family": {Type: "string", Description: "Domain family filter (e.g. appsec, host)"},
+						"plugin_ids": {
+							Type:        "array",
+							Description: "Optional list of plugin IDs to plan",
+							Items:       &PropertyDef{Type: "string", Description: "Plugin ID"},
+						},
+						"target_paths": {
+							Type:        "array",
+							Description: "Optional HTTP routes to classify and map to matching AppSec probes",
+							Items:       &PropertyDef{Type: "string", Description: "HTTP route path"},
+						},
+					},
+				},
+			},
+			Handler: handleCampaignPlan,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_evidence_export",
+				Description: "Export a validation run's evidence bundle and detections as JSON, Markdown audit summary, or SARIF v2.1.0 with SHA-256 integrity hash.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"run_id": {Type: "string", Description: "Validation run UUID"},
+						"format": {Type: "string", Description: "Export format", Enum: []string{"json", "markdown", "sarif"}},
+					},
+					Required: []string{"run_id"},
+				},
+			},
+			Handler: handleEvidenceExport,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_oast_register",
+				Description: "Generate and register a deterministic single-use OAST callback nonce and DNS/HTTP callback URLs for a validation run.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"run_id":          {Type: "string", Description: "Validation run UUID (auto-generated if omitted)"},
+						"step_id":         {Type: "string", Description: "Step identifier (default: step-1)"},
+						"playbook_run_id": {Type: "string", Description: "Optional playbook run UUID"},
+					},
+				},
+			},
+			Handler: handleOASTRegister,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_target_upsert",
+				Description: "Register or update an authorized target host in PostgreSQL (Port 5099) after fail-closed scope verification.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"ip_address":  {Type: "string", Description: "Target IPv4/IPv6 address"},
+						"hostname":    {Type: "string", Description: "Target hostname"},
+						"scope_id":    {Type: "string", Description: "Scope UUID"},
+						"os_type":     {Type: "string", Description: "Target OS (linux, windows, macos)"},
+						"arch":        {Type: "string", Description: "Target architecture (amd64, arm64)"},
+						"scope_token": {Type: "string", Description: "Signed scope token when outside RFC 1918"},
+					},
+					Required: []string{"ip_address"},
+				},
+			},
+			Handler: handleTargetUpsert,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_target_list",
+				Description: "List registered authorized targets from PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"scope_id": {Type: "string", Description: "Optional scope UUID filter"},
+						"limit":    {Type: "integer", Description: "Max records to return (default: 50, max: 500)"},
+					},
+				},
+			},
+			Handler: handleTargetList,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_workspace_list",
+				Description: "List multi-tenant workspaces from PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type:       "object",
+					Properties: map[string]PropertyDef{},
+				},
+			},
+			Handler: handleWorkspaceList,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_workspace_create",
+				Description: "Create a new multi-tenant workspace in PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"name":                {Type: "string", Description: "Workspace name (1-128 chars)"},
+						"client_organization": {Type: "string", Description: "Client organization name (1-128 chars)"},
+					},
+					Required: []string{"name", "client_organization"},
+				},
+			},
+			Handler: handleWorkspaceCreate,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_scope_list",
+				Description: "List authorized scopes (CIDRs, time windows, signing pubkeys) from PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"workspace_id": {Type: "string", Description: "Optional workspace UUID filter"},
+					},
+				},
+			},
+			Handler: handleScopeList,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_scope_revocations_list",
+				Description: "List recently revoked scope task tokens from PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"limit": {Type: "integer", Description: "Max records to return (default: 50, max: 500)"},
+					},
+				},
+			},
+			Handler: handleScopeRevocationsList,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_campaign_list",
+				Description: "List validation campaigns from PostgreSQL (Port 5099), optionally filtered by workspace or status.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"workspace_id": {Type: "string", Description: "Optional workspace UUID filter"},
+						"status":       {Type: "string", Description: "Optional status filter", Enum: []string{"CREATED", "ACTIVE", "PAUSED", "COMPLETED", "ABORTED"}},
+					},
+				},
+			},
+			Handler: handleCampaignList,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_campaign_get",
+				Description: "Fetch a validation campaign by UUID along with its validation runs and state breakdown.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"campaign_id": {Type: "string", Description: "Campaign UUID"},
+					},
+					Required: []string{"campaign_id"},
+				},
+			},
+			Handler: handleCampaignGet,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_run_list",
+				Description: "List validation runs for a campaign with optional state and plugin_id filters.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"campaign_id": {Type: "string", Description: "Campaign UUID"},
+						"state":       {Type: "string", Description: "Optional FSM state filter (e.g. COMPLETED, FAILED, CANCELLED)"},
+						"plugin_id":   {Type: "string", Description: "Optional plugin ID filter"},
+						"limit":       {Type: "integer", Description: "Max records to return (default: 100, max: 500)"},
+					},
+					Required: []string{"campaign_id"},
+				},
+			},
+			Handler: handleRunList,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_ledger_verify",
+				Description: "Cryptographically verify the immutable SHA-256 WORM audit ledger chain (inline window or full chain).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"mode":        {Type: "string", Description: "Verification mode", Enum: []string{"inline", "full"}},
+						"window_size": {Type: "integer", Description: "Window or batch size (default: 100, max: 5000)"},
+					},
+				},
+			},
+			Handler: handleLedgerVerify,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_ledger_read",
+				Description: "Read blocks from the immutable WORM audit ledger chain in PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"from_seq": {Type: "integer", Description: "Starting sequence ID (default: 0)"},
+						"limit":    {Type: "integer", Description: "Max blocks to return (default: 25, max: 500)"},
+					},
+				},
+			},
+			Handler: handleLedgerRead,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_evidence_dossier",
+				Description: "Build and verify an Ed25519-signed Merkle Tree evidence dossier for a validation run.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"run_id":      {Type: "string", Description: "Validation run UUID"},
+						"campaign_id": {Type: "string", Description: "Optional campaign UUID override"},
+					},
+					Required: []string{"run_id"},
+				},
+			},
+			Handler: handleEvidenceDossier,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_detection_providers",
+				Description: "List configured SIEM/EDR detection providers and optionally ping their live health status.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"ping": {Type: "boolean", Description: "When true, run PingAll health check across providers"},
+					},
+				},
+			},
+			Handler: handleDetectionProviders,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_detection_history",
+				Description: "Query persisted SIEM/EDR detection correlation records for a validation run from PostgreSQL (Port 5099).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"run_id": {Type: "string", Description: "Validation run UUID"},
+					},
+					Required: []string{"run_id"},
+				},
+			},
+			Handler: handleDetectionHistory,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_oast_interactions",
+				Description: "Query centralized OAST callback interactions filtered by run_id, nonce, or protocol (http/dns/smtp).",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"run_id":   {Type: "string", Description: "Optional validation run UUID filter"},
+						"nonce":    {Type: "string", Description: "Optional OAST nonce filter"},
+						"protocol": {Type: "string", Description: "Optional protocol filter", Enum: []string{"http", "dns", "smtp"}},
+					},
+				},
+			},
+			Handler: handleOASTInteractions,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_oast_listener_start",
+				Description: "Start an OAST callback listener (HTTP, DNS, or SMTP) on the specified bind address.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"protocol":    {Type: "string", Description: "Listener protocol", Enum: []string{"http", "dns", "smtp"}},
+						"listen_addr": {Type: "string", Description: "Bind host:port (default: 127.0.0.1:0)"},
+					},
+					Required: []string{"protocol"},
+				},
+			},
+			Handler: handleOASTListenerStart,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_oast_listener_stop",
+				Description: "Stop all active OAST callback listeners.",
+				InputSchema: ToolInputSchema{
+					Type:       "object",
+					Properties: map[string]PropertyDef{},
+				},
+			},
+			Handler: handleOASTListenerStop,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_playbook_info",
+				Description: "Inspect a DAG playbook's nodes, dependencies, when-conditions, parameters, and topological execution order.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"playbook_id": {Type: "string", Description: "Playbook ID (e.g. playbook_001_oidc_to_bola)"},
+					},
+					Required: []string{"playbook_id"},
+				},
+			},
+			Handler: handlePlaybookInfo,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_playbook_validate",
+				Description: "Parse, validate schema/safety rules, and verify acyclic topological DAG order for a playbook YAML definition.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"yaml_content": {Type: "string", Description: "Raw YAML content of the playbook"},
+					},
+					Required: []string{"yaml_content"},
+				},
+			},
+			Handler: handlePlaybookValidate,
+		},
+		{
+			Tool: Tool{
+				Name:        "rico_openapi_inspect",
+				Description: "Parse an OpenAPI/Swagger JSON or YAML spec, extract operation parameter/body schemas, and map routes to recommended AppSec probes.",
+				InputSchema: ToolInputSchema{
+					Type: "object",
+					Properties: map[string]PropertyDef{
+						"spec_content": {Type: "string", Description: "Raw OpenAPI/Swagger JSON or YAML content"},
+						"method":       {Type: "string", Description: "Optional HTTP method filter (GET, POST, etc.)"},
+						"path_prefix":  {Type: "string", Description: "Optional route path prefix filter (e.g. /api)"},
+					},
+					Required: []string{"spec_content"},
+				},
+			},
+			Handler: handleOpenAPIInspect,
+		},
 	}
+	tools = append(tools, governanceTools()...)
+	tools = append(tools, saasExtTools()...)
+	tools = append(tools, webAPIExtTools()...)
+	tools = append(tools, continuousOpsTools()...)
+	return withDefaultToolAnnotations(tools)
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+func withDefaultToolAnnotations(list []RegisteredTool) []RegisteredTool {
+	for i := range list {
+		if list[i].Tool.Annotations != nil {
+			continue
+		}
+		name := list[i].Tool.Name
+		role := toolRequiredRole[name]
+		readOnly := role == RoleViewer
+		destructive := name == "rico_scope_revoke_token" || name == "rico_run_cancel"
+		idempotent := readOnly || name == "rico_target_upsert" || name == "rico_scope_revoke_token"
+		list[i].Tool.Annotations = &ToolAnnotations{
+			ReadOnlyHint:    boolPtr(readOnly),
+			DestructiveHint: boolPtr(destructive),
+			IdempotentHint:  boolPtr(idempotent),
+		}
+	}
+	return list
 }
 
 // Helpers

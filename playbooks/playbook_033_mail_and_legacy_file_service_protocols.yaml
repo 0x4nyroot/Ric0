@@ -1,0 +1,56 @@
+schema_version: "1.0"
+playbook_id: "playbook_033"
+name: "Mail & File Transfer Service Hardening (SMTP/IMAP/FTP/NFS/Rsync/SNMP)"
+wave: "Dalga 2B (Faz 24)"
+domain_family: "net"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "smtp_starttls"
+    probe_id: "net_007"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "smtp_vrfy_expn"
+    depends_on: ["smtp_starttls"]
+    when: "nodes.smtp_starttls.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_008"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "imap_cleartext"
+    depends_on: ["smtp_vrfy_expn"]
+    when: "nodes.smtp_vrfy_expn.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_009"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "ftps_enforce"
+    depends_on: ["imap_cleartext"]
+    when: "nodes.imap_cleartext.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_016"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "nfs_root_squash"
+    depends_on: ["ftps_enforce"]
+    when: "nodes.ftps_enforce.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_014"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "rsync_anon"
+    depends_on: ["nfs_root_squash"]
+    when: "nodes.nfs_root_squash.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_015"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "snmp_v3_enforce"
+    depends_on: ["rsync_anon"]
+    when: "nodes.rsync_anon.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_006"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"

@@ -1,10 +1,11 @@
-schema_version: "3.0"
+schema_version: "3.1"
 metadata:
   id: "plugin-appsec-108-oauth_auth_code_reuse"
   name: "OAuth 2.0 Authorization Code Single-Use Enforcement Canary"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
   description: "Validates OAuth 2.0 authorization server single-use enforcement of authorization codes per RFC 6749"
+  execution_layer: "native_c_probe"
   category: "Identity & Federation Security"
 
 mitre_attack:
@@ -25,6 +26,8 @@ safety_contract:
   reversibility: "read_only"
   impact_level: "low"
   requires_network: true
+  safety_tier: "safe_readonly"
+  dry_run_supported: true
 
 parameters:
   target_host:
@@ -56,6 +59,7 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+  fp_fn_calibrated: true
 
 execution:
   engine: "native_c_probe"

@@ -85,6 +85,16 @@ func TestMCP_PingAndNotification(t *testing.T) {
 		t.Errorf("expected nil response for notification, got: %s", string(resp))
 	}
 
+	// 1b. Other notifications (e.g. notifications/roots/list_changed) must also return nil (no reply)
+	rootsNotifJSON := `{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`
+	resp, err = s.HandleMessage(ctx, []byte(rootsNotifJSON))
+	if err != nil {
+		t.Fatalf("unexpected error for roots notification: %v", err)
+	}
+	if resp != nil {
+		t.Errorf("expected nil response for roots notification, got: %s", string(resp))
+	}
+
 	// 2. ping should return empty result
 	pingJSON := `{"jsonrpc":"2.0","id":"ping-1","method":"ping"}`
 	resp, err = s.HandleMessage(ctx, []byte(pingJSON))
@@ -122,8 +132,8 @@ func TestMCP_ToolsList(t *testing.T) {
 		t.Fatalf("expected tools array, got %T", resultMap["tools"])
 	}
 
-	if len(toolsList) != 25 {
-		t.Errorf("expected exactly 25 tools, got %d", len(toolsList))
+	if len(toolsList) != 85 {
+		t.Errorf("expected exactly 85 tools, got %d", len(toolsList))
 	}
 
 	// Verify key tools exist
@@ -153,6 +163,14 @@ func TestMCP_ToolsList(t *testing.T) {
 		"rico_playbook_run":         false,
 		"rico_oast_status":          false,
 		"rico_dom_audit":            false,
+		"rico_dom_crawl":            false,
+		"rico_saas_authz_diff":      false,
+		"rico_saas_crud_isolation":  false,
+		"rico_saas_quota_audit":     false,
+		"rico_saas_posture_audit":   false,
+		"rico_saas_asvs_report":        false,
+		"rico_saas_blueprint_generate": false,
+		"rico_saas_blueprint_run":      false,
 	}
 
 	for _, toolItem := range toolsList {
@@ -924,7 +942,7 @@ func TestMCP_PluginInfo_HonestAndFailClosed(t *testing.T) {
 	}
 
 	// 2. Catalog reports real counts without fabricated scale claims
-	catReq := `{"jsonrpc":"2.0","id":1401,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":1000}}}`
+	catReq := `{"jsonrpc":"2.0","id":1401,"method":"tools/call","params":{"name":"rico_plugin_catalog","arguments":{"limit":2500}}}`
 	catBytes, _ := s.HandleMessage(ctx, []byte(catReq))
 	var catResp Response
 	_ = json.Unmarshal(catBytes, &catResp)

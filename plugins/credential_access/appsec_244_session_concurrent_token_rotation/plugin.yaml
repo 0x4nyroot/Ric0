@@ -1,10 +1,11 @@
-schema_version: "3.0"
+schema_version: "3.1"
 metadata:
   id: "plugin-appsec-244-session_concurrent_token_rotation"
   name: "Refresh Token Replay & Single-Use Rotation Enforcement Audit"
   version: "1.0.0"
   author: "Rric00 Security Lab"
   description: "Submits replayed invalid refresh_token twice to verify strict token validation and rotation revocation controls."
+  execution_layer: "native_c_probe"
   category: "Identity & Federation Security"
 mitre_attack:
   tactic: "TA0006 - Credential Access"
@@ -24,6 +25,8 @@ safety_contract:
   reversibility: "read_only"
   impact_level: "low"
   requires_network: true
+  safety_tier: "safe_readonly"
+  dry_run_supported: true
 parameters:
   target_host:
     type: "string"
@@ -60,6 +63,7 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+  fp_fn_calibrated: true
 execution:
   engine: "native_c_probe"
   symbol: "g_probe_appsec_244_session_concurrent_token_rotation"

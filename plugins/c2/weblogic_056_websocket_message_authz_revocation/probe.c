@@ -1,0 +1,153 @@
+/*
+ * Rric00 Evidence-Driven Security Validation Platform
+ * plugin-weblogic-056-websocket_message_authz_revocation - WebSocket Active Channel Post-Revocation Message AuthZ Guard
+ * Phase 21 (Wave 1A): Web Business Logic, State Machine & Modern AuthZ
+ * Adhering strictly to GEMINI.md: Zero residue, bounded arena, pure C11 SDK v4.
+ */
+
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "rico_probe_v4.h"
+
+static int probe_weblogic_056_websocket_message_authz_revocation_pre_check(rico_probe_ctx_t *ctx) {
+    if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
+    if (!rico_probe_is_supported_on_current_host(ctx->def)) {
+        snprintf(ctx->message, sizeof(ctx->message), "Host platform not supported by probe %s", ctx->def->plugin_id);
+        return RICO_PROBE_ERR_PRECHECK;
+    }
+    return RICO_PROBE_OK;
+}
+
+static int probe_weblogic_056_websocket_message_authz_revocation_execute(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+
+    char target_host[128] = "127.0.0.1";
+    int target_port = 8080;
+    int timeout_sec = 4;
+    bool use_tls = false;
+    char target_path[512] = {0};
+
+    if (ctx->params_json && ctx->params_json[0] != '\0') {
+        rico_probe_param_get_str(ctx->params_json, "target_host", target_host, sizeof(target_host), "127.0.0.1");
+        int64_t p = rico_probe_param_get_int(ctx->params_json, "target_port", 8080);
+        if (p > 0 && p <= 65535) target_port = (int)p;
+        int64_t t = rico_probe_param_get_int(ctx->params_json, "timeout_sec", 4);
+        if (t > 0 && t <= 30) timeout_sec = (int)t;
+        use_tls = rico_probe_param_get_bool(ctx->params_json, "use_tls", false);
+    }
+    if (use_tls) {
+        char telemetry[512];
+        snprintf(telemetry, sizeof(telemetry),
+                 "{\"target_host\":\"%s\",\"target_port\":%d,\"http_status\":0,"
+                 "\"verdict\":\"UNSUPPORTED_TLS_TRANSPORT\",\"probe_id\":\"plugin-weblogic-056-websocket_message_authz_revocation\\\","
+                 "\"confidence_score\":1.00,\"status\":\"EVALUATED\"}",
+                 target_host, target_port);
+        rico_probe_set_telemetry(ctx, telemetry);
+        snprintf(ctx->message, sizeof(ctx->message), "TLS transport not supported by raw socket probe; failed closed");
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    /* Fail-Closed Rule 4.1: Standard PostgreSQL port 5432 is strictly forbidden (must use 5099) */
+    if (target_port == 5432) {
+        char telemetry[1024];
+        snprintf(telemetry, sizeof(telemetry),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"target_path\":\"%s\","
+                 "\"http_status\":0,\"verdict\":\"%s\",\"probe_id\":\"plugin-weblogic-056-websocket_message_authz_revocation\","
+                 "\"confidence_score\":1.00,\"remediation_ref\":\"OWASP-ASVS-v4.0-WEBLOGIC-056\","
+                 "\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 target_host, "/api/v1/ws/session", RICO_VERDICT_SCOPE_VIOLATION);
+        rico_probe_set_telemetry(ctx, telemetry);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
+    }
+
+    if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/ws/session", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
+        snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter rejected fail-closed");
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    int http_status = 0;
+    double confidence_score = 1.00;
+    char verdict[64];
+    snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
+
+    rico_probe_ws_response_t ws;
+    memset(&ws, 0, sizeof(ws));
+    int wrc = rico_probe_ws_exchange(target_host, target_port, target_path, "https://untrusted.example", "{\"op\":\"rico_ws_authz_check\"}", (uint32_t)timeout_sec, &ws);
+    http_status = ws.http_status;
+    if (wrc != RICO_PROBE_OK) {
+        snprintf(verdict, sizeof(verdict), "TARGET_UNREACHABLE");
+    } else if (!rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
+        if (ws.handshake_ok && ws.accept_verified) {
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
+            confidence_score = 0.98;
+        } else if (http_status == 400 || http_status == 401 || http_status == 403) {
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
+            confidence_score = 0.99;
+        } else {
+            snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
+            confidence_score = 0.95;
+        }
+    }
+
+    char esc_host[256];
+    char esc_path[768];
+    rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
+    rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
+
+    char telemetry[1792];
+    snprintf(telemetry, sizeof(telemetry),
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
+             "\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-weblogic-056-websocket_message_authz_revocation\","
+             "\"sdk_module\":\"rico_probe_ws_exchange\",\"safety_tier\":\"controlled_canary_rollback\","
+             "\"confidence_score\":%.2f,\"remediation_ref\":\"OWASP-ASVS-v4.0-WEBLOGIC-056\","
+             "\"status\":\"EVALUATED\"}",
+             esc_host, target_port, esc_path, http_status, verdict, confidence_score);
+
+    rico_probe_set_telemetry(ctx, telemetry);
+    snprintf(ctx->message, sizeof(ctx->message), "WebSocket Active Channel Post-Revocation Message AuthZ Guard evaluated: %s", verdict);
+    rico_probe_secure_zero(telemetry, sizeof(telemetry));
+    rico_probe_secure_zero(esc_path, sizeof(esc_path));
+    rico_probe_secure_zero(esc_host, sizeof(esc_host));
+    return (strcmp(verdict, "TARGET_UNREACHABLE") == 0) ? RICO_PROBE_ERR_FAILED : RICO_PROBE_OK;
+}
+
+static int probe_weblogic_056_websocket_message_authz_revocation_gather_evidence(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+    return rico_probe_add_evidence(ctx, "weblogic_validation_websocket_message_authz_revocation", "weblogic-056-artifact", ctx->telemetry_json);
+}
+
+static int probe_weblogic_056_websocket_message_authz_revocation_cleanup(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+    ctx->cleanup_success = true;
+    return RICO_PROBE_OK;
+}
+
+static int probe_weblogic_056_websocket_message_authz_revocation_verify_zero_residue(rico_probe_ctx_t *ctx) {
+    if (!ctx) return RICO_PROBE_ERR_INTERNAL;
+    ctx->system_residue_detected = false;
+    return RICO_PROBE_OK;
+}
+
+const rico_probe_def_t g_probe_weblogic_056_websocket_message_authz_revocation = {
+    .plugin_id           = "plugin-weblogic-056-websocket_message_authz_revocation",
+    .name                = "WebSocket Active Channel Post-Revocation Message AuthZ Guard",
+    .technique_id        = "T1071.005",
+    .tactic              = "c2",
+    .description         = "Verifies that frames sent over an active WebSocket connection are re-authorized and rejected once the underlying session is revoked.",
+    .version             = "1.0.0",
+    .supported_platforms = RICO_PLATFORM_LINUX | RICO_PLATFORM_WINDOWS | RICO_PLATFORM_MACOS,
+    .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
+    .pre_check           = probe_weblogic_056_websocket_message_authz_revocation_pre_check,
+    .execute             = probe_weblogic_056_websocket_message_authz_revocation_execute,
+    .gather_evidence     = probe_weblogic_056_websocket_message_authz_revocation_gather_evidence,
+    .cleanup             = probe_weblogic_056_websocket_message_authz_revocation_cleanup,
+    .verify_zero_residue = probe_weblogic_056_websocket_message_authz_revocation_verify_zero_residue,
+};

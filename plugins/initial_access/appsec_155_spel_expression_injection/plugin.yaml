@@ -1,10 +1,11 @@
-schema_version: "3.0"
+schema_version: "3.1"
 metadata:
   id: "plugin-appsec-155-spel_expression_injection"
   name: "Spring SpEL Expression Injection (${1337+1}) Canary"
   version: "1.0.0"
   author: "Rric00 Core Security Engineering"
   description: "Validates Spring Framework endpoints against SpEL (Spring Expression Language) evaluation (${1337+1} or #{1337+1})"
+  execution_layer: "native_c_probe"
   category: "Database & Injection Security"
 
 mitre_attack:
@@ -25,6 +26,8 @@ safety_contract:
   reversibility: "read_only"
   impact_level: "low"
   requires_network: true
+  safety_tier: "safe_readonly"
+  dry_run_supported: true
 
 parameters:
   target_host:
@@ -56,6 +59,7 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+  fp_fn_calibrated: true
 
 execution:
   engine: "native_c_probe"

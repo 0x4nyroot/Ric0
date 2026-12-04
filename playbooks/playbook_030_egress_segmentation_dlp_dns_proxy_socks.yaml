@@ -1,0 +1,42 @@
+schema_version: "1.0"
+playbook_id: "playbook_030"
+name: "Egress Segmentation & DLP Matrix (Egress Port + DNS Tunnel + Proxy CONNECT + SOCKS5)"
+wave: "Dalga 2B (Faz 24)"
+domain_family: "net"
+safety_tier: "safe_readonly"
+max_duration_seconds: 180
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "egress_seg"
+    probe_id: "net_021"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "egress_dns_dlp"
+    depends_on: ["egress_seg"]
+    when: "nodes.egress_seg.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_022"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "egress_nonstd_port"
+    depends_on: ["egress_dns_dlp"]
+    when: "nodes.egress_dns_dlp.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_023"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "proxy_connect_acl"
+    depends_on: ["egress_nonstd_port"]
+    when: "nodes.egress_nonstd_port.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_024"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"
+  - id: "socks5_unauth"
+    depends_on: ["proxy_connect_acl"]
+    when: "nodes.proxy_connect_acl.verdict != 'SCOPE_VIOLATION'"
+    probe_id: "net_025"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: "{{scope.target_port}}"

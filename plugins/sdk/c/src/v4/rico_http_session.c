@@ -15,6 +15,22 @@ static bool v4_has_ctrl_or_crlf(const char *s) {
     return false;
 }
 
+static bool v4_has_invalid_extra_headers(const char *s) {
+    if (!s || s[0] == '\0') return false;
+    if (strstr(s, "\r\n\r\n") != NULL) return true;
+    for (size_t i = 0; s[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '\r') {
+            if (s[i + 1] != '\n') return true;
+        } else if (c == '\n') {
+            if (i == 0 || s[i - 1] != '\r') return true;
+        } else if (c < 0x20 && c != '\t') {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool v4_strncaseeq(const char *a, const char *b, size_t n) {
     for (size_t i = 0; i < n; i++) {
         if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) {
@@ -52,6 +68,175 @@ bool rico_v4_classify_fail_closed_http(
         return true;
     }
     return false;
+}
+
+const char *rico_v4_http_body(const char *resp_buf) {
+    if (!resp_buf) return NULL;
+    const char *sep = strstr(resp_buf, "\r\n\r\n");
+    if (sep) return sep + 4;
+    sep = strstr(resp_buf, "\n\n");
+    if (sep) return sep + 2;
+    return resp_buf;
+}
+
+static const char *v4_find_json_key_val(const char *body, const char *key) {
+    if (!body || !key || key[0] == '\0') return NULL;
+    size_t klen = strlen(key);
+    const char *p = body;
+    while (*p != '\0') {
+        const char *q = strchr(p, '"');
+        if (!q) break;
+        if (strncmp(q + 1, key, klen) == 0 && q[1 + klen] == '"') {
+            const char *c = q + 2 + klen;
+            while (*c == ' ' || *c == '\t') c++;
+            if (*c == ':') {
+                c++;
+                while (*c == ' ' || *c == '\t' || *c == '\r' || *c == '\n') c++;
+                return c;
+            }
+        }
+        p = q + 1;
+    }
+    return NULL;
+}
+
+bool rico_v4_body_is_rejection(const char *resp_buf) {
+    if (!resp_buf || resp_buf[0] == '\0') return false;
+    const char *body = rico_v4_http_body(resp_buf);
+    if (strstr(body, "\"control_gap\":false") != NULL ||
+        strstr(body, "\"status\":\"enforced\"") != NULL ||
+        strstr(body, "\"status\": \"enforced\"") != NULL ||
+        strstr(body, "\"status\":\"rejected\"") != NULL ||
+        strstr(body, "\"status\": \"rejected\"") != NULL ||
+        strstr(body, "\"status\":\"failed\"") != NULL ||
+        strstr(body, "\"status\": \"failed\"") != NULL ||
+        strstr(body, "\"status\":\"error\"") != NULL ||
+        strstr(body, "\"status\": \"error\"") != NULL ||
+        strstr(body, "\"rejected\":true") != NULL ||
+        strstr(body, "\"rejected\": true") != NULL ||
+        strstr(body, "\"denied\":true") != NULL ||
+        strstr(body, "\"denied\": true") != NULL ||
+        strstr(body, "\"blocked\":true") != NULL ||
+        strstr(body, "\"blocked\": true") != NULL ||
+        strstr(body, "\"errors\":[") != NULL ||
+        strstr(body, "\"errors\": [") != NULL ||
+        strstr(body, "\"error\":") != NULL) {
+        return true;
+    }
+    return false;
+}
+
+bool rico_v4_json_get_str(
+    const char *resp_buf,
+    const char *key,
+    char *out,
+    size_t out_cap)
+{
+    if (!resp_buf || !key || !out || out_cap == 0) return false;
+    out[0] = '\0';
+    const char *val = v4_find_json_key_val(rico_v4_http_body(resp_buf), key);
+    if (!val || *val != '"') return false;
+    val++;
+    size_t len = 0;
+    while (*val && *val != '"' && len + 1 < out_cap) {
+        if (*val == '\\' && val[1] != '\0') val++;
+        out[len++] = *val++;
+    }
+    out[len] = '\0';
+    return len > 0;
+}
+
+bool rico_v4_json_get_double(
+    const char *resp_buf,
+    const char *key,
+    double *out_val)
+{
+    if (!resp_buf || !key || !out_val) return false;
+    const char *val = v4_find_json_key_val(rico_v4_http_body(resp_buf), key);
+    if (!val) return false;
+    if (*val != '-' && (*val < '0' || *val > '9')) return false;
+    char *endp = NULL;
+    double parsed = strtod(val, &endp);
+    if (endp == val) return false;
+    *out_val = parsed;
+    return true;
+}
+
+bool rico_v4_json_has_kv_bool(
+    const char *resp_buf,
+    const char *key,
+    bool expected)
+{
+    if (!resp_buf || !key) return false;
+    const char *val = v4_find_json_key_val(rico_v4_http_body(resp_buf), key);
+    if (!val) return false;
+    return expected ? (strncmp(val, "true", 4) == 0) : (strncmp(val, "false", 5) == 0);
+}
+
+bool rico_v4_header_extract(
+    const char *resp_buf,
+    const char *header_name,
+    char *out,
+    size_t out_cap)
+{
+    if (!resp_buf || !header_name || header_name[0] == '\0' || !out || out_cap == 0) {
+        return false;
+    }
+    out[0] = '\0';
+    const char *hdr_end = strstr(resp_buf, "\r\n\r\n");
+    size_t hdr_len = hdr_end ? (size_t)(hdr_end - resp_buf) : strlen(resp_buf);
+    size_t hlen = strlen(header_name);
+    size_t i = 0;
+    while (i < hdr_len) {
+        size_t line_start = i;
+        while (i < hdr_len && resp_buf[i] != '\r' && resp_buf[i] != '\n') i++;
+        size_t line_end = i;
+        size_t line_len = line_end - line_start;
+        if (line_len > hlen + 1U &&
+            v4_strncaseeq(resp_buf + line_start, header_name, hlen) &&
+            resp_buf[line_start + hlen] == ':') {
+            const char *v = resp_buf + line_start + hlen + 1U;
+            size_t vlen = line_end - (size_t)(v - resp_buf);
+            while (vlen > 0 && (*v == ' ' || *v == '\t')) {
+                v++;
+                vlen--;
+            }
+            while (vlen > 0 && (v[vlen - 1] == ' ' || v[vlen - 1] == '\t')) {
+                vlen--;
+            }
+            if (vlen >= out_cap) vlen = out_cap - 1U;
+            if (vlen > 0) memcpy(out, v, vlen);
+            out[vlen] = '\0';
+            return vlen > 0;
+        }
+        while (i < hdr_len && (resp_buf[i] == '\r' || resp_buf[i] == '\n')) i++;
+    }
+    return false;
+}
+
+bool rico_v4_has_acceptance_indicator(
+    const char *resp_buf,
+    const char *probe_specific_key)
+{
+    if (!resp_buf || resp_buf[0] == '\0' || rico_v4_body_is_rejection(resp_buf)) {
+        return false;
+    }
+    if (probe_specific_key && probe_specific_key[0] != '\0' &&
+        strstr(resp_buf, probe_specific_key) != NULL) {
+        return true;
+    }
+    if (strstr(resp_buf, "\"control_gap\":true") != NULL) {
+        return true;
+    }
+    return false;
+}
+
+bool rico_v4_has_caller_auth(const char *params_json) {
+    if (!params_json || params_json[0] == '\0') {
+        return false;
+    }
+    return rico_probe_has_auth_context(params_json, false) ||
+           rico_probe_has_auth_context(params_json, true);
 }
 
 int rico_session_init(
@@ -194,7 +379,7 @@ int rico_session_request(
     if (!sess || !path || !out_resp) {
         return RICO_PROBE_ERR_INVALID;
     }
-    if (v4_has_ctrl_or_crlf(path) || (extra_headers && v4_has_ctrl_or_crlf(extra_headers))) {
+    if (v4_has_ctrl_or_crlf(path) || (extra_headers && v4_has_invalid_extra_headers(extra_headers))) {
         return RICO_PROBE_ERR_INVALID;
     }
     const char *safe_method = (method && method[0] != '\0') ? method : "GET";
@@ -257,9 +442,10 @@ int rico_session_request(
     size_t total_len = (size_t)hdr_len + body_len;
     req_buf[total_len] = '\0';
 
-    int rc = sess->use_tls
-        ? rico_probe_https_exchange(sess->target_host, sess->target_port, req_buf, sess->timeout_sec, out_resp)
-        : rico_probe_http_exchange_len(sess->target_host, sess->target_port, req_buf, total_len, sess->timeout_sec, out_resp);
+    int rc = rico_probe_http_exchange_ex(sess->target_host, sess->target_port,
+                                         req_buf, total_len,
+                                         sess->use_tls, true,
+                                         sess->timeout_sec, out_resp);
 
     rico_probe_secure_zero(req_buf, sizeof(req_buf));
     if (rc == RICO_PROBE_OK) {
@@ -271,4 +457,154 @@ int rico_session_request(
 void rico_session_clear(rico_http_session_t *sess) {
     if (!sess) return;
     rico_probe_secure_zero(sess, sizeof(*sess));
+}
+
+const uint8_t *rico_v4_find_bytes(
+    const uint8_t *haystack,
+    size_t hay_len,
+    const uint8_t *needle,
+    size_t ndl_len)
+{
+    if (!haystack || !needle || ndl_len == 0 || hay_len < ndl_len) {
+        return NULL;
+    }
+    for (size_t i = 0; i <= hay_len - ndl_len; i++) {
+        if (haystack[i] == needle[0] && memcmp(haystack + i, needle, ndl_len) == 0) {
+            return haystack + i;
+        }
+    }
+    return NULL;
+}
+
+static size_t v4_http_header_block_len(const char *resp_buf) {
+    if (!resp_buf) return 0;
+    const char *sep = strstr(resp_buf, "\r\n\r\n");
+    if (sep) return (size_t)(sep - resp_buf);
+    const char *lsep = strstr(resp_buf, "\n\n");
+    if (lsep) return (size_t)(lsep - resp_buf);
+    return strlen(resp_buf);
+}
+
+static const char *v4_find_header_value_line(
+    const char *resp_buf,
+    size_t hdr_block_len,
+    const char *header_name,
+    size_t *val_len_out)
+{
+    if (!resp_buf || !header_name || header_name[0] == '\0') return NULL;
+    size_t hlen = strlen(header_name);
+    size_t i = 0;
+    while (i < hdr_block_len) {
+        size_t line_start = i;
+        size_t line_end = line_start;
+        while (line_end < hdr_block_len && resp_buf[line_end] != '\n' && resp_buf[line_end] != '\r') {
+            line_end++;
+        }
+        size_t line_len = line_end - line_start;
+        if (line_len > hlen + 1U &&
+            v4_strncaseeq(resp_buf + line_start, header_name, hlen) &&
+            resp_buf[line_start + hlen] == ':') {
+            const char *val = resp_buf + line_start + hlen + 1U;
+            size_t vlen = line_len - (hlen + 1U);
+            while (vlen > 0 && (*val == ' ' || *val == '\t')) {
+                val++;
+                vlen--;
+            }
+            if (val_len_out) *val_len_out = vlen;
+            return val;
+        }
+        i = line_end;
+        while (i < hdr_block_len && (resp_buf[i] == '\r' || resp_buf[i] == '\n')) i++;
+    }
+    return NULL;
+}
+
+static bool v4_contains_ci_span(const char *hay, size_t hay_len, const char *needle) {
+    if (!hay || !needle || needle[0] == '\0') return false;
+    size_t nlen = strlen(needle);
+    if (hay_len < nlen) return false;
+    for (size_t i = 0; i <= hay_len - nlen; i++) {
+        if (v4_strncaseeq(hay + i, needle, nlen)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool rico_v4_has_header_ci(const char *resp_buf, const char *header_name) {
+    if (!resp_buf || !header_name) return false;
+    size_t hdr_len = v4_http_header_block_len(resp_buf);
+    return v4_find_header_value_line(resp_buf, hdr_len, header_name, NULL) != NULL;
+}
+
+bool rico_v4_header_contains_ci(
+    const char *resp_buf,
+    const char *header_name,
+    const char *substr)
+{
+    if (!resp_buf || !header_name || !substr || substr[0] == '\0') return false;
+    size_t hdr_len = v4_http_header_block_len(resp_buf);
+    size_t hlen = strlen(header_name);
+    size_t i = 0;
+    while (i < hdr_len) {
+        size_t line_start = i;
+        size_t line_end = line_start;
+        while (line_end < hdr_len && resp_buf[line_end] != '\n' && resp_buf[line_end] != '\r') {
+            line_end++;
+        }
+        size_t line_len = line_end - line_start;
+        if (line_len > hlen + 1U &&
+            v4_strncaseeq(resp_buf + line_start, header_name, hlen) &&
+            resp_buf[line_start + hlen] == ':') {
+            if (v4_contains_ci_span(resp_buf + line_start + hlen + 1U,
+                                    line_len - (hlen + 1U), substr)) {
+                return true;
+            }
+        }
+        i = line_end;
+        while (i < hdr_len && (resp_buf[i] == '\r' || resp_buf[i] == '\n')) i++;
+    }
+    return false;
+}
+
+bool rico_v4_body_contains_any(
+    const char *resp_buf,
+    const char *const needles[],
+    size_t count)
+{
+    if (!resp_buf || !needles || count == 0) return false;
+    for (size_t i = 0; i < count; i++) {
+        if (needles[i] && needles[i][0] != '\0' && strstr(resp_buf, needles[i]) != NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int rico_v4_http_connect_audit(
+    const char *proxy_host,
+    int proxy_port,
+    const char *dest_host,
+    int dest_port,
+    uint32_t timeout_ms,
+    rico_probe_http_response_t *out_resp)
+{
+    if (!proxy_host || proxy_host[0] == '\0' || proxy_port <= 0 || proxy_port > 65535 ||
+        !dest_host || dest_host[0] == '\0' || dest_port <= 0 || dest_port > 65535 || !out_resp) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    if (v4_has_ctrl_or_crlf(proxy_host) || v4_has_ctrl_or_crlf(dest_host)) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    char req[512];
+    int n = snprintf(req, sizeof(req),
+                     "CONNECT %s:%d HTTP/1.1\r\n"
+                     "Host: %s:%d\r\n"
+                     "Connection: close\r\n\r\n",
+                     dest_host, dest_port, dest_host, dest_port);
+    if (n <= 0 || (size_t)n >= sizeof(req)) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    uint32_t tsec = timeout_ms ? ((timeout_ms + 999U) / 1000U) : 3U;
+    return rico_probe_http_exchange_len(proxy_host, proxy_port, req, (size_t)n, tsec, out_resp);
 }

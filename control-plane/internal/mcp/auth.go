@@ -54,6 +54,7 @@ var toolRequiredRole = map[string]string{
 	"rico_scope_validate":      RoleViewer,
 	"rico_scope_inspect":       RoleViewer,
 	"rico_target_discover":     RoleViewer,
+	"rico_target_list":         RoleViewer,
 	"rico_discover_endpoints":  RoleViewer,
 	"rico_recommend_probes":    RoleViewer,
 	"rico_plugin_catalog":      RoleViewer,
@@ -61,6 +62,7 @@ var toolRequiredRole = map[string]string{
 	"rico_plugin_validate":     RoleViewer,
 	"rico_evidence_list":       RoleViewer,
 	"rico_evidence_verify":     RoleViewer,
+	"rico_evidence_export":     RoleViewer,
 	"rico_detection_correlate": RoleViewer,
 	"rico_runner_status":       RoleViewer,
 	"rico_db_status":           RoleViewer,
@@ -69,6 +71,33 @@ var toolRequiredRole = map[string]string{
 	"rico_cluster_status":      RoleViewer,
 	"rico_playbook_list":       RoleViewer,
 	"rico_oast_status":         RoleViewer,
+	"rico_run_get":             RoleViewer,
+	"rico_campaign_diff":       RoleViewer,
+	"rico_campaign_plan":       RoleViewer,
+	"rico_workspace_list":         RoleViewer,
+	"rico_scope_list":             RoleViewer,
+	"rico_scope_revocations_list": RoleViewer,
+	"rico_campaign_list":          RoleViewer,
+	"rico_campaign_get":           RoleViewer,
+	"rico_run_list":               RoleViewer,
+	"rico_ledger_verify":          RoleViewer,
+	"rico_ledger_read":            RoleViewer,
+	"rico_evidence_dossier":       RoleViewer,
+	"rico_detection_providers":    RoleViewer,
+	"rico_detection_history":      RoleViewer,
+	"rico_oast_interactions":      RoleViewer,
+	"rico_playbook_info":          RoleViewer,
+	"rico_playbook_validate":      RoleViewer,
+	"rico_openapi_inspect":        RoleViewer,
+	"rico_saas_asvs_report":       RoleViewer,
+	"rico_scope_key_info":         RoleViewer,
+	"rico_rbac_access_check":      RoleViewer,
+	"rico_workspace_summary":      RoleViewer,
+	"rico_saas_audit_diff":        RoleViewer,
+	"rico_openapi_synthesize":     RoleViewer,
+	"rico_schedule_list":          RoleViewer,
+	"rico_drift_evaluate":         RoleViewer,
+	"rico_report_sarif_export":    RoleViewer,
 
 	// Active probe & campaign execution tools (operator tier)
 	"rico_execute_probe":   RoleOperator,
@@ -76,10 +105,41 @@ var toolRequiredRole = map[string]string{
 	"rico_campaign_run":    RoleOperator,
 	"rico_workflow_run":    RoleOperator,
 	"rico_playbook_run":    RoleOperator,
-	"rico_dom_audit":       RoleOperator,
+	"rico_dom_audit":          RoleOperator,
+	"rico_dom_crawl":          RoleOperator,
+	"rico_saas_authz_diff":     RoleOperator,
+	"rico_saas_crud_isolation": RoleOperator,
+	"rico_saas_quota_audit":        RoleOperator,
+	"rico_saas_posture_audit":      RoleOperator,
+	"rico_saas_blueprint_generate": RoleOperator,
+	"rico_saas_blueprint_run":      RoleOperator,
+	"rico_run_cancel":         RoleOperator,
+	"rico_oast_register":       RoleOperator,
+	"rico_oast_listener_start": RoleOperator,
+	"rico_oast_listener_stop":  RoleOperator,
+	"rico_target_upsert":       RoleOperator,
+	"rico_auth_profile_manage":       RoleOperator,
+	"rico_auth_profile_test":         RoleOperator,
+	"rico_saas_tenant_matrix_audit":  RoleOperator,
+	"rico_saas_webhook_egress_audit": RoleOperator,
+	"rico_saas_sso_oidc_audit":       RoleOperator,
+	"rico_saas_idempotency_audit":    RoleOperator,
+	"rico_saas_invite_flow_audit":    RoleOperator,
+	"rico_openapi_multipart_audit":   RoleOperator,
+	"rico_graphql_audit":             RoleOperator,
+	"rico_web_cors_csrf_audit":       RoleOperator,
+	"rico_dom_posture_trace":         RoleOperator,
+	"rico_schedule_create":           RoleOperator,
+	"rico_schedule_toggle":           RoleOperator,
 
-	// Cryptographic scope token signing (admin tier)
+	// Cryptographic scope token signing & revocation (admin tier)
 	"rico_scope_generate_token": RoleAdmin,
+	"rico_scope_revoke_token":   RoleAdmin,
+	"rico_workspace_create":     RoleAdmin,
+	"rico_scope_policy_upsert":  RoleAdmin,
+	"rico_scope_policy_delete":  RoleAdmin,
+	"rico_rbac_principal_list":  RoleAdmin,
+	"rico_webhook_manage":       RoleAdmin,
 }
 
 // NormalizeRole canonicalizes accepted RBAC role names and rejects unknown roles.
@@ -443,4 +503,28 @@ func AuthorizeToolCall(ctx context.Context, toolName string) error {
 		return nil
 	}
 	return p.AllowsTool(toolName)
+}
+
+// AuthorizeResourceRead enforces RBAC permissions for resources/read when authenticated.
+func AuthorizeResourceRead(ctx context.Context, uri string) error {
+	p := PrincipalFromContext(ctx)
+	if p == nil {
+		return nil
+	}
+	if roleLevel(p.Role) < roleLevel(RoleViewer) {
+		return fmt.Errorf("RBAC_DENIED: principal %q (role=%s) is not permitted to read resource %q", p.ID, p.Role, uri)
+	}
+	return nil
+}
+
+// AuthorizePromptGet enforces RBAC permissions for prompts/get when authenticated.
+func AuthorizePromptGet(ctx context.Context, promptName string) error {
+	p := PrincipalFromContext(ctx)
+	if p == nil {
+		return nil
+	}
+	if roleLevel(p.Role) < roleLevel(RoleViewer) {
+		return fmt.Errorf("RBAC_DENIED: principal %q (role=%s) is not permitted to get prompt %q", p.ID, p.Role, promptName)
+	}
+	return nil
 }

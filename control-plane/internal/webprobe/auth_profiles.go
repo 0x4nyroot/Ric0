@@ -1,0 +1,474 @@
+package webprobe
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// TokenRefreshSpec configures automatic session/token acquisition or refresh for a B2B SaaS profile.
+type TokenRefreshSpec struct {
+	Method             string            `json:"method,omitempty"`
+	Path               string            `json:"path"`
+	Body               string            `json:"body,omitempty"`
+	ContentType        string            `json:"content_type,omitempty"`
+	Headers            map[string]string `json:"headers,omitempty"`
+	TokenJSONPath      string            `json:"token_json_path,omitempty"`
+	ExpiresInJSONPath  string            `json:"expires_in_json_path,omitempty"`
+	DefaultTTLSeconds  int               `json:"default_ttl_seconds,omitempty"`
+	CSRFHeaderFromResp string            `json:"csrf_header_from_resp,omitempty"`
+}
+
+// AuthProfile represents a single B2B SaaS identity/session context (e.g., anonymous, tenant_a_member, tenant_b_admin).
+type AuthProfile struct {
+	Name           string            `json:"name"`
+	TenantID       string            `json:"tenant_id,omitempty"`
+	Role           string            `json:"role,omitempty"` // anonymous, readonly, member, billing, admin, owner
+	AuthBearer     string            `json:"auth_token,omitempty"`
+	APIKeyHeader   string            `json:"api_key_header,omitempty"`
+	APIKeyValue    string            `json:"api_key_value,omitempty"`
+	Cookies        map[string]string `json:"cookies,omitempty"`
+	ExtraHeaders   map[string]string `json:"extra_headers,omitempty"`
+	CSRFHeader     string            `json:"csrf_header,omitempty"`
+	CSRFCookieName string            `json:"csrf_cookie_name,omitempty"`
+	CSRFToken      string            `json:"csrf_token,omitempty"`
+	RefreshSpec    *TokenRefreshSpec `json:"refresh_spec,omitempty"`
+
+	expiresAt time.Time
+}
+
+// RedactedAuthProfile is a safe-for-evidence summary containing zero raw credentials.
+type RedactedAuthProfile struct {
+	Name          string   `json:"name"`
+	TenantID      string   `json:"tenant_id,omitempty"`
+	Role          string   `json:"role,omitempty"`
+	HasBearer     bool     `json:"has_bearer"`
+	HasAPIKey     bool     `json:"has_api_key"`
+	CookieNames   []string `json:"cookie_names,omitempty"`
+	HeaderNames   []string `json:"header_names,omitempty"`
+	HasCSRF       bool     `json:"has_csrf"`
+	AutoRefresh   bool     `json:"auto_refresh"`
+	RefreshActive bool     `json:"refresh_active,omitempty"`
+}
+
+// AuthProfileManager manages multi-tenant/multi-role B2B SaaS sessions, cookie jars, CSRF tokens, and token refreshes.
+type AuthProfileManager struct {
+	mu       sync.RWMutex
+	profiles map[string]*AuthProfile
+	order    []string
+}
+
+// NewAuthProfileManager validates and initializes a thread-safe AuthProfileManager.
+func NewAuthProfileManager(profiles []AuthProfile) (*AuthProfileManager, error) {
+	mgr := &AuthProfileManager{
+		profiles: make(map[string]*AuthProfile, len(profiles)),
+		order:    make([]string, 0, len(profiles)),
+	}
+	for _, raw := range profiles {
+		p := cloneAuthProfile(raw)
+		if err := ValidateAuthProfile(&p); err != nil {
+			return nil, err
+		}
+		if _, exists := mgr.profiles[p.Name]; exists {
+			return nil, fmt.Errorf("duplicate auth profile name %q", p.Name)
+		}
+		mgr.profiles[p.Name] = &p
+		mgr.order = append(mgr.order, p.Name)
+	}
+	return mgr, nil
+}
+
+func cloneAuthProfile(in AuthProfile) AuthProfile {
+	out := in
+	out.Name = strings.TrimSpace(in.Name)
+	out.TenantID = strings.TrimSpace(in.TenantID)
+	out.Role = strings.ToLower(strings.TrimSpace(in.Role))
+	if out.Role == "" {
+		if strings.EqualFold(out.Name, "anonymous") || strings.EqualFold(out.Name, "anon") {
+			out.Role = "anonymous"
+		} else {
+			out.Role = "member"
+		}
+	}
+	if len(in.Cookies) > 0 {
+		out.Cookies = make(map[string]string, len(in.Cookies))
+		for k, v := range in.Cookies {
+			out.Cookies[strings.TrimSpace(k)] = v
+		}
+	} else {
+		out.Cookies = make(map[string]string)
+	}
+	if len(in.ExtraHeaders) > 0 {
+		out.ExtraHeaders = make(map[string]string, len(in.ExtraHeaders))
+		for k, v := range in.ExtraHeaders {
+			out.ExtraHeaders[strings.TrimSpace(k)] = v
+		}
+	} else {
+		out.ExtraHeaders = make(map[string]string)
+	}
+	if in.RefreshSpec != nil {
+		rs := *in.RefreshSpec
+		if len(in.RefreshSpec.Headers) > 0 {
+			rs.Headers = make(map[string]string, len(in.RefreshSpec.Headers))
+			for k, v := range in.RefreshSpec.Headers {
+				rs.Headers[strings.TrimSpace(k)] = v
+			}
+		}
+		out.RefreshSpec = &rs
+	}
+	return out
+}
+
+// ValidateAuthProfile enforces strict CRLF/header-injection and input sanity rules on a profile.
+func ValidateAuthProfile(p *AuthProfile) error {
+	if p == nil || p.Name == "" {
+		return fmt.Errorf("auth profile name is required")
+	}
+	if HasHTTPControlOrSpace(p.Name) {
+		return fmt.Errorf("auth profile name %q contains invalid characters", p.Name)
+	}
+	if p.AuthBearer != "" && HasHTTPControlOrSpace(p.AuthBearer) {
+		return fmt.Errorf("auth profile %q bearer token contains invalid control or whitespace characters", p.Name)
+	}
+	if p.APIKeyHeader != "" && HasHTTPControlOrSpace(p.APIKeyHeader) {
+		return fmt.Errorf("auth profile %q api_key_header contains invalid characters", p.Name)
+	}
+	if p.APIKeyValue != "" && HasCRLFOrCtrl(p.APIKeyValue) {
+		return fmt.Errorf("auth profile %q api_key_value contains invalid control characters", p.Name)
+	}
+	if p.CSRFHeader != "" && HasHTTPControlOrSpace(p.CSRFHeader) {
+		return fmt.Errorf("auth profile %q csrf_header contains invalid characters", p.Name)
+	}
+	if p.CSRFCookieName != "" && HasHTTPControlOrSpace(p.CSRFCookieName) {
+		return fmt.Errorf("auth profile %q csrf_cookie_name contains invalid characters", p.Name)
+	}
+	if p.CSRFToken != "" && HasCRLFOrCtrl(p.CSRFToken) {
+		return fmt.Errorf("auth profile %q csrf_token contains invalid control characters", p.Name)
+	}
+	for k, v := range p.Cookies {
+		if k == "" || HasHTTPControlOrSpace(k) || HasCRLFOrCtrl(v) {
+			return fmt.Errorf("auth profile %q has invalid cookie %q", p.Name, k)
+		}
+	}
+	for k, v := range p.ExtraHeaders {
+		if k == "" || HasHTTPControlOrSpace(k) || HasCRLFOrCtrl(v) {
+			return fmt.Errorf("auth profile %q has invalid header %q", p.Name, k)
+		}
+	}
+	if p.RefreshSpec != nil {
+		rs := p.RefreshSpec
+		rs.Path = strings.TrimSpace(rs.Path)
+		if rs.Path == "" || !strings.HasPrefix(rs.Path, "/") || HasHTTPControlOrSpace(rs.Path) {
+			return fmt.Errorf("auth profile %q refresh_spec.path must be a safe /-prefixed path", p.Name)
+		}
+		if rs.Method == "" {
+			rs.Method = http.MethodPost
+		}
+		rs.Method = strings.ToUpper(strings.TrimSpace(rs.Method))
+		if rs.ContentType == "" {
+			rs.ContentType = "application/json"
+		}
+		for k, v := range rs.Headers {
+			if k == "" || HasHTTPControlOrSpace(k) || HasCRLFOrCtrl(v) {
+				return fmt.Errorf("auth profile %q refresh_spec has invalid header %q", p.Name, k)
+			}
+		}
+	}
+	return nil
+}
+
+// Get returns a copy of the named profile.
+func (m *AuthProfileManager) Get(name string) (AuthProfile, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p, ok := m.profiles[name]
+	if !ok {
+		return AuthProfile{}, false
+	}
+	return cloneAuthProfile(*p), true
+}
+
+// Names returns profile names in deterministic registration order.
+func (m *AuthProfileManager) Names() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]string, len(m.order))
+	copy(out, m.order)
+	return out
+}
+
+// RefreshProfile executes the configured TokenRefreshSpec and updates the profile's token, cookies, and CSRF state.
+func (m *AuthProfileManager) RefreshProfile(ctx context.Context, name string, client *http.Client, baseURL string) error {
+	m.mu.RLock()
+	p, ok := m.profiles[name]
+	if !ok {
+		m.mu.RUnlock()
+		return fmt.Errorf("unknown auth profile %q", name)
+	}
+	if p.RefreshSpec == nil {
+		m.mu.RUnlock()
+		return nil
+	}
+	rs := *p.RefreshSpec
+	existingCookies := make(map[string]string, len(p.Cookies))
+	for k, v := range p.Cookies {
+		existingCookies[k] = v
+	}
+	m.mu.RUnlock()
+
+	if client == nil {
+		return fmt.Errorf("http client is required to refresh auth profile %q", name)
+	}
+
+	reqURL := strings.TrimRight(baseURL, "/") + rs.Path
+	var bodyReader io.Reader
+	if rs.Body != "" {
+		bodyReader = bytes.NewBufferString(rs.Body)
+	}
+	req, err := http.NewRequestWithContext(ctx, rs.Method, reqURL, bodyReader)
+	if err != nil {
+		return fmt.Errorf("auth profile %q refresh request build: %w", name, err)
+	}
+	req.Header.Set("User-Agent", "Ric0-WebProbe-AuthManager/1.0")
+	req.Header.Set("Accept", "application/json, */*")
+	if rs.Body != "" && rs.ContentType != "" {
+		req.Header.Set("Content-Type", rs.ContentType)
+	}
+	for k, v := range rs.Headers {
+		req.Header.Set(k, v)
+	}
+	if len(existingCookies) > 0 {
+		req.Header.Set("Cookie", formatCookieJar(existingCookies))
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("auth profile %q refresh request failed: %w", name, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("auth profile %q refresh returned HTTP %d", name, resp.StatusCode)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	target, exists := m.profiles[name]
+	if !exists {
+		return fmt.Errorf("auth profile %q removed during refresh", name)
+	}
+
+	// Capture rotated Set-Cookie headers.
+	for _, sc := range resp.Cookies() {
+		if sc.Name != "" && !HasHTTPControlOrSpace(sc.Name) && !HasCRLFOrCtrl(sc.Value) {
+			target.Cookies[sc.Name] = sc.Value
+		}
+	}
+	// Capture CSRF header if specified.
+	if rs.CSRFHeaderFromResp != "" {
+		if hv := strings.TrimSpace(resp.Header.Get(rs.CSRFHeaderFromResp)); hv != "" && !HasCRLFOrCtrl(hv) {
+			target.CSRFToken = hv
+		}
+	}
+	// Extract bearer token from JSON path if configured.
+	if rs.TokenJSONPath != "" {
+		if tok, ok := ExtractJSONDotPath(respBody, rs.TokenJSONPath); ok && tok != "" && !HasHTTPControlOrSpace(tok) {
+			target.AuthBearer = tok
+		} else {
+			return fmt.Errorf("auth profile %q refresh response missing token at JSON path %q", name, rs.TokenJSONPath)
+		}
+	}
+	// Compute expiry.
+	ttl := rs.DefaultTTLSeconds
+	if ttl <= 0 {
+		ttl = 300
+	}
+	if rs.ExpiresInJSONPath != "" {
+		if expStr, ok := ExtractJSONDotPath(respBody, rs.ExpiresInJSONPath); ok {
+			if parsed, pErr := strconv.Atoi(strings.TrimSpace(expStr)); pErr == nil && parsed > 0 {
+				ttl = parsed
+			}
+		}
+	}
+	target.expiresAt = time.Now().Add(time.Duration(ttl) * time.Second)
+	return nil
+}
+
+// ApplyToRequest ensures the profile is fresh (refreshing if needed) and injects auth headers, cookies, and CSRF tokens.
+func (m *AuthProfileManager) ApplyToRequest(ctx context.Context, name string, req *http.Request, client *http.Client, baseURL string) error {
+	m.mu.RLock()
+	p, ok := m.profiles[name]
+	if !ok {
+		m.mu.RUnlock()
+		return fmt.Errorf("unknown auth profile %q", name)
+	}
+	needsRefresh := p.RefreshSpec != nil && (p.expiresAt.IsZero() || time.Now().Add(15*time.Second).After(p.expiresAt))
+	m.mu.RUnlock()
+
+	if needsRefresh {
+		if err := m.RefreshProfile(ctx, name, client, baseURL); err != nil {
+			return err
+		}
+	}
+
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p, ok = m.profiles[name]
+	if !ok {
+		return fmt.Errorf("unknown auth profile %q", name)
+	}
+
+	if p.AuthBearer != "" {
+		req.Header.Set("Authorization", "Bearer "+p.AuthBearer)
+	}
+	if p.APIKeyHeader != "" && p.APIKeyValue != "" {
+		req.Header.Set(p.APIKeyHeader, p.APIKeyValue)
+	}
+	if len(p.Cookies) > 0 {
+		req.Header.Set("Cookie", formatCookieJar(p.Cookies))
+	}
+	// Inject CSRF token either from explicit CSRFToken or mirrored from CSRFCookieName.
+	if p.CSRFHeader != "" {
+		csrfVal := p.CSRFToken
+		if csrfVal == "" && p.CSRFCookieName != "" {
+			csrfVal = p.Cookies[p.CSRFCookieName]
+		}
+		if csrfVal != "" {
+			req.Header.Set(p.CSRFHeader, csrfVal)
+		}
+	}
+	for k, v := range p.ExtraHeaders {
+		req.Header.Set(k, v)
+	}
+	return nil
+}
+
+// CaptureResponseCookies updates a profile's cookie jar with any Set-Cookie headers returned by the target.
+func (m *AuthProfileManager) CaptureResponseCookies(name string, resp *http.Response) {
+	if resp == nil {
+		return
+	}
+	cookies := resp.Cookies()
+	if len(cookies) == 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.profiles[name]
+	if !ok {
+		return
+	}
+	for _, sc := range cookies {
+		if sc.Name != "" && !HasHTTPControlOrSpace(sc.Name) && !HasCRLFOrCtrl(sc.Value) {
+			p.Cookies[sc.Name] = sc.Value
+		}
+	}
+}
+
+// RedactedSnapshot returns credential-free metadata for signed evidence artifacts.
+func (m *AuthProfileManager) RedactedSnapshot() []RedactedAuthProfile {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]RedactedAuthProfile, 0, len(m.order))
+	for _, name := range m.order {
+		p := m.profiles[name]
+		cookieNames := make([]string, 0, len(p.Cookies))
+		for k := range p.Cookies {
+			cookieNames = append(cookieNames, k)
+		}
+		sort.Strings(cookieNames)
+		headerNames := make([]string, 0, len(p.ExtraHeaders))
+		for k := range p.ExtraHeaders {
+			headerNames = append(headerNames, k)
+		}
+		sort.Strings(headerNames)
+		out = append(out, RedactedAuthProfile{
+			Name:          p.Name,
+			TenantID:      p.TenantID,
+			Role:          p.Role,
+			HasBearer:     p.AuthBearer != "",
+			HasAPIKey:     p.APIKeyHeader != "" && p.APIKeyValue != "",
+			CookieNames:   cookieNames,
+			HeaderNames:   headerNames,
+			HasCSRF:       p.CSRFHeader != "" && (p.CSRFToken != "" || p.CSRFCookieName != ""),
+			AutoRefresh:   p.RefreshSpec != nil,
+			RefreshActive: !p.expiresAt.IsZero() && time.Now().Before(p.expiresAt),
+		})
+	}
+	return out
+}
+
+// Zeroize clears all sensitive tokens, API keys, cookies, and refresh bodies from memory (GEMINI.md zero-residue).
+func (m *AuthProfileManager) Zeroize() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range m.profiles {
+		p.AuthBearer = ""
+		p.APIKeyValue = ""
+		p.CSRFToken = ""
+		for k := range p.Cookies {
+			delete(p.Cookies, k)
+		}
+		for k := range p.ExtraHeaders {
+			delete(p.ExtraHeaders, k)
+		}
+		if p.RefreshSpec != nil {
+			p.RefreshSpec.Body = ""
+			for k := range p.RefreshSpec.Headers {
+				delete(p.RefreshSpec.Headers, k)
+			}
+		}
+		p.expiresAt = time.Time{}
+	}
+}
+
+func formatCookieJar(cookies map[string]string) string {
+	keys := make([]string, 0, len(cookies))
+	for k := range cookies {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+cookies[k])
+	}
+	return strings.Join(parts, "; ")
+}
+
+// NewWebProbeHTTPClient builds a full TLS + HTTP/1.1 + HTTP/2 client that never follows redirects automatically.
+func NewWebProbeHTTPClient(timeout time.Duration, enableHTTP2 bool, dialContext func(ctx context.Context, network, addr string) (net.Conn, error)) *http.Client {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	// #nosec G402 - authorized staging/internal validation targets often use private/self-signed certs
+	tlsCfg := &tls.Config{
+		InsecureSkipVerify: true,
+		MinVersion:         tls.VersionTLS12,
+	}
+	tr := &http.Transport{
+		TLSClientConfig:       tlsCfg,
+		ForceAttemptHTTP2:     enableHTTP2,
+		MaxIdleConns:          32,
+		IdleConnTimeout:       30 * time.Second,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: timeout,
+		DialContext:           dialContext,
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}

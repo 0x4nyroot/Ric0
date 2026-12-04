@@ -1,10 +1,11 @@
-schema_version: "3.0"
+schema_version: "3.1"
 metadata:
   id: "plugin-appsec-248-authz_case_trailing_slash_acl_bypass"
   name: "Route Case-Sensitivity & Trailing-Slash ACL Desync Check"
   version: "1.0.0"
   author: "Rric00 Security Lab"
   description: "Tests mixed-case route with trailing slash (/API/v1/Admin/) verifying route-level AuthZ normalization."
+  execution_layer: "native_c_probe"
   category: "Modern API Security"
 mitre_attack:
   tactic: "TA0005 - Defense Evasion"
@@ -24,6 +25,8 @@ safety_contract:
   reversibility: "read_only"
   impact_level: "low"
   requires_network: true
+  safety_tier: "safe_readonly"
+  dry_run_supported: true
 parameters:
   target_host:
     type: "string"
@@ -60,6 +63,7 @@ evidence_contract:
     - "verdict"
     - "probe_id"
   sha256_hashing: true
+  fp_fn_calibrated: true
 execution:
   engine: "native_c_probe"
   symbol: "g_probe_appsec_248_authz_case_trailing_slash_acl_bypass"

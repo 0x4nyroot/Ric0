@@ -58,11 +58,54 @@ var (
 var serverCmd = &cobra.Command{
 	Use:   "server",
 	Short: "Manage Control Plane orchestration server",
+	Long: `Manage the Ric0 Control Plane orchestration server.
+
+Supported operating roles (--role):
+  standalone   Single-node Control Plane (HTTP API + Wire v3 listener)
+  master       Central Master node accepting Slave & MCP connections over mTLS gRPC (:9443)
+  slave        Regional zone relay (shorthand for 'rico slave start')`,
+	Example: `  # Quick zero-DB local dev server
+  rico server start --dev
+
+  # Standalone server backed by PostgreSQL (mandatory Port 5099)
+  rico db up && rico db migrate && rico server start
+
+  # Central Master node for Master/Slave clusters
+  rico server start --role master --master-id master-01 --grpc-addr :9443 --mtls-auto-gen-dir .rric00/pki`,
 }
 
 var serverStartCmd = &cobra.Command{
 	Use:   "start",
 	Short: "Start Control Plane with migrations, wire protocol dispatcher and REST API",
+	Long: `Start the Ric0 Control Plane in standalone, master, or slave role.
+
+By default, connects to PostgreSQL on mandatory Port 5099, applies schema migrations,
+verifies the WORM audit ledger genesis block, loads the plugin catalog, and opens:
+  - HTTP /healthz & REST API    (--http-addr, default :8080)
+  - Wire Protocol v3 C Runners  (--wire-addr, default :8443)
+  - Master Cluster mTLS gRPC    (--grpc-addr, default :9443 when --role master)`,
+	Example: `  # 1. Quick ephemeral zero-DB mode (no PostgreSQL required)
+  rico server start --dev --http-addr :8080 --wire-addr :8443
+
+  # 2. Standalone mode backed by PostgreSQL on mandatory Port 5099
+  rico db up && rico db migrate
+  rico server start --db-host 127.0.0.1 --db-port 5099
+
+  # 3. Master Cluster mode (quick lab auto-PKI)
+  rico server start \
+    --role master \
+    --master-id master-01 \
+    --grpc-addr :9443 \
+    --mtls-auto-gen-dir .rric00/pki
+
+  # 4. Master Cluster mode (production PKI issued via 'rico cluster pki')
+  rico server start \
+    --role master \
+    --master-id master-01 \
+    --grpc-addr :9443 \
+    --mtls-ca .rric00/pki/ca.crt \
+    --mtls-cert .rric00/pki/master.crt \
+    --mtls-key .rric00/pki/master.key`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runServerStart()
 	},
@@ -133,7 +176,7 @@ func runServerStart() error {
 	if !quiet {
 		fmt.Println(banner)
 	}
-	log.Println("[INFO] Starting Rric00 Control Plane Orchestrator")
+	log.Println("[INFO] Starting Ric0 Control Plane Orchestrator")
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

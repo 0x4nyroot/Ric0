@@ -1,0 +1,39 @@
+schema_version: "1.0"
+playbook_id: "playbook_014"
+name: "DOM Sink Dataflow, Prototype Pollution and CSP Strictness Validation"
+wave: "Dalga 1B (Faz 22)"
+domain_family: "client"
+safety_tier: "safe_readonly"
+max_duration_seconds: 120
+rollback_policy: "lifo_mandatory"
+nodes:
+  - id: "innerhtml_flow"
+    probe_id: "client_001"
+    params:
+      target_host: "{{scope.target_host}}"
+      target_port: \"{{scope.target_port}}\"
+  - id: "eval_flow"
+    depends_on: ["innerhtml_flow"]
+    probe_id: "client_002"
+    params:
+      target_path: "/"
+  - id: "proto_gadget"
+    depends_on: ["eval_flow"]
+    probe_id: "client_007"
+    params:
+      target_path: "/?__proto__%5Brico_canary%5D=1"
+  - id: "csp_nonce"
+    depends_on: ["proto_gadget"]
+    probe_id: "client_014"
+    params:
+      target_path: "/"
+  - id: "csp_jsonp"
+    depends_on: ["csp_nonce"]
+    probe_id: "client_015"
+    params:
+      target_path: "/"
+  - id: "csp_base_uri"
+    depends_on: ["csp_jsonp"]
+    probe_id: "client_016"
+    params:
+      target_path: "/"

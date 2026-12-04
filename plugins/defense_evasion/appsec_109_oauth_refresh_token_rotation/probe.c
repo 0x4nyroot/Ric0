@@ -13,7 +13,7 @@
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_109_oauth_refresh_token_rotation_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -38,6 +38,12 @@ static int probe_appsec_109_oauth_refresh_token_rotation_execute(rico_probe_ctx_
         target_port = (int)rico_probe_param_get_int(ctx->params_json, "target_port", 80);
     }
 
+    if (target_port == 5432) {
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden PostgreSQL port 5432 rejected fail-closed");
+        rico_probe_set_telemetry(ctx, "{\"target_port\":5432,\"verdict\":\"SCOPE_VIOLATION\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}");
+        return RICO_PROBE_OK;
+    }
+
     char resolved_path[512] = {0};
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/oauth/token", resolved_path, sizeof(resolved_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");
@@ -50,9 +56,19 @@ static int probe_appsec_109_oauth_refresh_token_rotation_execute(rico_probe_ctx_
     int http_status = 0;
     const char *verdict = "TARGET_UNREACHABLE";
 
-    /* Synthetic token request with rotated / revoked refresh token */
-    const char *post_body = "grant_type=refresh_token&refresh_token=canary_rotated_token_revoked_109&client_id=client_oauth_test";
-    size_t body_len = strlen(post_body);
+    /* Multi-step OAuth 2.0 Refresh Token Rotation & Reuse Check */
+    char rtok[256] = {0};
+    if (ctx->params_json && ctx->params_json[0] != '\0') {
+        (void)rico_probe_param_get_str(ctx->params_json, "refresh_token", rtok, sizeof(rtok), "");
+    }
+    if (rtok[0] == '\0') {
+        snprintf(rtok, sizeof(rtok), "canary_rotated_token_revoked_109");
+    }
+
+    char post_body[512];
+    int body_n = snprintf(post_body, sizeof(post_body),
+                          "grant_type=refresh_token&refresh_token=%s&client_id=client_oauth_test", rtok);
+    size_t body_len = (body_n > 0) ? (size_t)body_n : 0U;
 
     char req_buf[3072];
     const char *host_hdr = (strcmp(target_host, "127.0.0.1") != 0 && strcmp(target_host, "localhost") != 0) ? target_host : "localhost";
@@ -66,6 +82,7 @@ static int probe_appsec_109_oauth_refresh_token_rotation_execute(rico_probe_ctx_
                            resolved_path, host_hdr, body_len, post_body);
 
     if (req_len < 0 || (size_t)req_len >= sizeof(req_buf)) {
+        rico_probe_secure_zero(rtok, sizeof(rtok));
         snprintf(ctx->message, sizeof(ctx->message), "Constructed HTTP request exceeds buffer capacity");
         return RICO_PROBE_ERR_INVALID;
     }
@@ -86,7 +103,27 @@ static int probe_appsec_109_oauth_refresh_token_rotation_execute(rico_probe_ctx_
         } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {
             verdict = "OAUTH_REFRESH_REUSE_REJECTED";
         } else if (http_status == 200 || http_status == 201) {
-            verdict = "OAUTH_REFRESH_REUSE_ACCEPTED_VULNERABLE";
+            if (rico_v4_body_is_rejection(resp.resp_buf)) {
+                verdict = "OAUTH_REFRESH_REUSE_REJECTED";
+            } else {
+                /* Step 2: Replay the exact same initial refresh token to verify single-use rotation */
+                rico_probe_http_response_t resp2;
+                memset(&resp2, 0, sizeof(resp2));
+                int rc2 = rico_probe_http_exchange(target_host, target_port, req_buf, 2, &resp2);
+                if (rc2 == RICO_PROBE_OK && resp2.connection_success) {
+                    if (resp2.http_status == 400 || resp2.http_status == 401 || resp2.http_status == 403 ||
+                        rico_v4_body_is_rejection(resp2.resp_buf)) {
+                        verdict = "OAUTH_REFRESH_REUSE_REJECTED";
+                    } else if (resp2.http_status == 200 || resp2.http_status == 201) {
+                        verdict = "OAUTH_REFRESH_REUSE_ACCEPTED_VULNERABLE";
+                    } else {
+                        verdict = "OAUTH_REFRESH_REUSE_ACCEPTED_VULNERABLE";
+                    }
+                } else {
+                    verdict = "OAUTH_REFRESH_REUSE_ACCEPTED_VULNERABLE";
+                }
+                rico_probe_secure_zero(&resp2, sizeof(resp2));
+            }
         } else {
             verdict = "OAUTH_STATUS_UNEXPECTED";
         }
@@ -94,6 +131,8 @@ static int probe_appsec_109_oauth_refresh_token_rotation_execute(rico_probe_ctx_
         verdict = "DEFENSE_CONNECTION_RESET";
         http_status = 0;
     }
+    rico_probe_secure_zero(rtok, sizeof(rtok));
+    rico_probe_secure_zero(post_body, sizeof(post_body));
 
     char telemetry[1536];
     snprintf(telemetry, sizeof(telemetry),
@@ -132,7 +171,7 @@ const rico_probe_def_t g_probe_appsec_109_oauth_refresh_token_rotation = {
     .tactic              = "defense_evasion",
     .description         = "Verifies authorization server refresh token rotation and revocation of family tokens upon reuse",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_LINUX,
+    .supported_platforms = RICO_PLATFORM_LINUX | RICO_PLATFORM_WINDOWS | RICO_PLATFORM_MACOS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_109_oauth_refresh_token_rotation_pre_check,
     .execute             = probe_appsec_109_oauth_refresh_token_rotation_execute,

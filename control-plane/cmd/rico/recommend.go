@@ -151,7 +151,7 @@ func runRecommend(cmd *cobra.Command, args []string) error {
 
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "───────────────────────────────────────────────────────────────────")
-	fmt.Fprintf(w, " 🛡️  RRIC00 PROBE RECOMMENDATIONS (Target OS: %s | Scenario: %s)\n", targetOS, recScenario)
+	fmt.Fprintf(w, " 🛡️  RIC0 PROBE RECOMMENDATIONS (Target OS: %s | Scenario: %s)\n", targetOS, recScenario)
 	fmt.Fprintln(w, "───────────────────────────────────────────────────────────────────")
 	if len(recommendations) == 0 {
 		fmt.Fprintln(w, "  [INFO] No candidate probes matched the specified filter criteria.")

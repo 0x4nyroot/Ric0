@@ -1492,15 +1492,39 @@ func IsNativeCProbe(id string) bool {
 	if _, ok := AppSecCatalog[id]; ok {
 		return true
 	}
+	if _, ok := WebLogicCatalog[id]; ok {
+		return true
+	}
+	if _, ok := ClientCatalog[id]; ok {
+		return true
+	}
+	if _, ok := ADCatalog[id]; ok {
+		return true
+	}
+	if _, ok := NetCatalog[id]; ok {
+		return true
+	}
+	if _, ok := CloudCatalog[id]; ok {
+		return true
+	}
+	if _, ok := K8sCatalog[id]; ok {
+		return true
+	}
+	if _, ok := CICDCatalog[id]; ok {
+		return true
+	}
+	if _, ok := ProtoCatalog[id]; ok {
+		return true
+	}
 	return nativeCExtraTechniques[id]
 }
 
 // GetUnifiedCatalog returns the merged enterprise catalog spanning compiled
-// Batch 1-6, AppSec (400 probes), Baseline, and Phase 14A/14B/16/17 metadata. Compiled batches take
+// Batch 1-6, AppSec (400 probes), WebLogic (60 probes), Client (30 probes), AD (55 probes), Net (35 probes), Cloud (45 probes), K8s (40 probes), CICD (25 probes), Proto (30 probes), Baseline, and Phase 14A/14B/16/17 metadata. Compiled batches take
 // precedence over earlier phase stubs when technique IDs overlap.
 func GetUnifiedCatalog() map[string]MitreTechniqueCatalogEntry {
 	unifiedCatalogOnce.Do(func() {
-		unifiedCatalog = make(map[string]MitreTechniqueCatalogEntry, 900)
+		unifiedCatalog = make(map[string]MitreTechniqueCatalogEntry, 1250)
 		// Insert verified compiled native C catalogs first so later phase stubs
 		// do not shadow Batch metadata or misattribute Phase names.
 		for k, v := range Batch6Catalog {
@@ -1532,6 +1556,46 @@ func GetUnifiedCatalog() map[string]MitreTechniqueCatalogEntry {
 			}
 		}
 		for k, v := range AppSecCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range WebLogicCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range ClientCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range ADCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range NetCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range CloudCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range K8sCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range CICDCatalog {
+			if _, exists := unifiedCatalog[k]; !exists {
+				unifiedCatalog[k] = v
+			}
+		}
+		for k, v := range ProtoCatalog {
 			if _, exists := unifiedCatalog[k]; !exists {
 				unifiedCatalog[k] = v
 			}
