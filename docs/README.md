@@ -10,7 +10,7 @@ Welcome to the documentation for **Ric0** — an Evidence-Driven Security Valida
 
 ### Architecture & Specifications
 - [**System Architecture**](architecture/ARCHITECTURE.md) — High-level component design covering the Go Control Plane, pure C11 Ephemeral Runner, Wire Protocol v3, WORM Evidence Ledger, DAG Playbooks, and MCP gateway.
-- [**Native Go MCP Server**](architecture/native_go_mcp_server.md) — Full specification of the `60` MCP tools, `10` resources, `8` prompts, and client configurations for Claude Code, Gemini CLI, Antigravity, Cursor, and Windsurf.
+- [**Native Go MCP Server**](architecture/native_go_mcp_server.md) — Full specification of the `85` MCP tools, `37` resources, `24` prompts, and client configurations for Claude Code, Gemini CLI, Antigravity, Cursor, and Windsurf.
 - [**Plugin Coverage Matrix**](architecture/plugin_coverage_matrix.md) — Breakdown of the `1,192` plugin manifests (`1,191` compiled pure C11 probes across `11` runner catalogs and `13` MITRE ATT&CK tactic directories) plus `52` DAG playbooks.
 
 ### Security & Governance

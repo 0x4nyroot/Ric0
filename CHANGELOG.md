@@ -10,9 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **Open-Source Documentation & Governance Suite:** Added MIT [`LICENSE`](LICENSE), [`SECURITY.md`](SECURITY.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and reorganized [`docs/`](docs/README.md) with clean English architecture, threat model, usage, lab, coverage matrix, and benchmark guides.
-- **Expanded Native Go MCP Server (`60` Tools · `10` Resources · `8` Prompts):** Added workspace, target, scope revocation, campaign lifecycle (`plan`, `diff`, `get`, `list`), run inspection/cancellation, WORM ledger/dossier verification, OAST listener management, OpenAPI inspection, DAG playbook execution, authenticated SPA crawl (`rico_dom_crawl`), and B2B SaaS multi-tenant/RBAC/CRUD/quota/posture/ASVS blueprint validation tools (`rico_saas_*`).
+- **Expanded Native Go MCP Server (`85` Tools · `37` Resources · `24` Prompts):** Added persistent scope policy/RBAC/workspace governance (`rico_scope_policy_*`, `rico_rbac_*`, `rico_workspace_summary`), ChaCha20-Poly1305 encrypted auth-profile vault (`rico_auth_profile_*`), B2B SaaS multi-tenant/RBAC/CRUD/SSO/webhook/quota/idempotency/invite/ASVS blueprint tools (`rico_saas_*`), OpenAPI synthesis & multipart/GraphQL/CORS/DOM posture audits, recurring validation schedules (`rico_schedule_*`), posture drift evaluation (`rico_drift_evaluate`), HMAC-SHA256 alert webhooks (`rico_webhook_manage`), and SARIF 2.1.0 CI/CD gate export (`rico_report_sarif_export`), backed by PostgreSQL Port `5099` Migration `016`.
 - **Operator CLI UX & Readiness Diagnostics:** Added read-only, zero-residue `rico doctor` (`--skip-db`, `--mcp-config`, `--json`) for environment and Port `5099` readiness verification, plus grouped `rico --help` operating modes and copy-paste MCP / Master-Slave examples.
-- **Expanded AI Skill Suite (`8` Skills):** Added domain-specialized skills (`rric00-ad-cloud-k8s-validator`, `rric00-appsec-api-validator`, `rric00-detection-engineer`, `rric00-forensic-auditor`, `rric00-playbook-architect`) alongside core operator, plugin-developer, and offensive-to-validation bridge skills.
+- **Expanded AI Skill Suite (`24` Skills):** Expanded from `8` to `24` domain-specialized AI skills (`skills/skills.yaml`) covering B2B SaaS multi-tenancy, RBAC/scope governance, OpenAPI/GraphQL/gRPC, OAuth/OIDC/SSO, DOM/SPA, OAST/SSRF, business-logic races, multipart uploads, OWASP ASVS compliance, continuous drift, CI/CD pipelines, network protocols, WebLogic enterprise, cluster ops, and executive SARIF reporting.
 - **Runtime DOM Audit & SPA Crawler Sidecar:** Added headless Chrome CDP sidecar (`services/dom-sidecar`) with `rico_dom_audit` and `rico_dom_crawl` MCP tools for scanning same-origin script bundles, authenticated SPA routes, and client-side DOM controls.
 - **Pure C11 Validation Probe Expansion (`1,191` Compiled Probes · `1,192` Manifests · `52` DAG Playbooks):**
   - Core & Batch 6 MITRE ATT&CK Enterprise probes (`471` probes)
@@ -29,6 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Resolved `cppcheck` (`knownConditionTrueFalse`) false positive in `runner/src/scope.c` (`runner_extract_json_bool`) by isolating whitespace skipping and adding an explicit boundary check.
 - Removed tautological `firstErr == nil` check flagged by `govet` (`nilness`) in `control-plane/internal/oast/service.go`.
 - Eliminated `jobqueue.WorkerPool` Head-of-Line (HoL) subnet blocking via non-blocking min-heap cooldown offloading and separated `WireSession` IP lookups from socket write locks.
+- Eliminated hardcoded `target_port: 8080` fallback across WebLogic/Client DAG playbooks (`playbook_001..018`, `playbook_051..052`) by templating `{{scope.target_port}}`, inheriting scope host/port/prefix in `playbook.bindNodeParams`, and forwarding `target_port` losslessly through `rico_playbook_run`.
 
 ---
 
