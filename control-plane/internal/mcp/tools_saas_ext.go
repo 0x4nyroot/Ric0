@@ -31,6 +31,7 @@ func saasExtTools() []RegisteredTool {
 						"scope_token":     {Type: "string", Description: "Signed scope token if required"},
 						"profile_names":   {Type: "array", Description: "Stored auth profile names to evaluate", Items: &PropertyDef{Type: "string"}},
 						"resource_paths":  {Type: "array", Description: "Tenant-scoped GET resource paths (e.g. /api/tenants/a/projects)", Items: &PropertyDef{Type: "string"}},
+						"resource_owners": {Type: "object", Description: "Optional map of resource path -> owning tenant_label (e.g. {\"/api/v1/orgs/acme/invoices\": \"tenant_a\"}) for deterministic cross-tenant detection"},
 						"timeout_seconds": {Type: "integer", Description: "Per-request HTTP timeout in seconds (default 10)"},
 					},
 					Required: []string{"target_host", "profile_names", "resource_paths"},
@@ -212,12 +213,27 @@ func handleSaaSTenantMatrixAudit(ctx context.Context, s *Server, args map[string
 		return errorResult("saas_tenant_matrix_audit: profile_names and resource_paths must be non-empty"), nil
 	}
 
+	resourceOwners := make(map[string]string)
+	if rawOwners, ok := args["resource_owners"].(map[string]any); ok {
+		for k, v := range rawOwners {
+			if ownerStr, ok := v.(string); ok && strings.TrimSpace(ownerStr) != "" {
+				resourceOwners[normalizePath(k)] = strings.ToLower(strings.TrimSpace(ownerStr))
+			}
+		}
+	}
+
 	timeoutSec := parseTimeoutArg(args["timeout_seconds"], 10)
 	client := &http.Client{Timeout: time.Duration(timeoutSec) * time.Second}
 
-	findings := make([]map[string]any, 0, len(profileNames)*len(paths))
-	passed, failed := 0, 0
-
+	// Pre-resolve profiles so we also know all participating tenant labels for path heuristics.
+	type loadedProfile struct {
+		name    string
+		rec     *repository.AuthProfileRecord
+		hdrName string
+		hdrVal  string
+	}
+	loaded := make([]loadedProfile, 0, len(profileNames))
+	knownTenants := make(map[string]bool)
 	for _, pName := range profileNames {
 		rec, ok := s.getAuthProfile(wsID, pName)
 		if !ok {
@@ -227,6 +243,18 @@ func handleSaaSTenantMatrixAudit(ctx context.Context, s *Server, args map[string
 		if uErr != nil {
 			return errorResult(fmt.Sprintf("saas_tenant_matrix_audit: unseal %q: %v", pName, uErr)), nil
 		}
+		loaded = append(loaded, loadedProfile{name: pName, rec: rec, hdrName: hdrName, hdrVal: hdrVal})
+		if tl := strings.ToLower(strings.TrimSpace(rec.TenantLabel)); tl != "" && tl != "default" {
+			knownTenants[tl] = true
+		}
+	}
+
+	findings := make([]map[string]any, 0, len(loaded)*len(paths))
+	passed, failed := 0, 0
+	tenantPathPrefixes := []string{"/tenants/", "/orgs/", "/workspaces/", "/accounts/"}
+
+	for _, lp := range loaded {
+		pName, rec, hdrName, hdrVal := lp.name, lp.rec, lp.hdrName, lp.hdrVal
 
 		for _, rawPath := range paths {
 			path := normalizePath(rawPath)
@@ -252,13 +280,31 @@ func handleSaaSTenantMatrixAudit(ctx context.Context, s *Server, args map[string
 			_ = resp.Body.Close()
 
 			classification := classifyHTTPFailClosed(resp.StatusCode)
-			// Heuristic: if path mentions another tenant label explicitly, 2xx is a cross-tenant finding.
 			crossTenantSuspect := false
 			lowerPath := strings.ToLower(path)
-			lowerTenant := strings.ToLower(rec.TenantLabel)
+			lowerTenant := strings.ToLower(strings.TrimSpace(rec.TenantLabel))
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 && lowerTenant != "" && lowerTenant != "default" {
-				if strings.Contains(lowerPath, "/tenants/") && !strings.Contains(lowerPath, "/tenants/"+lowerTenant) {
+				// 1. Explicit resource_owners map takes precedence.
+				if owner, hasOwner := resourceOwners[path]; hasOwner && owner != lowerTenant {
 					crossTenantSuspect = true
+				}
+				// 2. Common multi-tenant URL prefixes (/tenants/, /orgs/, /workspaces/, /accounts/).
+				if !crossTenantSuspect {
+					for _, prefix := range tenantPathPrefixes {
+						if strings.Contains(lowerPath, prefix) && !strings.Contains(lowerPath, prefix+lowerTenant) {
+							crossTenantSuspect = true
+							break
+						}
+					}
+				}
+				// 3. Another participating profile's tenant label appears as a path segment.
+				if !crossTenantSuspect {
+					for otherTenant := range knownTenants {
+						if otherTenant != lowerTenant && (strings.Contains(lowerPath, "/"+otherTenant+"/") || strings.HasSuffix(lowerPath, "/"+otherTenant)) {
+							crossTenantSuspect = true
+							break
+						}
+					}
 				}
 			}
 			if crossTenantSuspect {

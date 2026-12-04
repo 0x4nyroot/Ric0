@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"sort"
 	"strings"
 	"time"
@@ -205,42 +206,88 @@ func handleOpenAPIMultipartAudit(ctx context.Context, s *Server, args map[string
 		fieldName = "file"
 	}
 
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	part, err := mw.CreateFormFile(fieldName, "rico_validation_canary.txt")
-	if err != nil {
-		return errorResult(err.Error()), nil
-	}
-	_, _ = part.Write([]byte("rico-benign-canary-24b!"))
-	_ = mw.Close()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+uploadPath, &buf)
-	if err != nil {
-		return errorResult(err.Error()), nil
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
+	authHdrName, authHdrVal := "", ""
 	if pName := strArg(args, "profile_name"); pName != "" {
 		if rec, ok := s.getAuthProfile(wsID, pName); ok {
 			if h, v, uErr := s.unsealAuthHeader(rec); uErr == nil {
-				req.Header.Set(h, v)
+				authHdrName, authHdrVal = h, v
 			}
 		}
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	sendMultipart := func(filename, mimeType string, withAuth bool) (int, error) {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		h := make(textproto.MIMEHeader)
+		h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, fieldName, filename))
+		h.Set("Content-Type", mimeType)
+		part, err := mw.CreatePart(h)
+		if err != nil {
+			return 0, err
+		}
+		_, _ = part.Write([]byte("rico-benign-canary-24b!"))
+		_ = mw.Close()
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+uploadPath, &buf)
+		if err != nil {
+			return 0, err
+		}
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		if withAuth && authHdrName != "" {
+			req.Header.Set(authHdrName, authHdrVal)
+		}
+		client := &http.Client{Timeout: 10 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return resp.StatusCode, nil
+	}
+
+	checks := make([]map[string]any, 0, 3)
+
+	// 1. Authorized (or default) benign text/plain canary
+	benignStatus, err := sendMultipart("rico_validation_canary.txt", "text/plain", authHdrName != "")
 	if err != nil {
 		return errorResult(fmt.Sprintf("openapi_multipart_audit: %v", err)), nil
 	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	checks = append(checks, map[string]any{
+		"check":          "benign_text_canary",
+		"http_status":    benignStatus,
+		"classification": classifyHTTPFailClosed(benignStatus),
+	})
+
+	// 2. Unauthenticated upload rejection check (when an auth profile was provided)
+	if authHdrName != "" {
+		if unauthStatus, uErr := sendMultipart("rico_validation_canary.txt", "text/plain", false); uErr == nil {
+			checks = append(checks, map[string]any{
+				"check":          "unauthenticated_upload_rejected",
+				"http_status":    unauthStatus,
+				"classification": classifyHTTPFailClosed(unauthStatus),
+				"passed":         unauthStatus == http.StatusUnauthorized || unauthStatus == http.StatusForbidden,
+			})
+		}
+	}
+
+	// 3. Disallowed Content-Type / executable extension canary (benign 23-byte text payload)
+	if badStatus, bErr := sendMultipart("rico_canary.php", "application/x-sh", authHdrName != ""); bErr == nil {
+		checks = append(checks, map[string]any{
+			"check":          "disallowed_content_type_rejected",
+			"http_status":    badStatus,
+			"classification": classifyHTTPFailClosed(badStatus),
+			"passed":         badStatus == http.StatusBadRequest || badStatus == http.StatusUnsupportedMediaType || badStatus == http.StatusUnprocessableEntity || badStatus == http.StatusForbidden,
+		})
+	}
 
 	return jsonResult(map[string]any{
 		"target_url":     baseURL + uploadPath,
 		"field_name":     fieldName,
 		"canary_bytes":   23,
-		"http_status":    resp.StatusCode,
-		"classification": classifyHTTPFailClosed(resp.StatusCode),
+		"http_status":    benignStatus,
+		"classification": classifyHTTPFailClosed(benignStatus),
+		"checks":         checks,
 	}), nil
 }
 

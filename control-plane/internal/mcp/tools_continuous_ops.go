@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,6 +124,10 @@ func continuousOpsTools() []RegisteredTool {
 	}
 }
 
+func isBlockedWebhookIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+}
+
 func validateWebhookDestinationURL(raw string) error {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -140,11 +145,86 @@ func validateWebhookDestinationURL(raw string) error {
 		return fmt.Errorf("EGRESS_POLICY_VIOLATION: internal/metadata webhook host %q is blocked", host)
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		if isBlockedWebhookIP(ip) {
 			return fmt.Errorf("EGRESS_POLICY_VIOLATION: private/loopback/link-local IP %s is blocked for outbound webhooks", ip.String())
+		}
+		return nil
+	}
+	// Resolve hostname with a bounded timeout to block DNS names pointing to private/metadata IPs.
+	dnsCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if addrs, dnsErr := net.DefaultResolver.LookupIPAddr(dnsCtx, host); dnsErr == nil {
+		for _, a := range addrs {
+			if isBlockedWebhookIP(a.IP) {
+				return fmt.Errorf("EGRESS_POLICY_VIOLATION: webhook host %q resolves to blocked IP %s", host, a.IP.String())
+			}
 		}
 	}
 	return nil
+}
+
+func validateCronField(field string, minVal, maxVal int) error {
+	for _, part := range strings.Split(field, ",") {
+		if part == "" {
+			return fmt.Errorf("empty cron list item")
+		}
+		stepSplit := strings.Split(part, "/")
+		if len(stepSplit) > 2 {
+			return fmt.Errorf("invalid cron step %q", part)
+		}
+		if len(stepSplit) == 2 {
+			step, err := strconv.Atoi(stepSplit[1])
+			if err != nil || step <= 0 {
+				return fmt.Errorf("invalid cron step value %q", stepSplit[1])
+			}
+		}
+		base := stepSplit[0]
+		if base == "*" {
+			continue
+		}
+		rangeSplit := strings.Split(base, "-")
+		if len(rangeSplit) > 2 {
+			return fmt.Errorf("invalid cron range %q", base)
+		}
+		start, err := strconv.Atoi(rangeSplit[0])
+		if err != nil || start < minVal || start > maxVal {
+			return fmt.Errorf("cron value %q out of range [%d,%d]", rangeSplit[0], minVal, maxVal)
+		}
+		if len(rangeSplit) == 2 {
+			end, err := strconv.Atoi(rangeSplit[1])
+			if err != nil || end < minVal || end > maxVal || end < start {
+				return fmt.Errorf("cron range end %q invalid for [%d,%d]", rangeSplit[1], minVal, maxVal)
+			}
+		}
+	}
+	return nil
+}
+
+func validateCronExpr(expr string) error {
+	fields := strings.Fields(expr)
+	if len(fields) != 5 {
+		return fmt.Errorf("cron_expr must be a standard 5-field cron expression")
+	}
+	bounds := [5][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 7}}
+	for i, f := range fields {
+		if err := validateCronField(f, bounds[i][0], bounds[i][1]); err != nil {
+			return fmt.Errorf("cron_expr field %d (%q): %w", i+1, f, err)
+		}
+	}
+	return nil
+}
+
+func snapshotInt(v any) int {
+	switch n := v.(type) {
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	default:
+		return 0
+	}
 }
 
 func handleScheduleCreate(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
@@ -155,8 +235,8 @@ func handleScheduleCreate(ctx context.Context, s *Server, args map[string]any) (
 	if name == "" || targetHost == "" || cronExpr == "" || jobType == "" {
 		return errorResult("schedule_create: name, target_host, cron_expr, and job_type are required"), nil
 	}
-	if len(strings.Fields(cronExpr)) != 5 {
-		return errorResult("schedule_create: cron_expr must be a standard 5-field cron expression"), nil
+	if err := validateCronExpr(cronExpr); err != nil {
+		return errorResult(fmt.Sprintf("schedule_create: %v", err)), nil
 	}
 	port := 443
 	if p, ok, pErr := parsePortArg(args["target_port"]); pErr != nil {
@@ -226,28 +306,20 @@ func handleScheduleToggle(ctx context.Context, s *Server, args map[string]any) (
 	if id == "" || action == "" {
 		return errorResult("schedule_toggle: schedule_id and action are required"), nil
 	}
-
-	s.govState.mu.Lock()
-	defer s.govState.mu.Unlock()
-	rec, ok := s.govState.schedules[id]
+	if action != "enable" && action != "disable" && action != "delete" {
+		return errorResult(fmt.Sprintf("schedule_toggle: unsupported action %q", action)), nil
+	}
+	rec, backend, ok := s.toggleSchedule(ctx, id, action)
 	if !ok {
 		return errorResult(fmt.Sprintf("schedule_toggle: schedule %q not found", id)), nil
 	}
-
 	switch action {
 	case "enable":
-		rec.Enabled = true
-		rec.UpdatedAt = time.Now().UTC()
-		return jsonResult(map[string]any{"status": "ENABLED", "schedule": rec}), nil
+		return jsonResult(map[string]any{"status": "ENABLED", "storage_backend": backend, "schedule": rec}), nil
 	case "disable":
-		rec.Enabled = false
-		rec.UpdatedAt = time.Now().UTC()
-		return jsonResult(map[string]any{"status": "DISABLED", "schedule": rec}), nil
-	case "delete":
-		delete(s.govState.schedules, id)
-		return jsonResult(map[string]any{"status": "DELETED", "schedule_id": id}), nil
+		return jsonResult(map[string]any{"status": "DISABLED", "storage_backend": backend, "schedule": rec}), nil
 	default:
-		return errorResult(fmt.Sprintf("schedule_toggle: unsupported action %q", action)), nil
+		return jsonResult(map[string]any{"status": "DELETED", "storage_backend": backend, "schedule_id": id}), nil
 	}
 }
 
@@ -259,7 +331,6 @@ func handleDriftEvaluate(ctx context.Context, s *Server, args map[string]any) (*
 		return errorResult("drift_evaluate: baseline_name is required"), nil
 	}
 
-	key := wsID + "::" + name
 	switch action {
 	case "set_baseline":
 		bType := strArg(args, "baseline_type")
@@ -286,23 +357,20 @@ func handleDriftEvaluate(ctx context.Context, s *Server, args map[string]any) (*
 			Snapshot:     snap,
 			CreatedAt:    time.Now().UTC(),
 		}
-		s.govState.mu.Lock()
-		s.govState.driftBaselines[key] = rec
-		s.govState.mu.Unlock()
+		backend := s.saveDriftBaseline(ctx, rec)
 		return jsonResult(map[string]any{
-			"status":   "BASELINE_SAVED",
-			"baseline": rec,
+			"status":          "BASELINE_SAVED",
+			"storage_backend": backend,
+			"baseline":        rec,
 		}), nil
 
 	case "evaluate":
-		s.govState.mu.RLock()
-		base, ok := s.govState.driftBaselines[key]
-		s.govState.mu.RUnlock()
+		base, ok := s.getDriftBaseline(ctx, wsID, name)
 		if !ok {
 			return errorResult(fmt.Sprintf("drift_evaluate: baseline %q not found", name)), nil
 		}
 		if base.BaselineType == "api_routes" {
-			baseRoutes, _ := base.Snapshot["routes"].([]string)
+			baseRoutes := extractStringSlice(base.Snapshot["routes"])
 			currRoutes := extractStringSlice(args["current_routes"])
 			baseSet := make(map[string]bool, len(baseRoutes))
 			for _, r := range baseRoutes {
@@ -336,7 +404,7 @@ func handleDriftEvaluate(ctx context.Context, s *Server, args map[string]any) (*
 		if !ok {
 			return errorResult(fmt.Sprintf("drift_evaluate: current source_id %q not found", srcID)), nil
 		}
-		baseFailed, _ := base.Snapshot["failed_checks"].(int)
+		baseFailed := snapshotInt(base.Snapshot["failed_checks"])
 		delta := currSess.FailedChecks - baseFailed
 		return jsonResult(map[string]any{
 			"baseline_name":   name,
@@ -362,20 +430,15 @@ func handleWebhookManage(ctx context.Context, s *Server, args map[string]any) (*
 
 	case "delete":
 		id := strArg(args, "webhook_id")
-		s.govState.mu.Lock()
-		_, existed := s.govState.webhooks[id]
-		delete(s.govState.webhooks, id)
-		s.govState.mu.Unlock()
+		backend, existed := s.deleteWebhook(ctx, id)
 		if !existed {
 			return errorResult(fmt.Sprintf("webhook_manage: webhook %q not found", id)), nil
 		}
-		return jsonResult(map[string]any{"status": "DELETED", "webhook_id": id}), nil
+		return jsonResult(map[string]any{"status": "DELETED", "storage_backend": backend, "webhook_id": id}), nil
 
 	case "test_sign":
 		id := strArg(args, "webhook_id")
-		s.govState.mu.RLock()
-		rec, ok := s.govState.webhooks[id]
-		s.govState.mu.RUnlock()
+		rec, ok := s.getWebhook(ctx, id)
 		if !ok {
 			return errorResult(fmt.Sprintf("webhook_manage: webhook %q not found", id)), nil
 		}

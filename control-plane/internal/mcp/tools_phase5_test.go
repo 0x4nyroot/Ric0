@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -338,5 +339,76 @@ func TestPhase5_Prompts24AndResources37(t *testing.T) {
 	rrRBAC, err := srv.HandleMessage(ctx, []byte(`{"jsonrpc":"2.0","id":14,"method":"resources/read","params":{"uri":"rico://rbac/matrix"}}`))
 	if err != nil || !strings.Contains(string(rrRBAC), `\"total_tools\": 85`) {
 		t.Fatalf("expected 85 tools in RBAC matrix resource, got err=%v resp=%s", err, string(rrRBAC))
+	}
+}
+
+func TestPhase5_HardeningUpgrades(t *testing.T) {
+	// 1. Strict 5-field cron validation
+	if err := validateCronExpr("0 2 * * *"); err != nil {
+		t.Fatalf("expected valid cron, got %v", err)
+	}
+	if err := validateCronExpr("*/15 0-23 1,15 1-12 0-6"); err != nil {
+		t.Fatalf("expected valid complex cron, got %v", err)
+	}
+	if err := validateCronExpr("99 99 99 99 99"); err == nil {
+		t.Fatalf("expected out-of-range cron to fail")
+	}
+
+	// 2. Resource-owners cross-tenant detection on non-/tenants/ paths & multipart 3-check matrix
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/orgs/acme/invoices":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"org":"acme"}`))
+		case "/api/upload":
+			if r.Header.Get("Authorization") == "" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			bodyBytes, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(bodyBytes), ".php") || strings.Contains(string(bodyBytes), "application/x-sh") {
+				w.WriteHeader(http.StatusUnsupportedMediaType)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	host, port := parseHostPort(t, ts.URL)
+
+	srv := NewServer(ServerOptions{})
+	defer srv.Close()
+	ctx := context.Background()
+
+	_, err := handleAuthProfileManage(ctx, srv, map[string]any{
+		"action": "create", "name": "beta_member", "auth_type": "bearer",
+		"role_label": "member", "tenant_label": "tenant_b", "secret_value": "tok-b",
+	})
+	if err != nil {
+		t.Fatalf("create profile failed: %v", err)
+	}
+
+	tmRes, err := handleSaaSTenantMatrixAudit(ctx, srv, map[string]any{
+		"target_host":     host,
+		"target_port":     float64(port),
+		"profile_names":   []any{"beta_member"},
+		"resource_paths":  []any{"/api/v1/orgs/acme/invoices"},
+		"resource_owners": map[string]any{"/api/v1/orgs/acme/invoices": "tenant_a"},
+	})
+	if err != nil || tmRes.IsError || !strings.Contains(tmRes.Content[0].Text, "CROSS_TENANT_ACCESS_DETECTED") {
+		t.Fatalf("expected resource_owners cross-tenant detection, got err=%v res=%+v", err, tmRes)
+	}
+
+	mpRes, err := handleOpenAPIMultipartAudit(ctx, srv, map[string]any{
+		"target_host":  host,
+		"target_port":  float64(port),
+		"upload_path":  "/api/upload",
+		"profile_name": "beta_member",
+	})
+	if err != nil || mpRes.IsError || !strings.Contains(mpRes.Content[0].Text, "unauthenticated_upload_rejected") || !strings.Contains(mpRes.Content[0].Text, "disallowed_content_type_rejected") {
+		t.Fatalf("expected 3-check multipart audit output, got err=%v res=%+v", err, mpRes)
 	}
 }
