@@ -90,6 +90,14 @@ var toolRequiredRole = map[string]string{
 	"rico_playbook_validate":      RoleViewer,
 	"rico_openapi_inspect":        RoleViewer,
 	"rico_saas_asvs_report":       RoleViewer,
+	"rico_scope_key_info":         RoleViewer,
+	"rico_rbac_access_check":      RoleViewer,
+	"rico_workspace_summary":      RoleViewer,
+	"rico_saas_audit_diff":        RoleViewer,
+	"rico_openapi_synthesize":     RoleViewer,
+	"rico_schedule_list":          RoleViewer,
+	"rico_drift_evaluate":         RoleViewer,
+	"rico_report_sarif_export":    RoleViewer,
 
 	// Active probe & campaign execution tools (operator tier)
 	"rico_execute_probe":   RoleOperator,
@@ -110,11 +118,28 @@ var toolRequiredRole = map[string]string{
 	"rico_oast_listener_start": RoleOperator,
 	"rico_oast_listener_stop":  RoleOperator,
 	"rico_target_upsert":       RoleOperator,
+	"rico_auth_profile_manage":       RoleOperator,
+	"rico_auth_profile_test":         RoleOperator,
+	"rico_saas_tenant_matrix_audit":  RoleOperator,
+	"rico_saas_webhook_egress_audit": RoleOperator,
+	"rico_saas_sso_oidc_audit":       RoleOperator,
+	"rico_saas_idempotency_audit":    RoleOperator,
+	"rico_saas_invite_flow_audit":    RoleOperator,
+	"rico_openapi_multipart_audit":   RoleOperator,
+	"rico_graphql_audit":             RoleOperator,
+	"rico_web_cors_csrf_audit":       RoleOperator,
+	"rico_dom_posture_trace":         RoleOperator,
+	"rico_schedule_create":           RoleOperator,
+	"rico_schedule_toggle":           RoleOperator,
 
 	// Cryptographic scope token signing & revocation (admin tier)
 	"rico_scope_generate_token": RoleAdmin,
 	"rico_scope_revoke_token":   RoleAdmin,
 	"rico_workspace_create":     RoleAdmin,
+	"rico_scope_policy_upsert":  RoleAdmin,
+	"rico_scope_policy_delete":  RoleAdmin,
+	"rico_rbac_principal_list":  RoleAdmin,
+	"rico_webhook_manage":       RoleAdmin,
 }
 
 // NormalizeRole canonicalizes accepted RBAC role names and rejects unknown roles.

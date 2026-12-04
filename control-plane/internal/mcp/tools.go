@@ -1690,6 +1690,10 @@ func BuiltinTools() []RegisteredTool {
 			Handler: handleOpenAPIInspect,
 		},
 	}
+	tools = append(tools, governanceTools()...)
+	tools = append(tools, saasExtTools()...)
+	tools = append(tools, webAPIExtTools()...)
+	tools = append(tools, continuousOpsTools()...)
 	return withDefaultToolAnnotations(tools)
 }
 
