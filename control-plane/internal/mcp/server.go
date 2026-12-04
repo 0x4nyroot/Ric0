@@ -40,6 +40,8 @@ type ServerOptions struct {
 	DetectionEngine *detection.Engine
 	OASTService     *oast.Service
 	DOMSidecarURL   string
+	CryptoVault     *store.CryptoVault
+	AuthPolicy      *AuthPolicy
 }
 
 // Server implements the Native Go Model Context Protocol (MCP) server.
@@ -50,6 +52,10 @@ type Server struct {
 	oastSvc       *oast.Service
 	ownsOASTSvc   bool
 	domSidecarURL string
+	cryptoVault   *store.CryptoVault
+	ownsVault     bool
+	authPolicy    *AuthPolicy
+	govState      *governanceState
 
 	dbMu       sync.Mutex
 	dbPool     *pgxpool.Pool
@@ -124,6 +130,17 @@ func NewServer(opts ServerOptions) *Server {
 		sidecarURL = strings.TrimSpace(os.Getenv("RICO_DOM_SIDECAR_URL"))
 	}
 
+	vault := opts.CryptoVault
+	ownsVault := false
+	if vault == nil {
+		if resolved, _, vErr := store.ResolveCryptoVault(); vErr == nil {
+			vault = resolved
+			ownsVault = true
+		} else {
+			logger.Printf("[WARN] Failed to initialize CryptoVault: %v\n", vErr)
+		}
+	}
+
 	s := &Server{
 		projectRoot:     root,
 		logger:          logger,
@@ -131,6 +148,10 @@ func NewServer(opts ServerOptions) *Server {
 		oastSvc:         oastSvc,
 		ownsOASTSvc:     ownsOAST,
 		domSidecarURL:   sidecarURL,
+		cryptoVault:     vault,
+		ownsVault:       ownsVault,
+		authPolicy:      opts.AuthPolicy,
+		govState:        newGovernanceState(),
 		dbPool:          opts.DBPool,
 		ownsDBPool:      false,
 		wormStorage:     opts.WORMStorage,
@@ -193,6 +214,11 @@ func (s *Server) Close() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = s.oastSvc.Stop(ctx)
+	}
+
+	if s.ownsVault && s.cryptoVault != nil {
+		s.cryptoVault.Wipe()
+		s.cryptoVault = nil
 	}
 }
 
@@ -643,6 +669,12 @@ func (s *Server) handleResourcesRead(ctx context.Context, req Request) ([]byte, 
 	regRes, exists := s.resources[params.URI]
 	if !exists && strings.HasPrefix(params.URI, "rico://oast/interactions/") {
 		regRes, exists = s.resources["rico://oast/interactions/{run_id}"]
+	}
+	if !exists && strings.HasPrefix(params.URI, "rico://skills/") {
+		regRes, exists = s.resources["rico://skills/{name}"]
+	}
+	if !exists && strings.HasPrefix(params.URI, "rico://workspaces/") && strings.HasSuffix(params.URI, "/summary") {
+		regRes, exists = s.resources["rico://workspaces/{id}/summary"]
 	}
 	s.resourcesMu.RUnlock()
 
