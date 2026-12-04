@@ -412,9 +412,16 @@ func findRunnerDir(t *testing.T) string {
 	}
 	dir := wd
 	for {
-		candidate := filepath.Join(dir, "runner", "bin", "rico-runner")
-		if _, err := os.Stat(candidate); err == nil {
-			return filepath.Join(dir, "runner")
+		makefile := filepath.Join(dir, "runner", "Makefile")
+		if _, err := os.Stat(makefile); err == nil {
+			runnerDir := filepath.Join(dir, "runner")
+			runnerBin := filepath.Join(runnerDir, "bin", "rico-runner")
+			if _, statErr := os.Stat(runnerBin); statErr != nil {
+				if out, buildErr := exec.Command("make", "-C", runnerDir, "bin/rico-runner").CombinedOutput(); buildErr != nil {
+					t.Fatalf("failed to build runner/bin/rico-runner: %v\nOutput:\n%s", buildErr, string(out))
+				}
+			}
+			return runnerDir
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -422,7 +429,7 @@ func findRunnerDir(t *testing.T) string {
 		}
 		dir = parent
 	}
-	t.Fatalf("could not locate runner/bin/rico-runner from %s", wd)
+	t.Fatalf("could not locate runner/Makefile from %s", wd)
 	return ""
 }
 
@@ -435,7 +442,9 @@ func TestMultiOS_WindowsHAL_And_ActiveDirectoryKerberos_EDR_DefenderForIdentity_
 	// SecureZeroMemory, GetAdaptersAddresses, CREATE_UNICODE_ENVIRONMENT, Winsock2, and temp residue wiping.
 	winHalBin := filepath.Join(runnerDir, "bin", "test_hal_windows_mock")
 	if _, err := os.Stat(winHalBin); err != nil {
-		t.Fatalf("expected compiled Windows HAL binary at %s: %v", winHalBin, err)
+		if buildOut, buildErr := exec.CommandContext(ctx, "make", "-C", runnerDir, "bin/test_hal_windows_mock").CombinedOutput(); buildErr != nil {
+			t.Fatalf("failed to build Windows HAL binary at %s: %v\nOutput:\n%s", winHalBin, buildErr, string(buildOut))
+		}
 	}
 	winOut, err := exec.CommandContext(ctx, winHalBin).CombinedOutput()
 	if err != nil {
