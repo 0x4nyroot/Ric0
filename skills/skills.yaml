@@ -1,176 +1,460 @@
-# skills/skills.yaml
-# =============================================================================
-# Ric0 AI Model Skill Discovery Manifest (Unified Engine Bindings)
-# Compatible with Google Antigravity 2.0, Gemini CLI, Claude Code, and Cursor
-# =============================================================================
-schema_version: "1.0"
-platform: "Ric0 — Evidence-Driven Security Validation Platform"
-compliance_rules: "GEMINI.md (Port 5099, Fail-Closed Scope, Zero Residue)"
-
+schema_version: '1.0'
+platform: Ric0 — Evidence-Driven Security Validation Platform
+compliance_rules: GEMINI.md (Port 5099, Fail-Closed Scope, Zero Residue)
 skills:
-  - name: "rric00-security-operator"
-    display_name: "Ric0 Security Operator (Purple-Team)"
-    version: "2.0.0"
-    path: "skills/rric00-security-operator"
-    entrypoint: "SKILL.md"
-    description: "Enterprise purple-team operator skill for Ric0. Orchestrates 1,191 compiled pure C11 probes (1,192 manifests), 50 DAG playbooks (playbook_001..050), and 52 Rico MCP tools with fail-closed scope tokens, OAST correlation, and WORM-locked forensic evidence adhering strictly to GEMINI.md."
-    runtimes:
-      - "antigravity-2.0"
-      - "gemini-cli"
-      - "claude-code"
-      - "cursor"
-    tools:
-      cli_binary: "control-plane/cmd/rico"
-      mcp_server: "control-plane/cmd/rico-mcp"
-      mcp_tools_count: 52
-      native_probes_count: 1193
-      playbooks_count: 50
-      evaluation_script: "skills/rric00-security-operator/scripts/run_purple_evaluation.sh"
-    enforced_policies:
-      mandatory_db_port: 5099
-      fail_closed_scope: true
-      prohibited_db_ports: [5432]
-      zero_residue_required: true
-      dual_tier_safety: ["safe_readonly", "controlled_canary_rollback"]
-
-  - name: "rric00-plugin-developer"
-    display_name: "Ric0 Plugin Developer"
-    version: "2.0.0"
-    path: "skills/rric00-plugin-developer"
-    entrypoint: "SKILL.md"
-    description: "Autonomous Ric0 security validation plugin developer skill. Guides AI models and developers in authoring deterministic, zero-residue MITRE ATT&CK and domain-family native C11 validation probes adhering to Schema Version 3.1 and the 5-phase C SDK v4 lifecycle (rico_probe_v4.h) without mocks or stubs."
-    runtimes:
-      - "antigravity-2.0"
-      - "gemini-cli"
-      - "claude-code"
-      - "cursor"
-    tools:
-      scaffolder: "skills/rric00-plugin-developer/scripts/scaffold_plugin.py"
-      manifest_validator: "skills/rric00-plugin-developer/scripts/validate_plugin_manifest.py"
-    templates:
-      c_probe: "skills/rric00-plugin-developer/templates/template_probe.c"
-      python_sdk: "skills/rric00-plugin-developer/templates/template_plugin.py"
-      yaml_manifest: "skills/rric00-plugin-developer/templates/template_plugin.yaml"
-    enforced_policies:
-      schema_version: "3.1"
-      c_sdk_headers: ["plugins/sdk/c/include/rico_probe.h", "plugins/sdk/c/include/rico_probe_v4.h"]
-      domain_families: ["mitre", "appsec", "weblogic", "client", "ad", "net", "cloud", "k8s", "cicd", "proto"]
-      required_lifecycle_methods:
-        - "pre_check"
-        - "execute"
-        - "gather_evidence"
-        - "cleanup"
-        - "verify_zero_residue"
-      prohibited_hallucinated_methods:
-        - "register_file"
-        - "register_command"
-        - "agent_hooks"
-        - "execution_strategy"
-
-  - name: "rric00-claude-red-bridge"
-    display_name: "Ric0 Claude Red Offensive Intelligence Bridge"
-    version: "1.0.0"
-    path: "skills/rric00-claude-red-bridge"
-    entrypoint: "SKILL.md"
-    description: "Offensive intelligence bridge skill for transforming claude-red tradecraft into enterprise safe validation probes adhering to the 4 Safety Axioms and GEMINI.md."
-    runtimes:
-      - "antigravity-2.0"
-      - "gemini-cli"
-      - "claude-code"
-      - "cursor"
-    references:
-      offensive_matrix: "skills/rric00-claude-red-bridge/references/offensive_to_validation_matrix.md"
-      canonical_claude_red_path: "~/.gemini/config/skills/claude-red"
-      mapped_techniques_count: 78
-    enforced_policies:
-      safety_axioms:
-        - "Axiom 1: Inspection over Exploitation (Read-only configuration audit)"
-        - "Axiom 2: Canary over Credential Stealing (0-byte dump, synthetic SPN, in-situ RAM wipe)"
-        - "Axiom 3: Ephemeral Rollback over Persistence (LIFO rollback, zero permanent residue)"
-        - "Axiom 4: Bounded Probe over Disruption (N <= 5 bounded scan, 32B canary, TCP RST)"
-      prohibited_actions:
-        - "MiniDumpWriteDump (.dmp)"
-        - "DCSync / SAM Hive dump"
-        - "Destructive disk wiping"
-        - "Persistent rootkit / driver hooking"
-
-  - name: "rric00-playbook-architect"
-    display_name: "Ric0 Playbook Architect"
-    version: "1.0.0"
-    path: "skills/rric00-playbook-architect"
-    entrypoint: "SKILL.md"
-    description: "Designs, validates, and orchestrates multi-step Attack-Path DAG playbooks (playbook_001..050) with evidence binding, conditional branching, and mandatory LIFO rollback."
-    runtimes:
-      - "antigravity-2.0"
-      - "gemini-cli"
-      - "claude-code"
-      - "cursor"
-    enforced_policies:
-      mandatory_db_port: 5099
-      fail_closed_scope: true
-      zero_residue_required: true
-      rollback_policy: "lifo"
-
-  - name: "rric00-appsec-api-validator"
-    display_name: "Ric0 AppSec & API Validator"
-    version: "1.0.0"
-    path: "skills/rric00-appsec-api-validator"
-    entrypoint: "SKILL.md"
-    description: "Executes calibrated AppSec, OpenAPI/Swagger, and DOM/SPA security validation adhering strictly to GEMINI.md Section 7.3 fail-closed 404/429/422 rules and runtime path calibration."
-    runtimes:
-      - "antigravity-2.0"
-      - "gemini-cli"
-      - "claude-code"
-      - "cursor"
-    enforced_policies:
-      mandatory_db_port: 5099
-      fail_closed_scope: true
-      zero_residue_required: true
-      appsec_fail_closed_statuses: [404, 429, 422]
-
-  - name: "rric00-detection-engineer"
-    display_name: "Ric0 Detection Engineer"
-    version: "1.0.0"
-    path: "skills/rric00-detection-engineer"
-    entrypoint: "SKILL.md"
-    description: "Evaluates SIEM and EDR detection coverage across Splunk, Wazuh, CrowdStrike, Microsoft Defender, and Defender for Identity using Closed-Loop Detection Telemetry (CLDT)."
-    runtimes:
-      - "antigravity-2.0"
-      - "gemini-cli"
-      - "claude-code"
-      - "cursor"
-    enforced_policies:
-      mandatory_db_port: 5099
-      fail_closed_scope: true
-
-  - name: "rric00-ad-cloud-k8s-validator"
-    display_name: "Ric0 AD, Cloud & Kubernetes Validator"
-    version: "1.0.0"
-    path: "skills/rric00-ad-cloud-k8s-validator"
-    entrypoint: "SKILL.md"
-    description: "Orchestrates safe, canary-driven validation across Active Directory (ADCS, Kerberos, RBCD), Cloud (AWS, GCP, Azure), and Kubernetes adhering to the 4 Safety Axioms and GEMINI.md."
-    runtimes:
-      - "antigravity-2.0"
-      - "gemini-cli"
-      - "claude-code"
-      - "cursor"
-    enforced_policies:
-      mandatory_db_port: 5099
-      fail_closed_scope: true
-      zero_residue_required: true
-
-  - name: "rric00-forensic-auditor"
-    display_name: "Ric0 Forensic Auditor"
-    version: "1.0.0"
-    path: "skills/rric00-forensic-auditor"
-    entrypoint: "SKILL.md"
-    description: "Audits immutable WORM audit ledger chains, Ed25519-signed Merkle Tree evidence dossiers, and zero-residue guarantees in PostgreSQL (Port 5099)."
-    runtimes:
-      - "antigravity-2.0"
-      - "gemini-cli"
-      - "claude-code"
-      - "cursor"
-    enforced_policies:
-      mandatory_db_port: 5099
-      fail_closed_scope: true
-      zero_residue_required: true
+- name: rric00-security-operator
+  display_name: Ric0 Security Operator (Purple-Team)
+  version: 2.0.0
+  path: skills/rric00-security-operator
+  entrypoint: SKILL.md
+  description: Enterprise purple-team operator skill for Ric0. Orchestrates 1,191
+    compiled pure C11 probes (1,192 manifests), 50 DAG playbooks (playbook_001..050),
+    and 85 Rico MCP tools with fail-closed scope tokens, OAST correlation, and WORM-locked
+    forensic evidence adhering strictly to GEMINI.md.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  tools:
+    cli_binary: control-plane/cmd/rico
+    mcp_server: control-plane/cmd/rico-mcp
+    mcp_tools_count: 85
+    native_probes_count: 1193
+    playbooks_count: 50
+    evaluation_script: skills/rric00-security-operator/scripts/run_purple_evaluation.sh
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    prohibited_db_ports:
+    - 5432
+    zero_residue_required: true
+    dual_tier_safety:
+    - safe_readonly
+    - controlled_canary_rollback
+- name: rric00-plugin-developer
+  display_name: Ric0 Plugin Developer
+  version: 2.0.0
+  path: skills/rric00-plugin-developer
+  entrypoint: SKILL.md
+  description: Autonomous Ric0 security validation plugin developer skill. Guides
+    AI models and developers in authoring deterministic, zero-residue MITRE ATT&CK
+    and domain-family native C11 validation probes adhering to Schema Version 3.1
+    and the 5-phase C SDK v4 lifecycle (rico_probe_v4.h) without mocks or stubs.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  tools:
+    scaffolder: skills/rric00-plugin-developer/scripts/scaffold_plugin.py
+    manifest_validator: skills/rric00-plugin-developer/scripts/validate_plugin_manifest.py
+  templates:
+    c_probe: skills/rric00-plugin-developer/templates/template_probe.c
+    python_sdk: skills/rric00-plugin-developer/templates/template_plugin.py
+    yaml_manifest: skills/rric00-plugin-developer/templates/template_plugin.yaml
+  enforced_policies:
+    schema_version: '3.1'
+    c_sdk_headers:
+    - plugins/sdk/c/include/rico_probe.h
+    - plugins/sdk/c/include/rico_probe_v4.h
+    domain_families:
+    - mitre
+    - appsec
+    - weblogic
+    - client
+    - ad
+    - net
+    - cloud
+    - k8s
+    - cicd
+    - proto
+    required_lifecycle_methods:
+    - pre_check
+    - execute
+    - gather_evidence
+    - cleanup
+    - verify_zero_residue
+    prohibited_hallucinated_methods:
+    - register_file
+    - register_command
+    - agent_hooks
+    - execution_strategy
+- name: rric00-claude-red-bridge
+  display_name: Ric0 Claude Red Offensive Intelligence Bridge
+  version: 1.0.0
+  path: skills/rric00-claude-red-bridge
+  entrypoint: SKILL.md
+  description: Offensive intelligence bridge skill for transforming claude-red tradecraft
+    into enterprise safe validation probes adhering to the 4 Safety Axioms and GEMINI.md.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  references:
+    offensive_matrix: skills/rric00-claude-red-bridge/references/offensive_to_validation_matrix.md
+    canonical_claude_red_path: ~/.gemini/config/skills/claude-red
+    mapped_techniques_count: 78
+  enforced_policies:
+    safety_axioms:
+    - 'Axiom 1: Inspection over Exploitation (Read-only configuration audit)'
+    - 'Axiom 2: Canary over Credential Stealing (0-byte dump, synthetic SPN, in-situ
+      RAM wipe)'
+    - 'Axiom 3: Ephemeral Rollback over Persistence (LIFO rollback, zero permanent
+      residue)'
+    - 'Axiom 4: Bounded Probe over Disruption (N <= 5 bounded scan, 32B canary, TCP
+      RST)'
+    prohibited_actions:
+    - MiniDumpWriteDump (.dmp)
+    - DCSync / SAM Hive dump
+    - Destructive disk wiping
+    - Persistent rootkit / driver hooking
+- name: rric00-playbook-architect
+  display_name: Ric0 Playbook Architect
+  version: 1.0.0
+  path: skills/rric00-playbook-architect
+  entrypoint: SKILL.md
+  description: Designs, validates, and orchestrates multi-step Attack-Path DAG playbooks
+    (playbook_001..050) with evidence binding, conditional branching, and mandatory
+    LIFO rollback.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+    rollback_policy: lifo
+- name: rric00-appsec-api-validator
+  display_name: Ric0 AppSec & API Validator
+  version: 1.0.0
+  path: skills/rric00-appsec-api-validator
+  entrypoint: SKILL.md
+  description: Executes calibrated AppSec, OpenAPI/Swagger, and DOM/SPA security validation
+    adhering strictly to GEMINI.md Section 7.3 fail-closed 404/429/422 rules and runtime
+    path calibration.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+    appsec_fail_closed_statuses:
+    - 404
+    - 429
+    - 422
+- name: rric00-detection-engineer
+  display_name: Ric0 Detection Engineer
+  version: 1.0.0
+  path: skills/rric00-detection-engineer
+  entrypoint: SKILL.md
+  description: Evaluates SIEM and EDR detection coverage across Splunk, Wazuh, CrowdStrike,
+    Microsoft Defender, and Defender for Identity using Closed-Loop Detection Telemetry
+    (CLDT).
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+- name: rric00-ad-cloud-k8s-validator
+  display_name: Ric0 AD, Cloud & Kubernetes Validator
+  version: 1.0.0
+  path: skills/rric00-ad-cloud-k8s-validator
+  entrypoint: SKILL.md
+  description: Orchestrates safe, canary-driven validation across Active Directory
+    (ADCS, Kerberos, RBCD), Cloud (AWS, GCP, Azure), and Kubernetes adhering to the
+    4 Safety Axioms and GEMINI.md.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-forensic-auditor
+  display_name: Ric0 Forensic Auditor
+  version: 1.0.0
+  path: skills/rric00-forensic-auditor
+  entrypoint: SKILL.md
+  description: Audits immutable WORM audit ledger chains, Ed25519-signed Merkle Tree
+    evidence dossiers, and zero-residue guarantees in PostgreSQL (Port 5099).
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-saas-multitenant-auditor
+  display_name: Ric0 B2B SaaS Multi-Tenant Auditor
+  version: 1.0.0
+  path: skills/rric00-saas-multitenant-auditor
+  entrypoint: SKILL.md
+  description: Orchestrates N×N cross-tenant isolation matrices, CRUD boundary verification,
+    and B2B SaaS posture audits adhering strictly to GEMINI.md fail-closed and zero-residue
+    rules.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-rbac-scope-governor
+  display_name: Ric0 RBAC & Scope Governor
+  version: 1.0.0
+  path: skills/rric00-rbac-scope-governor
+  entrypoint: SKILL.md
+  description: Governs fail-closed scope policies, Ed25519 signing keys, CRL token
+    revocations, and MCP viewer/operator/admin RBAC boundaries on PostgreSQL Port
+    5099.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-openapi-api-tester
+  display_name: Ric0 OpenAPI API Tester
+  version: 1.0.0
+  path: skills/rric00-openapi-api-tester
+  entrypoint: SKILL.md
+  description: Synthesizes OpenAPI 3.x request contracts, extracts parameter schemas,
+    and executes calibrated fail-closed 404/429/422 API validations per GEMINI.md
+    Section 7.3.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-graphql-grpc-validator
+  display_name: Ric0 GraphQL & gRPC Validator
+  version: 1.0.0
+  path: skills/rric00-graphql-grpc-validator
+  entrypoint: SKILL.md
+  description: Validates GraphQL introspection restrictions, schema exposure, and
+    gRPC/API defensive posture using calibrated zero-residue Ric0 probes and MCP tools.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-oauth-oidc-sso-auditor
+  display_name: Ric0 OAuth2, OIDC & SSO Auditor
+  version: 1.0.0
+  path: skills/rric00-oauth-oidc-sso-auditor
+  entrypoint: SKILL.md
+  description: Performs read-only OIDC/SSO discovery metadata audits verifying HTTPS
+    issuers, JWKS TLS, PKCE S256 support, and signing algorithm hygiene per GEMINI.md.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-dom-spa-pentester
+  display_name: Ric0 DOM & SPA Posture Auditor
+  version: 1.0.0
+  path: skills/rric00-dom-spa-pentester
+  entrypoint: SKILL.md
+  description: Inspects authenticated SPA routes, Content-Security-Policy directives,
+    frame-ancestors, and external script SRI integrity using Chrome CDP sidecar and
+    Ric0 MCP tools.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-oast-ssrf-validator
+  display_name: Ric0 OAST & Webhook Egress Validator
+  version: 1.0.0
+  path: skills/rric00-oast-ssrf-validator
+  entrypoint: SKILL.md
+  description: Coordinates centralized OAST callback nonces and validates SaaS outbound
+    webhook egress filtering, TLS enforcement, and HMAC-SHA256 signing hygiene.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-business-logic-race-auditor
+  display_name: Ric0 Business Logic & Idempotency Auditor
+  version: 1.0.0
+  path: skills/rric00-business-logic-race-auditor
+  entrypoint: SKILL.md
+  description: Verifies API quota controls, bounded Idempotency-Key handling (concurrency
+    <= 5), and tenant invitation workflow rejection hygiene without operational disruption.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-upload-multipart-auditor
+  display_name: Ric0 Multipart Upload Auditor
+  version: 1.0.0
+  path: skills/rric00-upload-multipart-auditor
+  entrypoint: SKILL.md
+  description: Audits multipart/form-data file upload endpoints for Content-Type validation,
+    authentication enforcement, and size-limit rejection using benign 24-byte canaries.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-asvs-compliance-auditor
+  display_name: Ric0 OWASP ASVS Compliance Auditor
+  version: 1.0.0
+  path: skills/rric00-asvs-compliance-auditor
+  entrypoint: SKILL.md
+  description: Maps B2B SaaS, API, and Web validation outcomes to OWASP ASVS controls
+    and produces cryptographically verifiable audit dossiers on PostgreSQL Port 5099.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-continuous-drift-operator
+  display_name: Ric0 Continuous Drift Operator
+  version: 1.0.0
+  path: skills/rric00-continuous-drift-operator
+  entrypoint: SKILL.md
+  description: Manages recurring validation schedules, posture and API route drift
+    baselines, and HMAC-SHA256 signed alert webhooks on PostgreSQL Port 5099.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-cicd-pipeline-validator
+  display_name: Ric0 CI/CD Pipeline Validator
+  version: 1.0.0
+  path: skills/rric00-cicd-pipeline-validator
+  entrypoint: SKILL.md
+  description: Executes Ric0 cicd_* native C11 validation probes and exports SARIF
+    2.1.0 security gate reports for automated CI/CD release verification.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-network-protocol-validator
+  display_name: Ric0 Network & Protocol Validator
+  version: 1.0.0
+  path: skills/rric00-network-protocol-validator
+  entrypoint: SKILL.md
+  description: Orchestrates net_* and proto_* pure C11 probes across DNS, TLS, SMTP,
+    BGP, and industrial protocols strictly within RFC1918 fail-closed scope boundaries.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-weblogic-enterprise-validator
+  display_name: Ric0 WebLogic Enterprise Validator
+  version: 1.0.0
+  path: skills/rric00-weblogic-enterprise-validator
+  entrypoint: SKILL.md
+  description: Audits Oracle WebLogic enterprise application server configurations
+    using Ric0 weblogic_* read-only C11 probes with fail-closed 404/429 handling.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-cluster-ops-engineer
+  display_name: Ric0 Cluster & Ops Engineer
+  version: 1.0.0
+  path: skills/rric00-cluster-ops-engineer
+  entrypoint: SKILL.md
+  description: Monitors Ric0 Master/Slave mTLS cluster health, ephemeral C11 runner
+    readiness, PostgreSQL Port 5099 status, and workspace governance metrics.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
+- name: rric00-executive-sarif-reporter
+  display_name: Ric0 Executive & SARIF Reporter
+  version: 1.0.0
+  path: skills/rric00-executive-sarif-reporter
+  entrypoint: SKILL.md
+  description: Transforms Merkle-verified validation runs and B2B SaaS audit sessions
+    into honest, metric-accurate SARIF 2.1.0 and executive posture reports per GEMINI.md.
+  runtimes:
+  - antigravity-2.0
+  - gemini-cli
+  - claude-code
+  - cursor
+  enforced_policies:
+    mandatory_db_port: 5099
+    fail_closed_scope: true
+    zero_residue_required: true
