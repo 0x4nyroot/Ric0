@@ -1,11 +1,40 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestFindProjectRoot_SystemDataDir(t *testing.T) {
+	t.Setenv("RICO_ROOT", "")
+	t.Setenv("HOME", t.TempDir())
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("os.Getwd failed: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
+
+	sysDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(sysDir, "plugins"), 0755); err != nil {
+		t.Fatalf("failed creating plugins dir: %v", err)
+	}
+
+	origSysDirs := systemDataDirs
+	systemDataDirs = []string{sysDir}
+	t.Cleanup(func() { systemDataDirs = origSysDirs })
+
+	isolated := t.TempDir()
+	if err := os.Chdir(isolated); err != nil {
+		t.Fatalf("os.Chdir failed: %v", err)
+	}
+
+	if got := findProjectRoot(); got != sysDir {
+		t.Fatalf("expected system data dir %q, got %q", sysDir, got)
+	}
+}
 
 func TestRunnerCommand_HelpAndStatus(t *testing.T) {
 	// 1. Help should return nil

@@ -92,25 +92,40 @@ func main() {
 	}
 }
 
+var systemDataDirs = []string{
+	"/usr/share/ric0",
+	"/usr/local/share/ric0",
+}
+
 func findProjectRoot() string {
 	if root := os.Getenv("RICO_ROOT"); root != "" {
 		return root
 	}
 
-	dir, err := os.Getwd()
-	if err != nil {
-		return "."
+	if dir, err := os.Getwd(); err == nil {
+		for {
+			if _, err := os.Stat(filepath.Join(dir, "GEMINI.md")); err == nil {
+				return dir
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
 	}
 
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "GEMINI.md")); err == nil {
-			return dir
+	for _, sysDir := range systemDataDirs {
+		if info, err := os.Stat(filepath.Join(sysDir, "plugins")); err == nil && info.IsDir() {
+			return sysDir
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
+	}
+
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		userDir := filepath.Join(home, ".local", "share", "ric0")
+		if info, err := os.Stat(filepath.Join(userDir, "plugins")); err == nil && info.IsDir() {
+			return userDir
 		}
-		dir = parent
 	}
 
 	return "."

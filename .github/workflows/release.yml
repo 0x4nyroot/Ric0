@@ -1,0 +1,220 @@
+name: Release (.deb, Tarball & APT Repository)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (e.g. 4.0.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build .deb, Tarball & Publish GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+            TAG="v${VERSION#v}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go 1.23
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: control-plane/go.sum
+
+      - name: Install build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc make libssl-dev zlib1g-dev dpkg-dev apt-utils gnupg
+
+      - name: Build .deb package
+        run: |
+          ./scripts/packaging/build-deb.sh \
+            --version "${{ steps.meta.outputs.version }}" \
+            --arch amd64 \
+            --out dist
+
+      - name: Build cross-distro tarball for scripts/install.sh
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          ARCHIVE_ROOT="ric0_${VERSION}_linux_amd64"
+          STAGE="$(mktemp -d)"
+          mkdir -p "${STAGE}/${ARCHIVE_ROOT}/bin"
+
+          for bin in rico rico-server rico-mcp rico-runner; do
+            install -m 0755 "bin/${bin}" "${STAGE}/${ARCHIVE_ROOT}/bin/${bin}"
+          done
+
+          for dir in plugins playbooks skills; do
+            cp -a "${dir}" "${STAGE}/${ARCHIVE_ROOT}/${dir}"
+          done
+          find "${STAGE}/${ARCHIVE_ROOT}" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+          find "${STAGE}/${ARCHIVE_ROOT}" -type f \( -name "*.pyc" -o -name "*.pyo" -o -name "*.o" \) -delete 2>/dev/null || true
+
+          install -m 0755 scripts/packaging/ric0-welcome.sh "${STAGE}/${ARCHIVE_ROOT}/ric0-welcome.sh"
+          install -m 0644 scripts/packaging/ric0.desktop "${STAGE}/${ARCHIVE_ROOT}/ric0.desktop"
+          install -m 0644 assets/icon.svg "${STAGE}/${ARCHIVE_ROOT}/ric0.svg"
+          install -m 0644 LICENSE "${STAGE}/${ARCHIVE_ROOT}/LICENSE"
+
+          tar -C "${STAGE}" -czf "dist/${ARCHIVE_ROOT}.tar.gz" "${ARCHIVE_ROOT}"
+          rm -rf "${STAGE}"
+
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist
+          sha256sum "ric0_${{ steps.meta.outputs.version }}_amd64.deb" \
+                    "ric0_${{ steps.meta.outputs.version }}_linux_amd64.tar.gz" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Verify .deb installation from outside repository
+        run: |
+          DEB="dist/ric0_${{ steps.meta.outputs.version }}_amd64.deb"
+          dpkg-deb --info "${DEB}"
+          sudo dpkg -i "${DEB}"
+          cd /tmp
+          rico version
+          rico doctor --skip-db
+          rico plugin list | head -n 10
+          rico-mcp --version
+          rico-runner --self-test
+
+      - name: Upload .deb artifact for APT publication
+        uses: actions/upload-artifact@v4
+        with:
+          name: ric0-deb-amd64
+          path: dist/ric0_${{ steps.meta.outputs.version }}_amd64.deb
+          retention-days: 1
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Ric0 ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          files: |
+            dist/ric0_${{ steps.meta.outputs.version }}_amd64.deb
+            dist/ric0_${{ steps.meta.outputs.version }}_linux_amd64.tar.gz
+            dist/SHA256SUMS
+
+  publish-apt-repo:
+    name: Sign & Publish APT Repository (gh-pages)
+    needs: build-and-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install APT repository tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev apt-utils gnupg git
+
+      - name: Download built .deb artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ric0-deb-amd64
+          path: incoming-deb
+
+      - name: Prepare gh-pages APT repository
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "${APT_GPG_PRIVATE_KEY}" ]; then
+            echo "Error: APT_GPG_PRIVATE_KEY repository secret is not configured." >&2
+            exit 1
+          fi
+
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "${GNUPGHOME}"
+          trap 'rm -rf "${GNUPGHOME}"' EXIT
+
+          printf '%s\n' "${APT_GPG_PRIVATE_KEY}" | gpg --batch --import
+          KEY_FPR="$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" {print $10; exit}')"
+          if [ -z "${KEY_FPR}" ]; then
+            echo "Error: failed to resolve GPG secret key fingerprint." >&2
+            exit 1
+          fi
+
+          REPO_DIR="$(mktemp -d)"
+          if git clone --branch gh-pages --depth 1 "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${REPO_DIR}" 2>/dev/null; then
+            echo "Cloned existing gh-pages branch."
+          else
+            echo "Initializing new orphan gh-pages branch."
+            git init "${REPO_DIR}"
+            git -C "${REPO_DIR}" checkout --orphan gh-pages
+            git -C "${REPO_DIR}" remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
+
+          mkdir -p "${REPO_DIR}/pool/main/r/ric0" "${REPO_DIR}/dists/stable/main/binary-amd64"
+          cp incoming-deb/*.deb "${REPO_DIR}/pool/main/r/ric0/"
+
+          gpg --armor --export "${KEY_FPR}" > "${REPO_DIR}/ric0-archive-keyring.asc"
+          gpg --dearmor --yes -o "${REPO_DIR}/ric0-archive-keyring.gpg" "${REPO_DIR}/ric0-archive-keyring.asc"
+
+          cd "${REPO_DIR}"
+          dpkg-scanpackages --arch amd64 --multiversion pool/ > dists/stable/main/binary-amd64/Packages
+          gzip -k -f dists/stable/main/binary-amd64/Packages
+
+          apt-ftparchive \
+            -o APT::FTPArchive::Release::Origin="Ric0" \
+            -o APT::FTPArchive::Release::Label="Ric0 APT Repository" \
+            -o APT::FTPArchive::Release::Suite="stable" \
+            -o APT::FTPArchive::Release::Codename="stable" \
+            -o APT::FTPArchive::Release::Architectures="amd64" \
+            -o APT::FTPArchive::Release::Components="main" \
+            release dists/stable > dists/stable/Release
+
+          gpg --batch --yes --digest-algo SHA256 -u "${KEY_FPR}" -abs -o dists/stable/Release.gpg dists/stable/Release
+          gpg --batch --yes --digest-algo SHA256 -u "${KEY_FPR}" --clearsign -o dists/stable/InRelease dists/stable/Release
+
+          cat > "${REPO_DIR}/index.html" <<'HTML'
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8" />
+            <title>Ric0 APT Repository</title>
+            <style>body{font-family:system-ui,sans-serif;max-width:780px;margin:3rem auto;padding:0 1rem;line-height:1.6}pre{background:#0f172a;color:#e2e8f0;padding:1rem;border-radius:8px;overflow-x:auto}</style>
+          </head>
+          <body>
+            <h1>Ric0 Official APT Repository</h1>
+            <p>Install Ric0 on Ubuntu, Debian, or Kali Linux:</p>
+            <pre>curl -fsSL https://0x4nyroot.github.io/Ric0/ric0-archive-keyring.gpg | sudo tee /usr/share/keyrings/ric0-archive-keyring.gpg &gt;/dev/null
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ric0-archive-keyring.gpg] https://0x4nyroot.github.io/Ric0 stable main" | sudo tee /etc/apt/sources.list.d/ric0.list
+          sudo apt-get update &amp;&amp; sudo apt-get install -y ric0</pre>
+            <p>After installation, run <code>rico doctor --skip-db</code> from any directory.</p>
+          </body>
+          </html>
+          HTML
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(apt): publish ric0 ${GITHUB_REF_NAME}"
+            git push origin gh-pages
+          else
+            echo "No changes to publish to gh-pages."
+          fi

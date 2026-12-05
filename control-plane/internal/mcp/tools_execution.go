@@ -37,7 +37,10 @@ func locateRunnerBinary(projectRoot string) (string, error) {
 	if bestPath != "" {
 		return bestPath, nil
 	}
-	return "", errors.New("Ephemeral C runner binary not found. Build with 'make -C runner all'")
+	if lookedUp, err := exec.LookPath("rico-runner"); err == nil {
+		return lookedUp, nil
+	}
+	return "", errors.New("Ephemeral C runner binary not found. Build with 'make -C runner all' or install the ric0 package")
 }
 
 type labContainerTarget struct {
