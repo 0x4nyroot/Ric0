@@ -1,0 +1,23 @@
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Sat, 05 Dec 2026 10:53:53 +0000
+Label: Ric0 APT Repository
+Origin: Ric0
+Suite: stable
+MD5Sum:
+ 4b8a82871ea11177485c068665de0049              147 Release
+ 5fb8acac5ae73f8f382b164a6e90b88f              806 main/binary-amd64/Packages
+ e99e8a81a58757784e129c2838a4c93b              589 main/binary-amd64/Packages.gz
+SHA1:
+ 59ad9ba48272f8fbc814baa01cf9df2a316fa2f8              147 Release
+ 88241c341f9da365a31429fa99e60185ea959186              806 main/binary-amd64/Packages
+ 6871e77babf2122887f1c3b89b8e640470871a06              589 main/binary-amd64/Packages.gz
+SHA256:
+ 4ce17c1c94c8d29a161eee9abd6bb4e40472c324df12c5fecdb9098e83be8dc2              147 Release
+ f3cff75f1982921633256c146ac7b936143171ef29bd06e0910883b19a2cc538              806 main/binary-amd64/Packages
+ 48f4d5eebbdf825c760463cc7a4c4990bf27eab64796e5d44c41b18c3ca6ebfc              589 main/binary-amd64/Packages.gz
+SHA512:
+ 9ae8c4e0655226df8dd0c0ae21e2575d63f710e38d2a4398e5ce86872eb570aed8d40e00076d8a20c1f31b59cf35ffedc3761f596bff997ec0546488f263fb13              147 Release
+ 50c948eaf1ae49cf494bc834063848d455da784942aaca0df1d1143a426d8298e7b3cd39434cc21e4640170e5f29a89acff9937f46821a254defb3d97b90c150              806 main/binary-amd64/Packages
+ ab6a2201c2fca163ddab29fb258479f4496fbc8a087eb76e6ff0d900187159e4ae772bab6399f8c596c4b64d58e7c17750425e1ce8e0645128da4c3ff302c0a7              589 main/binary-amd64/Packages.gz

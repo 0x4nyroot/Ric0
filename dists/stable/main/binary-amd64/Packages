@@ -1,0 +1,21 @@
+Package: ric0
+Version: 4.0.1
+Architecture: amd64
+Maintainer: Ric0 Maintainers <security@0x4nyroot.dev>
+Installed-Size: 90916
+Depends: libc6
+Suggests: postgresql-client
+Filename: pool/main/r/ric0/ric0_4.0.1_amd64.deb
+Size: 20653930
+MD5sum: 85b56bfbb28f6b66d79fa087535fe27b
+SHA1: fe928ce2cdbcee9cbdb1ffe00abda909014f9830
+SHA256: 8573866041e8f45836b790f1c8028bc0e5a7765134863eb99f10b6adacedaa19
+Section: utils
+Priority: optional
+Homepage: https://github.com/0x4nyroot/Ric0
+Description: Evidence-Driven Security Validation Platform
+ Ric0 deterministically evaluates enterprise defensive controls (EDR, SIEM,
+ WAF, IAM, API, and Kubernetes) using atomic, zero-residue C11 probes,
+ fail-closed Ed25519 scope enforcement, and a Native Go Control Plane with
+ built-in Model Context Protocol (MCP) server support.
+
