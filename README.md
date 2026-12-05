@@ -29,7 +29,34 @@
 
 ---
 
+## Quick Start
+
+### Ubuntu / Debian / Kali Linux (Official APT Repository)
+
+```bash
+curl -fsSL https://0x4nyroot.github.io/Ric0/ric0-archive-keyring.gpg | sudo tee /usr/share/keyrings/ric0-archive-keyring.gpg >/dev/null
+echo "deb [arch=amd64 signed-by=/usr/share/keyrings/ric0-archive-keyring.gpg] https://0x4nyroot.github.io/Ric0 stable main" | sudo tee /etc/apt/sources.list.d/ric0.list
+sudo apt-get update && sudo apt-get install -y ric0
+```
+
+Verify your installation from any directory:
+
+```bash
+rico doctor --skip-db
+rico plugin list
+rico mcp serve
+```
+
+> **Other Linux distributions (Arch, Fedora, openSUSE, etc.):**
+> ```bash
+> curl -fsSL https://raw.githubusercontent.com/0x4nyroot/Ric0/main/scripts/install.sh | sudo bash
+> ```
+
+---
+
 ## Table of Contents
+
+- [Quick Start](#quick-start)
 
 - [1. What Is Ric0 (and What It Is Not)](#1-what-is-ric0-and-what-it-is-not)
 - [2. End-to-End Architecture & Deployment Topology](#2-end-to-end-architecture--deployment-topology)
