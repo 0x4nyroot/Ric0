@@ -206,11 +206,18 @@ func RunPlugin(cfg PluginRunnerConfig) (*ValidationResult, error) {
 
 	// 1. If pure C probe, execute directly via bounded in-memory C runner
 	if strings.HasSuffix(codePath, ".c") {
-		runnerBin := "bin/rico-runner"
+		runnerBin := ""
 		for _, candidate := range []string{"bin/rico-runner", "../bin/rico-runner", "../../bin/rico-runner"} {
 			if _, err := os.Stat(candidate); err == nil {
 				runnerBin = candidate
 				break
+			}
+		}
+		if runnerBin == "" {
+			if lookedUp, err := exec.LookPath("rico-runner"); err == nil {
+				runnerBin = lookedUp
+			} else {
+				runnerBin = "bin/rico-runner"
 			}
 		}
 

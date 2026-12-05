@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Ric0
+GenericName=Security Validation Platform
+Comment=Evidence-Driven Security Validation Platform (CLI, C11 Ephemeral Runner & Native Go MCP Server)
+Exec=/usr/share/ric0/ric0-welcome.sh
+Icon=ric0
+Terminal=true
+Categories=Development;Security;System;ConsoleOnly;
+Keywords=security;validation;mitre;attck;mcp;purple-team;ric0;
+StartupNotify=false

@@ -46,4 +46,10 @@ graphify-out/
 # Persistent Master Scope Signing Keys
 .rric00/
 
+# Packaging & Release Artifacts
+dist/
+*.deb
+*.tar.gz
+
+
 

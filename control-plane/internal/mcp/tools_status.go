@@ -27,6 +27,9 @@ func handleRunnerStatus(ctx context.Context, s *Server, args map[string]any) (*C
 	binFound := false
 	if _, err := os.Stat(runnerBin); err == nil {
 		binFound = true
+	} else if lookedUp, err := exec.LookPath("rico-runner"); err == nil {
+		runnerBin = lookedUp
+		binFound = true
 	}
 
 	// Check PID file
