@@ -7,6 +7,36 @@ const { createSidecarServer, isUrlInScope } = require('./server');
 async function runTests() {
   // Mock vulnerable SPA + hardened SPA endpoints
   const spaServer = http.createServer((req, res) => {
+    if (req.url && req.url.startsWith('/dom-xss-vuln')) {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end('<html><body><div id="out"></div><script>const p=new URLSearchParams(location.search).get("q")||decodeURIComponent(location.hash.slice(1));if(p){document.getElementById("out").innerHTML=p;}</script></body></html>');
+      return;
+    }
+    if (req.url && req.url.startsWith('/proto-vuln')) {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end('<html><body><script>for(const kv of location.search.slice(1).split("&")){const [k,v]=kv.split("=").map(decodeURIComponent);const m=k&&k.match(/^__proto__\\[(.+)\\]$/);if(m)Object.prototype[m[1]]=v;}</script><h1>PP</h1></body></html>');
+      return;
+    }
+    if (req.url === '/pm-vuln') {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end('<html><body><div id="pm"></div><script>window.addEventListener("message",(e)=>{if(e.data&&e.data.html)document.getElementById("pm").innerHTML=e.data.html;});</script></body></html>');
+      return;
+    }
+    if (req.url === '/stored-save' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (d) => { body += d.toString('utf8'); });
+      req.on('end', () => {
+        try { global.__testStoredComment = JSON.parse(body).comment || ''; } catch (_) {}
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end('{"saved":true}');
+      });
+      return;
+    }
+    if (req.url === '/stored-view') {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(`<html><body><div id="c">${global.__testStoredComment || ''}</div></body></html>`);
+      return;
+    }
     if (req.url === '/login' && req.method === 'GET') {
       res.writeHead(200, {
         'Content-Type': 'text/html',
@@ -339,9 +369,35 @@ async function runTests() {
       assert.strictEqual(authCdp.json.mode, 'chrome-cdp');
       assert.strictEqual(authCdp.json.cookies.rico_sid, 'sess_live_789');
       assert.ok(authCdp.json.bearer_token.startsWith('eyJ'));
+
+      // Active Chrome CDP DOM Exploit proofs (/v1/exploit/dom)
+      const domXss = await postJson(sidecarPort, '/v1/exploit/dom', {
+        target_host: '127.0.0.1', target_port: spaPort, entry_path: '/dom-xss-vuln', vectors: ['dom_xss'],
+      });
+      assert.strictEqual(domXss.status, 200);
+      assert.ok(domXss.json.findings_count >= 1, `expected DOM XSS CDP proof, got ${JSON.stringify(domXss.json)}`);
+
+      const domPP = await postJson(sidecarPort, '/v1/exploit/dom', {
+        target_host: '127.0.0.1', target_port: spaPort, entry_path: '/proto-vuln', vectors: ['proto_pollution'],
+      });
+      assert.strictEqual(domPP.status, 200);
+      assert.ok(domPP.json.findings.some((f) => f.vector === 'proto_pollution'));
+
+      const domPM = await postJson(sidecarPort, '/v1/exploit/dom', {
+        target_host: '127.0.0.1', target_port: spaPort, entry_path: '/pm-vuln', vectors: ['postmessage'],
+      });
+      assert.strictEqual(domPM.status, 200);
+      assert.ok(domPM.json.findings.some((f) => f.vector === 'postmessage'));
+
+      const domStored = await postJson(sidecarPort, '/v1/exploit/dom', {
+        target_host: '127.0.0.1', target_port: spaPort, entry_path: '/stored-view',
+        store_path: '/stored-save', view_path: '/stored-view', store_field: 'comment', vectors: ['stored_xss'],
+      });
+      assert.strictEqual(domStored.status, 200);
+      assert.ok(domStored.json.findings.some((f) => f.vector === 'stored_xss'));
     }
 
-    console.log('✓ All Phase 22 DOM/JS Sidecar 30-probe + Headless Chrome CDP + Authenticated SPA Crawler + Browser Login tests passed.');
+    console.log('✓ All Phase 22 DOM/JS Sidecar 30-probe + Headless Chrome CDP + Active DOM Exploit + Crawler + Browser Login tests passed.');
   } finally {
     sidecar.close();
     spaServer.close();
