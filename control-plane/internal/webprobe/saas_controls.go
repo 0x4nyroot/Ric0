@@ -19,6 +19,8 @@ type QuotaIdempotencyOptions struct {
 	TargetHost        string                                                            `json:"target_host"`
 	TargetPort        int                                                               `json:"target_port"`
 	UseTLS            bool                                                              `json:"use_tls"`
+	StrictTLS         bool                                                              `json:"strict_tls,omitempty"`
+	CACertPEM         string                                                            `json:"ca_cert_pem,omitempty"`
 	EnableHTTP2       *bool                                                             `json:"enable_http2,omitempty"`
 	TimeoutSec        int                                                               `json:"timeout_seconds,omitempty"`
 	Profile           AuthProfile                                                       `json:"profile"`
@@ -32,26 +34,32 @@ type QuotaIdempotencyOptions struct {
 	MaxAllowed2xx     int                                                               `json:"max_allowed_2xx,omitempty"`
 	CleanupMethod     string                                                            `json:"cleanup_method,omitempty"`
 	CleanupPath       string                                                            `json:"cleanup_path,omitempty"`
+	DegradationPolicy *DegradationPolicy                                                `json:"degradation_policy,omitempty"`
 	DialContext       func(ctx context.Context, network, addr string) (net.Conn, error) `json:"-"`
 }
 
 // QuotaIdempotencyReport summarizes concurrent idempotency and quota lock enforcement.
 type QuotaIdempotencyReport struct {
-	TargetHost      string         `json:"target_host"`
-	TargetPort      int            `json:"target_port"`
-	Path            string         `json:"path"`
-	Concurrency     int            `json:"concurrency"`
-	MaxAllowed2xx   int            `json:"max_allowed_2xx"`
-	StatusHistogram map[int]int    `json:"status_histogram"`
-	Count2xx        int            `json:"count_2xx"`
-	Count409Or429   int            `json:"count_409_or_429"`
-	Count401Or403   int            `json:"count_401_or_403"`
-	DistinctBodies  int            `json:"distinct_2xx_bodies"`
-	CleanupVerified bool           `json:"cleanup_verified"`
-	Verdict         string         `json:"verdict"`
-	OWASPRef        string         `json:"owasp_ref"`
-	Reason          string         `json:"reason"`
-	DurationMs      int64          `json:"duration_ms"`
+	TargetHost        string             `json:"target_host"`
+	TargetPort        int                `json:"target_port"`
+	Path              string             `json:"path"`
+	Concurrency       int                `json:"concurrency"`
+	MaxAllowed2xx     int                `json:"max_allowed_2xx"`
+	StatusHistogram   map[int]int        `json:"status_histogram"`
+	Count2xx          int                `json:"count_2xx"`
+	Count409Or429     int                `json:"count_409_or_429"`
+	Count401Or403     int                `json:"count_401_or_403"`
+	DistinctBodies    int                `json:"distinct_2xx_bodies"`
+	CleanupVerified   bool               `json:"cleanup_verified"`
+	Verdict           string             `json:"verdict"`
+	OWASPRef          string             `json:"owasp_ref"`
+	Reason            string             `json:"reason"`
+	MinLatencyMs      int64              `json:"min_latency_ms"`
+	MaxLatencyMs      int64              `json:"max_latency_ms"`
+	LatencySpreadMs   int64              `json:"latency_spread_ms"`
+	CurlPoC           string             `json:"curl_poc,omitempty"`
+	DegradationReport *DegradationReport `json:"degradation_report,omitempty"`
+	DurationMs        int64              `json:"duration_ms"`
 }
 
 // ExecuteQuotaIdempotencyAudit sends a synchronized concurrent burst using a real authenticated profile
@@ -120,7 +128,19 @@ func ExecuteQuotaIdempotencyAudit(ctx context.Context, opts QuotaIdempotencyOpti
 	if opts.EnableHTTP2 != nil {
 		enableHTTP2 = *opts.EnableHTTP2
 	}
-	client := NewWebProbeHTTPClient(time.Duration(timeoutSec)*time.Second, enableHTTP2, opts.DialContext)
+	client, err := NewWebProbeHTTPClientWithTLS(
+		time.Duration(timeoutSec)*time.Second,
+		enableHTTP2,
+		opts.DialContext,
+		&TLSClientOptions{
+			ServerName: opts.TargetHost,
+			StrictTLS:  opts.StrictTLS,
+			CACertPEM:  opts.CACertPEM,
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
 	scheme := "http"
 	if opts.UseTLS {
 		scheme = "https"
@@ -138,6 +158,7 @@ func ExecuteQuotaIdempotencyAudit(ctx context.Context, opts QuotaIdempotencyOpti
 		status   int
 		bodyHash string
 		isErr    bool
+		durMs    int64
 		err      error
 	}
 	results := make([]burstItem, opts.Concurrency)
@@ -149,13 +170,14 @@ func ExecuteQuotaIdempotencyAudit(ctx context.Context, opts QuotaIdempotencyOpti
 		go func(idx int) {
 			defer wg.Done()
 			<-startCh
+			tReq := time.Now()
 			var bodyReader io.Reader
 			if opts.Body != "" {
 				bodyReader = bytes.NewBufferString(opts.Body)
 			}
 			req, rErr := http.NewRequestWithContext(ctx, opts.Method, baseURL+opts.Path, bodyReader)
 			if rErr != nil {
-				results[idx] = burstItem{err: rErr}
+				results[idx] = burstItem{durMs: time.Since(tReq).Milliseconds(), err: rErr}
 				return
 			}
 			req.Header.Set("User-Agent", "Ric0-WebProbe-QuotaGuard/1.0")
@@ -167,12 +189,12 @@ func ExecuteQuotaIdempotencyAudit(ctx context.Context, opts QuotaIdempotencyOpti
 				req.Header.Set(opts.IdempotencyHeader, opts.IdempotencyKey)
 			}
 			if aErr := mgr.ApplyToRequest(ctx, opts.Profile.Name, req, client, baseURL); aErr != nil {
-				results[idx] = burstItem{err: aErr}
+				results[idx] = burstItem{durMs: time.Since(tReq).Milliseconds(), err: aErr}
 				return
 			}
 			resp, dErr := client.Do(req)
 			if dErr != nil {
-				results[idx] = burstItem{err: dErr}
+				results[idx] = burstItem{durMs: time.Since(tReq).Milliseconds(), err: dErr}
 				return
 			}
 			defer func() { _ = resp.Body.Close() }()
@@ -182,18 +204,34 @@ func ExecuteQuotaIdempotencyAudit(ctx context.Context, opts QuotaIdempotencyOpti
 				status:   resp.StatusCode,
 				bodyHash: sha256Hex(b),
 				isErr:    isErrJSON,
+				durMs:    time.Since(tReq).Milliseconds(),
 			}
 		}(i)
 	}
 	close(startCh)
 	wg.Wait()
 
+	var degGuard *DegradationGuard
+	if opts.DegradationPolicy != nil && opts.DegradationPolicy.Enabled {
+		degGuard = NewDegradationGuard(opts.DegradationPolicy)
+	}
+
 	hist := make(map[int]int)
 	distinct2xx := make(map[string]struct{})
 	count2xx, count409429, count401403, count404, count422, countReach := 0, 0, 0, 0, 0, 0
+	var minLat, maxLat int64 = -1, 0
 	for _, r := range results {
+		if degGuard != nil {
+			degGuard.Observe(r.status, r.durMs, r.err)
+		}
 		if r.err != nil {
 			continue
+		}
+		if minLat < 0 || r.durMs < minLat {
+			minLat = r.durMs
+		}
+		if r.durMs > maxLat {
+			maxLat = r.durMs
 		}
 		countReach++
 		hist[r.status]++
@@ -224,23 +262,41 @@ func ExecuteQuotaIdempotencyAudit(ctx context.Context, opts QuotaIdempotencyOpti
 		cleanupVerified = cErr == nil && (st == http.StatusOK || st == http.StatusNoContent || st == http.StatusAccepted || st == http.StatusNotFound)
 	}
 
+	if minLat < 0 {
+		minLat = 0
+	}
+	pocHdrs := map[string]string{}
+	if opts.IdempotencyHeader != "" && opts.IdempotencyKey != "" {
+		pocHdrs[opts.IdempotencyHeader] = opts.IdempotencyKey
+	}
+	if opts.Profile.AuthBearer != "" {
+		pocHdrs["Authorization"] = "Bearer " + opts.Profile.AuthBearer
+	}
 	rep := &QuotaIdempotencyReport{
-		TargetHost:      opts.TargetHost,
-		TargetPort:      opts.TargetPort,
-		Path:            opts.Path,
-		Concurrency:     opts.Concurrency,
-		MaxAllowed2xx:   opts.MaxAllowed2xx,
-		StatusHistogram: hist,
-		Count2xx:        count2xx,
-		Count409Or429:   count409429,
-		Count401Or403:   count401403,
-		DistinctBodies:  len(distinct2xx),
-		CleanupVerified: cleanupVerified,
-		OWASPRef:        "OWASP-API4:2023 / ASVS-v4.0-V11.1",
-		DurationMs:      time.Since(start).Milliseconds(),
+		TargetHost:        opts.TargetHost,
+		TargetPort:        opts.TargetPort,
+		Path:              opts.Path,
+		Concurrency:       opts.Concurrency,
+		MaxAllowed2xx:     opts.MaxAllowed2xx,
+		StatusHistogram:   hist,
+		Count2xx:          count2xx,
+		Count409Or429:     count409429,
+		Count401Or403:     count401403,
+		DistinctBodies:    len(distinct2xx),
+		CleanupVerified:   cleanupVerified,
+		OWASPRef:          "OWASP-API4:2023 / ASVS-v4.0-V11.1",
+		MinLatencyMs:      minLat,
+		MaxLatencyMs:      maxLat,
+		LatencySpreadMs:   maxLat - minLat,
+		CurlPoC:           BuildRedactedCurlPoC(HTTPPoCSpec{Method: opts.Method, Scheme: scheme, TargetHost: opts.TargetHost, TargetPort: opts.TargetPort, Path: opts.Path, Headers: pocHdrs, Body: opts.Body, ContentType: opts.ContentType}),
+		DegradationReport: degGuard.Report(),
+		DurationMs:        time.Since(start).Milliseconds(),
 	}
 
 	switch {
+	case degGuard != nil && degGuard.Tripped():
+		rep.Verdict = "OPERATIONAL_DEGRADATION_DETECTED"
+		rep.Reason = degGuard.Report().Reason
 	case countReach == 0:
 		rep.Verdict = "TARGET_UNREACHABLE"
 		rep.Reason = "no concurrent requests reached target"
@@ -273,6 +329,8 @@ type SaaSPostureOptions struct {
 	TargetHost            string                                                            `json:"target_host"`
 	TargetPort            int                                                               `json:"target_port"`
 	UseTLS                bool                                                              `json:"use_tls"`
+	StrictTLS             bool                                                              `json:"strict_tls,omitempty"`
+	CACertPEM             string                                                            `json:"ca_cert_pem,omitempty"`
 	TimeoutSec            int                                                               `json:"timeout_seconds,omitempty"`
 	Profile               *AuthProfile                                                      `json:"profile,omitempty"`
 	HealthOrAppPath       string                                                            `json:"app_path,omitempty"`
@@ -360,7 +418,19 @@ func ExecuteSaaSPostureAudit(ctx context.Context, opts SaaSPostureOptions) (*Saa
 	if timeoutSec <= 0 {
 		timeoutSec = 10
 	}
-	client := NewWebProbeHTTPClient(time.Duration(timeoutSec)*time.Second, true, opts.DialContext)
+	client, err := NewWebProbeHTTPClientWithTLS(
+		time.Duration(timeoutSec)*time.Second,
+		true,
+		opts.DialContext,
+		&TLSClientOptions{
+			ServerName: opts.TargetHost,
+			StrictTLS:  opts.StrictTLS,
+			CACertPEM:  opts.CACertPEM,
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
 	scheme := "http"
 	if opts.UseTLS {
 		scheme = "https"
