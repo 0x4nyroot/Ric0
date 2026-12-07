@@ -31,7 +31,7 @@ Ric0 is an **Evidence-Driven Security Validation Platform** designed to empirica
 
 The platform consists of three core layers:
 
-- **Control Plane (`rico-server` / `rico`):** Written in Go (1.23+); manages task orchestration, deterministic validation FSM, PostgreSQL (Port `5099`) persistence, SHA-256 WORM audit ledger, mTLS gRPC clustering, REST API, and the Native Go MCP server (`85` tools, `37` resources, `24` prompts).
+- **Control Plane (`rico-server` / `rico`):** Written in Go (1.23+); manages task orchestration, deterministic validation FSM, PostgreSQL (Port `5099`) persistence, SHA-256 WORM audit ledger, mTLS gRPC clustering, REST API, and the Native Go MCP server (`98` tools, `37` resources, `24` prompts).
 - **Ephemeral Runner (`rico-runner`):** Written in pure C11 with zero external runtime dependencies (statically buildable with `musl-libc`); executes in-memory inside bounded arenas, wipes sensitive memory with `explicit_bzero` / `SecureZeroMemory`, and exits cleanly with zero system residue.
 - **Validation Plugin & Playbook Library (`plugins/` & `playbooks/`):** `1,192` declarative `plugin.yaml` manifests (`1,191` compiled pure C11 probes across 11 runner catalogs and 13 MITRE ATT&CK tactic directories) plus `52` multi-stage DAG validation playbooks.
 
@@ -383,7 +383,7 @@ Validate whether configured defensive telemetry platforms (CrowdStrike Falcon, M
 
 ## 14. Model Context Protocol (MCP) Integration (`rico mcp` / `rico-mcp`)
 
-Ric0 provides a native Go MCP server exposing `85` tools, `37` resources, and `24` prompts over `stdio` or streamable HTTP/SSE for AI agents (Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf).
+Ric0 provides a native Go MCP server exposing `98` tools, `37` resources, and `24` prompts over `stdio` or streamable HTTP/SSE for AI agents (Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf).
 
 ```bash
 # Inspect all exposed MCP tools, resources, and prompts

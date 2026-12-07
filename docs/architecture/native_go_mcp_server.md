@@ -22,9 +22,9 @@ Responsibility boundary:
 
 ---
 
-## 2. Protocol Surface (`85` Tools · `37` Resources · `24` Prompts)
+## 2. Protocol Surface (`98` Tools · `37` Resources · `24` Prompts)
 
-### A. 85 Native MCP Tools
+### A. 98 Native MCP Tools
 
 #### Workspace, Target, Scope & RBAC Governance (`21` tools)
 - `rico_workspace_list`: Lists tenant workspaces and isolation boundaries from PostgreSQL (Port `5099`).
@@ -126,6 +126,21 @@ Responsibility boundary:
 - `rico_skills_list`: Lists all `24` AI skill modules registered in `skills/skills.yaml`.
 - `rico_server_status`: Reports MCP server health, Control Plane linkage, database status, and WORM readiness.
 - `rico_cluster_status`: Queries the Master Control Plane gRPC mTLS cluster for connected regional slaves and heartbeats.
+
+#### Active Pentest, Exploitation & Attack-Path Analysis (`13` tools)
+- `rico_autonomous_pentest`: Executes a unified end-to-end web/API pentest pipeline chaining Auth/TOTP acquisition, OpenAPI/HAR/Active discovery, WAF fingerprinting & adaptive tampering, YAML templates, multi-position fuzzing & SQLi/LFI/SSRF/SSTI/XXE data-read exploits, CDP DOM exploitation, and multi-role Authz diff.
+- `rico_template_scan`: Executes Nuclei-compatible HTTP YAML vulnerability/exposure/misconfiguration templates (embedded library + custom directories/inline YAML) with regex/JSON/kval extractors, multi-step chaining, and OAST callback correlation.
+- `rico_active_fuzz_audit`: Executes calibrated multi-vector differential payload mutations (`sqli_diff`, `xss_reflection`, `ssti_eval`, `path_traversal`, `open_redirect`, `cmd_timing`) across 8 HTTP surfaces with optional adaptive WAF evasion, `DegradationGuard`, and PoC generation.
+- `rico_exploit_verify`: Executes active exploitation and data-read proof verification across 8 HTTP surfaces (`sqli_extract` DBMS version/data extraction, `lfi_read` `/etc/passwd`, `ssrf_fetch` metadata/OAST, `ssti_rce_proof` command output proof, `xxe_read` file expansion).
+- `rico_dom_exploit`: Executes active Headless Chrome CDP client-side exploitation via `services/dom-sidecar` (`/v1/exploit/dom`): query/hash DOM XSS execution proof, live Prototype Pollution, cross-origin `postMessage`, CSWSH, and write->reload Stored XSS.
+- `rico_waf_fingerprint`: Actively fingerprints target WAF/CDN protections (Cloudflare, AWS WAF, ModSecurity, Akamai, Imperva, F5 ASM, Sucuri) and recommends adaptive payload tamper techniques.
+- `rico_auth_session_acquire`: Acquires an authenticated session via interactive Chrome CDP browser login (`services/dom-sidecar`, including RFC 6238 TOTP MFA) or pure-Go OAuth2/OIDC PKCE `S256` / `client_credentials` flow, returning an `AuthProfile` ready for webprobe scans.
+- `rico_traffic_import`: Parses HAR 1.2, Postman Collection v2.1, or Burp Suite XML offline into deduplicated API endpoints, redacted replayable workflow steps, CRUD isolation plans, passive tech/WAF fingerprints, and recommended C11 probes.
+- `rico_response_diff_audit`: Performs baseline-calibrated differential API error-hygiene and schema-boundary validation (CWE-209 disclosure and unhandled 5xx crashes) with fail-closed `404`/`429` handling and `DegradationGuard`.
+- `rico_finding_retest`: Re-tests previously confirmed findings against an authorized target to verify remediation (`FIXED` vs `STILL_VULNERABLE`) with strict scope, `404`/`429` calibration, custom/strict TLS options, and exact fix-rate calculation.
+- `rico_poc_generate`: Generates a credential-redacted HTTP request/response wire transcript, POSIX shell-safe `curl` PoC, CWE ID, CVSS v4.0 vector/score, and remediation guidance for a confirmed finding.
+- `rico_finding_recommend_chain`: Deterministically maps confirmed validation verdicts, passive stack fingerprints, and discovered API categories to prioritized follow-up Ric0 C11 probes, MCP tools, and DAG playbooks.
+- `rico_perm_graph_analyze`: Analyzes Active Directory, Kubernetes, and Cloud IAM permission graphs (or raw Ric0 AD/K8s/Cloud `probe_results`) offline to compute shortest escalation paths, rank minimum-cut remediation choke points, and export a Mermaid flowchart.
 
 ---
 
