@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTemplateEngine_EmbeddedLoadAndScan(t *testing.T) {
@@ -211,5 +212,84 @@ func TestParamFuzzer_All8Locations(t *testing.T) {
 	leaves := DiscoverJSONLeafPaths(`{"user":{"email":"a@b.c","meta":{"role":"member"}}}`)
 	if len(leaves) != 2 {
 		t.Fatalf("expected 2 JSON leaf paths, got %v", leaves)
+	}
+}
+
+func TestEmbeddedTemplatesCatalogScaleAndUniqueIDs(t *testing.T) {
+	tpls, err := LoadEmbeddedHTTPTemplates()
+	if err != nil {
+		t.Fatalf("LoadEmbeddedHTTPTemplates error: %v", err)
+	}
+	if len(tpls) < 110 {
+		t.Fatalf("expected >= 110 embedded templates after expansion, got %d", len(tpls))
+	}
+	seen := make(map[string]struct{}, len(tpls))
+	for _, tpl := range tpls {
+		if tpl.ID == "" {
+			t.Fatalf("found template with empty ID: %+v", tpl)
+		}
+		if _, dup := seen[tpl.ID]; dup {
+			t.Fatalf("duplicate embedded template ID: %s", tpl.ID)
+		}
+		seen[tpl.ID] = struct{}{}
+	}
+}
+
+func TestExploitVerify_TimeBlindSQLi_CRLF_And_HostPoison(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/blind":
+			q := r.URL.Query().Get("id")
+			if strings.Contains(q, "SLEEP(") {
+				time.Sleep(180 * time.Millisecond)
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case "/redirect":
+			next := r.URL.Query().Get("next")
+			if strings.Contains(next, "X-Rico-CRLF-Canary") {
+				w.Header().Set("X-Rico-CRLF-Canary", "crlf_confirmed")
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+		case "/cache":
+			if fh := r.Header.Get("X-Forwarded-Host"); fh != "" {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("href=https://" + fh + "/app.js"))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("href=https://safe.local/app.js"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	u, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(u.Port())
+
+	blindRep, err := ExecuteExploitVerify(context.Background(), ExploitVerifyOptions{
+		TargetHost: u.Hostname(), TargetPort: port, Path: "/blind", ParamName: "id",
+		BlindDelayMs: 120, Vectors: []string{"sqli_extract"},
+	})
+	if err != nil || blindRep.ProofsCount != 1 || blindRep.Proofs[0].Verdict != "SQLI_TIME_BLIND_CONFIRMED" {
+		t.Fatalf("expected SQLI_TIME_BLIND_CONFIRMED, got err=%v rep=%+v", err, blindRep)
+	}
+
+	crlfRep, err := ExecuteExploitVerify(context.Background(), ExploitVerifyOptions{
+		TargetHost: u.Hostname(), TargetPort: port, Path: "/redirect", ParamName: "next",
+		BaselineValue: "/home", Vectors: []string{"crlf_inject"},
+	})
+	if err != nil || crlfRep.ProofsCount != 1 || crlfRep.Proofs[0].Verdict != "CRLF_HEADER_INJECTION_CONFIRMED" {
+		t.Fatalf("expected CRLF_HEADER_INJECTION_CONFIRMED, got err=%v rep=%+v", err, crlfRep)
+	}
+
+	hostRep, err := ExecuteExploitVerify(context.Background(), ExploitVerifyOptions{
+		TargetHost: u.Hostname(), TargetPort: port, Path: "/cache",
+		Vectors: []string{"host_cache_poison"},
+	})
+	if err != nil || hostRep.ProofsCount != 1 || hostRep.Proofs[0].Verdict != "HOST_HEADER_POISONING_CONFIRMED" {
+		t.Fatalf("expected HOST_HEADER_POISONING_CONFIRMED, got err=%v rep=%+v", err, hostRep)
 	}
 }

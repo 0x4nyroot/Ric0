@@ -331,12 +331,16 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 			}
 		}
 		if runExploit && ctx.Err() == nil {
+			exploitVecs := []string{"sqli_extract", "lfi_read", "ssrf_fetch", "ssti_rce_proof", "xxe_read"}
+			if profileMode == "full_exploit" {
+				exploitVecs = append(exploitVecs, "crlf_inject", "host_cache_poison")
+			}
 			er, eErr := ExecuteExploitVerify(ctx, ExploitVerifyOptions{
 				TargetHost: normHost, TargetPort: port, UseTLS: opts.UseTLS,
 				StrictTLS: opts.StrictTLS, CACertPEM: opts.CACertPEM,
 				Method: pt.Method, Path: pt.Path, ParamLocation: pt.ParamLocation,
 				ParamName: pt.ParamName, BaselineValue: pt.BaselineValue, BaseBody: pt.BaseBody,
-				OASTBaseDomain: opts.OASTBaseDomain, OASTChecker: opts.OASTChecker,
+				Vectors: exploitVecs, OASTBaseDomain: opts.OASTBaseDomain, OASTChecker: opts.OASTChecker,
 				Profiles: profiles, ProfileName: profName,
 				DegradationPolicy: opts.DegradationPolicy, TimeoutSec: timeout, DialContext: opts.DialContext,
 			})
