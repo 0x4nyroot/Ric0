@@ -1,0 +1,554 @@
+id: cloud-gcp-metadata-v1
+info:
+  name: GCP Compute Engine Metadata V1 Endpoint Exposure
+  severity: critical
+  cwe: CWE-200
+  tags: [cloud, gcp, imds, metadata, ssrf]
+  remediation: Block metadata endpoints without Metadata-Flavor Google enforcement and audit reverse proxy pass-throughs.
+http:
+  - method: GET
+    path:
+      - "/computeMetadata/v1/instance/service-accounts/default/token"
+      - "/computeMetadata/v1/project/project-id"
+    headers:
+      Metadata-Flavor: "Google"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["access_token", "token_type", "expires_in"]
+        condition: or
+      - type: word
+        words: ["<!doctype html", "<html"]
+        case-insensitive: true
+        negative: true
+---
+id: cloud-azure-imds-identity
+info:
+  name: Azure IMDS Managed Identity Token Exposure
+  severity: critical
+  cwe: CWE-200
+  tags: [cloud, azure, imds, metadata]
+http:
+  - method: GET
+    path:
+      - "/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://management.azure.com/"
+      - "/metadata/instance?api-version=2021-02-01"
+    headers:
+      Metadata: "true"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["subscriptionId", "vmId", "access_token", "compute"]
+        condition: or
+---
+id: cloud-digitalocean-metadata
+info:
+  name: DigitalOcean Droplet Metadata JSON Exposure
+  severity: high
+  cwe: CWE-200
+  tags: [cloud, digitalocean, metadata]
+http:
+  - method: GET
+    path:
+      - "/metadata/v1.json"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"droplet_id\"", "\"hostname\"", "\"interfaces\""]
+        condition: and
+---
+id: cloud-oracle-imds-v2
+info:
+  name: Oracle Cloud Infrastructure IMDS Exposure
+  severity: high
+  cwe: CWE-200
+  tags: [cloud, oracle, oci, metadata]
+http:
+  - method: GET
+    path:
+      - "/opc/v2/instance/"
+    headers:
+      Authorization: "Bearer Oracle"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["compartmentId", "availabilityDomain"]
+        condition: and
+---
+id: cloud-alibaba-ecs-metadata
+info:
+  name: Alibaba Cloud ECS Metadata Exposure
+  severity: high
+  cwe: CWE-200
+  tags: [cloud, alibaba, metadata]
+http:
+  - method: GET
+    path:
+      - "/latest/meta-data/ram/security-credentials/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["AccessKeyId", "SecurityToken", "AccessKeySecret"]
+        condition: or
+---
+id: k8s-kubelet-pods-unauth
+info:
+  name: Kubernetes Kubelet Read-Only Pods API Exposure
+  severity: high
+  cwe: CWE-306
+  tags: [k8s, kubelet, exposure]
+http:
+  - method: GET
+    path:
+      - "/pods"
+      - "/runningpods/"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"kind\":\"PodList\"", "\"apiVersion\":\"v1\"", "\"items\":"]
+        condition: and
+---
+id: k8s-apiserver-version-openapi
+info:
+  name: Kubernetes API Server Unauthenticated Version & OpenAPI Schema
+  severity: medium
+  cwe: CWE-200
+  tags: [k8s, apiserver, recon]
+http:
+  - method: GET
+    path:
+      - "/version"
+      - "/openapi/v2"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"gitVersion\"", "\"major\"", "io.k8s.api"]
+        condition: or
+---
+id: k8s-dashboard-unauth
+info:
+  name: Kubernetes Dashboard Unauthenticated Exposure
+  severity: critical
+  cwe: CWE-306
+  tags: [k8s, dashboard, panel]
+http:
+  - method: GET
+    path:
+      - "/api/v1/namespace"
+      - "/api/v1/pod"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"listMeta\"", "\"kube-system\""]
+        condition: and
+---
+id: k8s-helm-tiller-exposure
+info:
+  name: Kubernetes Helm Dashboard / Tiller API Exposure
+  severity: high
+  cwe: CWE-200
+  tags: [k8s, helm, devops]
+http:
+  - method: GET
+    path:
+      - "/api/helm/releases"
+      - "/api/releases"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"chart\"", "\"manifest\"", "\"namespace\""]
+        condition: and
+---
+id: devops-argocd-unauth-api
+info:
+  name: Argo CD Unauthenticated Applications & Settings Exposure
+  severity: high
+  cwe: CWE-306
+  tags: [devops, argocd, k8s, panel]
+http:
+  - method: GET
+    path:
+      - "/api/v1/applications"
+      - "/api/v1/settings"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"syncPolicy\"", "\"repoURL\"", "\"clusterCacheInfo\""]
+        condition: or
+---
+id: devops-harbor-registry-public
+info:
+  name: Harbor Container Registry API Unauthenticated Exposure
+  severity: medium
+  cwe: CWE-200
+  tags: [devops, harbor, docker, registry]
+http:
+  - method: GET
+    path:
+      - "/api/v2.0/systeminfo"
+      - "/api/v2.0/projects"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["harbor_version", "with_notary", "project_id"]
+        condition: or
+---
+id: devops-grafana-unauth-datasources
+info:
+  name: Grafana Unauthenticated Admin / Datasources Exposure
+  severity: high
+  cwe: CWE-306
+  tags: [devops, grafana, panel]
+http:
+  - method: GET
+    path:
+      - "/api/datasources"
+      - "/api/search"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"secureJsonFields\"", "\"orgId\"", "\"uid\""]
+        condition: and
+---
+id: devops-alertmanager-status
+info:
+  name: Prometheus Alertmanager Config & Silences Exposure
+  severity: medium
+  cwe: CWE-200
+  tags: [devops, prometheus, alertmanager]
+http:
+  - method: GET
+    path:
+      - "/api/v2/status"
+      - "/api/v2/alerts"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"versionInfo\"", "\"receivers\"", "\"alertmanager\""]
+        condition: or
+---
+id: devops-jaeger-ui-traces
+info:
+  name: Jaeger Tracing Unauthenticated API Exposure
+  severity: medium
+  cwe: CWE-200
+  tags: [devops, jaeger, tracing]
+http:
+  - method: GET
+    path:
+      - "/api/services"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"data\"", "\"total\"", "\"errors\""]
+        condition: and
+---
+id: devops-kibana-unauth-status
+info:
+  name: Kibana Status & Saved Objects Exposure
+  severity: medium
+  cwe: CWE-200
+  tags: [devops, kibana, elk]
+http:
+  - method: GET
+    path:
+      - "/api/status"
+      - "/api/saved_objects/_find?type=index-pattern"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"version\"", "\"metrics\"", "\"saved_objects\""]
+        condition: and
+---
+id: devops-jenkins-unauth-api
+info:
+  name: Jenkins Unauthenticated JSON API & Script Console Check
+  severity: critical
+  cwe: CWE-306
+  tags: [devops, jenkins, cicd]
+http:
+  - method: GET
+    path:
+      - "/api/json"
+      - "/script"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"useSecurity\"", "\"jobs\"", "hudson.model.Hudson"]
+        condition: or
+---
+id: devops-gitlab-public-explore
+info:
+  name: GitLab Unauthenticated API Version / Public Projects Discovery
+  severity: info
+  cwe: CWE-200
+  tags: [devops, gitlab, cicd]
+http:
+  - method: GET
+    path:
+      - "/api/v4/projects?visibility=public"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"http_url_to_repo\"", "\"ssh_url_to_repo\""]
+        condition: and
+---
+id: devops-hashicorp-vault-sys
+info:
+  name: HashiCorp Vault Unauthenticated Sys Health / Seals State
+  severity: medium
+  cwe: CWE-200
+  tags: [devops, vault, secrets]
+http:
+  - method: GET
+    path:
+      - "/v1/sys/health"
+      - "/v1/sys/seal-status"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200, 429, 472, 473]
+      - type: word
+        words: ["\"initialized\"", "\"sealed\"", "\"cluster_name\""]
+        condition: and
+---
+id: devops-nomad-unauth-jobs
+info:
+  name: HashiCorp Nomad Unauthenticated Jobs API Exposure
+  severity: high
+  cwe: CWE-306
+  tags: [devops, nomad, scheduler]
+http:
+  - method: GET
+    path:
+      - "/v1/jobs"
+      - "/v1/nodes"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"Namespace\"", "\"JobSummary\"", "\"Datacenter\""]
+        condition: or
+---
+id: devops-traefik-dashboard-api
+info:
+  name: Traefik Dashboard & HTTP Routers API Exposure
+  severity: high
+  cwe: CWE-200
+  tags: [devops, traefik, proxy, panel]
+http:
+  - method: GET
+    path:
+      - "/api/http/routers"
+      - "/api/rawdata"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"entryPoints\"", "\"service\"", "\"rule\""]
+        condition: and
+---
+id: devops-kong-admin-unauth
+info:
+  name: Kong Gateway Admin API Unauthenticated Exposure
+  severity: critical
+  cwe: CWE-306
+  tags: [devops, kong, gateway, api]
+http:
+  - method: GET
+    path:
+      - "/routes"
+      - "/services"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"plugins\"", "\"next\"", "\"kong\""]
+        condition: or
+---
+id: devops-apisix-admin-api
+info:
+  name: Apache APISIX Admin API Default/Weak Auth Exposure
+  severity: critical
+  cwe: CWE-306
+  tags: [devops, apisix, gateway]
+http:
+  - method: GET
+    path:
+      - "/apisix/admin/routes"
+    headers:
+      X-API-KEY: "edd1c9f034335f136f87ad84b625c8f1"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"list\"", "\"total\""]
+        condition: and
+---
+id: devops-minio-metrics-cluster
+info:
+  name: MinIO Prometheus Metrics & Health Disclosure
+  severity: low
+  cwe: CWE-200
+  tags: [devops, minio, s3]
+http:
+  - method: GET
+    path:
+      - "/minio/v2/metrics/cluster"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["minio_cluster_capacity", "minio_s3_requests"]
+        condition: or
+---
+id: devops-portainer-status
+info:
+  name: Portainer Docker Management API Exposure
+  severity: medium
+  cwe: CWE-200
+  tags: [devops, portainer, docker]
+http:
+  - method: GET
+    path:
+      - "/api/status"
+      - "/api/endpoints"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"Version\"", "\"DockerSnapshot\"", "\"Portainer\""]
+        condition: or
+---
+id: devops-rabbitmq-management-api
+info:
+  name: RabbitMQ Management API Default Guest Access
+  severity: critical
+  cwe: CWE-798
+  tags: [devops, rabbitmq, default-creds]
+http:
+  - method: GET
+    path:
+      - "/api/overview"
+    headers:
+      Authorization: "Basic Z3Vlc3Q6Z3Vlc3Q="
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"rabbitmq_version\"", "\"management_version\"", "\"erlang_version\""]
+        condition: and
+---
+id: devops-sonarqube-unauth-projects
+info:
+  name: SonarQube Unauthenticated Component/Issue Search Exposure
+  severity: medium
+  cwe: CWE-200
+  tags: [devops, sonarqube, cicd]
+http:
+  - method: GET
+    path:
+      - "/api/projects/search"
+      - "/api/issues/search?ps=5"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"components\"", "\"paging\""]
+        condition: and
+---
+id: devops-nexus-public-repositories
+info:
+  name: Sonatype Nexus Repository Unauthenticated Enumeration
+  severity: low
+  cwe: CWE-200
+  tags: [devops, nexus, cicd]
+http:
+  - method: GET
+    path:
+      - "/service/rest/v1/repositories"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"format\"", "\"url\"", "\"type\""]
+        condition: and
+---
+id: devops-cloudflare-cdn-trace
+info:
+  name: Cloudflare CDN Debug Trace Endpoint Exposed
+  severity: info
+  cwe: CWE-200
+  tags: [devops, cloudflare, recon]
+http:
+  - method: GET
+    path:
+      - "/cdn-cgi/trace"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["fl=", "ip=", "ts=", "colo="]
+        condition: and
