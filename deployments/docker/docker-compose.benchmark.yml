@@ -1,0 +1,27 @@
+services:
+  juice_shop:
+    image: bkimminich/juice-shop:latest
+    container_name: rric00_bench_juice_shop
+    ports:
+      - "3000:3000"
+    restart: "no"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/rest/admin/application-version || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  vampi:
+    image: erev0s/vampi:latest
+    container_name: rric00_bench_vampi
+    environment:
+      VULNERABLE: "1"
+      PORT: "5000"
+    ports:
+      - "5000:5000"
+    restart: "no"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:5000/createdb || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
