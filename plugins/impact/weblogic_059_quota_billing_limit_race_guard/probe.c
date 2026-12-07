@@ -119,7 +119,7 @@ static int probe_weblogic_059_quota_billing_limit_race_guard_execute(rico_probe_
         }
     } else if (bres.count_2xx == 0 && rico_v4_classify_fail_closed_http(http_status, false, !rico_v4_has_caller_auth(ctx->params_json), verdict, sizeof(verdict))) {
         confidence_score = 1.00;
-    } else if (bres.count_2xx > 1 && !is_echo && !explicit_reject && (rico_v4_has_acceptance_indicator(bres.sample_2xx_body, "\"quota_cap_exceeded\":true") || bres.count_409_429 == 0)) {
+    } else if (bres.count_2xx > 1 && !is_echo && !explicit_reject && ((rico_v4_has_acceptance_indicator(bres.sample_2xx_body, "\"quota_cap_exceeded\":true") || (!rico_v4_body_is_rejection(bres.sample_2xx_body) && rico_v4_match_body_or_json_key(bres.sample_2xx_body, (const char *const[]){ "quota_remaining", "consumed", "billing_bypassed", "quota_cap_exceeded" }, 4U, (const char *const[]){ "quota_allocated", "rico-canary-059" }, 2U))) || bres.count_409_429 == 0)) {
         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
         confidence_score = 0.98;
     } else if (bres.count_409_429 > 0 || bres.count_401_403 > 0) {

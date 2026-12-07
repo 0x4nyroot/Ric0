@@ -95,7 +95,7 @@ static int probe_weblogic_024_otp_rate_limit_session_rotation_execute(rico_probe
     if (src == RICO_PROBE_OK && resp.connection_success &&
         resp.http_status != 404 && resp.http_status != 422 && resp.http_status != 429 &&
         resp.http_status != 403 && resp.http_status != 405 && resp.http_status != 409 &&
-        !rico_v4_has_acceptance_indicator(resp.resp_buf, "\"otp_ratelimit_bypassed\":true") &&
+        !(rico_v4_has_acceptance_indicator(resp.resp_buf, "\"otp_ratelimit_bypassed\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "otp_valid", "verified", "otp_ratelimit_bypassed", "attempts_remaining" }, 4U, (const char *const[]){ "otp verified", "challenge passed" }, 2U))) &&
         strstr(resp.resp_buf, "\"status\":\"enforced\"") == NULL) {
         bool looks_like_otp_resp = (strstr(resp.resp_buf, "\"otp\"") != NULL ||
                                     strstr(resp.resp_buf, "attempts") != NULL ||
@@ -147,7 +147,7 @@ static int probe_weblogic_024_otp_rate_limit_session_rotation_execute(rico_probe
             snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
             confidence_score = 0.99;
         } else if (!rico_v4_classify_fail_closed_http(http_status, true, false, verdict, sizeof(verdict))) {
-            if ((http_status == 200 && rico_v4_has_acceptance_indicator(resp.resp_buf, "\"otp_ratelimit_bypassed\":true")) ||
+            if ((http_status == 200 && (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"otp_ratelimit_bypassed\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "otp_valid", "verified", "otp_ratelimit_bypassed", "attempts_remaining" }, 4U, (const char *const[]){ "otp verified", "challenge passed" }, 2U)))) ||
                 otp_ratelimit_missing) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;

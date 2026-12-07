@@ -80,7 +80,7 @@ static int probe_cicd_009_cicd_artifact_attestation_sig_execute(rico_probe_ctx_t
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"cicd_unsigned_artifact_or_no_slsa\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"cicd_unsigned_artifact_or_no_slsa\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "slsa_level", "attestation", "signature_verified", "cicd_unsigned_artifact_or_no_slsa" }, 4U, (const char *const[]){ "unsigned", "no_provenance", "unverified_artifact" }, 3U)))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.99;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

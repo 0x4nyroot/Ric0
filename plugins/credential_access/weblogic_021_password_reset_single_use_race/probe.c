@@ -119,7 +119,7 @@ static int probe_weblogic_021_password_reset_single_use_race_execute(rico_probe_
         }
     } else if (bres.count_2xx == 0 && rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
         confidence_score = 1.00;
-    } else if (bres.count_2xx > 1 && !is_echo && !explicit_reject && (rico_v4_has_acceptance_indicator(bres.sample_2xx_body, "\"reset_token_reused\":true") || bres.count_409_429 == 0)) {
+    } else if (bres.count_2xx > 1 && !is_echo && !explicit_reject && ((rico_v4_has_acceptance_indicator(bres.sample_2xx_body, "\"reset_token_reused\":true") || (!rico_v4_body_is_rejection(bres.sample_2xx_body) && rico_v4_match_body_or_json_key(bres.sample_2xx_body, (const char *const[]){ "reset_complete", "password_updated", "reset_token_reused" }, 3U, (const char *const[]){ "password changed", "rico-canary-021" }, 2U))) || bres.count_409_429 == 0)) {
         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
         confidence_score = 0.98;
     } else if (bres.count_409_429 > 0 || bres.count_401_403 > 0) {
