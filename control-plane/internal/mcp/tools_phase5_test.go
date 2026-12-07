@@ -337,8 +337,8 @@ func TestPhase5_Prompts24AndResources37(t *testing.T) {
 		t.Fatalf("expected dynamic skill markdown, got err=%v resp=%s", err, string(rrSkill))
 	}
 	rrRBAC, err := srv.HandleMessage(ctx, []byte(`{"jsonrpc":"2.0","id":14,"method":"resources/read","params":{"uri":"rico://rbac/matrix"}}`))
-	if err != nil || !strings.Contains(string(rrRBAC), `\"total_tools\": 85`) {
-		t.Fatalf("expected 85 tools in RBAC matrix resource, got err=%v resp=%s", err, string(rrRBAC))
+	if err != nil || !strings.Contains(string(rrRBAC), `\"total_tools\": 93`) {
+		t.Fatalf("expected 93 tools in RBAC matrix resource, got err=%v resp=%s", err, string(rrRBAC))
 	}
 }
 

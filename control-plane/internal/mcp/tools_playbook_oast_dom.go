@@ -248,10 +248,18 @@ func callDOMSidecarAudit(ctx context.Context, s *Server, targetHost string, para
 		"target_host": targetHost,
 		"target_port": port,
 		"use_tls":     useTLS,
+		"strict_tls":  params["strict_tls"],
+		"ca_cert_pem": params["ca_cert_pem"],
 		"entry_path":  entryPath,
 		"auth_token":  params["auth_token"],
 		"cookie":      params["cookie"],
 		"probe_id":    params["probe_id"],
+	}
+	if ah, ok := params["allowed_hosts"]; ok && ah != nil {
+		reqBody["allowed_hosts"] = ah
+	}
+	if uh, ok := params["use_headless"]; ok {
+		reqBody["use_headless"] = uh
 	}
 	rawBody, err := json.Marshal(reqBody)
 	if err != nil {
@@ -313,6 +321,12 @@ func handleDOMAudit(ctx context.Context, s *Server, args map[string]any) (*CallT
 			return errorResult("dom_audit: entry_path contains invalid control or whitespace characters"), nil
 		}
 		merged["entry_path"] = ep
+	}
+	if ah := extractStringSlice(args["allowed_hosts"]); len(ah) > 0 {
+		merged["allowed_hosts"] = ah
+	}
+	if uh, ok := args["use_headless"].(bool); ok {
+		merged["use_headless"] = uh
 	}
 	timeoutSec := parseTimeoutArg(args["timeout_seconds"], 15)
 	res, dErr := callDOMSidecarAudit(ctx, s, targetHost, merged, timeoutSec)

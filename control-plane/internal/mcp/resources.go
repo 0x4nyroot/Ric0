@@ -123,6 +123,16 @@ func handleResourceGeminiRules(ctx context.Context, s *Server, uri string) (*Res
 	geminiPath := filepath.Join(s.projectRoot, "GEMINI.md")
 	content, err := os.ReadFile(geminiPath)
 	if err != nil {
+		if os.IsNotExist(err) {
+			fallback := "# Ric0 — Evidence-Driven Security Validation Platform\n\n" +
+				"- Mandatory PostgreSQL Port: 5099 (Port 5432 prohibited)\n" +
+				"- Fail-Closed Scope Validation & Zero-Residue Cleanup\n"
+			return &ResourceContent{
+				URI:      uri,
+				MimeType: "text/markdown",
+				Text:     fallback,
+			}, nil
+		}
 		return nil, fmt.Errorf("failed reading GEMINI.md: %w", err)
 	}
 

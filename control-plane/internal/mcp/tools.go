@@ -1056,6 +1056,15 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "string",
 							Description: "Entry path to audit (default: /)",
 						},
+						"allowed_hosts": {
+							Type:        "array",
+							Description: "Optional additional in-scope hostnames permitted by the CDP Fetch network scope lock",
+							Items:       &PropertyDef{Type: "string"},
+						},
+						"use_headless": {
+							Type:        "boolean",
+							Description: "Enable Headless Chrome CDP runtime inspection with fail-closed network scope lock (default: true)",
+						},
 						"auth_token": {
 							Type:        "string",
 							Description: "Optional Bearer token",
@@ -1694,6 +1703,8 @@ func BuiltinTools() []RegisteredTool {
 	tools = append(tools, saasExtTools()...)
 	tools = append(tools, webAPIExtTools()...)
 	tools = append(tools, continuousOpsTools()...)
+	tools = append(tools, pentestPhase1Tools()...)
+	tools = append(tools, pentestPhase2Tools()...)
 	return withDefaultToolAnnotations(tools)
 }
 

@@ -45,6 +45,8 @@ func handleSaaSAuthzDiff(ctx context.Context, s *Server, args map[string]any) (*
 		port = p
 	}
 	useTLS, _ := args["use_tls"].(bool)
+	strictTLS, _ := args["strict_tls"].(bool)
+	caCertPEM := strArg(args, "ca_cert_pem")
 	timeoutSec := parseTimeoutArg(args["timeout_seconds"], 15)
 
 	var profiles []webprobe.AuthProfile
@@ -60,6 +62,8 @@ func handleSaaSAuthzDiff(ctx context.Context, s *Server, args map[string]any) (*
 		TargetHost: targetHost,
 		TargetPort: port,
 		UseTLS:     useTLS,
+		StrictTLS:  strictTLS,
+		CACertPEM:  caCertPEM,
 		TimeoutSec: timeoutSec,
 		Profiles:   profiles,
 		Targets:    targets,
@@ -103,6 +107,8 @@ func handleSaaSCRUDIsolation(ctx context.Context, s *Server, args map[string]any
 		port = p
 	}
 	useTLS, _ := args["use_tls"].(bool)
+	strictTLS, _ := args["strict_tls"].(bool)
+	caCertPEM := strArg(args, "ca_cert_pem")
 	timeoutSec := parseTimeoutArg(args["timeout_seconds"], 15)
 
 	var profiles []webprobe.AuthProfile
@@ -124,6 +130,8 @@ func handleSaaSCRUDIsolation(ctx context.Context, s *Server, args map[string]any
 			TargetHost:  targetHost,
 			TargetPort:  port,
 			UseTLS:      useTLS,
+			StrictTLS:   strictTLS,
+			CACertPEM:   caCertPEM,
 			OpenAPIPath: openAPIPath,
 			TimeoutSec:  timeoutSec,
 		}
@@ -147,6 +155,8 @@ func handleSaaSCRUDIsolation(ctx context.Context, s *Server, args map[string]any
 		TargetHost:         targetHost,
 		TargetPort:         port,
 		UseTLS:             useTLS,
+		StrictTLS:          strictTLS,
+		CACertPEM:          caCertPEM,
 		TimeoutSec:         timeoutSec,
 		Profiles:           profiles,
 		OwnerProfile:       ownerProfile,
@@ -204,6 +214,8 @@ func handleDOMCrawl(ctx context.Context, s *Server, args map[string]any) (*CallT
 		"target_host":  targetHost,
 		"target_port":  port,
 		"use_tls":      args["use_tls"],
+		"strict_tls":   args["strict_tls"],
+		"ca_cert_pem":  args["ca_cert_pem"],
 		"entry_path":   entryPath,
 		"seed_paths":   args["seed_paths"],
 		"max_pages":    args["max_pages"],
@@ -263,6 +275,8 @@ func handleSaaSQuotaAudit(ctx context.Context, s *Server, args map[string]any) (
 		port = p
 	}
 	useTLS, _ := args["use_tls"].(bool)
+	strictTLS, _ := args["strict_tls"].(bool)
+	caCertPEM := strArg(args, "ca_cert_pem")
 	var prof webprobe.AuthProfile
 	if err := decodeJSONField(args["profile"], &prof); err != nil {
 		return errorResult(fmt.Sprintf("saas_quota_audit: invalid profile: %v", err)), nil
@@ -271,6 +285,8 @@ func handleSaaSQuotaAudit(ctx context.Context, s *Server, args map[string]any) (
 		TargetHost:        targetHost,
 		TargetPort:        port,
 		UseTLS:            useTLS,
+		StrictTLS:         strictTLS,
+		CACertPEM:         caCertPEM,
 		TimeoutSec:        parseTimeoutArg(args["timeout_seconds"], 15),
 		Profile:           prof,
 		Method:            strArg(args, "method"),
@@ -316,6 +332,8 @@ func handleSaaSPostureAudit(ctx context.Context, s *Server, args map[string]any)
 		port = p
 	}
 	useTLS, _ := args["use_tls"].(bool)
+	strictTLS, _ := args["strict_tls"].(bool)
+	caCertPEM := strArg(args, "ca_cert_pem")
 	var prof *webprobe.AuthProfile
 	if args["profile"] != nil {
 		var tmp webprobe.AuthProfile
@@ -328,6 +346,8 @@ func handleSaaSPostureAudit(ctx context.Context, s *Server, args map[string]any)
 		TargetHost:          targetHost,
 		TargetPort:          port,
 		UseTLS:              useTLS,
+		StrictTLS:           strictTLS,
+		CACertPEM:           caCertPEM,
 		TimeoutSec:          parseTimeoutArg(args["timeout_seconds"], 15),
 		Profile:             prof,
 		HealthOrAppPath:     strArg(args, "app_path"),

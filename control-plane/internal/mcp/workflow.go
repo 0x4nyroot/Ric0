@@ -32,6 +32,8 @@ func parseWorkflowOptions(args map[string]any) (webprobe.WorkflowOptions, error)
 		}
 		useTLS = b
 	}
+	strictTLS, _ := args["strict_tls"].(bool)
+	caCertPEM := strArg(args, "ca_cert_pem")
 	timeoutSec := parseTimeoutArg(args["timeout_seconds"], 15)
 	if timeoutSec > 60 {
 		timeoutSec = 60
@@ -74,6 +76,8 @@ func parseWorkflowOptions(args map[string]any) (webprobe.WorkflowOptions, error)
 		TargetHost:       targetHost,
 		TargetPort:       targetPort,
 		UseTLS:           useTLS,
+		StrictTLS:        strictTLS,
+		CACertPEM:        caCertPEM,
 		TimeoutSec:       timeoutSec,
 		DefaultAuthToken: defaultAuthToken,
 		DefaultCookie:    defaultCookie,
