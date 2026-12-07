@@ -30,6 +30,8 @@ type BrowserLoginAuthOptions struct {
 	AllowedHosts      []string `json:"allowed_hosts,omitempty"`
 	Username          string   `json:"username,omitempty"`
 	Password          string   `json:"password,omitempty"`
+	TOTPSecret        string   `json:"totp_secret,omitempty"`
+	TOTPCode          string   `json:"totp_code,omitempty"`
 	UsernameSelector  string   `json:"username_selector,omitempty"`
 	PasswordSelector  string   `json:"password_selector,omitempty"`
 	SubmitSelector    string   `json:"submit_selector,omitempty"`
@@ -107,6 +109,15 @@ func AcquireBrowserAuthProfile(ctx context.Context, opts BrowserLoginAuthOptions
 		useHeadless = *opts.UseHeadless
 	}
 
+	totpCode := strings.TrimSpace(opts.TOTPCode)
+	if totpCode == "" && strings.TrimSpace(opts.TOTPSecret) != "" {
+		generated, gErr := GenerateTOTP(opts.TOTPSecret, time.Now().UTC(), 6, 30, "SHA1")
+		if gErr != nil {
+			return nil, fmt.Errorf("failed generating TOTP code: %w", gErr)
+		}
+		totpCode = generated
+	}
+
 	reqPayload := map[string]any{
 		"target_host":          normHost,
 		"target_port":          port,
@@ -118,6 +129,7 @@ func AcquireBrowserAuthProfile(ctx context.Context, opts BrowserLoginAuthOptions
 		"allowed_hosts":        opts.AllowedHosts,
 		"username":             opts.Username,
 		"password":             opts.Password,
+		"totp_code":            totpCode,
 		"username_selector":    opts.UsernameSelector,
 		"password_selector":    opts.PasswordSelector,
 		"submit_selector":      opts.SubmitSelector,
@@ -176,6 +188,7 @@ func AcquireBrowserAuthProfile(ctx context.Context, opts BrowserLoginAuthOptions
 		CSRFHeader:     csrfHeader,
 		CSRFCookieName: parsed.CSRFCookieName,
 		CSRFToken:      parsed.CSRFToken,
+		TOTPSecret:     strings.TrimSpace(opts.TOTPSecret),
 	}
 	if err := ValidateAuthProfile(&prof); err != nil {
 		return nil, err

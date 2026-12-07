@@ -42,6 +42,7 @@ type AuthProfile struct {
 	CSRFHeader     string            `json:"csrf_header,omitempty"`
 	CSRFCookieName string            `json:"csrf_cookie_name,omitempty"`
 	CSRFToken      string            `json:"csrf_token,omitempty"`
+	TOTPSecret     string            `json:"totp_secret,omitempty"`
 	RefreshSpec    *TokenRefreshSpec `json:"refresh_spec,omitempty"`
 
 	expiresAt time.Time
@@ -563,6 +564,7 @@ func (m *AuthProfileManager) Zeroize() {
 		p.AuthBearer = ""
 		p.APIKeyValue = ""
 		p.CSRFToken = ""
+		p.TOTPSecret = ""
 		for k := range p.Cookies {
 			delete(p.Cookies, k)
 		}
