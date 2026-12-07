@@ -12,7 +12,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_358_blind_sqli_statistical_time_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -44,6 +44,16 @@ static int probe_appsec_358_blind_sqli_statistical_time_execute(rico_probe_ctx_t
         if (s >= 2 && s <= 5) samples = (int)s;
         int64_t th = rico_probe_param_get_int(ctx->params_json, "delay_threshold_ms", 1500);
         if (th >= 500 && th <= 5000) threshold_ms = (uint64_t)th;
+    }
+
+    if (target_port == 5432) {
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-358-blind_sqli_statistical_time\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 target_host);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
     }
 
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/items?q=canary_ok", base_path, sizeof(base_path)) != RICO_PROBE_OK) {
@@ -81,21 +91,21 @@ static int probe_appsec_358_blind_sqli_statistical_time_execute(rico_probe_ctx_t
     rico_probe_json_escape(inj_path, strlen(inj_path), esc_path, sizeof(esc_path));
 
     int final_status = (ts.probe_status > 0) ? ts.probe_status : ts.baseline_status;
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"http_status\":%d,\"baseline_status\":%d,\"samples\":%d,"
              "\"baseline_median_ms\":%llu,\"baseline_max_ms\":%llu,"
              "\"probe_median_ms\":%llu,\"probe_min_ms\":%llu,\"delta_ms\":%lld,"
              "\"statistically_significant\":%s,\"verdict\":\"%s\","
-             "\"probe_id\":\"plugin-appsec-358-blind_sqli_statistical_time\",\"status\":\"EVALUATED\"}",
+             "\"probe_id\":\"plugin-appsec-358-blind_sqli_statistical_time\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
              target_host, target_port, esc_path,
              final_status, ts.baseline_status, ts.samples_run,
              (unsigned long long)ts.baseline_median_ms, (unsigned long long)ts.baseline_max_ms,
              (unsigned long long)ts.probe_median_ms, (unsigned long long)ts.probe_min_ms,
              (long long)ts.delta_ms,
              ts.statistically_significant ? "true" : "false",
-             ts.verdict);
+             ts.verdict, rico_v4_canonical_verdict(ts.verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message),

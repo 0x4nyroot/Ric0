@@ -34,6 +34,7 @@ static const char *probe_appsec_266_sqli_json_extract_path_inject_ci_str(const c
     return NULL;
 }
 
+
 static int probe_appsec_266_sqli_json_extract_path_inject_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
@@ -116,9 +117,9 @@ static int probe_appsec_266_sqli_json_extract_path_inject_execute(rico_probe_ctx
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {
-        verdict = "ENDPOINT_NOT_FOUND_404";
+        verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
     } else if (resp.http_status == 429) {
-        verdict = "RATE_LIMITED_429";
+        verdict = RICO_VERDICT_RATE_LIMITED_429;
     } else if (resp.http_status == 422) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (resp.http_status == 400 || resp.http_status == 403 || resp.http_status == 405 ||
@@ -126,9 +127,11 @@ static int probe_appsec_266_sqli_json_extract_path_inject_execute(rico_probe_ctx
         verdict = "WAF_OR_PARSER_BLOCKED";
     } else if (is_echo_mirror) {
         verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_LEAK";
-    } else if (has_m1 || has_m2) {
+    } else if ((has_m1 || has_m2) &&
+               rico_v4_confirm_baseline_absent(target_host, target_port, (uint32_t)timeout_sec, target_path, "SQLSTATE", "jsonb", resp.http_status)) {
         verdict = "ERROR_OR_INJECTION_SIGNATURE_LEAKED";
-    } else if (resp.http_status >= 500) {
+    } else if (resp.http_status >= 500 &&
+               rico_v4_confirm_baseline_absent(target_host, target_port, (uint32_t)timeout_sec, target_path, "", "", resp.http_status)) {
         verdict = "BACKEND_5XX_UNHANDLED_EXCEPTION";
     } else {
         verdict = "INPUT_SANITIZED_NO_LEAK";
@@ -137,10 +140,10 @@ static int probe_appsec_266_sqli_json_extract_path_inject_execute(rico_probe_ctx
     char escaped_path[512];
     rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-266-sqli_json_extract_path_inject\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-266-sqli_json_extract_path_inject\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "%s evaluated: %s", "JSON/JSONB Path Extraction Operator SQL Injection Canary", verdict);

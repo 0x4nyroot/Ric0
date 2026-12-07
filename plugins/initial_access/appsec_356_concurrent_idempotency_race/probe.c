@@ -12,7 +12,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_356_concurrent_idempotency_race_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -41,6 +41,16 @@ static int probe_appsec_356_concurrent_idempotency_race_execute(rico_probe_ctx_t
         if (t > 0 && t <= 30) timeout_sec = (int)t;
         int64_t c = rico_probe_param_get_int(ctx->params_json, "concurrency", 8);
         if (c >= 2 && c <= 16) concurrency = (int)c;
+    }
+
+    if (target_port == 5432) {
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-356-concurrent_idempotency_race\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 target_host);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
     }
 
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/checkout/redeem", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
@@ -75,19 +85,19 @@ static int probe_appsec_356_concurrent_idempotency_race_execute(rico_probe_ctx_t
     char escaped_path[1024];
     rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"concurrency\":%d,\"count_2xx\":%d,\"count_401_403\":%d,"
              "\"count_409_429\":%d,\"count_4xx_other\":%d,\"count_5xx\":%d,"
              "\"count_failed\":%d,\"http_status\":%d,\"burst_elapsed_ms\":%llu,"
              "\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-356-concurrent_idempotency_race\","
-             "\"status\":\"EVALUATED\"}",
+             "\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
              target_host, target_port, escaped_path,
              bres.concurrency, bres.count_2xx, bres.count_401_403,
              bres.count_409_429, bres.count_4xx_other, bres.count_5xx,
              bres.count_failed, bres.last_status, (unsigned long long)bres.burst_elapsed_ms,
-             bres.verdict);
+             bres.verdict, rico_v4_canonical_verdict(bres.verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message),

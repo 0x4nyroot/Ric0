@@ -95,10 +95,10 @@ static int probe_appsec_191_upload_double_extension_execute(rico_probe_ctx_t *ct
     if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
         http_status = resp.http_status;
         /* Strict Fail-Closed Evaluation Order */
-        if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found")) {
-            verdict = "ENDPOINT_NOT_FOUND_404";
-        } else if (http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")) {
-            verdict = "RATE_LIMITED_429";
+        if (http_status == 404) {
+            verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
+        } else if (http_status == 429) {
+            verdict = RICO_VERDICT_RATE_LIMITED_429;
         } else if (http_status == 422 || strstr(resp.resp_buf, "422 Unprocessable Entity")) {
             verdict = "INVALID_ID_FORMAT_REJECTED_422";
         } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {
@@ -113,10 +113,16 @@ static int probe_appsec_191_upload_double_extension_execute(rico_probe_ctx_t *ct
         http_status = 0;
     }
 
-    char telemetry[1536];
+
+    if (http_status > 0 && resp.connection_success &&
+        strcmp(rico_v4_canonical_verdict(verdict), RICO_VERDICT_CONTROL_GAP_CONFIRMED) == 0 &&
+        !rico_v4_confirm_http_finding(target_host, target_port, 2U, resolved_path, http_status, resp.resp_buf, NULL, 0, false)) {
+        verdict = "SOFT404_OR_BASELINE_FILTERED_SAFE";
+    }
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-191-upload_double_extension\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-191-upload_double_extension\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "File Upload Double Extension Canary evaluated: %s", verdict);

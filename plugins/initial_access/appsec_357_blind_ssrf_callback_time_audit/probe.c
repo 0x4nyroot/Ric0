@@ -12,7 +12,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_357_blind_ssrf_callback_time_audit_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -40,6 +40,16 @@ static int probe_appsec_357_blind_ssrf_callback_time_audit_execute(rico_probe_ct
         if (t > 0 && t <= 30) timeout_sec = (int)t;
         int64_t w = rico_probe_param_get_int(ctx->params_json, "wait_ms", 1200);
         if (w >= 200 && w <= 5000) wait_ms = (uint32_t)w;
+    }
+
+    if (target_port == 5432) {
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-357-blind_ssrf_callback_time_audit\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 target_host);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
     }
 
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/fetch?url={{CALLBACK_URL}}", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
@@ -70,13 +80,13 @@ static int probe_appsec_357_blind_ssrf_callback_time_audit_execute(rico_probe_ct
              "\"callback_received\":%s,\"nonce_matched\":%s,"
              "\"observed_method\":\"%s\",\"observed_path\":\"%s\",\"observed_ua\":\"%s\","
              "\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-357-blind_ssrf_callback_time_audit\","
-             "\"status\":\"EVALUATED\"}",
+             "\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
              target_host, target_port, esc_path,
              cb.trigger_http_status, cb.listen_port, esc_cb,
              cb.callback_received ? "true" : "false",
              cb.nonce_matched ? "true" : "false",
              cb.observed_method, esc_obs_path, esc_ua,
-             cb.verdict);
+             cb.verdict, rico_v4_canonical_verdict(cb.verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message),

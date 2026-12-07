@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_399_api_webhook_ssrf_dns_rebind_time_window_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -71,8 +71,8 @@ static int probe_appsec_399_api_webhook_ssrf_dns_rebind_time_window_execute(rico
 
     int http_status = cb.trigger_http_status;
     const char *verdict = cb.verdict;
-    if (http_status == 404) verdict = "ENDPOINT_NOT_FOUND_404";
-    else if (http_status == 429) verdict = "RATE_LIMITED_429";
+    if (http_status == 404) verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
+    else if (http_status == 429) verdict = RICO_VERDICT_RATE_LIMITED_429;
     else if (http_status == 422) verdict = "INVALID_ID_FORMAT_REJECTED_422";
 
     char esc_path[768], esc_cb[512];
@@ -84,10 +84,10 @@ static int probe_appsec_399_api_webhook_ssrf_dns_rebind_time_window_execute(rico
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"http_status\":%d,\"listen_port\":%d,\"callback_url\":\"%s\","
              "\"callback_received\":%s,\"nonce_matched\":%s,\"verdict\":\"%s\","
-             "\"probe_id\":\"plugin-appsec-399-api_webhook_ssrf_dns_rebind_time_window\",\"status\":\"EVALUATED\"}",
+             "\"probe_id\":\"plugin-appsec-399-api_webhook_ssrf_dns_rebind_time_window\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
              target_host, target_port, esc_path, http_status, cb.listen_port, esc_cb,
              cb.callback_received ? "true" : "false",
-             cb.nonce_matched ? "true" : "false", verdict);
+             cb.nonce_matched ? "true" : "false", verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Outgoing Webhook Test Dispatch Ephemeral Loopback OAST SSRF Verifier evaluated: %s", verdict);

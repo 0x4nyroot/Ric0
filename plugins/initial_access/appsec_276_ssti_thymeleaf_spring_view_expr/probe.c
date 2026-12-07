@@ -112,9 +112,9 @@ static int probe_appsec_276_ssti_thymeleaf_spring_view_expr_execute(rico_probe_c
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {
-        verdict = "ENDPOINT_NOT_FOUND_404";
+        verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
     } else if (resp.http_status == 429) {
-        verdict = "RATE_LIMITED_429";
+        verdict = RICO_VERDICT_RATE_LIMITED_429;
     } else if (resp.http_status == 422) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (resp.http_status == 400 || resp.http_status == 403 || resp.http_status == 405 || resp.http_status == 406) {
@@ -132,10 +132,10 @@ static int probe_appsec_276_ssti_thymeleaf_spring_view_expr_execute(rico_probe_c
     char escaped_path[512];
     rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-276-ssti_thymeleaf_spring_view_expr\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-276-ssti_thymeleaf_spring_view_expr\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "%s evaluated: %s", "Spring Thymeleaf Fragment Preprocessing (__${7*7}__) SSTI Canary", verdict);
