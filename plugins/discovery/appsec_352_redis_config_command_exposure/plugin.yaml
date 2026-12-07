@@ -37,6 +37,16 @@ parameters:
     min: 1
     max: 65535
     required: false
+  target_path:
+    type: "string"
+    description: "Optional route path metadata override"
+    default: "/"
+    required: false
+  api_prefix:
+    type: "string"
+    description: "Optional API prefix metadata"
+    default: ""
+    required: false
   auth_token:
     type: "string"
     description: "Optional Redis AUTH password/token to audit authenticated ACL command restrictions"
