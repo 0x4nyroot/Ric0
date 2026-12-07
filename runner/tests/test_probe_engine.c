@@ -3033,6 +3033,28 @@ static void test_realistic_web_backend_regression(void) {
                 } else {
                     resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
                 }
+            } else if (strstr(sreq, "/redirect-no-cookie") != NULL) {
+                resp = "HTTP/1.1 302 Found\r\nLocation: /sso\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            } else if (strstr(sreq, "/body-spoofs-cookie-hdr") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: sid=real123\r\nContent-Length: 39\r\nConnection: close\r\n\r\n<html>Set-Cookie: fake=1; HttpOnly</html>";
+            } else if (strstr(sreq, "/html-mentions-404") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 26\r\nConnection: close\r\n\r\n<html>404 Not Found</html>";
+            } else if (strstr(sreq, "/real-postmessage-wc") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 47\r\nConnection: close\r\n\r\n<script>window.parent.postMessage(d, \"*\");</script>";
+            } else if (strstr(sreq, "/real-s3-xml") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: 53\r\nConnection: close\r\n\r\n<ListBucketResult><Name>public-bkt</Name></ListBucketResult>";
+            } else if (strstr(sreq, "/real-k8s-pod") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 52\r\nConnection: close\r\n\r\n{\"kind\":\"Pod\",\"automountServiceAccountToken\":true}";
+            } else if (strstr(sreq, "/real-cicd-wf") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: text/yaml\r\nContent-Length: 32\r\nConnection: close\r\n\r\non: push\npermissions: write-all\n";
+            } else if (strstr(sreq, "/real-jwt-claims") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 36\r\nConnection: close\r\n\r\n{\"sub\":\"user1\",\"role\":\"admin\"}";
+            } else if (strstr(sreq, "/static-docs-token") != NULL) {
+                resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 43\r\nConnection: close\r\n\r\n<html>Docs: use access_token in header</html>";
+            } else if (strncmp(sreq, "DELETE /api/v1/orders/ord_777 ", 30) == 0) {
+                resp = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
+            } else if (strncmp(sreq, "POST /api/v1/orders ", 20) == 0) {
+                resp = "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 29\r\nConnection: close\r\n\r\n{\"id\":\"ord_777\",\"total\":0.01}";
             } else if (strstr(sreq, "Transfer-Encoding: chunked") != NULL && strstr(sreq, "__rric00_smuggle_404") != NULL) {
                 resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nOK"
                        "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";
@@ -3116,6 +3138,62 @@ static void test_realistic_web_backend_regression(void) {
     assert(probe_engine_execute("plugin-appsec-039-api_mass_assignment", params, &arena, &out_json, &out_len) == 0);
     assert(strstr(out_json, "\"http_status\":200") != NULL || strstr(out_json, "\"http_status\": 200") != NULL);
     assert(strstr(out_json, "VULNERABLE") != NULL || strstr(out_json, "MASS_ASSIGNMENT") != NULL);
+
+    /* 11. appsec_094 on 302 without Set-Cookie must NOT false-positive as SESSION_COOKIE_MISSING_HTTPONLY */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/redirect-no-cookie\"}", port);
+    assert(probe_engine_execute("plugin-appsec-094-cookie_httponly", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"COOKIE_HTTPONLY_COMPLIANT_OR_NONE\"") != NULL);
+
+    /* 12. appsec_094 must isolate headers from body (spoofed Set-Cookie in HTML body ignored) */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/body-spoofs-cookie-hdr\"}", port);
+    assert(probe_engine_execute("plugin-appsec-094-cookie_httponly", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"SESSION_COOKIE_MISSING_HTTPONLY\"") != NULL);
+
+    /* 13. appsec_323 on 200 OK body mentioning "404 Not Found" must NOT report ENDPOINT_NOT_FOUND_404 */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/html-mentions-404\"}", port);
+    assert(probe_engine_execute("plugin-appsec-323-fastapi_openapi_docs_exposure", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"HTTP_200_NO_SENSITIVE_SIGNATURE\"") != NULL);
+
+    /* 14. weblogic_001 smart LIFO DELETE rollback on created id=ord_777 */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/api/v1/orders\",\"auth_token\":\"tok123\"}", port);
+    assert(probe_engine_execute("weblogic_001", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    /* 15. Real non-lab-mock signatures across client_005, cloud_008, k8s_010, cicd_003, weblogic_032 */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/real-postmessage-wc\"}", port);
+    assert(probe_engine_execute("client_005", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/real-s3-xml\"}", port);
+    assert(probe_engine_execute("cloud_008", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/real-k8s-pod\"}", port);
+    assert(probe_engine_execute("k8s_010", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/real-cicd-wf\"}", port);
+    assert(probe_engine_execute("cicd_003", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/real-jwt-claims\"}", port);
+    assert(probe_engine_execute("weblogic_032", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"CONTROL_GAP_CONFIRMED\"") != NULL);
+
+    /* 16. appsec_240 differential baseline check: static HTML docs mentioning access_token must NOT false-positive */
+    arena.offset = 0;
+    snprintf(params, sizeof(params), "{\"target_host\":\"127.0.0.1\",\"target_port\":%d,\"target_path\":\"/static-docs-token?client_secret=x\"}", port);
+    assert(probe_engine_execute("plugin-appsec-240-oauth2_client_secret_query_leak", params, &arena, &out_json, &out_len) == 0);
+    assert(strstr(out_json, "\"verdict\":\"NO_SENSITIVE_DATA_RETURNED\"") != NULL);
 
     int qsock = socket(AF_INET, SOCK_STREAM, 0);
     if (qsock >= 0) {
