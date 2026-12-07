@@ -196,7 +196,8 @@ The unified catalog contains **%d** native compiled C validation probes (linked 
 4. cleanup
 5. verify_zero_residue
 
-## Tactics Covered (12 Enterprise Tactics):
+## Tactics Covered (13 Enterprise Tactics):
+- TA0043: Reconnaissance
 - TA0001: Initial Access
 - TA0002: Execution
 - TA0003: Persistence

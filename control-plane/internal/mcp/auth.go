@@ -139,6 +139,11 @@ var toolRequiredRole = map[string]string{
 	"rico_response_diff_audit":       RoleOperator,
 	"rico_active_fuzz_audit":        RoleOperator,
 	"rico_auth_session_acquire":     RoleOperator,
+	"rico_template_scan":            RoleOperator,
+	"rico_exploit_verify":           RoleOperator,
+	"rico_waf_fingerprint":          RoleOperator,
+	"rico_dom_exploit":              RoleOperator,
+	"rico_autonomous_pentest":       RoleOperator,
 
 	// Cryptographic scope token signing & revocation (admin tier)
 	"rico_scope_generate_token": RoleAdmin,
