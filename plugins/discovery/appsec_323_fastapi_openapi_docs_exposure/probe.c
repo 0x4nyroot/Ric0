@@ -113,7 +113,7 @@ static int probe_appsec_323_fastapi_openapi_docs_exposure_execute(rico_probe_ctx
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_323_fastapi_openapi_docs_exposure_ci_str(resp_body, "\"openapi\"") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_323_fastapi_openapi_docs_exposure_ci_str(resp_body, "\"paths\"") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_323_fastapi_openapi_docs_exposure_ci_str(resp_body, "\"paths\"") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ "\\\"paths\\\"" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

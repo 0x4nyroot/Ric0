@@ -113,7 +113,7 @@ static int probe_appsec_332_kubernetes_metrics_cadvisor_leak_execute(rico_probe_
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_332_kubernetes_metrics_cadvisor_leak_ci_str(resp_body, "go_goroutines") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_332_kubernetes_metrics_cadvisor_leak_ci_str(resp_body, "process_cpu_seconds_total") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_332_kubernetes_metrics_cadvisor_leak_ci_str(resp_body, "process_cpu_seconds_total") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "go_goroutines", "process_cpu_seconds_total" }, 2U, (const char *const[]){ "process_cpu_seconds_total" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

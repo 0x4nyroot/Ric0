@@ -86,7 +86,7 @@ static int probe_appsec_387_etcd_v3_kv_range_unauth_secret_audit_execute(rico_pr
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "\"kvs\"") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "\"raft_term\"") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "\"raft_term\"") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "access_token", "id_token", "session_valid" }, 3U, (const char *const[]){ "\\\"raft_term\\\"" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

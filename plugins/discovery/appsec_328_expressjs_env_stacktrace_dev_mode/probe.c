@@ -118,7 +118,7 @@ static int probe_appsec_328_expressjs_env_stacktrace_dev_mode_execute(rico_probe
     uint64_t elapsed_ms = (t_end >= t_start) ? (t_end - t_start) : 0;
     (void)elapsed_ms;
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_328_expressjs_env_stacktrace_dev_mode_ci_str(resp_body, "node_modules/") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_328_expressjs_env_stacktrace_dev_mode_ci_str(resp_body, "SyntaxError: Unexpected") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_328_expressjs_env_stacktrace_dev_mode_ci_str(resp_body, "SyntaxError: Unexpected") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ "SyntaxError: Unexpected" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

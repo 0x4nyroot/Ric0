@@ -86,7 +86,7 @@ static int probe_appsec_375_fastapi_pydantic_v2_validation_leak_execute(rico_pro
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "errors.pydantic.dev") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "traceback") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "traceback") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "traceback" }, 1U, (const char *const[]){ "traceback" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

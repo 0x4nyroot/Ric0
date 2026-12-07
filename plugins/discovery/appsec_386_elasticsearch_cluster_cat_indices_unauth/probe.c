@@ -84,7 +84,7 @@ static int probe_appsec_386_elasticsearch_cluster_cat_indices_unauth_execute(ric
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "\"docs.count\"") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "\"store.size\"") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "\"store.size\"") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "access_token", "id_token", "session_valid" }, 3U, (const char *const[]){ "\\\"store.size\\\"" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

@@ -84,7 +84,7 @@ static int probe_appsec_388_consul_agent_kv_service_catalog_leak_execute(rico_pr
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "\"Datacenter\"") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "\"PrimaryDatacenter\"") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "\"PrimaryDatacenter\"") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "kvs", "propertySources", "dynamic_active_clusters" }, 3U, (const char *const[]){ "\\\"PrimaryDatacenter\\\"" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

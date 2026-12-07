@@ -84,7 +84,7 @@ static int probe_appsec_373_envoy_admin_interface_exposure_execute(rico_probe_ct
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "hot_restart_version") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "envoy_version") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "envoy_version") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "hot_restart_version", "envoy_version", "kvs", "propertySources", "dynamic_active_clusters" }, 5U, (const char *const[]){ "envoy_version" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

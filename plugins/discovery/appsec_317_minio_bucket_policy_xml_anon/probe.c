@@ -113,7 +113,7 @@ static int probe_appsec_317_minio_bucket_policy_xml_anon_execute(rico_probe_ctx_
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_317_minio_bucket_policy_xml_anon_ci_str(resp_body, "<ListAllMyBucketsResult") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_317_minio_bucket_policy_xml_anon_ci_str(resp_body, "<Bucket>") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_317_minio_bucket_policy_xml_anon_ci_str(resp_body, "<Bucket>") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ "<Bucket>" }, 1U));
     bool has_err_word = (resp_body[0] != '\0' && (probe_appsec_317_minio_bucket_policy_xml_anon_ci_str(resp_body, "\"error\"") != NULL || probe_appsec_317_minio_bucket_policy_xml_anon_ci_str(resp_body, "unauthorized") != NULL || probe_appsec_317_minio_bucket_policy_xml_anon_ci_str(resp_body, "AccessDenied") != NULL || probe_appsec_317_minio_bucket_policy_xml_anon_ci_str(resp_body, "forbidden") != NULL));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";

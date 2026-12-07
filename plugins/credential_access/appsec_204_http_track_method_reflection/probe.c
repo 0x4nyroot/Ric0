@@ -113,7 +113,7 @@ static int probe_appsec_204_http_track_method_reflection_execute(rico_probe_ctx_
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp.resp_len > 0 && probe_appsec_204_http_track_method_reflection_ci_str(resp.resp_buf, "rric00_track_header_echo") != NULL);
-    bool has_m2 = (resp.resp_len > 0 && (probe_appsec_204_http_track_method_reflection_ci_str(resp.resp_buf, "TRACK") != NULL));
+    bool has_m2 = (((resp.resp_len > 0 && (probe_appsec_204_http_track_method_reflection_ci_str(resp.resp_buf, "TRACK") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "rric00_track_header_echo", "TRACK" }, 2U, (const char *const[]){ "TRACK" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

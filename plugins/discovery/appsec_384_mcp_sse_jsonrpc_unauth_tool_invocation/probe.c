@@ -80,7 +80,7 @@ static int probe_appsec_384_mcp_sse_jsonrpc_unauth_tool_invocation_execute(rico_
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "\"inputSchema\"") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "\"tools\"") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "\"tools\"") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "access_token", "id_token", "session_valid" }, 3U, (const char *const[]){ "\\\"tools\\\"" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

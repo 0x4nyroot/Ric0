@@ -84,7 +84,7 @@ static int probe_appsec_390_kafka_schema_registry_connect_unauth_execute(rico_pr
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "connector.class") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "tasks.max") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "tasks.max") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "access_token", "id_token", "session_valid" }, 3U, (const char *const[]){ "tasks.max" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

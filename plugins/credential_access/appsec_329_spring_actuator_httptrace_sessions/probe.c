@@ -113,7 +113,7 @@ static int probe_appsec_329_spring_actuator_httptrace_sessions_execute(rico_prob
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_329_spring_actuator_httptrace_sessions_ci_str(resp_body, "\"traces\"") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_329_spring_actuator_httptrace_sessions_ci_str(resp_body, "\"request\"") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_329_spring_actuator_httptrace_sessions_ci_str(resp_body, "\"request\"") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "access_token", "id_token", "session_valid" }, 3U, (const char *const[]){ "\\\"request\\\"" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

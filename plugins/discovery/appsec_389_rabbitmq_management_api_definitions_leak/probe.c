@@ -84,7 +84,7 @@ static int probe_appsec_389_rabbitmq_management_api_definitions_leak_execute(ric
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "\"rabbitmq_version\"") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "\"queue_totals\"") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "\"queue_totals\"") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ "\\\"queue_totals\\\"" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

@@ -86,7 +86,7 @@ static int probe_appsec_377_llm_api_system_prompt_extraction_canary_execute(rico
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "RRIC00_SYS_PROMPT_DUMP:") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "\"system_fingerprint\"") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "\"system_fingerprint\"") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "system_prompt", "choices", "completion" }, 3U, (const char *const[]){ "\\\"system_fingerprint\\\"" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

@@ -113,7 +113,7 @@ static int probe_appsec_331_php_fpm_status_nginx_stub_status_execute(rico_probe_
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_331_php_fpm_status_nginx_stub_status_ci_str(resp_body, "Active connections:") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_331_php_fpm_status_nginx_stub_status_ci_str(resp_body, "server accepts") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_331_php_fpm_status_nginx_stub_status_ci_str(resp_body, "server accepts") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ "server accepts" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

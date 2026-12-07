@@ -113,7 +113,7 @@ static int probe_appsec_213_http_max_forwards_proxy_disclosure_execute(rico_prob
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp.resp_len > 0 && probe_appsec_213_http_max_forwards_proxy_disclosure_ci_str(resp.resp_buf, "Via:") != NULL);
-    bool has_m2 = (resp.resp_len > 0 && (probe_appsec_213_http_max_forwards_proxy_disclosure_ci_str(resp.resp_buf, "Server:") != NULL));
+    bool has_m2 = (((resp.resp_len > 0 && (probe_appsec_213_http_max_forwards_proxy_disclosure_ci_str(resp.resp_buf, "Server:") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ "Server:" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

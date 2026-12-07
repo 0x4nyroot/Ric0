@@ -113,7 +113,7 @@ static int probe_appsec_333_graphql_playground_altair_exposure_execute(rico_prob
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_333_graphql_playground_altair_exposure_ci_str(resp_body, "GraphiQL") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_333_graphql_playground_altair_exposure_ci_str(resp_body, "graphiql.min.js") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_333_graphql_playground_altair_exposure_ci_str(resp_body, "graphiql.min.js") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "GraphiQL", "__schema", "__typename" }, 3U, (const char *const[]){ "graphiql.min.js", "Did you mean", "GraphQLError" }, 3U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

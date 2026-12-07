@@ -84,7 +84,7 @@ static int probe_appsec_381_vectordb_chromadb_weaviate_tenant_leak_execute(rico_
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "\"dimension\"") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "\"metadata\"") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "\"metadata\"") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ "\\\"metadata\\\"" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

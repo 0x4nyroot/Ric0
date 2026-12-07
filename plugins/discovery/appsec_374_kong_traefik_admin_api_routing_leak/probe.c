@@ -84,7 +84,7 @@ static int probe_appsec_374_kong_traefik_admin_api_routing_leak_execute(rico_pro
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "\"routers\"") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "\"strip_path\"") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "\"strip_path\"") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ "\\\"strip_path\\\"" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

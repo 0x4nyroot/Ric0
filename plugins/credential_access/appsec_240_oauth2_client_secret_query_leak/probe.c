@@ -113,7 +113,7 @@ static int probe_appsec_240_oauth2_client_secret_query_leak_execute(rico_probe_c
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_240_oauth2_client_secret_query_leak_ci_str(resp_body, "access_token") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_240_oauth2_client_secret_query_leak_ci_str(resp_body, "token_type") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_240_oauth2_client_secret_query_leak_ci_str(resp_body, "token_type") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "access_token", "token_type", "id_token", "session_valid" }, 4U, (const char *const[]){ "token_type" }, 1U));
     bool has_err_word = (resp_body[0] != '\0' && (probe_appsec_240_oauth2_client_secret_query_leak_ci_str(resp_body, "\"error\"") != NULL || probe_appsec_240_oauth2_client_secret_query_leak_ci_str(resp_body, "unauthorized") != NULL || probe_appsec_240_oauth2_client_secret_query_leak_ci_str(resp_body, "AccessDenied") != NULL || probe_appsec_240_oauth2_client_secret_query_leak_ci_str(resp_body, "forbidden") != NULL));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";

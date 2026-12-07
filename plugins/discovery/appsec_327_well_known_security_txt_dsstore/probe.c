@@ -113,7 +113,7 @@ static int probe_appsec_327_well_known_security_txt_dsstore_execute(rico_probe_c
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_327_well_known_security_txt_dsstore_ci_str(resp_body, "Bud1") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_327_well_known_security_txt_dsstore_ci_str(resp_body, "DSDB") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_327_well_known_security_txt_dsstore_ci_str(resp_body, "DSDB") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "Bud1", "DSDB" }, 2U, (const char *const[]){ "DSDB" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {
