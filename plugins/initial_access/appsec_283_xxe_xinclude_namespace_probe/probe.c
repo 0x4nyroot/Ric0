@@ -118,7 +118,7 @@ static int probe_appsec_283_xxe_xinclude_namespace_probe_execute(rico_probe_ctx_
     uint64_t elapsed_ms = (t_end >= t_start) ? (t_end - t_start) : 0;
     (void)elapsed_ms;
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_283_xxe_xinclude_namespace_probe_ci_str(resp_body, "127.0.0.1") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_283_xxe_xinclude_namespace_probe_ci_str(resp_body, "localhost") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_283_xxe_xinclude_namespace_probe_ci_str(resp_body, "localhost") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "localhost" }, 1U, (const char *const[]){ "localhost" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

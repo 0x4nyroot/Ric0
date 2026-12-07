@@ -86,7 +86,7 @@ static int probe_appsec_396_oauth2_jwt_client_assertion_aud_spoof_execute(rico_p
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "\"access_token\"") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "\"expires_in\"") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "\"expires_in\"") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "access_token", "id_token", "session_valid" }, 3U, (const char *const[]){ "\\\"expires_in\\\"" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

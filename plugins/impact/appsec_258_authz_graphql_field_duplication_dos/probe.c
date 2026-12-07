@@ -114,7 +114,7 @@ static int probe_appsec_258_authz_graphql_field_duplication_dos_execute(rico_pro
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_258_authz_graphql_field_duplication_dos_ci_str(resp_body, "__typename") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_258_authz_graphql_field_duplication_dos_ci_str(resp_body, "a12") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_258_authz_graphql_field_duplication_dos_ci_str(resp_body, "a12") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "__typename", "a12", "__schema" }, 3U, (const char *const[]){ "a12", "Did you mean", "GraphQLError" }, 3U));
     bool has_err_word = (resp_body[0] != '\0' && (probe_appsec_258_authz_graphql_field_duplication_dos_ci_str(resp_body, "\"error\"") != NULL || probe_appsec_258_authz_graphql_field_duplication_dos_ci_str(resp_body, "unauthorized") != NULL || probe_appsec_258_authz_graphql_field_duplication_dos_ci_str(resp_body, "AccessDenied") != NULL || probe_appsec_258_authz_graphql_field_duplication_dos_ci_str(resp_body, "forbidden") != NULL));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";

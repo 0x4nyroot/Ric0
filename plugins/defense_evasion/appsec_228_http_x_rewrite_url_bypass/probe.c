@@ -113,7 +113,7 @@ static int probe_appsec_228_http_x_rewrite_url_bypass_execute(rico_probe_ctx_t *
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp.resp_len > 0 && probe_appsec_228_http_x_rewrite_url_bypass_ci_str(resp.resp_buf, "admin") != NULL);
-    bool has_m2 = (resp.resp_len > 0 && (probe_appsec_228_http_x_rewrite_url_bypass_ci_str(resp.resp_buf, "passwordHash") != NULL));
+    bool has_m2 = (((resp.resp_len > 0 && (probe_appsec_228_http_x_rewrite_url_bypass_ci_str(resp.resp_buf, "passwordHash") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "admin", "passwordHash", "AccessKeyId", "SecretAccessKey" }, 4U, (const char *const[]){ "passwordHash", "ami-id", "computeMetadata" }, 3U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

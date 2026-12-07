@@ -84,7 +84,7 @@ static int probe_appsec_394_http2_pseudo_header_scheme_path_inject_execute(rico_
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "evil-scheme.example") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "http://evil-scheme.example/") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "http://evil-scheme.example/") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ "http://evil-scheme.example/" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

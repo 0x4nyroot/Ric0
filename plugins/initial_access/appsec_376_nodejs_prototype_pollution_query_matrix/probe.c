@@ -84,7 +84,7 @@ static int probe_appsec_376_nodejs_prototype_pollution_query_matrix_execute(rico
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "\"rric00_polluted\"") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "Object.prototype") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "Object.prototype") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "__proto__", "constructor" }, 2U, (const char *const[]){ "Object.prototype" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

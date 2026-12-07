@@ -114,7 +114,7 @@ static int probe_appsec_274_nosql_couchdb_mango_selector_inject_execute(rico_pro
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_274_nosql_couchdb_mango_selector_inject_ci_str(resp_body, "admin") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_274_nosql_couchdb_mango_selector_inject_ci_str(resp_body, "password") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_274_nosql_couchdb_mango_selector_inject_ci_str(resp_body, "password") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "admin", "password" }, 2U, (const char *const[]){ "password", "SQLSTATE[", "pg_query", "Syntax error in SQL", "sqlite3.OperationalError", "You have an error in your SQL" }, 6U));
     bool has_err_word = (resp_body[0] != '\0' && (probe_appsec_274_nosql_couchdb_mango_selector_inject_ci_str(resp_body, "\"error\"") != NULL || probe_appsec_274_nosql_couchdb_mango_selector_inject_ci_str(resp_body, "unauthorized") != NULL || probe_appsec_274_nosql_couchdb_mango_selector_inject_ci_str(resp_body, "AccessDenied") != NULL || probe_appsec_274_nosql_couchdb_mango_selector_inject_ci_str(resp_body, "forbidden") != NULL));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";

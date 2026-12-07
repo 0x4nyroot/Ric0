@@ -86,7 +86,7 @@ static int probe_appsec_400_sec_header_client_hints_sec_fetch_csrf_execute(rico_
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "\"email\":\"canary@rric00.internal\"") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "\"updated\":true") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "\"updated\":true") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ "\\\"updated\\\":true" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

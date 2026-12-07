@@ -129,7 +129,7 @@ static int probe_appsec_246_authz_x_impersonate_user_header_execute(rico_probe_c
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_246_authz_x_impersonate_user_header_ci_str(resp_body, "admin") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_246_authz_x_impersonate_user_header_ci_str(resp_body, "password") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_246_authz_x_impersonate_user_header_ci_str(resp_body, "password") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "admin", "password", "access_token", "id_token", "session_valid" }, 5U, (const char *const[]){ "password" }, 1U));
     bool has_err_word = (resp_body[0] != '\0' && (probe_appsec_246_authz_x_impersonate_user_header_ci_str(resp_body, "\"error\"") != NULL || probe_appsec_246_authz_x_impersonate_user_header_ci_str(resp_body, "unauthorized") != NULL || probe_appsec_246_authz_x_impersonate_user_header_ci_str(resp_body, "AccessDenied") != NULL || probe_appsec_246_authz_x_impersonate_user_header_ci_str(resp_body, "forbidden") != NULL));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";

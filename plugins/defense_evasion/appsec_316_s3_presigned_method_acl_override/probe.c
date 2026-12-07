@@ -114,7 +114,7 @@ static int probe_appsec_316_s3_presigned_method_acl_override_execute(rico_probe_
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_316_s3_presigned_method_acl_override_ci_str(resp_body, "ETag") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_316_s3_presigned_method_acl_override_ci_str(resp_body, "x-amz-request-id") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_316_s3_presigned_method_acl_override_ci_str(resp_body, "x-amz-request-id") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "ETag" }, 1U, (const char *const[]){ "x-amz-request-id" }, 1U));
     bool has_err_word = (resp_body[0] != '\0' && (probe_appsec_316_s3_presigned_method_acl_override_ci_str(resp_body, "\"error\"") != NULL || probe_appsec_316_s3_presigned_method_acl_override_ci_str(resp_body, "unauthorized") != NULL || probe_appsec_316_s3_presigned_method_acl_override_ci_str(resp_body, "AccessDenied") != NULL || probe_appsec_316_s3_presigned_method_acl_override_ci_str(resp_body, "forbidden") != NULL));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";

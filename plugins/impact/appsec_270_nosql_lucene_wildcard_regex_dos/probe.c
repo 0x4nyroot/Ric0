@@ -117,7 +117,7 @@ static int probe_appsec_270_nosql_lucene_wildcard_regex_dos_execute(rico_probe_c
     uint64_t elapsed_ms = (t_end >= t_start) ? (t_end - t_start) : 0;
     (void)elapsed_ms;
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_270_nosql_lucene_wildcard_regex_dos_ci_str(resp_body, "too_many_clauses") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_270_nosql_lucene_wildcard_regex_dos_ci_str(resp_body, "RegExp") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_270_nosql_lucene_wildcard_regex_dos_ci_str(resp_body, "RegExp") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "too_many_clauses", "RegExp" }, 2U, (const char *const[]){ "RegExp", "SQLSTATE[", "pg_query", "Syntax error in SQL", "sqlite3.OperationalError", "You have an error in your SQL" }, 6U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

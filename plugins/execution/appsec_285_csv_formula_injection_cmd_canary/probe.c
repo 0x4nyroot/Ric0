@@ -114,7 +114,7 @@ static int probe_appsec_285_csv_formula_injection_cmd_canary_execute(rico_probe_
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp.resp_len > 0 && probe_appsec_285_csv_formula_injection_cmd_canary_ci_str(resp.resp_buf, "=cmd|") != NULL);
-    bool has_m2 = (resp.resp_len > 0 && (probe_appsec_285_csv_formula_injection_cmd_canary_ci_str(resp.resp_buf, "calc") != NULL));
+    bool has_m2 = (((resp.resp_len > 0 && (probe_appsec_285_csv_formula_injection_cmd_canary_ci_str(resp.resp_buf, "calc") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "calc" }, 1U, (const char *const[]){ "calc" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

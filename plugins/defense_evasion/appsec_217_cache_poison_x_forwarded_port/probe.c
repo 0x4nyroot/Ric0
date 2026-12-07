@@ -113,7 +113,7 @@ static int probe_appsec_217_cache_poison_x_forwarded_port_execute(rico_probe_ctx
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp.resp_len > 0 && probe_appsec_217_cache_poison_x_forwarded_port_ci_str(resp.resp_buf, "13379") != NULL);
-    bool has_m2 = (resp.resp_len > 0 && (probe_appsec_217_cache_poison_x_forwarded_port_ci_str(resp.resp_buf, ":13379") != NULL));
+    bool has_m2 = (((resp.resp_len > 0 && (probe_appsec_217_cache_poison_x_forwarded_port_ci_str(resp.resp_buf, ":13379") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ ":13379" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

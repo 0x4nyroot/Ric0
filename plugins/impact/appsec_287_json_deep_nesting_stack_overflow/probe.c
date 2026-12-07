@@ -129,7 +129,7 @@ static int probe_appsec_287_json_deep_nesting_stack_overflow_execute(rico_probe_
     uint64_t elapsed_ms = (t_end >= t_start) ? (t_end - t_start) : 0;
     (void)elapsed_ms;
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_287_json_deep_nesting_stack_overflow_ci_str(resp_body, "RangeError") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_287_json_deep_nesting_stack_overflow_ci_str(resp_body, "Maximum call stack") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_287_json_deep_nesting_stack_overflow_ci_str(resp_body, "Maximum call stack") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "RangeError" }, 1U, (const char *const[]){ "Maximum call stack" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

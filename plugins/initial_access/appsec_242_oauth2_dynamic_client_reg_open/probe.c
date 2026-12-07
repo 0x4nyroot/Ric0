@@ -114,7 +114,7 @@ static int probe_appsec_242_oauth2_dynamic_client_reg_open_execute(rico_probe_ct
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_242_oauth2_dynamic_client_reg_open_ci_str(resp_body, "client_id") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_242_oauth2_dynamic_client_reg_open_ci_str(resp_body, "client_secret") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_242_oauth2_dynamic_client_reg_open_ci_str(resp_body, "client_secret") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "client_id", "client_secret", "access_token", "id_token", "session_valid" }, 5U, (const char *const[]){ "client_secret" }, 1U));
     bool has_err_word = (resp_body[0] != '\0' && (probe_appsec_242_oauth2_dynamic_client_reg_open_ci_str(resp_body, "\"error\"") != NULL || probe_appsec_242_oauth2_dynamic_client_reg_open_ci_str(resp_body, "unauthorized") != NULL || probe_appsec_242_oauth2_dynamic_client_reg_open_ci_str(resp_body, "AccessDenied") != NULL || probe_appsec_242_oauth2_dynamic_client_reg_open_ci_str(resp_body, "forbidden") != NULL));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";

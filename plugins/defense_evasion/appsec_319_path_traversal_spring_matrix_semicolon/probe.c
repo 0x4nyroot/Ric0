@@ -117,7 +117,7 @@ static int probe_appsec_319_path_traversal_spring_matrix_semicolon_execute(rico_
     uint64_t elapsed_ms = (t_end >= t_start) ? (t_end - t_start) : 0;
     (void)elapsed_ms;
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_319_path_traversal_spring_matrix_semicolon_ci_str(resp_body, "propertySources") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_319_path_traversal_spring_matrix_semicolon_ci_str(resp_body, "SYSTEM") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_319_path_traversal_spring_matrix_semicolon_ci_str(resp_body, "SYSTEM") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "propertySources", "SYSTEM" }, 2U, (const char *const[]){ "SYSTEM" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

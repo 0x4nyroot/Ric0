@@ -113,7 +113,7 @@ static int probe_appsec_224_cache_x_original_method_override_execute(rico_probe_
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp.resp_len > 0 && probe_appsec_224_cache_x_original_method_override_ci_str(resp.resp_buf, "DELETE") != NULL);
-    bool has_m2 = (resp.resp_len > 0 && (probe_appsec_224_cache_x_original_method_override_ci_str(resp.resp_buf, "deleted") != NULL));
+    bool has_m2 = (((resp.resp_len > 0 && (probe_appsec_224_cache_x_original_method_override_ci_str(resp.resp_buf, "deleted") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "DELETE", "deleted" }, 2U, (const char *const[]){ "deleted" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

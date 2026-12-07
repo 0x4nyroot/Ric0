@@ -117,7 +117,7 @@ static int probe_appsec_318_path_traversal_unicode_overlong_nfc_execute(rico_pro
     uint64_t elapsed_ms = (t_end >= t_start) ? (t_end - t_start) : 0;
     (void)elapsed_ms;
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_318_path_traversal_unicode_overlong_nfc_ci_str(resp_body, "root:x:0:0") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_318_path_traversal_unicode_overlong_nfc_ci_str(resp_body, "/bin/sh") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_318_path_traversal_unicode_overlong_nfc_ci_str(resp_body, "/bin/sh") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ "/bin/sh" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

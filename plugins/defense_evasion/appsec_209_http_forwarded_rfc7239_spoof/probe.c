@@ -113,7 +113,7 @@ static int probe_appsec_209_http_forwarded_rfc7239_spoof_execute(rico_probe_ctx_
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp.resp_len > 0 && probe_appsec_209_http_forwarded_rfc7239_spoof_ci_str(resp.resp_buf, "rric00-fwd-evil.invalid") != NULL);
-    bool has_m2 = (resp.resp_len > 0 && (probe_appsec_209_http_forwarded_rfc7239_spoof_ci_str(resp.resp_buf, "127.0.0.1") != NULL));
+    bool has_m2 = (((resp.resp_len > 0 && (probe_appsec_209_http_forwarded_rfc7239_spoof_ci_str(resp.resp_buf, "127.0.0.1") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ "127.0.0.1" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

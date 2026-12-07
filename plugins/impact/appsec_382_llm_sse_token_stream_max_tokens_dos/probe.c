@@ -86,7 +86,7 @@ static int probe_appsec_382_llm_sse_token_stream_max_tokens_dos_execute(rico_pro
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "\"choices\"") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "\"usage\"") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "\"usage\"") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "system_prompt", "choices", "completion" }, 3U, (const char *const[]){ "\\\"usage\\\"" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

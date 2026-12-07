@@ -113,7 +113,7 @@ static int probe_appsec_219_cache_poison_cdn_query_param_utm_execute(rico_probe_
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp.resp_len > 0 && probe_appsec_219_cache_poison_cdn_query_param_utm_ci_str(resp.resp_buf, "rric00xss") != NULL);
-    bool has_m2 = (resp.resp_len > 0 && (probe_appsec_219_cache_poison_cdn_query_param_utm_ci_str(resp.resp_buf, "<rric00xss>") != NULL));
+    bool has_m2 = (((resp.resp_len > 0 && (probe_appsec_219_cache_poison_cdn_query_param_utm_ci_str(resp.resp_buf, "<rric00xss>") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "rric00xss" }, 1U, (const char *const[]){ "<rric00xss>" }, 1U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

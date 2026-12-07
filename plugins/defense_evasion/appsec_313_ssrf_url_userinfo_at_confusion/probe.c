@@ -118,7 +118,7 @@ static int probe_appsec_313_ssrf_url_userinfo_at_confusion_execute(rico_probe_ct
     uint64_t elapsed_ms = (t_end >= t_start) ? (t_end - t_start) : 0;
     (void)elapsed_ms;
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_313_ssrf_url_userinfo_at_confusion_ci_str(resp_body, "db_connected") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_313_ssrf_url_userinfo_at_confusion_ci_str(resp_body, "schema_version") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_313_ssrf_url_userinfo_at_confusion_ci_str(resp_body, "schema_version") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "db_connected", "schema_version", "AccessKeyId", "SecretAccessKey" }, 4U, (const char *const[]){ "schema_version", "ami-id", "computeMetadata" }, 3U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

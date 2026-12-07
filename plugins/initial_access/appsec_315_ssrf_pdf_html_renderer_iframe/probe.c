@@ -114,7 +114,7 @@ static int probe_appsec_315_ssrf_pdf_html_renderer_iframe_execute(rico_probe_ctx
     uint64_t elapsed_ms = (t_end >= t_start) ? (t_end - t_start) : 0;
     (void)elapsed_ms;
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_315_ssrf_pdf_html_renderer_iframe_ci_str(resp_body, "instance-id") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_315_ssrf_pdf_html_renderer_iframe_ci_str(resp_body, "%PDF-") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_315_ssrf_pdf_html_renderer_iframe_ci_str(resp_body, "%PDF-") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "AccessKeyId", "SecretAccessKey" }, 2U, (const char *const[]){ "%PDF-", "ami-id", "computeMetadata" }, 3U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

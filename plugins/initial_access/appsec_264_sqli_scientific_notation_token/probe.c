@@ -117,7 +117,7 @@ static int probe_appsec_264_sqli_scientific_notation_token_execute(rico_probe_ct
     uint64_t elapsed_ms = (t_end >= t_start) ? (t_end - t_start) : 0;
     (void)elapsed_ms;
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_264_sqli_scientific_notation_token_ci_str(resp_body, "SQLSTATE") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_264_sqli_scientific_notation_token_ci_str(resp_body, "PostgreSQL") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_264_sqli_scientific_notation_token_ci_str(resp_body, "PostgreSQL") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "SQLSTATE", "PostgreSQL" }, 2U, (const char *const[]){ "PostgreSQL", "SQLSTATE[", "pg_query", "Syntax error in SQL", "sqlite3.OperationalError", "You have an error in your SQL" }, 6U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

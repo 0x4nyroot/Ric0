@@ -113,7 +113,7 @@ static int probe_appsec_225_cache_url_fragment_encoding_desync_execute(rico_prob
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp.resp_len > 0 && probe_appsec_225_cache_url_fragment_encoding_desync_ci_str(resp.resp_buf, "root:x:0:0") != NULL);
-    bool has_m2 = (resp.resp_len > 0 && (probe_appsec_225_cache_url_fragment_encoding_desync_ci_str(resp.resp_buf, "/etc/passwd") != NULL));
+    bool has_m2 = (((resp.resp_len > 0 && (probe_appsec_225_cache_url_fragment_encoding_desync_ci_str(resp.resp_buf, "/etc/passwd") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "AccessKeyId", "SecretAccessKey" }, 2U, (const char *const[]){ "/etc/passwd", "ami-id", "computeMetadata" }, 3U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

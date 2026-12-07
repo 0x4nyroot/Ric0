@@ -86,7 +86,7 @@ static int probe_appsec_370_nextjs_server_action_csrf_origin_audit_execute(rico_
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "0:[\"$") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "Next-Action") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "Next-Action") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, NULL, 0U, (const char *const[]){ "Next-Action" }, 1U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;

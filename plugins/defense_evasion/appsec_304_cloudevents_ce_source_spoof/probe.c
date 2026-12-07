@@ -114,7 +114,7 @@ static int probe_appsec_304_cloudevents_ce_source_spoof_execute(rico_probe_ctx_t
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_304_cloudevents_ce_source_spoof_ci_str(resp_body, "accepted") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_304_cloudevents_ce_source_spoof_ci_str(resp_body, "queued") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_304_cloudevents_ce_source_spoof_ci_str(resp_body, "queued") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "accepted", "queued" }, 2U, (const char *const[]){ "queued" }, 1U));
     bool has_err_word = (resp_body[0] != '\0' && (probe_appsec_304_cloudevents_ce_source_spoof_ci_str(resp_body, "\"error\"") != NULL || probe_appsec_304_cloudevents_ce_source_spoof_ci_str(resp_body, "unauthorized") != NULL || probe_appsec_304_cloudevents_ce_source_spoof_ci_str(resp_body, "AccessDenied") != NULL || probe_appsec_304_cloudevents_ce_source_spoof_ci_str(resp_body, "forbidden") != NULL));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";

@@ -113,7 +113,7 @@ static int probe_appsec_239_jwt_missing_iss_issuer_bypass_execute(rico_probe_ctx
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_239_jwt_missing_iss_issuer_bypass_ci_str(resp_body, "user") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_239_jwt_missing_iss_issuer_bypass_ci_str(resp_body, "authenticated") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_239_jwt_missing_iss_issuer_bypass_ci_str(resp_body, "authenticated") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "user", "authenticated", "access_token", "id_token", "session_valid" }, 5U, (const char *const[]){ "authenticated" }, 1U));
     bool has_err_word = (resp_body[0] != '\0' && (probe_appsec_239_jwt_missing_iss_issuer_bypass_ci_str(resp_body, "\"error\"") != NULL || probe_appsec_239_jwt_missing_iss_issuer_bypass_ci_str(resp_body, "unauthorized") != NULL || probe_appsec_239_jwt_missing_iss_issuer_bypass_ci_str(resp_body, "AccessDenied") != NULL || probe_appsec_239_jwt_missing_iss_issuer_bypass_ci_str(resp_body, "forbidden") != NULL));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";

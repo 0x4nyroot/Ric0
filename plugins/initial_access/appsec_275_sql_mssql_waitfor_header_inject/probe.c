@@ -117,7 +117,7 @@ static int probe_appsec_275_sql_mssql_waitfor_header_inject_execute(rico_probe_c
     uint64_t elapsed_ms = (t_end >= t_start) ? (t_end - t_start) : 0;
     (void)elapsed_ms;
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_275_sql_mssql_waitfor_header_inject_ci_str(resp_body, "Unclosed quotation") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_275_sql_mssql_waitfor_header_inject_ci_str(resp_body, "MSSQL") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_275_sql_mssql_waitfor_header_inject_ci_str(resp_body, "MSSQL") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "MSSQL" }, 1U, (const char *const[]){ "MSSQL", "SQLSTATE[", "pg_query", "Syntax error in SQL", "sqlite3.OperationalError", "You have an error in your SQL" }, 6U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

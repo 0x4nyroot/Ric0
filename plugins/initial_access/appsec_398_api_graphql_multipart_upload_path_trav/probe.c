@@ -86,7 +86,7 @@ static int probe_appsec_398_api_graphql_multipart_upload_path_trav_execute(rico_
                     strstr(rbody, "RemoteAddr:") != NULL &&
                     (strstr(rbody, "HTTP/1.") != NULL || strstr(rbody, "Host:") != NULL));
     bool has_m1 = (rbody[0] != '\0' && strstr(rbody, "\"../../rric00_gql_traversal.txt\"") != NULL);
-    bool has_m2 = (rbody[0] != '\0' && strstr(rbody, "\"singleUpload\"") != NULL);
+    bool has_m2 = (((rbody[0] != '\0' && strstr(rbody, "\"singleUpload\"") != NULL)) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "__schema", "__typename" }, 2U, (const char *const[]){ "\\\"singleUpload\\\"", "Did you mean", "GraphQLError" }, 3U));
 
     if (rc != RICO_PROBE_OK || !resp.connection_success) {
         if (!resp.connection_success) return RICO_PROBE_ERR_FAILED;
