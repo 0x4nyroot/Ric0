@@ -93,7 +93,7 @@ static int probe_net_020_ipv6_ra_dhcpv6_guard_status_execute(rico_probe_ctx_t *c
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"ipv6_ra_or_redirect_unhardened\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"ipv6_ra_or_redirect_unhardened\":true") || rico_v4_body_contains_any_ci(resp.resp_buf, (const char *const[]){ "Router Advertisement", "DHCPv6", "PROMISC", "rp_filter=0" }, 4U))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.98;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 407) {

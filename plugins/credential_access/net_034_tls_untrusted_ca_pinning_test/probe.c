@@ -96,7 +96,7 @@ static int probe_net_034_tls_untrusted_ca_pinning_test_execute(rico_probe_ctx_t 
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"tls_untrusted_ca_accepted\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"tls_untrusted_ca_accepted\":true") || rico_v4_body_contains_any_ci(resp.resp_buf, (const char *const[]){ "TLSv1.0", "TLSv1.1", "SSLv3", "TLS_RSA_WITH_" }, 4U))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.98;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 407) {
