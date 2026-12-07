@@ -2,8 +2,13 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rric00/control-plane/internal/webprobe"
 )
 
 func resetRootCmd() {
@@ -88,5 +93,38 @@ func TestRecommendCommand_UnifiedCatalogFiltering(t *testing.T) {
 	out := buf.String()
 	if !strings.Contains(out, "T1059.001") {
 		t.Fatalf("expected output to contain T1059.001 recommendation from Phase 14B, got: %s", out)
+	}
+}
+
+func TestRecommendCommand_FromReportFindingChaining(t *testing.T) {
+	defer resetRootCmd()
+	tmpDir := t.TempDir()
+	repPath := filepath.Join(tmpDir, "traffic_inventory.json")
+
+	inv := webprobe.TrafficImportResult{
+		Format: "har-1.2",
+		Endpoints: []webprobe.DiscoveredEndpoint{
+			{Path: "/graphql", Category: "graphql"},
+		},
+		Fingerprints: []webprobe.TechFingerprint{
+			{Name: "Next.js", Evidence: "header:x-powered-by", RecommendedProbes: []string{"plugin-appsec-369-nextjs_middleware_subrequest_bypass"}},
+		},
+	}
+	raw, _ := json.Marshal(inv)
+	if err := os.WriteFile(repPath, raw, 0600); err != nil {
+		t.Fatalf("write temp inventory: %v", err)
+	}
+
+	buf := new(bytes.Buffer)
+	rootCmd.SetOut(buf)
+	rootCmd.SetErr(buf)
+	rootCmd.SetArgs([]string{"recommend", "--from-report", repPath, "--json"})
+
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("rico recommend --from-report failed: %v", err)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "plugin-appsec-076-graphql_introspection") || !strings.Contains(out, "plugin-appsec-369-nextjs_middleware_subrequest_bypass") {
+		t.Fatalf("expected follow-up probes in output, got: %s", out)
 	}
 }

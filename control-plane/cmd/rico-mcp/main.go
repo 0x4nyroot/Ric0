@@ -97,6 +97,21 @@ var systemDataDirs = []string{
 	"/usr/local/share/ric0",
 }
 
+func isProjectRootDir(dir string) bool {
+	if info, err := os.Stat(filepath.Join(dir, "plugins")); err == nil && info.IsDir() {
+		if _, err := os.Stat(filepath.Join(dir, "Makefile")); err == nil {
+			return true
+		}
+		if pbInfo, err := os.Stat(filepath.Join(dir, "playbooks")); err == nil && pbInfo.IsDir() {
+			return true
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "GEMINI.md")); err == nil {
+		return true
+	}
+	return false
+}
+
 func findProjectRoot() string {
 	if root := os.Getenv("RICO_ROOT"); root != "" {
 		return root
@@ -104,7 +119,7 @@ func findProjectRoot() string {
 
 	if dir, err := os.Getwd(); err == nil {
 		for {
-			if _, err := os.Stat(filepath.Join(dir, "GEMINI.md")); err == nil {
+			if isProjectRootDir(dir) {
 				return dir
 			}
 			parent := filepath.Dir(dir)

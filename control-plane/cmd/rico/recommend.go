@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/rric00/control-plane/internal/manifest"
+	"github.com/rric00/control-plane/internal/webprobe"
 	"github.com/spf13/cobra"
 )
 
@@ -18,6 +19,7 @@ var (
 	recTechnique  string
 	recPrivilege  string
 	recScenario   string
+	recFromReport string
 	recLimit      int
 	recJSON       bool
 )
@@ -51,6 +53,7 @@ func init() {
 	recommendCmd.Flags().StringVar(&recTechnique, "technique", "", "Filter by MITRE technique ID (e.g. T1082, T1057)")
 	recommendCmd.Flags().StringVarP(&recPrivilege, "privilege", "p", "", "Required privilege level (user, root, admin)")
 	recommendCmd.Flags().StringVarP(&recScenario, "scenario", "s", "", "Target scenario archetype (linux_web_dmz, windows_domain_controller, cloud_k8s)")
+	recommendCmd.Flags().StringVar(&recFromReport, "from-report", "", "Path to a Ric0 report JSON (SaaSComplianceReport, TrafficImportResult, ResponseDiffReport, or RecommendationChainInput) for finding-driven follow-up chaining")
 	recommendCmd.Flags().IntVarP(&recLimit, "limit", "l", 10, "Maximum number of recommended probes")
 	recommendCmd.Flags().BoolVar(&recJSON, "json", false, "Output results as structured JSON")
 
@@ -65,9 +68,14 @@ func runRecommend(cmd *cobra.Command, args []string) error {
 		recTechnique = ""
 		recPrivilege = ""
 		recScenario = ""
+		recFromReport = ""
 		recLimit = 10
 		recJSON = false
 	}()
+
+	if strings.TrimSpace(recFromReport) != "" {
+		return runRecommendFromReport(cmd, strings.TrimSpace(recFromReport))
+	}
 
 	// If subcommands like "run" or "infer" are passed, handle them gracefully
 	for _, arg := range args {
@@ -166,6 +174,89 @@ func runRecommend(cmd *cobra.Command, args []string) error {
 		fmt.Fprintln(w)
 	}
 	fmt.Fprintf(w, "  Total Recommended Probes: %d (Evaluated against 350+ MITRE C catalog)\n", len(recommendations))
+	fmt.Fprintln(w, "───────────────────────────────────────────────────────────────────")
+	return nil
+}
+
+func runRecommendFromReport(cmd *cobra.Command, filePath string) error {
+	raw, err := os.ReadFile(filePath)
+	if err != nil {
+		return fmt.Errorf("failed reading report %q: %w", filePath, err)
+	}
+
+	var chainIn webprobe.RecommendationChainInput
+
+	// 1. Direct RecommendationChainInput
+	_ = json.Unmarshal(raw, &chainIn)
+
+	// 2. SaaSComplianceReport findings
+	var comp webprobe.SaaSComplianceReport
+	if err := json.Unmarshal(raw, &comp); err == nil && len(comp.Findings) > 0 {
+		for _, f := range comp.Findings {
+			if f.Verdict != "" {
+				chainIn.Verdicts = append(chainIn.Verdicts, f.Verdict)
+			}
+			if f.CheckID != "" {
+				chainIn.FindingChecks = append(chainIn.FindingChecks, f.CheckID)
+			}
+		}
+	}
+
+	// 3. TrafficImportResult fingerprints & endpoint categories
+	var imp webprobe.TrafficImportResult
+	if err := json.Unmarshal(raw, &imp); err == nil && (len(imp.Fingerprints) > 0 || len(imp.Endpoints) > 0) {
+		chainIn.Fingerprints = append(chainIn.Fingerprints, imp.Fingerprints...)
+		for _, ep := range imp.Endpoints {
+			if ep.Category != "" {
+				chainIn.Categories = append(chainIn.Categories, ep.Category)
+			}
+		}
+	}
+
+	// 4. ResponseDiffReport observations
+	var diffRep webprobe.ResponseDiffReport
+	if err := json.Unmarshal(raw, &diffRep); err == nil && len(diffRep.Observations) > 0 {
+		for _, obs := range diffRep.Observations {
+			if obs.Verdict != "" {
+				chainIn.Verdicts = append(chainIn.Verdicts, obs.Verdict)
+			}
+			if obs.CWE != "" {
+				chainIn.FindingChecks = append(chainIn.FindingChecks, obs.CWE)
+			}
+		}
+	}
+
+	rep := webprobe.RecommendFollowUpChain(chainIn)
+
+	var w io.Writer = os.Stdout
+	if cmd != nil && cmd.OutOrStdout() != nil {
+		w = cmd.OutOrStdout()
+	}
+
+	if recJSON || jsonOut {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(rep)
+	}
+
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "───────────────────────────────────────────────────────────────────")
+	fmt.Fprintf(w, "  RIC0 FINDING-DRIVEN FOLLOW-UP CHAIN (%d trigger(s))\n", rep.TotalTriggers)
+	fmt.Fprintln(w, "───────────────────────────────────────────────────────────────────")
+	for i, rec := range rep.Recommendations {
+		fmt.Fprintf(w, "  %2d. [%s | %s] Trigger: %s\n", i+1, strings.ToUpper(rec.Priority), rec.SafetyTier, rec.TriggerSignal)
+		if len(rec.RecommendedProbes) > 0 {
+			fmt.Fprintf(w, "      • Probes:    %s\n", strings.Join(rec.RecommendedProbes, ", "))
+		}
+		if len(rec.RecommendedTools) > 0 {
+			fmt.Fprintf(w, "      • MCP Tools: %s\n", strings.Join(rec.RecommendedTools, ", "))
+		}
+		if len(rec.Playbooks) > 0 {
+			fmt.Fprintf(w, "      • Playbooks: %s\n", strings.Join(rec.Playbooks, ", "))
+		}
+		fmt.Fprintf(w, "      • Rationale: %s\n\n", rec.Rationale)
+	}
+	fmt.Fprintf(w, "  Unique Probes: %d | Requires allow_controlled_mutation: %v\n", len(rep.UniqueProbes), rep.RequiresMutationCap)
 	fmt.Fprintln(w, "───────────────────────────────────────────────────────────────────")
 	return nil
 }
