@@ -153,6 +153,14 @@ static void test_crypto_cloud_doc_and_oast(void) {
     assert(!rico_v4_confirm_http_finding("127.0.0.1", 0, 1, "/test", 200, echo_resp, NULL, 0, false));
     const char *spa_resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<!doctype html><html><body>SPA</body></html>";
     assert(!rico_v4_confirm_http_finding("127.0.0.1", 0, 1, "/.env", 200, spa_resp, NULL, 0, false));
+
+    const char *json_resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"email\" : \"a@b.c\", \"createdAt\": \"2026-01-01\"}";
+    assert(rico_v4_json_has_key(json_resp, "email"));
+    assert(rico_v4_json_has_key(json_resp, "createdAt"));
+    assert(!rico_v4_json_has_key(json_resp, "password"));
+    static const char *const k_jk[] = {"missing_key", "email"};
+    static const char *const k_tm[] = {"nonexistent_sig"};
+    assert(rico_v4_match_body_or_json_key(json_resp, k_jk, 2U, k_tm, 1U));
 }
 
 int main(void) {

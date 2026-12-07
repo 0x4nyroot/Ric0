@@ -299,6 +299,24 @@ bool rico_v4_confirm_http_finding(
  */
 const char *rico_v4_canonical_verdict(const char *verdict);
 
+/**
+ * Checks whether the HTTP response body contains a structural JSON object key ("key": ...),
+ * ignoring HTTP headers and escaped string literals.
+ */
+bool rico_v4_json_has_key(const char *resp_buf, const char *key);
+
+/**
+ * Evaluates multi-marker structural match against HTTP response body: returns true if
+ * any structural JSON key in json_keys[] OR any case-insensitive body marker in text_markers[] matches.
+ */
+bool rico_v4_match_body_or_json_key(
+    const char *resp_buf,
+    const char *const json_keys[],
+    size_t key_count,
+    const char *const text_markers[],
+    size_t marker_count
+);
+
 /* ============================================================================
  * MODULE 2: MULTI-ROLE / MULTI-TENANT MATRIX ENGINE (v4/rico_authz_matrix.c)
  * ============================================================================ */

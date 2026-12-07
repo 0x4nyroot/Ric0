@@ -1021,6 +1021,54 @@ const char *rico_v4_canonical_verdict(const char *verdict) {
     return RICO_VERDICT_CONTROL_ENFORCED;
 }
 
+bool rico_v4_json_has_key(const char *resp_buf, const char *key) {
+    if (!resp_buf || !key || key[0] == '\0') return false;
+    const char *body = rico_v4_http_body(resp_buf);
+    if (!body || body[0] == '\0') return false;
+    size_t klen = strlen(key);
+    const char *p = body;
+    while ((p = strchr(p, '"')) != NULL) {
+        if (p > body && p[-1] == '\\') {
+            p++;
+            continue;
+        }
+        if (strncmp(p + 1, key, klen) == 0 && p[1 + klen] == '"') {
+            const char *after = p + 1 + klen + 1;
+            while (*after == ' ' || *after == '\t' || *after == '\r' || *after == '\n') {
+                after++;
+            }
+            if (*after == ':') {
+                return true;
+            }
+        }
+        p++;
+    }
+    return false;
+}
+
+bool rico_v4_match_body_or_json_key(
+    const char *resp_buf,
+    const char *const json_keys[],
+    size_t key_count,
+    const char *const text_markers[],
+    size_t marker_count)
+{
+    if (!resp_buf) return false;
+    if (json_keys && key_count > 0) {
+        for (size_t i = 0; i < key_count; i++) {
+            if (json_keys[i] && rico_v4_json_has_key(resp_buf, json_keys[i])) {
+                return true;
+            }
+        }
+    }
+    if (text_markers && marker_count > 0) {
+        if (rico_v4_body_contains_any_ci(resp_buf, text_markers, marker_count)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int rico_v4_http_connect_audit(
     const char *proxy_host,
     int proxy_port,
