@@ -135,7 +135,7 @@ static int probe_appsec_352_redis_config_command_exposure_execute(rico_probe_ctx
     rico_probe_secure_zero(resp_buf, sizeof(resp_buf));
 
     char telemetry[2048];
-        const char *canonical_v = canonical_v;
+    const char *canonical_v = rico_v4_canonical_verdict(verdict);
     if (!canonical_v || canonical_v[0] == '\0') canonical_v = RICO_VERDICT_CONTROL_ENFORCED;
 snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"config_exposed\":%s,"

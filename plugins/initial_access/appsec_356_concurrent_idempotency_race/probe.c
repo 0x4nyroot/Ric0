@@ -86,7 +86,7 @@ static int probe_appsec_356_concurrent_idempotency_race_execute(rico_probe_ctx_t
     rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
 
     char telemetry[2048];
-        const char *canonical_v = canonical_v;
+    const char *canonical_v = rico_v4_canonical_verdict(bres.verdict);
     if (!canonical_v || canonical_v[0] == '\0') canonical_v = RICO_VERDICT_CONTROL_ENFORCED;
 snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","

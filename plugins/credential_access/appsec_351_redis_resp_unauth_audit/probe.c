@@ -150,7 +150,7 @@ static int probe_appsec_351_redis_resp_unauth_audit_execute(rico_probe_ctx_t *ct
     rico_probe_secure_zero(resp_buf, sizeof(resp_buf));
 
     char telemetry[2048];
-        const char *canonical_v = canonical_v;
+    const char *canonical_v = rico_v4_canonical_verdict(verdict);
     if (!canonical_v || canonical_v[0] == '\0') canonical_v = RICO_VERDICT_CONTROL_ENFORCED;
 snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"unauth_status\":\"%s\","
