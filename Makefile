@@ -7,7 +7,7 @@ BUILD_DATE ?= $(shell date -u +%Y-%m-%d 2>/dev/null || echo unknown)
 GO_LDFLAGS := -s -w
 RICO_LDFLAGS := $(GO_LDFLAGS) -X main.Version=$(RICO_VERSION) -X main.GitCommit=$(GIT_COMMIT) -X main.BuildDate=$(BUILD_DATE)
 
-.PHONY: all clean test test_control_plane test_runner test_runner_asan test_plugins test_all load_benchmark db_up db_down db_migrate db_status proto legacy_all bin/rico-server bin/rico-runner bin/rico bin/rico-mcp bin/rico-loadbench
+.PHONY: all clean test test_control_plane test_runner test_runner_asan test_plugins test_benchmark bench_up bench_down test_all load_benchmark db_up db_down db_migrate db_status proto legacy_all bin/rico-server bin/rico-runner bin/rico bin/rico-mcp bin/rico-loadbench
 
 all: bin/rico-server bin/rico-runner bin/rico bin/rico-mcp bin/rico-loadbench
 
@@ -57,7 +57,16 @@ test_plugins:
 		pytest skills/tests skills/rric00-claude-red-bridge/tests; \
 	fi
 
-test_all: test
+test_all: test test_benchmark
+
+test_benchmark: bin/rico-mcp
+	pytest tests/e2e/test_realworld_benchmark.py -v
+
+bench_up:
+	docker-compose -f deployments/docker/docker-compose.benchmark.yml up -d || docker compose -f deployments/docker/docker-compose.benchmark.yml up -d
+
+bench_down:
+	docker-compose -f deployments/docker/docker-compose.benchmark.yml down -v || docker compose -f deployments/docker/docker-compose.benchmark.yml down -v
 
 # Database Infrastructure Targets (Strict Port 5099 per GEMINI.md)
 db_up:
