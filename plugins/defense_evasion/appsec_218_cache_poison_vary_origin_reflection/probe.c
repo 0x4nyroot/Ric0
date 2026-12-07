@@ -111,8 +111,8 @@ static int probe_appsec_218_cache_poison_vary_origin_reflection_execute(rico_pro
                            strstr(resp_body, "RemoteAddr:") != NULL &&
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
-    bool has_m1 = (resp_hdrs[0] != '\0' && probe_appsec_218_cache_poison_vary_origin_reflection_ci_str(resp_hdrs, "Vary:") != NULL);
-    bool has_m2 = (resp_hdrs[0] != '\0' && (probe_appsec_218_cache_poison_vary_origin_reflection_ci_str(resp_hdrs, "Origin") != NULL));
+    bool has_m1 = (rico_v4_has_header_ci(resp.resp_buf, "Vary"));
+    bool has_m2 = (rico_v4_header_contains_ci(resp.resp_buf, "Vary", "Origin"));
     (void)has_m2;
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";

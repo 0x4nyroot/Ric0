@@ -112,8 +112,8 @@ static int probe_appsec_340_sec_header_clear_site_data_logout_execute(rico_probe
                            strstr(resp_body, "RemoteAddr:") != NULL &&
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
-    bool has_m1 = (resp_hdrs[0] != '\0' && probe_appsec_340_sec_header_clear_site_data_logout_ci_str(resp_hdrs, "Clear-Site-Data:") != NULL);
-    bool has_m2 = (resp_hdrs[0] != '\0' && (probe_appsec_340_sec_header_clear_site_data_logout_ci_str(resp_hdrs, "Set-Cookie:") != NULL));
+    bool has_m1 = (rico_v4_has_header_ci(resp.resp_buf, "Clear-Site-Data"));
+    bool has_m2 = (rico_v4_has_header_ci(resp.resp_buf, "Set-Cookie"));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

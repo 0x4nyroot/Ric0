@@ -95,7 +95,7 @@ static int probe_appsec_080_graphql_ide_exposure_execute(rico_probe_ctx_t *ctx) 
             verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_AUTH_CONTEXT";
         } else if (http_status == 403 || http_status == 400 || http_status == 401) {
                         verdict = "GRAPHQL_IDE_NOT_EXPOSED";
-                    } else if (http_status == 200 && (strstr(rbody, "graphiql") != NULL || strstr(rbody, "GraphiQL") != NULL || strstr(rbody, "graphql-playground") != NULL || strstr(rbody, "Apollo") != NULL)) {
+                    } else if (http_status == 200 && ((strstr(rbody, "graphiql") != NULL || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "graphiql", "GraphiQL", "graphql-playground", "Apollo" }, 4U, (const char *const[]){ "graphiql", "GraphiQL", "graphql-playground", "Apollo" }, 4U)) || strstr(rbody, "GraphiQL") != NULL || strstr(rbody, "graphql-playground") != NULL || strstr(rbody, "Apollo") != NULL)) {
                         verdict = "GRAPHIQL_CONSOLE_EXPOSED";
                     } else {
                         verdict = "GRAPHQL_IDE_NOT_EXPOSED";
@@ -107,7 +107,7 @@ static int probe_appsec_080_graphql_ide_exposure_execute(rico_probe_ctx_t *ctx) 
 
     if (http_status > 0 && resp.connection_success &&
         strcmp(rico_v4_canonical_verdict(verdict), RICO_VERDICT_CONTROL_GAP_CONFIRMED) == 0 &&
-        !rico_v4_confirm_http_finding(target_host, target_port, 2U, resolved_path, http_status, resp.resp_buf, NULL, 0, false)) {
+        !rico_v4_confirm_http_finding(target_host, target_port, 2U, resolved_path, http_status, resp.resp_buf, (const char *const[]){ "graphiql", "GraphiQL", "graphql-playground", "Apollo" }, 4U, false)) {
         verdict = "SOFT404_OR_BASELINE_FILTERED_SAFE";
     }
     char telemetry[2048];

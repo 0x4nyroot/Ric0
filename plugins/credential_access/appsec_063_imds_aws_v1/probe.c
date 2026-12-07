@@ -92,7 +92,7 @@ static int probe_appsec_063_imds_aws_v1_execute(rico_probe_ctx_t *ctx) {
             verdict = "IMDSV1_BLOCKED_OR_ABSENT";
         } else if (is_echo) {
             verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_EXPOSURE";
-        } else if (http_status == 200 && (strstr(rbody, "ami-id") || strstr(rbody, "instance-id") || strstr(rbody, "local-ipv4"))) {
+        } else if (http_status == 200 && ((strstr(rbody, "ami-id") || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "ami-id", "instance-id", "local-ipv4" }, 3U, (const char *const[]){ "ami-id", "instance-id", "local-ipv4" }, 3U)) || strstr(rbody, "instance-id") || strstr(rbody, "local-ipv4"))) {
             verdict = "IMDSV1_METADATA_EXPOSED";
         } else if (http_status == 200) {
             verdict = "IMDSV1_BLOCKED_OR_ABSENT";
@@ -106,7 +106,7 @@ static int probe_appsec_063_imds_aws_v1_execute(rico_probe_ctx_t *ctx) {
 
     if (http_status > 0 && resp.connection_success &&
         strcmp(rico_v4_canonical_verdict(verdict), RICO_VERDICT_CONTROL_GAP_CONFIRMED) == 0 &&
-        !rico_v4_confirm_http_finding(target_host, target_port, 2U, resolved_path, http_status, resp.resp_buf, NULL, 0, false)) {
+        !rico_v4_confirm_http_finding(target_host, target_port, 2U, resolved_path, http_status, resp.resp_buf, (const char *const[]){ "ami-id", "instance-id", "local-ipv4" }, 3U, false)) {
         verdict = "SOFT404_OR_BASELINE_FILTERED_SAFE";
     }
     char telemetry[2048];

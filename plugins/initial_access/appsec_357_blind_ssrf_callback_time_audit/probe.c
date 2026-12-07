@@ -74,7 +74,9 @@ static int probe_appsec_357_blind_ssrf_callback_time_audit_execute(rico_probe_ct
     rico_probe_json_escape(cb.observed_ua, strlen(cb.observed_ua), esc_ua, sizeof(esc_ua));
 
     char telemetry[4096];
-    snprintf(telemetry, sizeof(telemetry),
+        const char *canonical_v = canonical_v;
+    if (!canonical_v || canonical_v[0] == '\0') canonical_v = RICO_VERDICT_CONTROL_ENFORCED;
+snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"http_status\":%d,\"listen_port\":%d,\"callback_url\":\"%s\","
              "\"callback_received\":%s,\"nonce_matched\":%s,"
@@ -86,7 +88,7 @@ static int probe_appsec_357_blind_ssrf_callback_time_audit_execute(rico_probe_ct
              cb.callback_received ? "true" : "false",
              cb.nonce_matched ? "true" : "false",
              cb.observed_method, esc_obs_path, esc_ua,
-             cb.verdict, rico_v4_canonical_verdict(cb.verdict));
+             cb.verdict, canonical_v);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message),

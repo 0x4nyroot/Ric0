@@ -111,8 +111,8 @@ static int probe_appsec_337_sec_header_permissions_policy_audit_execute(rico_pro
                            strstr(resp_body, "RemoteAddr:") != NULL &&
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
-    bool has_m1 = (resp_hdrs[0] != '\0' && probe_appsec_337_sec_header_permissions_policy_audit_ci_str(resp_hdrs, "Permissions-Policy:") != NULL);
-    bool has_m2 = (resp_hdrs[0] != '\0' && (probe_appsec_337_sec_header_permissions_policy_audit_ci_str(resp_hdrs, "Feature-Policy:") != NULL));
+    bool has_m1 = (rico_v4_has_header_ci(resp.resp_buf, "Permissions-Policy"));
+    bool has_m2 = (rico_v4_has_header_ci(resp.resp_buf, "Feature-Policy"));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

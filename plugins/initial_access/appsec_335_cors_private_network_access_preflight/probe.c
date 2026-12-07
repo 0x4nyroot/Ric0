@@ -111,8 +111,8 @@ static int probe_appsec_335_cors_private_network_access_preflight_execute(rico_p
                            strstr(resp_body, "RemoteAddr:") != NULL &&
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
-    bool has_m1 = (resp_hdrs[0] != '\0' && probe_appsec_335_cors_private_network_access_preflight_ci_str(resp_hdrs, "Access-Control-Allow-Private-Network: true") != NULL);
-    bool has_m2 = (resp_hdrs[0] != '\0' && (probe_appsec_335_cors_private_network_access_preflight_ci_str(resp_hdrs, "evil.example") != NULL));
+    bool has_m1 = (rico_v4_header_contains_ci(resp.resp_buf, "Access-Control-Allow-Private-Network", "true"));
+    bool has_m2 = (rico_v4_header_contains_ci(resp.resp_buf, "Access-Control-Allow-Origin", "evil.example"));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

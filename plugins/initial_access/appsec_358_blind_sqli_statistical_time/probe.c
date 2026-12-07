@@ -92,7 +92,9 @@ static int probe_appsec_358_blind_sqli_statistical_time_execute(rico_probe_ctx_t
 
     int final_status = (ts.probe_status > 0) ? ts.probe_status : ts.baseline_status;
     char telemetry[2048];
-    snprintf(telemetry, sizeof(telemetry),
+        const char *canonical_v = canonical_v;
+    if (!canonical_v || canonical_v[0] == '\0') canonical_v = RICO_VERDICT_CONTROL_ENFORCED;
+snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"http_status\":%d,\"baseline_status\":%d,\"samples\":%d,"
              "\"baseline_median_ms\":%llu,\"baseline_max_ms\":%llu,"
@@ -105,7 +107,7 @@ static int probe_appsec_358_blind_sqli_statistical_time_execute(rico_probe_ctx_t
              (unsigned long long)ts.probe_median_ms, (unsigned long long)ts.probe_min_ms,
              (long long)ts.delta_ms,
              ts.statistically_significant ? "true" : "false",
-             ts.verdict, rico_v4_canonical_verdict(ts.verdict));
+             ts.verdict, canonical_v);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message),

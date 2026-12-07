@@ -111,8 +111,8 @@ static int probe_appsec_222_cache_surrogate_key_debug_leak_execute(rico_probe_ct
                            strstr(resp_body, "RemoteAddr:") != NULL &&
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
-    bool has_m1 = (resp_hdrs[0] != '\0' && probe_appsec_222_cache_surrogate_key_debug_leak_ci_str(resp_hdrs, "X-Varnish:") != NULL);
-    bool has_m2 = (resp_hdrs[0] != '\0' && (probe_appsec_222_cache_surrogate_key_debug_leak_ci_str(resp_hdrs, "Surrogate-Key:") != NULL));
+    bool has_m1 = (rico_v4_has_header_ci(resp.resp_buf, "X-Varnish"));
+    bool has_m2 = (rico_v4_has_header_ci(resp.resp_buf, "Surrogate-Key"));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

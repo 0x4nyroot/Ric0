@@ -111,8 +111,8 @@ static int probe_appsec_346_crypto_weak_etag_inode_leak_execute(rico_probe_ctx_t
                            strstr(resp_body, "RemoteAddr:") != NULL &&
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
-    bool has_m1 = (resp_hdrs[0] != '\0' && probe_appsec_346_crypto_weak_etag_inode_leak_ci_str(resp_hdrs, "ETag: \"") != NULL);
-    bool has_m2 = (resp_hdrs[0] != '\0' && (probe_appsec_346_crypto_weak_etag_inode_leak_ci_str(resp_hdrs, "W/\"") != NULL));
+    bool has_m1 = (rico_v4_has_header_ci(resp.resp_buf, "ETag"));
+    bool has_m2 = (rico_v4_header_contains_ci(resp.resp_buf, "ETag", "W/"));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

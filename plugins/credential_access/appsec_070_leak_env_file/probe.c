@@ -96,7 +96,7 @@ static int probe_appsec_070_leak_env_file_execute(rico_probe_ctx_t *ctx) {
             verdict = "HTTP_200_NO_EXPOSURE_SIGNATURE";
         } else if (is_echo) {
             verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_EXPOSURE";
-        } else if (http_status == 200 && (strchr(rbody, '=') != NULL && (strstr(rbody, "SECRET") || strstr(rbody, "PASSWORD") || strstr(rbody, "DB_") || strstr(rbody, "APP_")) && !is_echo)) {
+        } else if (http_status == 200 && (strchr(rbody, '=') != NULL && ((strstr(rbody, "SECRET") || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "SECRET", "PASSWORD", "DB_", "APP_" }, 4U, (const char *const[]){ "SECRET", "PASSWORD", "DB_", "APP_" }, 4U)) || strstr(rbody, "PASSWORD") || strstr(rbody, "DB_") || strstr(rbody, "APP_")) && !is_echo)) {
             verdict = "ENV_FILE_PUBLICLY_EXPOSED";
         } else if (http_status == 200) {
             verdict = "HTTP_200_NO_EXPOSURE_SIGNATURE";
@@ -110,7 +110,7 @@ static int probe_appsec_070_leak_env_file_execute(rico_probe_ctx_t *ctx) {
 
     if (http_status > 0 && resp.connection_success &&
         strcmp(rico_v4_canonical_verdict(verdict), RICO_VERDICT_CONTROL_GAP_CONFIRMED) == 0 &&
-        !rico_v4_confirm_http_finding(target_host, target_port, 2U, resolved_path, http_status, resp.resp_buf, NULL, 0, false)) {
+        !rico_v4_confirm_http_finding(target_host, target_port, 2U, resolved_path, http_status, resp.resp_buf, (const char *const[]){ "SECRET", "PASSWORD", "DB_", "APP_" }, 4U, false)) {
         verdict = "SOFT404_OR_BASELINE_FILTERED_SAFE";
     }
     char telemetry[2048];

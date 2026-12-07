@@ -111,8 +111,8 @@ static int probe_appsec_220_cache_range_byte_partial_poison_execute(rico_probe_c
                            strstr(resp_body, "RemoteAddr:") != NULL &&
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
-    bool has_m1 = (resp_hdrs[0] != '\0' && probe_appsec_220_cache_range_byte_partial_poison_ci_str(resp_hdrs, "X-Cache: HIT") != NULL);
-    bool has_m2 = (resp_hdrs[0] != '\0' && (probe_appsec_220_cache_range_byte_partial_poison_ci_str(resp_hdrs, "206 Partial") != NULL));
+    bool has_m1 = (rico_v4_header_contains_ci(resp.resp_buf, "X-Cache", "HIT"));
+    bool has_m2 = ((http_status == 206 || rico_v4_header_contains_ci(resp.resp_buf, "Accept-Ranges", "bytes")));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

@@ -111,8 +111,8 @@ static int probe_appsec_309_upload_html_polyglot_content_sniff_execute(rico_prob
                            strstr(resp_body, "RemoteAddr:") != NULL &&
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
-    bool has_m1 = (resp_hdrs[0] != '\0' && probe_appsec_309_upload_html_polyglot_content_sniff_ci_str(resp_hdrs, "X-Content-Type-Options:") != NULL);
-    bool has_m2 = (resp_hdrs[0] != '\0' && (probe_appsec_309_upload_html_polyglot_content_sniff_ci_str(resp_hdrs, "nosniff") != NULL));
+    bool has_m1 = (rico_v4_has_header_ci(resp.resp_buf, "X-Content-Type-Options"));
+    bool has_m2 = (rico_v4_header_contains_ci(resp.resp_buf, "X-Content-Type-Options", "nosniff"));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

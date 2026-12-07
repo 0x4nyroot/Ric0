@@ -150,11 +150,13 @@ static int probe_appsec_351_redis_resp_unauth_audit_execute(rico_probe_ctx_t *ct
     rico_probe_secure_zero(resp_buf, sizeof(resp_buf));
 
     char telemetry[2048];
-    snprintf(telemetry, sizeof(telemetry),
+        const char *canonical_v = canonical_v;
+    if (!canonical_v || canonical_v[0] == '\0') canonical_v = RICO_VERDICT_CONTROL_ENFORCED;
+snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"unauth_status\":\"%s\","
              "\"auth_verified\":%s,\"verdict\":\"%s\","
              "\"probe_id\":\"plugin-appsec-351-redis_resp_unauth_audit\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
-             target_host, target_port, unauth_status, auth_verified ? "true" : "false", verdict, rico_v4_canonical_verdict(verdict));
+             target_host, target_port, unauth_status, auth_verified ? "true" : "false", verdict, canonical_v);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message),

@@ -96,7 +96,7 @@ static int probe_appsec_054_backend_django_debug_execute(rico_probe_ctx_t *ctx) 
             verdict = "HTTP_200_NO_EXPOSURE_SIGNATURE";
         } else if (is_echo) {
             verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_EXPOSURE";
-        } else if (http_status == 200 && (strstr(rbody, "djDebug") || strstr(rbody, "Django"))) {
+        } else if (http_status == 200 && ((strstr(rbody, "djDebug") || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "djDebug", "Django" }, 2U, (const char *const[]){ "djDebug", "Django" }, 2U)) || strstr(rbody, "Django"))) {
             verdict = "DJANGO_DEBUG_TOOLBAR_EXPOSED";
         } else if (http_status == 200) {
             verdict = "HTTP_200_NO_EXPOSURE_SIGNATURE";
@@ -110,7 +110,7 @@ static int probe_appsec_054_backend_django_debug_execute(rico_probe_ctx_t *ctx) 
 
     if (http_status > 0 && resp.connection_success &&
         strcmp(rico_v4_canonical_verdict(verdict), RICO_VERDICT_CONTROL_GAP_CONFIRMED) == 0 &&
-        !rico_v4_confirm_http_finding(target_host, target_port, 2U, resolved_path, http_status, resp.resp_buf, NULL, 0, false)) {
+        !rico_v4_confirm_http_finding(target_host, target_port, 2U, resolved_path, http_status, resp.resp_buf, (const char *const[]){ "djDebug", "Django" }, 2U, false)) {
         verdict = "SOFT404_OR_BASELINE_FILTERED_SAFE";
     }
     char telemetry[2048];

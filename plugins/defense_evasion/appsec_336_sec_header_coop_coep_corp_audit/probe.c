@@ -111,8 +111,8 @@ static int probe_appsec_336_sec_header_coop_coep_corp_audit_execute(rico_probe_c
                            strstr(resp_body, "RemoteAddr:") != NULL &&
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
-    bool has_m1 = (resp_hdrs[0] != '\0' && probe_appsec_336_sec_header_coop_coep_corp_audit_ci_str(resp_hdrs, "Cross-Origin-Opener-Policy:") != NULL);
-    bool has_m2 = (resp_hdrs[0] != '\0' && (probe_appsec_336_sec_header_coop_coep_corp_audit_ci_str(resp_hdrs, "Cross-Origin-Resource-Policy:") != NULL));
+    bool has_m1 = (rico_v4_has_header_ci(resp.resp_buf, "Cross-Origin-Opener-Policy"));
+    bool has_m2 = (rico_v4_has_header_ci(resp.resp_buf, "Cross-Origin-Resource-Policy"));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

@@ -86,7 +86,9 @@ static int probe_appsec_356_concurrent_idempotency_race_execute(rico_probe_ctx_t
     rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
 
     char telemetry[2048];
-    snprintf(telemetry, sizeof(telemetry),
+        const char *canonical_v = canonical_v;
+    if (!canonical_v || canonical_v[0] == '\0') canonical_v = RICO_VERDICT_CONTROL_ENFORCED;
+snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"concurrency\":%d,\"count_2xx\":%d,\"count_401_403\":%d,"
              "\"count_409_429\":%d,\"count_4xx_other\":%d,\"count_5xx\":%d,"
@@ -97,7 +99,7 @@ static int probe_appsec_356_concurrent_idempotency_race_execute(rico_probe_ctx_t
              bres.concurrency, bres.count_2xx, bres.count_401_403,
              bres.count_409_429, bres.count_4xx_other, bres.count_5xx,
              bres.count_failed, bres.last_status, (unsigned long long)bres.burst_elapsed_ms,
-             bres.verdict, rico_v4_canonical_verdict(bres.verdict));
+             bres.verdict, canonical_v);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message),

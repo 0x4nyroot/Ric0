@@ -111,8 +111,8 @@ static int probe_appsec_339_sec_header_csp_report_uri_ssrf_execute(rico_probe_ct
                            strstr(resp_body, "RemoteAddr:") != NULL &&
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
-    bool has_m1 = (resp_hdrs[0] != '\0' && probe_appsec_339_sec_header_csp_report_uri_ssrf_ci_str(resp_hdrs, "Content-Security-Policy:") != NULL);
-    bool has_m2 = (resp_hdrs[0] != '\0' && (probe_appsec_339_sec_header_csp_report_uri_ssrf_ci_str(resp_hdrs, "object-src") != NULL));
+    bool has_m1 = (rico_v4_has_header_ci(resp.resp_buf, "Content-Security-Policy"));
+    bool has_m2 = (rico_v4_header_contains_ci(resp.resp_buf, "Content-Security-Policy", "object-src"));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

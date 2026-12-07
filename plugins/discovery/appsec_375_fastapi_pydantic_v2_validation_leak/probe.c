@@ -114,7 +114,7 @@ static int probe_appsec_375_fastapi_pydantic_v2_validation_leak_execute(rico_pro
 
     if (http_status > 0 && resp.connection_success &&
         strcmp(rico_v4_canonical_verdict(verdict), RICO_VERDICT_CONTROL_GAP_CONFIRMED) == 0 &&
-        !rico_v4_confirm_http_finding(target_host, target_port, (uint32_t)timeout_sec, target_path, http_status, resp.resp_buf, NULL, 0, false)) {
+        !rico_v4_confirm_http_finding(target_host, target_port, (uint32_t)timeout_sec, target_path, http_status, resp.resp_buf, (const char *const[]){ "errors.pydantic.dev", "traceback" }, 2U, false)) {
         verdict = "SOFT404_OR_BASELINE_FILTERED_SAFE";
     }
     rico_probe_secure_zero(&resp, sizeof(resp));

@@ -111,8 +111,8 @@ static int probe_appsec_260_authz_api_key_referer_leak_policy_execute(rico_probe
                            strstr(resp_body, "RemoteAddr:") != NULL &&
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
-    bool has_m1 = (resp_hdrs[0] != '\0' && probe_appsec_260_authz_api_key_referer_leak_policy_ci_str(resp_hdrs, "Referrer-Policy:") != NULL);
-    bool has_m2 = (resp_hdrs[0] != '\0' && (probe_appsec_260_authz_api_key_referer_leak_policy_ci_str(resp_hdrs, "strict-origin") != NULL));
+    bool has_m1 = (rico_v4_has_header_ci(resp.resp_buf, "Referrer-Policy"));
+    bool has_m2 = (rico_v4_header_contains_ci(resp.resp_buf, "Referrer-Policy", "strict-origin"));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {

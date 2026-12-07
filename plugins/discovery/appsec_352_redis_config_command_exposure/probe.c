@@ -135,14 +135,16 @@ static int probe_appsec_352_redis_config_command_exposure_execute(rico_probe_ctx
     rico_probe_secure_zero(resp_buf, sizeof(resp_buf));
 
     char telemetry[2048];
-    snprintf(telemetry, sizeof(telemetry),
+        const char *canonical_v = canonical_v;
+    if (!canonical_v || canonical_v[0] == '\0') canonical_v = RICO_VERDICT_CONTROL_ENFORCED;
+snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"config_exposed\":%s,"
              "\"acl_exposed\":%s,\"verdict\":\"%s\","
              "\"probe_id\":\"plugin-appsec-352-redis_config_command_exposure\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
              target_host, target_port,
              config_exposed ? "true" : "false",
              acl_exposed ? "true" : "false",
-             verdict, rico_v4_canonical_verdict(verdict));
+             verdict, canonical_v);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message),

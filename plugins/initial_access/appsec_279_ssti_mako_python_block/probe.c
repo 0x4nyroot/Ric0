@@ -125,7 +125,7 @@ static int probe_appsec_279_ssti_mako_python_block_execute(rico_probe_ctx_t *ctx
         verdict = "WAF_OR_INPUT_BLOCKED";
     } else if (is_echo_mirror) {
         verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_LEAK";
-    } else if (has_eval && !raw_expr) {
+    } else if (has_eval && !raw_expr && rico_v4_confirm_baseline_absent(target_host, target_port, (uint32_t)timeout_sec, target_path, "49_rric00", NULL, http_status)) {
         verdict = "SSTI_EVALUATION_DETECTED";
     } else if (resp.http_status >= 500) {
         verdict = "TEMPLATE_ENGINE_5XX_ERROR";
