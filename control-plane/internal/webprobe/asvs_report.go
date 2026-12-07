@@ -27,16 +27,21 @@ func DefaultStrictCIGatePolicy() CIGatePolicy {
 	}
 }
 
-// ASVSFindingItem is a normalized, evidence-backed finding mapped to OWASP ASVS v4.0 and API Security Top 10.
+// ASVSFindingItem is a normalized, evidence-backed finding mapped to OWASP ASVS v4.0, CWE, and CVSS v4.0.
 type ASVSFindingItem struct {
-	SourceModule string `json:"source_module"`
-	CheckID      string `json:"check_id"`
-	Path         string `json:"path"`
-	Severity     string `json:"severity"` // critical, high, medium, low
-	Verdict      string `json:"verdict"`
-	OWASPRef     string `json:"owasp_ref"`
-	Reason       string `json:"reason"`
-	EvidenceHash string `json:"evidence_hash,omitempty"`
+	SourceModule string  `json:"source_module"`
+	CheckID      string  `json:"check_id"`
+	Path         string  `json:"path"`
+	Severity     string  `json:"severity"` // critical, high, medium, low
+	Verdict      string  `json:"verdict"`
+	OWASPRef     string  `json:"owasp_ref"`
+	CWE          string  `json:"cwe,omitempty"`
+	CVSSv4Vector string  `json:"cvss_v4_vector,omitempty"`
+	CVSSv4Score  float64 `json:"cvss_v4_score,omitempty"`
+	Remediation  string  `json:"remediation,omitempty"`
+	CurlPoC      string  `json:"curl_poc,omitempty"`
+	Reason       string  `json:"reason"`
+	EvidenceHash string  `json:"evidence_hash,omitempty"`
 }
 
 // SaaSComplianceInput bundles optional sub-reports from Faz 1-3 validators into a unified compliance report.
@@ -101,6 +106,34 @@ func BuildSaaSComplianceReport(in SaaSComplianceInput) *SaaSComplianceReport {
 			sev = "medium"
 		}
 		item.Severity = sev
+		cls := ClassifyFinding(item.Verdict, item.OWASPRef, item.CheckID, sev)
+		if item.CWE == "" {
+			item.CWE = cls.CWE
+		}
+		if item.CVSSv4Vector == "" {
+			item.CVSSv4Vector = cls.CVSSv4Vector
+		}
+		if item.CVSSv4Score == 0 {
+			item.CVSSv4Score = cls.CVSSv4Score
+		}
+		if item.Remediation == "" {
+			item.Remediation = cls.Remediation
+		}
+		if item.CurlPoC == "" && item.Path != "" {
+			method := "GET"
+			if parts := strings.SplitN(item.CheckID, ":", 2); len(parts) == 2 {
+				cand := strings.ToUpper(strings.TrimSpace(parts[0]))
+				if cand == "GET" || cand == "POST" || cand == "PUT" || cand == "PATCH" || cand == "DELETE" {
+					method = cand
+				}
+			}
+			item.CurlPoC = BuildRedactedCurlPoC(HTTPPoCSpec{
+				Method:     method,
+				TargetHost: in.TargetHost,
+				TargetPort: in.TargetPort,
+				Path:       item.Path,
+			})
+		}
 		rep.SeverityCounts[sev]++
 		rep.FailedChecks++
 		rep.Findings = append(rep.Findings, item)
@@ -274,12 +307,25 @@ func RenderASVSMarkdown(rep *SaaSComplianceReport) string {
 	}
 
 	if len(rep.Findings) > 0 {
-		sb.WriteString("\n### Confirmed Findings (OWASP ASVS v4.0 / API Top 10)\n\n")
-		sb.WriteString("| Severity | Module | Path | Verdict | OWASP Ref | Reason |\n")
-		sb.WriteString("|---|---|---|---|---|---|\n")
+		sb.WriteString("\n### Confirmed Findings (OWASP ASVS v4.0 / CWE / CVSS v4.0)\n\n")
+		sb.WriteString("| Severity | CVSS v4 | CWE | Module | Path | Verdict | OWASP Ref | Reason |\n")
+		sb.WriteString("|---|---|---|---|---|---|---|---|\n")
 		for _, f := range rep.Findings {
-			fmt.Fprintf(&sb, "| %s | `%s` | `%s` | `%s` | `%s` | %s |\n",
-				strings.ToUpper(f.Severity), f.SourceModule, f.Path, f.Verdict, f.OWASPRef, strings.ReplaceAll(f.Reason, "|", "/"))
+			fmt.Fprintf(&sb, "| %s | `%.1f` | `%s` | `%s` | `%s` | `%s` | `%s` | %s |\n",
+				strings.ToUpper(f.Severity), f.CVSSv4Score, f.CWE, f.SourceModule, f.Path, f.Verdict, f.OWASPRef, strings.ReplaceAll(f.Reason, "|", "/"))
+		}
+		sb.WriteString("\n### Remediation & Redacted PoCs\n\n")
+		for i, f := range rep.Findings {
+			fmt.Fprintf(&sb, "#### %d. `%s` (`%s`, %s, CVSS v4.0 `%.1f`)\n", i+1, f.Verdict, f.Path, f.CWE, f.CVSSv4Score)
+			if f.CVSSv4Vector != "" {
+				fmt.Fprintf(&sb, "- **Vector:** `%s`\n", f.CVSSv4Vector)
+			}
+			if f.Remediation != "" {
+				fmt.Fprintf(&sb, "- **Remediation:** %s\n", f.Remediation)
+			}
+			if f.CurlPoC != "" {
+				fmt.Fprintf(&sb, "- **Redacted PoC:**\n```bash\n%s\n```\n", f.CurlPoC)
+			}
 		}
 	}
 	return sb.String()
