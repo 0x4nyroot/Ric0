@@ -1,0 +1,1000 @@
+package webprobe
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+//go:embed templates/http/*.yaml
+var embeddedHTTPTemplatesFS embed.FS
+
+// TemplateInfo carries metadata for a YAML HTTP vulnerability template.
+type TemplateInfo struct {
+	Name        string   `yaml:"name" json:"name"`
+	Author      string   `yaml:"author,omitempty" json:"author,omitempty"`
+	Severity    string   `yaml:"severity" json:"severity"` // critical, high, medium, low, info
+	Description string   `yaml:"description,omitempty" json:"description,omitempty"`
+	CWE         string   `yaml:"cwe,omitempty" json:"cwe,omitempty"`
+	OWASPRef    string   `yaml:"owasp_ref,omitempty" json:"owasp_ref,omitempty"`
+	Tags        []string `yaml:"tags,omitempty" json:"tags,omitempty"`
+	Remediation string   `yaml:"remediation,omitempty" json:"remediation,omitempty"`
+}
+
+// TemplateMatcher evaluates whether an HTTP response satisfies a vulnerability condition.
+type TemplateMatcher struct {
+	Type            string   `yaml:"type" json:"type"` // status, word, regex, dsl, oast_callback
+	Part            string   `yaml:"part,omitempty" json:"part,omitempty"` // body, header, all (default body)
+	Words           []string `yaml:"words,omitempty" json:"words,omitempty"`
+	Regex           []string `yaml:"regex,omitempty" json:"regex,omitempty"`
+	Status          []int    `yaml:"status,omitempty" json:"status,omitempty"`
+	DSL             []string `yaml:"dsl,omitempty" json:"dsl,omitempty"`
+	Condition       string   `yaml:"condition,omitempty" json:"condition,omitempty"` // or (default), and
+	CaseInsensitive bool     `yaml:"case-insensitive,omitempty" json:"case_insensitive,omitempty"`
+	Negative        bool     `yaml:"negative,omitempty" json:"negative,omitempty"`
+}
+
+// TemplateExtractor pulls dynamic values from responses into per-workflow template variables.
+type TemplateExtractor struct {
+	Name  string `yaml:"name" json:"name"`
+	Type  string `yaml:"type" json:"type"` // regex, json, kval
+	Part  string `yaml:"part,omitempty" json:"part,omitempty"`
+	Regex string `yaml:"regex,omitempty" json:"regex,omitempty"`
+	Group int    `yaml:"group,omitempty" json:"group,omitempty"`
+	JSON  string `yaml:"json,omitempty" json:"json,omitempty"`
+	KVal  string `yaml:"kval,omitempty" json:"kval,omitempty"`
+}
+
+// TemplateRequestStep defines one HTTP exchange inside a YAML template.
+type TemplateRequestStep struct {
+	Method           string              `yaml:"method,omitempty" json:"method,omitempty"`
+	Path             []string            `yaml:"path,omitempty" json:"path,omitempty"`
+	Headers          map[string]string   `yaml:"headers,omitempty" json:"headers,omitempty"`
+	Body             string              `yaml:"body,omitempty" json:"body,omitempty"`
+	Raw              []string            `yaml:"raw,omitempty" json:"raw,omitempty"`
+	Redirects        bool                `yaml:"redirects,omitempty" json:"redirects,omitempty"`
+	MaxRedirects     int                 `yaml:"max-redirects,omitempty" json:"max_redirects,omitempty"`
+	StopAtFirstMatch bool                `yaml:"stop-at-first-match,omitempty" json:"stop_at_first_match,omitempty"`
+	MatchersCond     string              `yaml:"matchers-condition,omitempty" json:"matchers_condition,omitempty"` // and (default), or
+	Matchers         []TemplateMatcher   `yaml:"matchers,omitempty" json:"matchers,omitempty"`
+	Extractors       []TemplateExtractor `yaml:"extractors,omitempty" json:"extractors,omitempty"`
+}
+
+// HTTPWorkflowTemplate mirrors Nuclei-style YAML template semantics natively in Ric0.
+type HTTPWorkflowTemplate struct {
+	ID       string                `yaml:"id" json:"id"`
+	Info     TemplateInfo          `yaml:"info" json:"info"`
+	Requests []TemplateRequestStep `yaml:"requests,omitempty" json:"requests,omitempty"`
+	HTTP     []TemplateRequestStep `yaml:"http,omitempty" json:"http,omitempty"`
+}
+
+func (t HTTPWorkflowTemplate) effectiveSteps() []TemplateRequestStep {
+	if len(t.HTTP) > 0 {
+		return t.HTTP
+	}
+	return t.Requests
+}
+
+// OASTCallbackChecker verifies whether an injected out-of-band nonce received an interaction.
+type OASTCallbackChecker func(ctx context.Context, nonce string) (bool, string)
+
+// TemplateScanOptions configures YAML template execution against an HTTP/S target.
+type TemplateScanOptions struct {
+	TargetHost        string                                                            `json:"target_host"`
+	TargetPort        int                                                               `json:"target_port"`
+	UseTLS            bool                                                              `json:"use_tls"`
+	StrictTLS         bool                                                              `json:"strict_tls,omitempty"`
+	CACertPEM         string                                                            `json:"ca_cert_pem,omitempty"`
+	EnableHTTP2       *bool                                                             `json:"enable_http2,omitempty"`
+	TimeoutSec        int                                                               `json:"timeout_seconds,omitempty"`
+	Concurrency       int                                                               `json:"concurrency,omitempty"`
+	Tags              []string                                                          `json:"tags,omitempty"`
+	TemplateIDs       []string                                                          `json:"template_ids,omitempty"`
+	TemplateDirs      []string                                                          `json:"template_dirs,omitempty"`
+	InlineTemplates   []string                                                          `json:"inline_templates,omitempty"`
+	UseEmbedded       *bool                                                             `json:"use_embedded,omitempty"`
+	OASTBaseDomain    string                                                            `json:"oast_base_domain,omitempty"`
+	OASTChecker       OASTCallbackChecker                                               `json:"-"`
+	Profiles          []AuthProfile                                                     `json:"profiles,omitempty"`
+	ProfileName       string                                                            `json:"profile_name,omitempty"`
+	DegradationPolicy *DegradationPolicy                                                `json:"degradation_policy,omitempty"`
+	DialContext       func(ctx context.Context, network, addr string) (net.Conn, error) `json:"-"`
+}
+
+// TemplateFinding represents one matched vulnerability/misconfiguration from a YAML template.
+type TemplateFinding struct {
+	TemplateID   string            `json:"template_id"`
+	Name         string            `json:"name"`
+	Severity     string            `json:"severity"`
+	CWE          string            `json:"cwe,omitempty"`
+	OWASPRef     string            `json:"owasp_ref,omitempty"`
+	CVSSv4Vector string            `json:"cvss_v4_vector,omitempty"`
+	CVSSv4Score  float64           `json:"cvss_v4_score,omitempty"`
+	MatchedURL   string            `json:"matched_url"`
+	Method       string            `json:"method"`
+	HTTPStatus   int               `json:"http_status"`
+	Extracted    map[string]string `json:"extracted,omitempty"`
+	Evidence     string            `json:"evidence"`
+	Remediation  string            `json:"remediation,omitempty"`
+	CurlPoC      string            `json:"curl_poc,omitempty"`
+	BodySHA256   string            `json:"body_sha256,omitempty"`
+}
+
+// TemplateScanReport summarizes YAML template scanning execution.
+type TemplateScanReport struct {
+	GeneratedAt       string             `json:"generated_at"`
+	TargetHost        string             `json:"target_host"`
+	TargetPort        int                `json:"target_port"`
+	UseTLS            bool               `json:"use_tls"`
+	TemplatesLoaded   int                `json:"templates_loaded"`
+	TemplatesExecuted int                `json:"templates_executed"`
+	RequestsSent      int                `json:"requests_sent"`
+	FindingsCount     int                `json:"findings_count"`
+	Findings          []TemplateFinding  `json:"findings"`
+	OverallVerdict    string             `json:"overall_verdict"`
+	DegradationReport *DegradationReport `json:"degradation_report,omitempty"`
+	DurationMs        int64              `json:"duration_ms"`
+}
+
+// ParseHTTPWorkflowTemplates parses a single YAML document or multi-document YAML stream.
+func ParseHTTPWorkflowTemplates(raw []byte) ([]HTTPWorkflowTemplate, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	var out []HTTPWorkflowTemplate
+	for {
+		var tpl HTTPWorkflowTemplate
+		err := dec.Decode(&tpl)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("parse YAML template: %w", err)
+		}
+		if strings.TrimSpace(tpl.ID) == "" {
+			continue
+		}
+		if len(tpl.effectiveSteps()) == 0 {
+			return nil, fmt.Errorf("template %q defines no requests/http steps", tpl.ID)
+		}
+		out = append(out, tpl)
+	}
+	return out, nil
+}
+
+// LoadEmbeddedHTTPTemplates loads all built-in HTTP YAML templates bundled via go:embed.
+func LoadEmbeddedHTTPTemplates() ([]HTTPWorkflowTemplate, error) {
+	entries, err := embeddedHTTPTemplatesFS.ReadDir("templates/http")
+	if err != nil {
+		return nil, fmt.Errorf("read embedded templates: %w", err)
+	}
+	var all []HTTPWorkflowTemplate
+	for _, e := range entries {
+		if e.IsDir() || (!strings.HasSuffix(e.Name(), ".yaml") && !strings.HasSuffix(e.Name(), ".yml")) {
+			continue
+		}
+		b, rErr := embeddedHTTPTemplatesFS.ReadFile("templates/http/" + e.Name())
+		if rErr != nil {
+			return nil, rErr
+		}
+		parsed, pErr := ParseHTTPWorkflowTemplates(b)
+		if pErr != nil {
+			return nil, fmt.Errorf("%s: %w", e.Name(), pErr)
+		}
+		all = append(all, parsed...)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].ID < all[j].ID })
+	return all, nil
+}
+
+// LoadHTTPTemplatesFromDir reads all .yaml/.yml templates recursively from a local directory.
+func LoadHTTPTemplatesFromDir(dir string) ([]HTTPWorkflowTemplate, error) {
+	var all []HTTPWorkflowTemplate
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, wErr error) error {
+		if wErr != nil {
+			return wErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".yaml") && !strings.HasSuffix(d.Name(), ".yml") {
+			return nil
+		}
+		b, rErr := os.ReadFile(p)
+		if rErr != nil {
+			return rErr
+		}
+		parsed, pErr := ParseHTTPWorkflowTemplates(b)
+		if pErr != nil {
+			return fmt.Errorf("%s: %w", p, pErr)
+		}
+		all = append(all, parsed...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return all, nil
+}
+
+// ExecuteTemplateScan runs filtered embedded, disk, and inline YAML templates against the target.
+func ExecuteTemplateScan(ctx context.Context, opts TemplateScanOptions) (*TemplateScanReport, error) {
+	start := time.Now()
+	normHost, err := ValidateAndNormalizeTargetHost(opts.TargetHost)
+	if err != nil {
+		return nil, err
+	}
+	port := opts.TargetPort
+	if port <= 0 {
+		if opts.UseTLS {
+			port = 443
+		} else {
+			port = 80
+		}
+	}
+	if port < 1 || port > 65535 {
+		return nil, fmt.Errorf("target_port must be between 1 and 65535")
+	}
+	if port == 5432 {
+		return nil, fmt.Errorf("SCOPE_VIOLATION: port 5432 is prohibited")
+	}
+
+	var mgr *AuthProfileManager
+	if len(opts.Profiles) > 0 {
+		mgr, err = NewAuthProfileManager(opts.Profiles)
+		if err != nil {
+			return nil, err
+		}
+		defer mgr.Zeroize()
+	}
+
+	timeout := opts.TimeoutSec
+	if timeout <= 0 || timeout > 60 {
+		timeout = 10
+	}
+	enableHTTP2 := true
+	if opts.EnableHTTP2 != nil {
+		enableHTTP2 = *opts.EnableHTTP2
+	}
+	client, err := NewWebProbeHTTPClientWithTLS(
+		time.Duration(timeout)*time.Second,
+		enableHTTP2,
+		opts.DialContext,
+		&TLSClientOptions{
+			ServerName: normHost,
+			StrictTLS:  opts.StrictTLS,
+			CACertPEM:  opts.CACertPEM,
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	// Load templates from requested sources.
+	useEmbedded := true
+	if opts.UseEmbedded != nil {
+		useEmbedded = *opts.UseEmbedded
+	}
+	byID := make(map[string]HTTPWorkflowTemplate)
+	if useEmbedded {
+		emb, eErr := LoadEmbeddedHTTPTemplates()
+		if eErr != nil {
+			return nil, eErr
+		}
+		for _, t := range emb {
+			byID[t.ID] = t
+		}
+	}
+	for _, dir := range opts.TemplateDirs {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		loaded, lErr := LoadHTTPTemplatesFromDir(dir)
+		if lErr != nil {
+			return nil, lErr
+		}
+		for _, t := range loaded {
+			byID[t.ID] = t
+		}
+	}
+	for _, rawYAML := range opts.InlineTemplates {
+		if strings.TrimSpace(rawYAML) == "" {
+			continue
+		}
+		parsed, pErr := ParseHTTPWorkflowTemplates([]byte(rawYAML))
+		if pErr != nil {
+			return nil, pErr
+		}
+		for _, t := range parsed {
+			byID[t.ID] = t
+		}
+	}
+
+	idFilter := toLowerSet(opts.TemplateIDs)
+	tagFilter := toLowerSet(opts.Tags)
+	var templates []HTTPWorkflowTemplate
+	for _, t := range byID {
+		if len(idFilter) > 0 && !idFilter[strings.ToLower(t.ID)] {
+			continue
+		}
+		if len(tagFilter) > 0 && !hasAnyTag(t.Info.Tags, tagFilter) {
+			continue
+		}
+		templates = append(templates, t)
+	}
+	sort.Slice(templates, func(i, j int) bool { return templates[i].ID < templates[j].ID })
+
+	scheme := "http"
+	if opts.UseTLS {
+		scheme = "https"
+	}
+	baseURL := fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(normHost, fmt.Sprintf("%d", port)))
+	oastDomain := strings.TrimSpace(opts.OASTBaseDomain)
+	if oastDomain == "" {
+		oastDomain = "oast.rico.local"
+	}
+
+	concurrency := opts.Concurrency
+	if concurrency <= 0 {
+		concurrency = 8
+	}
+	if concurrency > 32 {
+		concurrency = 32
+	}
+
+	guard := NewDegradationGuard(opts.DegradationPolicy)
+	report := &TemplateScanReport{
+		GeneratedAt:     time.Now().UTC().Format(time.RFC3339),
+		TargetHost:      normHost,
+		TargetPort:      port,
+		UseTLS:          opts.UseTLS,
+		TemplatesLoaded: len(templates),
+		Findings:        make([]TemplateFinding, 0),
+	}
+
+	var mu sync.Mutex
+	jobCh := make(chan HTTPWorkflowTemplate, len(templates))
+	for _, tpl := range templates {
+		jobCh <- tpl
+	}
+	close(jobCh)
+
+	var wg sync.WaitGroup
+	for w := 0; w < concurrency; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for tpl := range jobCh {
+				if ctx.Err() != nil || guard.Tripped() {
+					return
+				}
+				found, reqsSent := runSingleTemplate(ctx, client, mgr, opts.ProfileName, baseURL, scheme, normHost, port, oastDomain, opts.OASTChecker, guard, tpl)
+				mu.Lock()
+				report.TemplatesExecuted++
+				report.RequestsSent += reqsSent
+				report.Findings = append(report.Findings, found...)
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+
+	// Calibrate Soft-404 catch-all filtering on unmatched-path word false positives if needed,
+	// preserving deterministic order in final findings.
+	sort.Slice(report.Findings, func(i, j int) bool {
+		if report.Findings[i].TemplateID != report.Findings[j].TemplateID {
+			return report.Findings[i].TemplateID < report.Findings[j].TemplateID
+		}
+		return report.Findings[i].MatchedURL < report.Findings[j].MatchedURL
+	})
+	report.FindingsCount = len(report.Findings)
+	deg := guard.Report()
+	report.DegradationReport = deg
+	if deg != nil && deg.Triggered {
+		report.OverallVerdict = "ABORTED_TARGET_DEGRADED"
+	} else if report.FindingsCount > 0 {
+		report.OverallVerdict = "VULNERABILITIES_OR_EXPOSURES_DETECTED"
+	} else {
+		report.OverallVerdict = "NO_TEMPLATE_MATCHES_CLEAN"
+	}
+	report.DurationMs = time.Since(start).Milliseconds()
+	return report, nil
+}
+
+func runSingleTemplate(
+	ctx context.Context,
+	client *http.Client,
+	mgr *AuthProfileManager,
+	profileName string,
+	baseURL, scheme, host string,
+	port int,
+	oastDomain string,
+	oastChecker OASTCallbackChecker,
+	guard *DegradationGuard,
+	tpl HTTPWorkflowTemplate,
+) ([]TemplateFinding, int) {
+	nonce := randomHexNonce(6)
+	vars := map[string]string{
+		"BaseURL":  baseURL,
+		"Hostname": host,
+		"Port":     strconv.Itoa(port),
+		"OAST":     nonce + "." + oastDomain,
+		"OASTHTTP": "http://" + nonce + "." + oastDomain + "/oast/" + nonce,
+		"RandInt":  strconv.Itoa(int(time.Now().UnixNano() % 100000)),
+	}
+
+	var findings []TemplateFinding
+	sent := 0
+
+	for _, step := range tpl.effectiveSteps() {
+		if ctx.Err() != nil || guard.Tripped() {
+			break
+		}
+		reqs, err := expandStepRequests(step, baseURL, vars)
+		if err != nil {
+			continue
+		}
+		stepMatched := false
+		for _, spec := range reqs {
+			if ctx.Err() != nil || guard.Tripped() {
+				break
+			}
+			execClient := client
+			if !step.Redirects {
+				execClient = cloneClientNoRedirects(client)
+			}
+			req, rErr := http.NewRequestWithContext(ctx, spec.method, spec.fullURL, spec.bodyReader())
+			if rErr != nil {
+				continue
+			}
+			req.Header.Set("User-Agent", "Ric0-TemplateEngine/1.0")
+			for k, v := range spec.headers {
+				if strings.EqualFold(k, "Host") {
+					req.Host = v
+				} else {
+					req.Header.Set(k, v)
+				}
+			}
+			if mgr != nil && profileName != "" {
+				_ = mgr.ApplyToRequest(ctx, profileName, req, client, baseURL)
+			}
+
+			t0 := time.Now()
+			resp, dErr := execClient.Do(req)
+			latMs := time.Since(t0).Milliseconds()
+			sent++
+			if dErr != nil {
+				guard.Observe(0, latMs, dErr)
+				continue
+			}
+			bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, MaxDiffBodySize))
+			_ = resp.Body.Close()
+			guard.Observe(resp.StatusCode, latMs, nil)
+
+			hdrText := flattenHeaderString(resp.Header)
+			bodyStr := string(bodyBytes)
+
+			extracted := applyExtractors(step.Extractors, resp.StatusCode, hdrText, bodyStr)
+			for k, v := range extracted {
+				vars[k] = v
+			}
+
+			oastHit := false
+			oastSummary := ""
+			if usesOASTMatcher(step.Matchers) && oastChecker != nil {
+				oastHit, oastSummary = oastChecker(ctx, nonce)
+			}
+
+			if len(step.Matchers) == 0 {
+				continue
+			}
+			matched, evDetail := evaluateTemplateMatchers(step.Matchers, step.MatchersCond, resp.StatusCode, hdrText, bodyStr, oastHit, oastSummary)
+			if matched {
+				sum := sha256.Sum256(bodyBytes)
+				cls := ClassifyFinding(tpl.ID, "", tpl.Info.CWE, tpl.Info.Severity)
+				pocCurl := BuildRedactedCurlPoC(HTTPPoCSpec{
+					Method:      spec.method,
+					Scheme:      scheme,
+					TargetHost:  host,
+					TargetPort:  port,
+					Path:        spec.reqPath,
+					Headers:     spec.headers,
+					ContentType: spec.headers["Content-Type"],
+					Body:        spec.body,
+				})
+				findings = append(findings, TemplateFinding{
+					TemplateID:   tpl.ID,
+					Name:         tpl.Info.Name,
+					Severity:     tpl.Info.Severity,
+					CWE:          tpl.Info.CWE,
+					OWASPRef:     tpl.Info.OWASPRef,
+					CVSSv4Vector: cls.CVSSv4Vector,
+					CVSSv4Score:  cls.CVSSv4Score,
+					MatchedURL:   spec.fullURL,
+					Method:       spec.method,
+					HTTPStatus:   resp.StatusCode,
+					Extracted:    extracted,
+					Evidence:     evDetail,
+					Remediation:  tpl.Info.Remediation,
+					CurlPoC:      pocCurl,
+					BodySHA256:   hex.EncodeToString(sum[:]),
+				})
+				stepMatched = true
+				if step.StopAtFirstMatch {
+					break
+				}
+			}
+		}
+		if stepMatched && step.StopAtFirstMatch {
+			break
+		}
+	}
+
+	return findings, sent
+}
+
+type expandedHTTPReq struct {
+	method  string
+	reqPath string
+	fullURL string
+	headers map[string]string
+	body    string
+}
+
+func (e expandedHTTPReq) bodyReader() io.Reader {
+	if e.body == "" {
+		return nil
+	}
+	return strings.NewReader(e.body)
+}
+
+func expandStepRequests(step TemplateRequestStep, baseURL string, vars map[string]string) ([]expandedHTTPReq, error) {
+	var out []expandedHTTPReq
+	for _, rawText := range step.Raw {
+		parsed, err := parseRawHTTPRequest(rawText, baseURL, vars)
+		if err == nil {
+			out = append(out, parsed)
+		}
+	}
+	method := strings.ToUpper(strings.TrimSpace(step.Method))
+	if method == "" {
+		method = http.MethodGet
+	}
+	for _, rawPath := range step.Path {
+		p := substituteTemplateVars(rawPath, vars)
+		fullURL := p
+		reqPath := p
+		if strings.HasPrefix(p, baseURL) {
+			reqPath = strings.TrimPrefix(p, baseURL)
+			if reqPath == "" {
+				reqPath = "/"
+			}
+		} else if strings.HasPrefix(p, "/") {
+			fullURL = baseURL + p
+		} else {
+			reqPath = "/" + p
+			fullURL = baseURL + reqPath
+		}
+		hdrs := make(map[string]string, len(step.Headers))
+		for k, v := range step.Headers {
+			hdrs[k] = substituteTemplateVars(v, vars)
+		}
+		out = append(out, expandedHTTPReq{
+			method:  method,
+			reqPath: reqPath,
+			fullURL: fullURL,
+			headers: hdrs,
+			body:    substituteTemplateVars(step.Body, vars),
+		})
+	}
+	return out, nil
+}
+
+func parseRawHTTPRequest(raw, baseURL string, vars map[string]string) (expandedHTTPReq, error) {
+	sub := substituteTemplateVars(strings.ReplaceAll(raw, "\r\n", "\n"), vars)
+	parts := strings.SplitN(sub, "\n\n", 2)
+	headLines := strings.Split(parts[0], "\n")
+	if len(headLines) == 0 {
+		return expandedHTTPReq{}, fmt.Errorf("empty raw request")
+	}
+	first := strings.Fields(strings.TrimSpace(headLines[0]))
+	if len(first) < 2 {
+		return expandedHTTPReq{}, fmt.Errorf("invalid raw request line: %q", headLines[0])
+	}
+	method := strings.ToUpper(first[0])
+	reqPath := first[1]
+	if !strings.HasPrefix(reqPath, "/") {
+		reqPath = "/" + reqPath
+	}
+	hdrs := make(map[string]string)
+	for _, line := range headLines[1:] {
+		idx := strings.Index(line, ":")
+		if idx <= 0 {
+			continue
+		}
+		hdrs[strings.TrimSpace(line[:idx])] = strings.TrimSpace(line[idx+1:])
+	}
+	body := ""
+	if len(parts) == 2 {
+		body = parts[1]
+	}
+	return expandedHTTPReq{
+		method:  method,
+		reqPath: reqPath,
+		fullURL: baseURL + reqPath,
+		headers: hdrs,
+		body:    body,
+	}, nil
+}
+
+func substituteTemplateVars(in string, vars map[string]string) string {
+	out := in
+	for k, v := range vars {
+		out = strings.ReplaceAll(out, "{{"+k+"}}", v)
+	}
+	return out
+}
+
+func applyExtractors(extractors []TemplateExtractor, status int, hdrText, body string) map[string]string {
+	if len(extractors) == 0 {
+		return nil
+	}
+	res := make(map[string]string)
+	for _, ext := range extractors {
+		name := strings.TrimSpace(ext.Name)
+		if name == "" {
+			continue
+		}
+		hay := selectPart(ext.Part, hdrText, body)
+		switch strings.ToLower(strings.TrimSpace(ext.Type)) {
+		case "regex":
+			if ext.Regex == "" {
+				continue
+			}
+			re, err := regexp.Compile(ext.Regex)
+			if err != nil {
+				continue
+			}
+			m := re.FindStringSubmatch(hay)
+			grp := ext.Group
+			if grp < 0 || grp >= len(m) {
+				grp = 0
+			}
+			if len(m) > grp && m[grp] != "" {
+				res[name] = m[grp]
+			}
+		case "json":
+			var doc any
+			if err := json.Unmarshal([]byte(body), &doc); err != nil {
+				continue
+			}
+			if val, ok := lookupJSONDotPath(doc, ext.JSON); ok && val != "" {
+				res[name] = val
+			}
+		case "kval":
+			for _, line := range strings.Split(hdrText, "\n") {
+				idx := strings.Index(line, ":")
+				if idx <= 0 {
+					continue
+				}
+				if strings.EqualFold(strings.TrimSpace(line[:idx]), strings.TrimSpace(ext.KVal)) {
+					res[name] = strings.TrimSpace(line[idx+1:])
+					break
+				}
+			}
+		}
+	}
+	if len(res) == 0 {
+		return nil
+	}
+	_ = status
+	return res
+}
+
+func lookupJSONDotPath(doc any, dotPath string) (string, bool) {
+	cur := doc
+	for _, seg := range strings.Split(strings.TrimSpace(dotPath), ".") {
+		if seg == "" {
+			continue
+		}
+		switch typed := cur.(type) {
+		case map[string]any:
+			nxt, ok := typed[seg]
+			if !ok {
+				return "", false
+			}
+			cur = nxt
+		case []any:
+			idx, err := strconv.Atoi(seg)
+			if err != nil || idx < 0 || idx >= len(typed) {
+				return "", false
+			}
+			cur = typed[idx]
+		default:
+			return "", false
+		}
+	}
+	switch v := cur.(type) {
+	case string:
+		return v, true
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64), true
+	case bool:
+		return strconv.FormatBool(v), true
+	default:
+		b, err := json.Marshal(v)
+		if err != nil {
+			return "", false
+		}
+		return string(b), true
+	}
+}
+
+func evaluateTemplateMatchers(
+	matchers []TemplateMatcher,
+	outerCond string,
+	status int,
+	hdrText, body string,
+	oastHit bool,
+	oastSummary string,
+) (bool, string) {
+	condAnd := !strings.EqualFold(strings.TrimSpace(outerCond), "or")
+	var matchedNotes []string
+	allMatched := true
+	anyMatched := false
+
+	for _, m := range matchers {
+		ok, note := evalSingleMatcher(m, status, hdrText, body, oastHit, oastSummary)
+		if m.Negative {
+			ok = !ok
+			if ok {
+				note = "negative(" + note + ")"
+			}
+		}
+		if ok {
+			anyMatched = true
+			matchedNotes = append(matchedNotes, note)
+		} else {
+			allMatched = false
+		}
+	}
+	if (condAnd && allMatched) || (!condAnd && anyMatched) {
+		return true, strings.Join(matchedNotes, "; ")
+	}
+	return false, ""
+}
+
+func evalSingleMatcher(m TemplateMatcher, status int, hdrText, body string, oastHit bool, oastSummary string) (bool, string) {
+	part := selectPart(m.Part, hdrText, body)
+	andMode := strings.EqualFold(strings.TrimSpace(m.Condition), "and")
+
+	switch strings.ToLower(strings.TrimSpace(m.Type)) {
+	case "status":
+		for _, code := range m.Status {
+			if status == code {
+				return true, fmt.Sprintf("status=%d", status)
+			}
+		}
+		return false, "status"
+
+	case "word":
+		if len(m.Words) == 0 {
+			return false, "word"
+		}
+		hay := part
+		if m.CaseInsensitive {
+			hay = strings.ToLower(part)
+		}
+		var hits []string
+		for _, w := range m.Words {
+			needle := w
+			if m.CaseInsensitive {
+				needle = strings.ToLower(w)
+			}
+			if needle != "" && strings.Contains(hay, needle) {
+				hits = append(hits, w)
+			}
+		}
+		if (andMode && len(hits) == len(m.Words)) || (!andMode && len(hits) > 0) {
+			return true, fmt.Sprintf("word=%v", hits[0])
+		}
+		return false, "word"
+
+	case "regex":
+		if len(m.Regex) == 0 {
+			return false, "regex"
+		}
+		var matched []string
+		for _, pat := range m.Regex {
+			if m.CaseInsensitive && !strings.HasPrefix(pat, "(?i)") {
+				pat = "(?i)" + pat
+			}
+			re, err := regexp.Compile(pat)
+			if err != nil {
+				continue
+			}
+			if loc := re.FindString(part); loc != "" {
+				if len(loc) > 80 {
+					loc = loc[:80]
+				}
+				matched = append(matched, loc)
+			}
+		}
+		if (andMode && len(matched) == len(m.Regex)) || (!andMode && len(matched) > 0) {
+			return true, fmt.Sprintf("regex=%q", matched[0])
+		}
+		return false, "regex"
+
+	case "dsl":
+		if len(m.DSL) == 0 {
+			return false, "dsl"
+		}
+		hits := 0
+		for _, expr := range m.DSL {
+			if evalSimpleDSL(expr, status, hdrText, body) {
+				hits++
+			}
+		}
+		if (andMode && hits == len(m.DSL)) || (!andMode && hits > 0) {
+			return true, fmt.Sprintf("dsl=%s", m.DSL[0])
+		}
+		return false, "dsl"
+
+	case "oast_callback":
+		if oastHit {
+			return true, "oast=" + oastSummary
+		}
+		return false, "oast_callback"
+	}
+	return false, m.Type
+}
+
+func evalSimpleDSL(expr string, status int, hdrText, body string) bool {
+	orClauses := strings.Split(expr, "||")
+	for _, orClause := range orClauses {
+		andTerms := strings.Split(orClause, "&&")
+		andOK := true
+		for _, term := range andTerms {
+			if !evalDSLAtom(strings.TrimSpace(term), status, hdrText, body) {
+				andOK = false
+				break
+			}
+		}
+		if andOK {
+			return true
+		}
+	}
+	return false
+}
+
+func evalDSLAtom(atom string, status int, hdrText, body string) bool {
+	neg := false
+	if strings.HasPrefix(atom, "!") {
+		neg = true
+		atom = strings.TrimSpace(atom[1:])
+	}
+	res := false
+	switch {
+	case strings.HasPrefix(atom, "status_code=="), strings.HasPrefix(atom, "status_code =="):
+		rhs := strings.TrimSpace(strings.SplitN(atom, "==", 2)[1])
+		code, err := strconv.Atoi(rhs)
+		res = err == nil && status == code
+	case strings.HasPrefix(atom, "status_code!="), strings.HasPrefix(atom, "status_code !="):
+		rhs := strings.TrimSpace(strings.SplitN(atom, "!=", 2)[1])
+		code, err := strconv.Atoi(rhs)
+		res = err == nil && status != code
+	case strings.HasPrefix(atom, "contains(") && strings.HasSuffix(atom, ")"):
+		inner := atom[len("contains(") : len(atom)-1]
+		args := strings.SplitN(inner, ",", 2)
+		if len(args) == 2 {
+			target := strings.TrimSpace(args[0])
+			needle := strings.Trim(strings.TrimSpace(args[1]), "'\"")
+			hay := body
+			if strings.EqualFold(target, "header") || strings.EqualFold(target, "all_headers") {
+				hay = hdrText
+			} else if strings.EqualFold(target, "all") {
+				hay = hdrText + "\r\n\r\n" + body
+			}
+			res = strings.Contains(hay, needle)
+		}
+	case strings.HasPrefix(atom, "len(body)>"), strings.HasPrefix(atom, "len(body) >"):
+		rhs := strings.TrimSpace(strings.SplitN(atom, ">", 2)[1])
+		n, err := strconv.Atoi(rhs)
+		res = err == nil && len(body) > n
+	}
+	if neg {
+		return !res
+	}
+	return res
+}
+
+func selectPart(part, hdrText, body string) string {
+	switch strings.ToLower(strings.TrimSpace(part)) {
+	case "header", "headers":
+		return hdrText
+	case "all":
+		return hdrText + "\r\n\r\n" + body
+	default:
+		return body
+	}
+}
+
+func flattenHeaderString(h http.Header) string {
+	keys := make([]string, 0, len(h))
+	for k := range h {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		for _, v := range h[k] {
+			b.WriteString(k)
+			b.WriteString(": ")
+			b.WriteString(v)
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
+func usesOASTMatcher(matchers []TemplateMatcher) bool {
+	for _, m := range matchers {
+		if strings.EqualFold(strings.TrimSpace(m.Type), "oast_callback") {
+			return true
+		}
+	}
+	return false
+}
+
+func cloneClientNoRedirects(base *http.Client) *http.Client {
+	cp := *base
+	cp.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &cp
+}
+
+func toLowerSet(items []string) map[string]bool {
+	out := make(map[string]bool)
+	for _, x := range items {
+		t := strings.ToLower(strings.TrimSpace(x))
+		if t != "" {
+			out[t] = true
+		}
+	}
+	return out
+}
+
+func hasAnyTag(tags []string, filter map[string]bool) bool {
+	for _, tg := range tags {
+		if filter[strings.ToLower(strings.TrimSpace(tg))] {
+			return true
+		}
+	}
+	return false
+}
+
+func randomHexNonce(nBytes int) string {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}

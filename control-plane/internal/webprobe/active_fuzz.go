@@ -32,6 +32,7 @@ type ActiveFuzzOptions struct {
 	ParamName         string                                                            `json:"param_name"`
 	BaselineValue     string                                                            `json:"baseline_value,omitempty"`
 	Vectors           []string                                                          `json:"vectors,omitempty"` // sqli_diff, xss_reflection, ssti_eval, path_traversal, open_redirect, cmd_timing
+	AdaptiveWAFTamper bool                                                              `json:"adaptive_waf_tamper,omitempty"`
 	Profiles          []AuthProfile                                                     `json:"profiles,omitempty"`
 	ProfileName       string                                                            `json:"profile_name,omitempty"`
 	DegradationPolicy *DegradationPolicy                                                `json:"degradation_policy,omitempty"`
@@ -117,20 +118,22 @@ func ExecuteActiveFuzzAudit(ctx context.Context, opts ActiveFuzzOptions) (*Activ
 	if loc == "" {
 		loc = "query"
 	}
-	if loc != "query" && loc != "json_body" && loc != "header" {
+	if !IsValidParamLocation(loc) {
 		return nil, fmt.Errorf("unsupported param_location %q", opts.ParamLocation)
 	}
 	method := strings.ToUpper(strings.TrimSpace(opts.Method))
 	if method == "" {
-		if loc == "json_body" {
+		if loc == "json_body" || loc == "form" || loc == "multipart" || loc == "graphql_vars" {
 			method = http.MethodPost
 		} else {
 			method = http.MethodGet
 		}
 	}
 	ct := strings.TrimSpace(opts.ContentType)
-	if ct == "" && loc == "json_body" {
+	if ct == "" && (loc == "json_body" || loc == "graphql_vars") {
 		ct = "application/json"
+	} else if ct == "" && loc == "form" {
+		ct = "application/x-www-form-urlencoded"
 	}
 	baseVal := opts.BaselineValue
 	if baseVal == "" {
@@ -209,7 +212,7 @@ func ExecuteActiveFuzzAudit(ctx context.Context, opts ActiveFuzzOptions) (*Activ
 		if guard.Tripped() {
 			return nil, fmt.Errorf("degradation guard tripped")
 		}
-		pocPath, reqHdrs, pocBody, bErr := buildDiffRequest(reqPath, loc, paramName, val, opts.BaseBody, ct)
+		pocPath, reqHdrs, pocBody, bErr := InjectParamAtLocation(reqPath, loc, paramName, val, opts.BaseBody, ct)
 		if bErr != nil {
 			return nil, bErr
 		}
@@ -349,6 +352,21 @@ func ExecuteActiveFuzzAudit(ctx context.Context, opts ActiveFuzzOptions) (*Activ
 						"UNHANDLED_SQL_SYNTAX_5XX", "MEDIUM", "CWE-89",
 						fmt.Sprintf("Quote probe caused HTTP %d vs baseline HTTP %d", errResp.status, base.status),
 						"Use parameterized queries and handle malformed input with 400/422.")
+				} else if opts.AdaptiveWAFTamper && IsWAFBlockStatus(errResp.status, string(errResp.body)) {
+					for _, tv := range GenerateTamperPayloads(baseVal+"' OR 1=1--", "sqli", "double_url", "unicode_json", "sql_inline_comment") {
+						if guard.Tripped() {
+							break
+						}
+						if tResp, tErr := execVariant(tv.Payload); tErr == nil && tResp.status >= 200 && tResp.status < 300 && !IsWAFBlockStatus(tResp.status, string(tResp.body)) {
+							if len(detectDiagnosticLeaks(tResp.body)) > len(baseLeaks) || strings.Contains(string(tResp.body), "RIC0") {
+								addFinding("sqli_diff", "waf_bypass_"+tv.Technique, tResp,
+									"WAF_BYPASS_SQLI_CONFIRMED", "CRITICAL", "CWE-89",
+									fmt.Sprintf("WAF blocked raw probe (HTTP %d), bypassed via %s", errResp.status, tv.Technique),
+									"Deploy parameterized queries at application tier; do not rely solely on WAF signatures.")
+								break
+							}
+						}
+					}
 				}
 			}
 		}
@@ -404,6 +422,19 @@ func ExecuteActiveFuzzAudit(ctx context.Context, opts ActiveFuzzOptions) (*Activ
 					"REFLECTED_XSS_CANARY_CONFIRMED", "HIGH", "CWE-79",
 					fmt.Sprintf("Unencoded canary %q reflected in %q response", canary, ctResp),
 					"Apply context-aware HTML/attribute output encoding, set X-Content-Type-Options: nosniff, and enforce strict CSP.")
+			}
+		} else if xErr == nil && opts.AdaptiveWAFTamper && IsWAFBlockStatus(xResp.status, string(xResp.body)) {
+			for _, tv := range GenerateTamperPayloads(canary, "xss", "double_url", "case_ws_mix") {
+				if guard.Tripped() {
+					break
+				}
+				if tResp, tErr := execVariant(tv.Payload); tErr == nil && tResp.status >= 200 && tResp.status < 300 && strings.Contains(string(tResp.body), "ricoXss") {
+					addFinding("xss_reflection", "waf_bypass_"+tv.Technique, tResp,
+						"WAF_BYPASS_XSS_CONFIRMED", "HIGH", "CWE-79",
+						fmt.Sprintf("WAF blocked raw XSS canary (HTTP %d), bypassed via %s", xResp.status, tv.Technique),
+						"Enforce context-aware output encoding and strict CSP.")
+					break
+				}
 			}
 		}
 	}
