@@ -79,8 +79,9 @@ static int probe_cloud_033_gcp_secret_manager_accessor_execute(rico_probe_ctx_t 
             if (hrc == RICO_PROBE_OK && resp.connection_success) {
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
+                    static const char *const k_real_markers[] = { "\"Effect\":\"Allow\"", "\"Principal\":\"*\"", "\"Action\":\"*\"", "\"SecretString\"", "\"value\":", "\"enabledForDeployment\":true" };
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"gcp_secret_project_wide_accessor\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"gcp_secret_project_wide_accessor\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && !rico_v4_is_echo_mirror(resp.resp_buf) && rico_v4_body_contains_any_ci(resp.resp_buf, k_real_markers, 6U)))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.99;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {
