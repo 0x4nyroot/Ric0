@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"net"
@@ -44,6 +45,7 @@ type AuthProfile struct {
 	RefreshSpec    *TokenRefreshSpec `json:"refresh_spec,omitempty"`
 
 	expiresAt time.Time
+	etags     map[string]string
 }
 
 // RedactedAuthProfile is a safe-for-evidence summary containing zero raw credentials.
@@ -125,6 +127,10 @@ func cloneAuthProfile(in AuthProfile) AuthProfile {
 		}
 		out.RefreshSpec = &rs
 	}
+	out.etags = make(map[string]string)
+	for k, v := range in.etags {
+		out.etags[k] = v
+	}
 	return out
 }
 
@@ -183,6 +189,21 @@ func ValidateAuthProfile(p *AuthProfile) error {
 			}
 		}
 	}
+	return nil
+}
+
+// BindProfile validates and inserts or updates a profile in the manager thread-safely.
+func (m *AuthProfileManager) BindProfile(raw AuthProfile) error {
+	p := cloneAuthProfile(raw)
+	if err := ValidateAuthProfile(&p); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, exists := m.profiles[p.Name]; !exists {
+		m.order = append(m.order, p.Name)
+	}
+	m.profiles[p.Name] = &p
 	return nil
 }
 
@@ -355,13 +376,21 @@ func (m *AuthProfileManager) ApplyToRequest(ctx context.Context, name string, re
 
 // CaptureResponseCookies updates a profile's cookie jar with any Set-Cookie headers returned by the target.
 func (m *AuthProfileManager) CaptureResponseCookies(name string, resp *http.Response) {
+	m.CaptureResponseState(name, "", resp)
+}
+
+// CaptureResponseState updates a profile's cookie jar, rotated CSRF token, and per-path ETag cache from a target response.
+func (m *AuthProfileManager) CaptureResponseState(name string, reqPath string, resp *http.Response) {
 	if resp == nil {
 		return
 	}
 	cookies := resp.Cookies()
-	if len(cookies) == 0 {
-		return
+	etagVal := strings.TrimSpace(resp.Header.Get("ETag"))
+	if HasCRLFOrCtrl(etagVal) {
+		etagVal = ""
 	}
+	normPath := strings.SplitN(strings.TrimSpace(reqPath), "?", 2)[0]
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.profiles[name]
@@ -373,6 +402,124 @@ func (m *AuthProfileManager) CaptureResponseCookies(name string, resp *http.Resp
 			p.Cookies[sc.Name] = sc.Value
 		}
 	}
+	// Capture rotated CSRF response header if configured.
+	csrfRespHdr := ""
+	if p.RefreshSpec != nil && p.RefreshSpec.CSRFHeaderFromResp != "" {
+		csrfRespHdr = p.RefreshSpec.CSRFHeaderFromResp
+	} else if p.CSRFHeader != "" {
+		csrfRespHdr = p.CSRFHeader
+	}
+	if csrfRespHdr != "" {
+		if hv := strings.TrimSpace(resp.Header.Get(csrfRespHdr)); hv != "" && !HasCRLFOrCtrl(hv) {
+			p.CSRFToken = hv
+		}
+	}
+	// Store per-path ETag for optimistic-locking (If-Match) state transitions.
+	if normPath != "" && etagVal != "" {
+		if p.etags == nil {
+			p.etags = make(map[string]string)
+		}
+		if len(p.etags) < 128 {
+			p.etags[normPath] = etagVal
+		}
+	}
+}
+
+// GetETag returns the last captured ETag for a given profile and request path.
+func (m *AuthProfileManager) GetETag(name, reqPath string) string {
+	normPath := strings.SplitN(strings.TrimSpace(reqPath), "?", 2)[0]
+	if normPath == "" {
+		return ""
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p, ok := m.profiles[name]
+	if !ok || p.etags == nil {
+		return ""
+	}
+	return p.etags[normPath]
+}
+
+// DoWithProfile executes an HTTP request with automatic auth/CSRF/cookie/ETag injection, captures rotated
+// session state, and performs a bounded single reactive refresh+retry on HTTP 401 when RefreshSpec is configured.
+func (m *AuthProfileManager) DoWithProfile(
+	ctx context.Context,
+	name string,
+	client *http.Client,
+	baseURL string,
+	method string,
+	reqPath string,
+	headers map[string]string,
+	body string,
+	useETag bool,
+) (*http.Response, bool, error) {
+	if client == nil {
+		return nil, false, fmt.Errorf("http client is required")
+	}
+
+	buildReq := func() (*http.Request, error) {
+		var bodyReader io.Reader
+		if body != "" {
+			bodyReader = bytes.NewBufferString(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(baseURL, "/")+reqPath, bodyReader)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "Ric0-WebProbe-Stateful/1.0")
+		if body != "" && headerLookupCI(headers, "Content-Type") == "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if err := m.ApplyToRequest(ctx, name, req, client, baseURL); err != nil {
+			return nil, err
+		}
+		if useETag {
+			if etag := m.GetETag(name, reqPath); etag != "" && req.Header.Get("If-Match") == "" {
+				req.Header.Set("If-Match", etag)
+			}
+		}
+		for hk, hv := range headers {
+			req.Header.Set(hk, hv)
+		}
+		return req, nil
+	}
+
+	req, err := buildReq()
+	if err != nil {
+		return nil, false, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, false, err
+	}
+
+	// Reactive single-retry refresh on HTTP 401 Unauthorized when RefreshSpec is configured.
+	refreshed := false
+	if resp.StatusCode == http.StatusUnauthorized {
+		m.mu.RLock()
+		p, exists := m.profiles[name]
+		canRefresh := exists && p.RefreshSpec != nil
+		m.mu.RUnlock()
+		if canRefresh {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			if rErr := m.RefreshProfile(ctx, name, client, baseURL); rErr != nil {
+				return nil, false, fmt.Errorf("reactive 401 refresh failed for profile %q: %w", name, rErr)
+			}
+			refreshed = true
+			retryReq, bErr := buildReq()
+			if bErr != nil {
+				return nil, true, bErr
+			}
+			resp, err = client.Do(retryReq)
+			if err != nil {
+				return nil, true, err
+			}
+		}
+	}
+
+	m.CaptureResponseState(name, reqPath, resp)
+	return resp, refreshed, nil
 }
 
 // RedactedSnapshot returns credential-free metadata for signed evidence artifacts.
@@ -422,6 +569,9 @@ func (m *AuthProfileManager) Zeroize() {
 		for k := range p.ExtraHeaders {
 			delete(p.ExtraHeaders, k)
 		}
+		for k := range p.etags {
+			delete(p.etags, k)
+		}
 		if p.RefreshSpec != nil {
 			p.RefreshSpec.Body = ""
 			for k := range p.RefreshSpec.Headers {
@@ -445,15 +595,43 @@ func formatCookieJar(cookies map[string]string) string {
 	return strings.Join(parts, "; ")
 }
 
-// NewWebProbeHTTPClient builds a full TLS + HTTP/1.1 + HTTP/2 client that never follows redirects automatically.
-func NewWebProbeHTTPClient(timeout time.Duration, enableHTTP2 bool, dialContext func(ctx context.Context, network, addr string) (net.Conn, error)) *http.Client {
+// TLSClientOptions configures optional strict X.509 certificate verification and custom CA roots.
+// When StrictTLS is false and CACertPEM is empty, authorized internal/staging targets accept
+// self-signed certificates; setting StrictTLS=true or supplying CACertPEM enforces verification.
+type TLSClientOptions struct {
+	ServerName string `json:"server_name,omitempty"`
+	StrictTLS  bool   `json:"strict_tls,omitempty"`
+	CACertPEM  string `json:"ca_cert_pem,omitempty"`
+}
+
+// NewWebProbeHTTPClientWithTLS builds a full TLS + HTTP/1.1 + HTTP/2 client that never follows redirects automatically.
+func NewWebProbeHTTPClientWithTLS(
+	timeout time.Duration,
+	enableHTTP2 bool,
+	dialContext func(ctx context.Context, network, addr string) (net.Conn, error),
+	tlsOpts *TLSClientOptions,
+) (*http.Client, error) {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	// #nosec G402 - authorized staging/internal validation targets often use private/self-signed certs
 	tlsCfg := &tls.Config{
-		InsecureSkipVerify: true,
+		InsecureSkipVerify: true, // #nosec G402 - default for internal/staging labs unless StrictTLS or CACertPEM is set
 		MinVersion:         tls.VersionTLS12,
+	}
+	if tlsOpts != nil {
+		if sn := strings.TrimSpace(tlsOpts.ServerName); sn != "" {
+			tlsCfg.ServerName = sn
+		}
+		if pemStr := strings.TrimSpace(tlsOpts.CACertPEM); pemStr != "" {
+			pool := x509.NewCertPool()
+			if !pool.AppendCertsFromPEM([]byte(pemStr)) {
+				return nil, fmt.Errorf("INVALID_PARAMETER_REJECTED: ca_cert_pem contains no valid PEM certificates")
+			}
+			tlsCfg.RootCAs = pool
+			tlsCfg.InsecureSkipVerify = false
+		} else if tlsOpts.StrictTLS {
+			tlsCfg.InsecureSkipVerify = false
+		}
 	}
 	tr := &http.Transport{
 		TLSClientConfig:       tlsCfg,
@@ -470,5 +648,11 @@ func NewWebProbeHTTPClient(timeout time.Duration, enableHTTP2 bool, dialContext 
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-	}
+	}, nil
+}
+
+// NewWebProbeHTTPClient builds a full TLS + HTTP/1.1 + HTTP/2 client that never follows redirects automatically.
+func NewWebProbeHTTPClient(timeout time.Duration, enableHTTP2 bool, dialContext func(ctx context.Context, network, addr string) (net.Conn, error)) *http.Client {
+	client, _ := NewWebProbeHTTPClientWithTLS(timeout, enableHTTP2, dialContext, nil)
+	return client
 }
