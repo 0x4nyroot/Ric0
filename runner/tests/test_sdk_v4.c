@@ -44,6 +44,22 @@ static void test_session_and_csrf_jar(void) {
 
     rico_session_clear(&sess);
     assert(sess.target_port == 0);
+
+    /* Header helpers must inspect only the HTTP header block and never match body content */
+    const char *hdr_vs_body =
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/html\r\n"
+        "Set-Cookie: sid=real123\r\n"
+        "\r\n"
+        "<html>Set-Cookie: fake=1; HttpOnly; Secure\nStrict-Transport-Security: max-age=1</html>";
+    assert(rico_v4_has_header_ci(hdr_vs_body, "Set-Cookie"));
+    assert(!rico_v4_header_contains_ci(hdr_vs_body, "Set-Cookie", "HttpOnly"));
+    assert(!rico_v4_has_header_ci(hdr_vs_body, "Strict-Transport-Security"));
+
+    /* Body-only & HTML-shell helpers */
+    assert(rico_v4_body_contains_any_ci(hdr_vs_body, (const char *const[]){"strict-transport-security"}, 1U));
+    assert(rico_v4_is_html_shell(hdr_vs_body));
+    assert(!rico_v4_is_echo_mirror(hdr_vs_body));
 }
 
 static void test_asn1_krb5_smb_ntlm_parsers(void) {
@@ -123,6 +139,20 @@ static void test_crypto_cloud_doc_and_oast(void) {
     assert(rico_oast_format_token("oast.rico.local", "nonce_01", fqdn, sizeof(fqdn)) == RICO_PROBE_OK);
     assert(strcmp(fqdn, "nonce_01.oast.rico.local") == 0);
     assert(rico_oast_format_token("oast.rico.local", "bad;nonce", fqdn, sizeof(fqdn)) == RICO_PROBE_ERR_INVALID);
+
+    /* Canonical verdict taxonomy & multi-signal HTTP confirmation */
+    assert(strcmp(rico_v4_canonical_verdict("CONTROL_BYPASS_ACCEPTED"), RICO_VERDICT_CONTROL_GAP_CONFIRMED) == 0);
+    assert(strcmp(rico_v4_canonical_verdict("CONFIRMED_RESOURCE_EXPOSURE"), RICO_VERDICT_CONTROL_GAP_CONFIRMED) == 0);
+    assert(strcmp(rico_v4_canonical_verdict("SESSION_COOKIE_MISSING_HTTPONLY"), RICO_VERDICT_CONTROL_GAP_CONFIRMED) == 0);
+    assert(strcmp(rico_v4_canonical_verdict("AUTH_OR_VALIDATION_REJECTED"), RICO_VERDICT_BLOCKED_BY_DEFENSE) == 0);
+    assert(strcmp(rico_v4_canonical_verdict("COOKIE_HTTPONLY_COMPLIANT_OR_NONE"), RICO_VERDICT_CONTROL_ENFORCED) == 0);
+    assert(strcmp(rico_v4_canonical_verdict("ENDPOINT_NOT_FOUND_404"), RICO_VERDICT_ENDPOINT_NOT_FOUND_404) == 0);
+    assert(strcmp(rico_v4_canonical_verdict("RATE_LIMITED_429"), RICO_VERDICT_RATE_LIMITED_429) == 0);
+
+    const char *echo_resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nHostname: echo-1\nRemoteAddr: 10.0.0.2\nHost: localhost";
+    assert(!rico_v4_confirm_http_finding("127.0.0.1", 0, 1, "/test", 200, echo_resp, NULL, 0, false));
+    const char *spa_resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<!doctype html><html><body>SPA</body></html>";
+    assert(!rico_v4_confirm_http_finding("127.0.0.1", 0, 1, "/.env", 200, spa_resp, NULL, 0, false));
 }
 
 int main(void) {
