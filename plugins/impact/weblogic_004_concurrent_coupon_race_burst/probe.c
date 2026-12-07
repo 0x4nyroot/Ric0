@@ -95,9 +95,14 @@ static int probe_weblogic_004_concurrent_coupon_race_burst_execute(rico_probe_ct
     rico_http_session_t rb_sess;
     rico_probe_http_response_t rb_resp;
     memset(&rb_resp, 0, sizeof(rb_resp));
-    if (rico_session_init(&rb_sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
-        (void)rico_session_request(&rb_sess, "POST", target_path, "X-Rico-Canary-Rollback: true\r\nContent-Type: application/json\r\n",
-                                   "{\"canary_id\":\"rico-canary-004\",\"rollback\":true}", 47, &rb_resp);
+    if (bres.count_2xx > 0 && rico_session_init(&rb_sess, target_host, target_port, use_tls, (uint32_t)timeout_sec) == RICO_PROBE_OK) {
+        rico_probe_http_response_t orig_2xx;
+        memset(&orig_2xx, 0, sizeof(orig_2xx));
+        orig_2xx.connection_success = true;
+        orig_2xx.http_status = 200;
+        snprintf(orig_2xx.resp_buf, sizeof(orig_2xx.resp_buf), "HTTP/1.1 200 OK\r\n\r\n%.1024s", bres.sample_2xx_body);
+        (void)rico_session_rollback_canary(&rb_sess, target_path, &orig_2xx, "rico-canary-004");
+        rico_probe_secure_zero(&orig_2xx, sizeof(orig_2xx));
         rico_session_clear(&rb_sess);
     }
 
@@ -124,6 +129,7 @@ static int probe_weblogic_004_concurrent_coupon_race_burst_execute(rico_probe_ct
         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_ENFORCED);
         confidence_score = 0.95;
     }
+    (void)rb_resp;
     rico_probe_secure_zero(&rb_resp, sizeof(rb_resp));
 
     char esc_host[256];

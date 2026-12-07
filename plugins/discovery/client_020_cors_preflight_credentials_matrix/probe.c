@@ -90,7 +90,8 @@ static int probe_client_020_cors_preflight_credentials_matrix_execute(rico_probe
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status >= 200 && http_status < 400 && (strstr(resp.resp_buf, "Access-Control-Allow-Origin: https://untrusted.example") != NULL || rico_v4_has_acceptance_indicator(resp.resp_buf, "\"cors_credentials_reflected\":true"))) {
+            static const char *const k_real_markers[] = { "Access-Control-Allow-Origin: *" };
+            if (http_status >= 200 && http_status < 400 && (strstr(resp.resp_buf, "Access-Control-Allow-Origin: https://untrusted.example") != NULL || (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"cors_credentials_reflected\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && !rico_v4_is_echo_mirror(resp.resp_buf) && rico_v4_body_contains_any_ci(resp.resp_buf, k_real_markers, 1U)) || (rico_v4_header_contains_ci(resp.resp_buf, "Access-Control-Allow-Credentials", "true") && (rico_v4_header_contains_ci(resp.resp_buf, "Access-Control-Allow-Origin", "*") || rico_v4_header_contains_ci(resp.resp_buf, "Access-Control-Allow-Origin", "null")))))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

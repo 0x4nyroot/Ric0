@@ -91,12 +91,8 @@ static int probe_weblogic_018_mass_assignment_verified_flag_execute(rico_probe_c
     }
 
     /* Step 2: Mandatory LIFO canary rollback for controlled_canary_rollback tier */
-    if (src == RICO_PROBE_OK && resp.connection_success) {
-        rico_probe_http_response_t rb_resp;
-        memset(&rb_resp, 0, sizeof(rb_resp));
-        (void)rico_session_request(&sess, "POST", target_path, "Content-Type: application/json\r\nX-Rico-Canary-Rollback: true\r\n",
-                                   "{\"canary_id\":\"rico-canary-018\",\"rollback\":true}", 47, &rb_resp);
-        rico_probe_secure_zero(&rb_resp, sizeof(rb_resp));
+    if (resp.connection_success) {
+        (void)rico_session_rollback_canary(&sess, target_path, &resp, "rico-canary-018");
     }
     rico_session_clear(&sess);
 
@@ -110,7 +106,7 @@ static int probe_weblogic_018_mass_assignment_verified_flag_execute(rico_probe_c
                                   rico_v4_json_has_kv_bool(resp.resp_buf, "verified", true) ||
                                   rico_v4_json_has_kv_bool(resp.resp_buf, "is_verified", true)));
             if (http_status >= 200 && http_status < 300 &&
-                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"verified_flag_overridden\":true") || semantic_gap)) {
+                ((rico_v4_has_acceptance_indicator(resp.resp_buf, "\"verified_flag_overridden\":true") || rico_v4_body_contains_any_ci(resp.resp_buf, (const char *const[]){ "\"status\":\"accepted\"", "\"order_id\":", "\"balance\":" }, 3U)) || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

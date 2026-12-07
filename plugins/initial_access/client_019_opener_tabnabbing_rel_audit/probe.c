@@ -90,7 +90,9 @@ static int probe_client_019_opener_tabnabbing_rel_audit_execute(rico_probe_ctx_t
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status >= 200 && http_status < 400 && (strstr(resp.resp_buf, "target=\"_blank\" href=\"http") != NULL || rico_v4_has_acceptance_indicator(resp.resp_buf, "\"tabnabbing_exposed\":true"))) {
+            static const char *const k_real_markers[] = { "target=\"_blank\"", "target='_blank'" };
+            static const char *const k_rel_safe[] = { "noopener" };
+            if (http_status >= 200 && http_status < 400 && (strstr(resp.resp_buf, "target=\"_blank\" href=\"http") != NULL || (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"tabnabbing_exposed\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && !rico_v4_is_echo_mirror(resp.resp_buf) && rico_v4_body_contains_any_ci(resp.resp_buf, k_real_markers, 2U) && (!rico_v4_body_contains_any_ci(resp.resp_buf, k_rel_safe, 1U)))))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

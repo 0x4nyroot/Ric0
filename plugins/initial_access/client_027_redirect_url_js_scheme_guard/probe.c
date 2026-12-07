@@ -90,7 +90,8 @@ static int probe_client_027_redirect_url_js_scheme_guard_execute(rico_probe_ctx_
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            if (http_status >= 200 && http_status < 400 && (strstr(resp.resp_buf, "Location: javascript:") != NULL || rico_v4_has_acceptance_indicator(resp.resp_buf, "\"js_scheme_redirect\":true"))) {
+            static const char *const k_real_markers[] = { "location.href", "location.replace(" };
+            if (http_status >= 200 && http_status < 400 && (strstr(resp.resp_buf, "Location: javascript:") != NULL || (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"js_scheme_redirect\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && !rico_v4_is_echo_mirror(resp.resp_buf) && rico_v4_body_contains_any_ci(resp.resp_buf, k_real_markers, 2U))))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

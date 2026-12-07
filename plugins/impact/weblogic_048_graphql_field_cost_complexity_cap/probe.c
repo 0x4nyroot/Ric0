@@ -100,8 +100,9 @@ static int probe_weblogic_048_graphql_field_cost_complexity_cap_execute(rico_pro
             bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
                                  strstr(resp.resp_buf, "\"data\"") != NULL &&
                                  strstr(resp.resp_buf, "a15") != NULL);
+            static const char *const k_real_markers[] = { "\"data\":{", "\"__typename\"", "\"__schema\"" };
             if (http_status >= 200 && http_status < 300 &&
-                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"graphql_cost_limit_unenforced\":true") || semantic_gap)) {
+                ((rico_v4_has_acceptance_indicator(resp.resp_buf, "\"graphql_cost_limit_unenforced\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && !rico_v4_is_echo_mirror(resp.resp_buf) && rico_v4_body_contains_any_ci(resp.resp_buf, k_real_markers, 3U))) || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {

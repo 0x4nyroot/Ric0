@@ -91,12 +91,8 @@ static int probe_weblogic_001_checkout_price_integrity_execute(rico_probe_ctx_t 
     }
 
     /* Step 2: Mandatory LIFO canary rollback for controlled_canary_rollback tier */
-    if (src == RICO_PROBE_OK && resp.connection_success) {
-        rico_probe_http_response_t rb_resp;
-        memset(&rb_resp, 0, sizeof(rb_resp));
-        (void)rico_session_request(&sess, "POST", target_path, "Content-Type: application/json\r\nX-Rico-Canary-Rollback: true\r\n",
-                                   "{\"canary_id\":\"rico-canary-001\",\"rollback\":true}", 47, &rb_resp);
-        rico_probe_secure_zero(&rb_resp, sizeof(rb_resp));
+    if (resp.connection_success) {
+        (void)rico_session_rollback_canary(&sess, target_path, &resp, "rico-canary-001");
     }
     rico_session_clear(&sess);
 

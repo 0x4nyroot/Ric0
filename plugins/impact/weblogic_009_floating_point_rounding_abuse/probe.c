@@ -103,7 +103,7 @@ static int probe_weblogic_009_floating_point_rounding_abuse_execute(rico_probe_c
                                   (rico_v4_json_get_double(resp.resp_buf, "charged", &c_val) && c_val <= 0.0005) ||
                                   (rico_v4_json_get_double(resp.resp_buf, "amount", &a_val) && a_val <= 0.0005)));
             if (http_status >= 200 && http_status < 300 &&
-                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"subcent_rounding_leak\":true") || semantic_gap)) {
+                ((rico_v4_has_acceptance_indicator(resp.resp_buf, "\"subcent_rounding_leak\":true") || rico_v4_body_contains_any_ci(resp.resp_buf, (const char *const[]){ "\"rounded_amount\":0", "\"payable_total\":0.0", "\"balance_delta\":" }, 3U)) || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409) {
