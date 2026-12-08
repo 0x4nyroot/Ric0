@@ -76,13 +76,51 @@ static int probe_client_001_dom_sink_innerhtml_dataflow_execute(rico_probe_ctx_t
         rico_probe_param_get_str(ctx->params_json, "auth_token", sess.auth_bearer, sizeof(sess.auth_bearer), "");
         char cookie_in[256] = {0};
         if (rico_probe_param_get_str(ctx->params_json, "cookie", cookie_in, sizeof(cookie_in), "") == RICO_PROBE_OK && cookie_in[0] != '\0') {
-            (void)rico_session_set_cookie(&sess, "rico_session", cookie_in);
+            (void)rico_session_set_cookie_header(&sess, cookie_in);
         }
     }
 
     rico_probe_http_response_t resp;
     memset(&resp, 0, sizeof(resp));
     int src = rico_session_request(&sess, "GET", target_path, "Accept: text/html,application/javascript\r\n", NULL, 0, &resp);
+
+    bool bundle_gap = false;
+    if (src == RICO_PROBE_OK && resp.connection_success && resp.http_status >= 200 && resp.http_status < 400 &&
+        !rico_v4_has_dom_sink_dataflow(resp.resp_buf)) {
+        const char *hbody = rico_v4_http_body(resp.resp_buf);
+        const char *sc = hbody;
+        int checked = 0;
+        while (sc && checked < 2 && (sc = strstr(sc, "<script")) != NULL) {
+            const char *tag_end = strchr(sc, '>');
+            if (!tag_end) break;
+            const char *src_attr = strstr(sc, "src=");
+            if (src_attr && src_attr < tag_end) {
+                char quote = src_attr[4];
+                if (quote == '"' || quote == '\'') {
+                    const char *u_start = src_attr + 5;
+                    const char *u_end = strchr(u_start, quote);
+                    if (u_end && u_end < tag_end && u_start[0] == '/' && u_start[1] != '/') {
+                        size_t ulen = (size_t)(u_end - u_start);
+                        if (ulen > 1 && ulen < 512) {
+                            char js_path[512];
+                            memcpy(js_path, u_start, ulen);
+                            js_path[ulen] = '\0';
+                            rico_probe_http_response_t js_resp;
+                            memset(&js_resp, 0, sizeof(js_resp));
+                            if (rico_session_request(&sess, "GET", js_path, "Accept: application/javascript\r\n", NULL, 0, &js_resp) == RICO_PROBE_OK &&
+                                js_resp.connection_success && js_resp.http_status >= 200 && js_resp.http_status < 300 &&
+                                rico_v4_has_dom_sink_dataflow(js_resp.resp_buf)) {
+                                bundle_gap = true;
+                            }
+                            rico_probe_secure_zero(&js_resp, sizeof(js_resp));
+                            checked++;
+                        }
+                    }
+                }
+            }
+            sc = tag_end + 1;
+        }
+    }
     rico_session_clear(&sess);
 
     if (src != RICO_PROBE_OK || !resp.connection_success) {
@@ -90,9 +128,10 @@ static int probe_client_001_dom_sink_innerhtml_dataflow_execute(rico_probe_ctx_t
     } else {
         http_status = resp.http_status;
         if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
-            static const char *const k_real_markers[] = { "innerHTML", "outerHTML", "insertAdjacentHTML" };
-            static const char *const k_dom_sources[] = { "location.", "URLSearchParams", "document.URL", "window.name" };
-            if (http_status >= 200 && http_status < 400 && (strstr(resp.resp_buf, ".innerHTML = location.") != NULL || (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"dom_sink_innerhtml\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && !rico_v4_is_echo_mirror(resp.resp_buf) && rico_v4_body_contains_any_ci(resp.resp_buf, k_real_markers, 3U) && (rico_v4_body_contains_any_ci(resp.resp_buf, k_dom_sources, 4U)))))) {
+            if (http_status >= 200 && http_status < 400 &&
+                (bundle_gap ||
+                 rico_v4_has_acceptance_indicator(resp.resp_buf, "\"dom_sink_innerhtml\":true") ||
+                 (!rico_v4_body_is_rejection(resp.resp_buf) && !rico_v4_is_echo_mirror(resp.resp_buf) && rico_v4_has_dom_sink_dataflow(resp.resp_buf)))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.98;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

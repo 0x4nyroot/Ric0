@@ -1,9 +1,14 @@
 #define _POSIX_C_SOURCE 200809L
 #include "rico_probe_v4.h"
+#include <arpa/inet.h>
 #include <assert.h>
 #include <math.h>
+#include <netinet/in.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 static void test_fail_closed_http_classifier(void) {
     char verdict[64];
@@ -161,6 +166,88 @@ static void test_crypto_cloud_doc_and_oast(void) {
     static const char *const k_jk[] = {"missing_key", "email"};
     static const char *const k_tm[] = {"nonexistent_sig"};
     assert(rico_v4_match_body_or_json_key(json_resp, k_jk, 2U, k_tm, 1U));
+
+    /* Raw Cookie header parsing (no forced rico_session= wrapper) */
+    rico_http_session_t csess;
+    assert(rico_session_init(&csess, "127.0.0.1", 8080, false, 3) == RICO_PROBE_OK);
+    assert(rico_session_set_cookie_header(&csess, "JSESSIONID=jvm99; csrftoken=xyz") == RICO_PROBE_OK);
+    assert(csess.cookie_count == 2);
+    assert(strcmp(csess.cookies[0].name, "JSESSIONID") == 0 && strcmp(csess.cookies[0].value, "jvm99") == 0);
+    assert(strcmp(csess.cookies[1].name, "csrftoken") == 0 && strcmp(csess.cookies[1].value, "xyz") == 0);
+    assert(rico_session_set_cookie(&csess, "rico_session", "sid=abc") == RICO_PROBE_OK);
+    assert(csess.cookie_count == 3 && strcmp(csess.cookies[2].name, "sid") == 0);
+    rico_session_clear(&csess);
+
+    /* DOM sink dataflow proximity check */
+    const char *safe_js = "HTTP/1.1 200 OK\r\n\r\n<script>console.log(location.href); /* innerHTML mentioned in docs */</script>";
+    const char *vuln_js = "HTTP/1.1 200 OK\r\n\r\n<script>el.innerHTML = new URLSearchParams(location.search).get('q');</script>";
+    assert(!rico_v4_has_dom_sink_dataflow(safe_js));
+    assert(rico_v4_has_dom_sink_dataflow(vuln_js));
+}
+
+typedef struct {
+    int listen_fd;
+    int port;
+    volatile int stop;
+} fp_mock_srv_t;
+
+static void *fp_mock_server_thread(void *arg) {
+    fp_mock_srv_t *srv = (fp_mock_srv_t *)arg;
+    while (!srv->stop) {
+        int cfd = accept(srv->listen_fd, NULL, NULL);
+        if (cfd < 0) break;
+        char buf[1024];
+        ssize_t n = recv(cfd, buf, sizeof(buf) - 1, 0);
+        if (n > 0) {
+            buf[n] = '\0';
+            if (strstr(buf, "GET /__rico_soft404_canary") != NULL) {
+                const char *r = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nnot found";
+                (void)send(cfd, r, strlen(r), 0);
+            } else if (strstr(buf, "GET /api/leak?q=exploit") != NULL) {
+                const char *r = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"leaked\":\"root:x:0:0:root:/root:/bin/bash\",\"extra\":\"much_larger_response_body_payload\"}";
+                (void)send(cfd, r, strlen(r), 0);
+            } else {
+                const char *r = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"items\":[],\"status\":\"ok\"}";
+                (void)send(cfd, r, strlen(r), 0);
+            }
+        }
+        close(cfd);
+    }
+    return NULL;
+}
+
+static void test_null_marker_baseline_fp_filter(void) {
+    int lfd = socket(AF_INET, SOCK_STREAM, 0);
+    assert(lfd >= 0);
+    int opt = 1;
+    (void)setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(bind(lfd, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(listen(lfd, 8) == 0);
+    socklen_t alen = sizeof(addr);
+    assert(getsockname(lfd, (struct sockaddr *)&addr, &alen) == 0);
+    int port = ntohs(addr.sin_port);
+
+    fp_mock_srv_t srv = { .listen_fd = lfd, .port = port, .stop = 0 };
+    pthread_t th;
+    assert(pthread_create(&th, NULL, fp_mock_server_thread, &srv) == 0);
+
+    /* 1. Identical baseline vs probe response with NULL markers MUST be filtered as FP */
+    const char *same_probe_resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"items\":[],\"status\":\"ok\"}";
+    assert(!rico_v4_confirm_http_finding("127.0.0.1", port, 2U, "/api/search?q='OR+1=1", 200, same_probe_resp, NULL, 0, false));
+
+    /* 2. Distinct leaked response with NULL markers passes baseline diff */
+    const char *diff_probe_resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"leaked\":\"root:x:0:0:root:/root:/bin/bash\",\"extra\":\"much_larger_response_body_payload\"}";
+    assert(rico_v4_confirm_http_finding("127.0.0.1", port, 2U, "/api/leak?q=exploit", 200, diff_probe_resp, NULL, 0, false));
+
+    srv.stop = 1;
+    shutdown(lfd, SHUT_RDWR);
+    close(lfd);
+    pthread_join(th, NULL);
 }
 
 int main(void) {
@@ -168,6 +255,7 @@ int main(void) {
     test_session_and_csrf_jar();
     test_asn1_krb5_smb_ntlm_parsers();
     test_crypto_cloud_doc_and_oast();
+    test_null_marker_baseline_fp_filter();
     printf("✓ All C11 SDK v4 unit tests passed.\n");
     return 0;
 }

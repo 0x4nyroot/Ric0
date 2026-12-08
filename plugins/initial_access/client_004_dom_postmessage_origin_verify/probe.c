@@ -76,7 +76,7 @@ static int probe_client_004_dom_postmessage_origin_verify_execute(rico_probe_ctx
         rico_probe_param_get_str(ctx->params_json, "auth_token", sess.auth_bearer, sizeof(sess.auth_bearer), "");
         char cookie_in[256] = {0};
         if (rico_probe_param_get_str(ctx->params_json, "cookie", cookie_in, sizeof(cookie_in), "") == RICO_PROBE_OK && cookie_in[0] != '\0') {
-            (void)rico_session_set_cookie(&sess, "rico_session", cookie_in);
+            (void)rico_session_set_cookie_header(&sess, cookie_in);
         }
     }
 

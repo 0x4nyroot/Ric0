@@ -261,6 +261,74 @@ int rico_session_init(
     return RICO_PROBE_OK;
 }
 
+static void v4_format_host_header(const char *host, int port, char *out, size_t out_sz) {
+    if (!host || !out || out_sz == 0) return;
+    bool is_ipv6 = (strchr(host, ':') != NULL && host[0] != '[');
+    if (port == 80 || port == 443 || port <= 0) {
+        if (is_ipv6) {
+            snprintf(out, out_sz, "[%s]", host);
+        } else {
+            snprintf(out, out_sz, "%s", host);
+        }
+    } else {
+        if (is_ipv6) {
+            snprintf(out, out_sz, "[%s]:%d", host, port);
+        } else {
+            snprintf(out, out_sz, "%s:%d", host, port);
+        }
+    }
+}
+
+int rico_session_set_cookie_header(
+    rico_http_session_t *sess,
+    const char *raw_cookie_header)
+{
+    if (!sess || !raw_cookie_header || raw_cookie_header[0] == '\0') {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    if (v4_has_ctrl_or_crlf(raw_cookie_header)) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    if (strchr(raw_cookie_header, '=') == NULL) {
+        return rico_session_set_cookie(sess, "rico_session", raw_cookie_header);
+    }
+    const char *cur = raw_cookie_header;
+    bool added_any = false;
+    while (*cur) {
+        while (*cur == ' ' || *cur == '\t' || *cur == ';') cur++;
+        if (*cur == '\0') break;
+        const char *semi = strchr(cur, ';');
+        size_t seg_len = semi ? (size_t)(semi - cur) : strlen(cur);
+        while (seg_len > 0 && (cur[seg_len - 1] == ' ' || cur[seg_len - 1] == '\t')) {
+            seg_len--;
+        }
+        const char *eq = memchr(cur, '=', seg_len);
+        if (eq && eq > cur) {
+            size_t nlen = (size_t)(eq - cur);
+            size_t vlen = seg_len - nlen - 1;
+            while (nlen > 0 && (cur[nlen - 1] == ' ' || cur[nlen - 1] == '\t')) nlen--;
+            const char *val_p = eq + 1;
+            while (vlen > 0 && (*val_p == ' ' || *val_p == '\t')) {
+                val_p++;
+                vlen--;
+            }
+            if (nlen > 0 && nlen < RICO_V4_COOKIE_NAME && vlen < RICO_V4_COOKIE_VAL) {
+                char cname[RICO_V4_COOKIE_NAME];
+                char cval[RICO_V4_COOKIE_VAL];
+                memcpy(cname, cur, nlen);
+                cname[nlen] = '\0';
+                memcpy(cval, val_p, vlen);
+                cval[vlen] = '\0';
+                if (rico_session_set_cookie(sess, cname, cval) == RICO_PROBE_OK) {
+                    added_any = true;
+                }
+            }
+        }
+        cur = semi ? (semi + 1) : (cur + seg_len);
+    }
+    return added_any ? RICO_PROBE_OK : RICO_PROBE_ERR_INVALID;
+}
+
 int rico_session_set_cookie(
     rico_http_session_t *sess,
     const char *name,
@@ -271,6 +339,9 @@ int rico_session_set_cookie(
     }
     if (v4_has_ctrl_or_crlf(name) || v4_has_ctrl_or_crlf(value)) {
         return RICO_PROBE_ERR_INVALID;
+    }
+    if (strcmp(name, "rico_session") == 0 && strchr(value, '=') != NULL) {
+        return rico_session_set_cookie_header(sess, value);
     }
     for (size_t i = 0; i < sess->cookie_count; i++) {
         if (strcmp(sess->cookies[i].name, name) == 0) {
@@ -410,25 +481,28 @@ int rico_session_request(
                  sess->csrf_token);
     }
 
+    char host_hdr[320];
+    v4_format_host_header(sess->target_host, sess->target_port, host_hdr, sizeof(host_hdr));
+
     char req_buf[8192];
     int hdr_len = 0;
     if (body && body_len > 0) {
         hdr_len = snprintf(req_buf, sizeof(req_buf),
                            "%s %s HTTP/1.1\r\n"
-                           "Host: %s:%d\r\n"
+                           "Host: %s\r\n"
                            "%s%s%s%s"
                            "Content-Length: %zu\r\n"
                            "Connection: close\r\n\r\n",
-                           safe_method, path, sess->target_host, sess->target_port,
+                           safe_method, path, host_hdr,
                            cookie_hdr, auth_hdr, csrf_hdr,
                            extra_headers ? extra_headers : "", body_len);
     } else {
         hdr_len = snprintf(req_buf, sizeof(req_buf),
                            "%s %s HTTP/1.1\r\n"
-                           "Host: %s:%d\r\n"
+                           "Host: %s\r\n"
                            "%s%s%s%s"
                            "Connection: close\r\n\r\n",
-                           safe_method, path, sess->target_host, sess->target_port,
+                           safe_method, path, host_hdr,
                            cookie_hdr, auth_hdr, csrf_hdr,
                            extra_headers ? extra_headers : "");
     }
@@ -834,14 +908,33 @@ int rico_v4_baseline_diff_check(
     return RICO_PROBE_OK;
 }
 
-bool rico_v4_confirm_baseline_absent(
+static bool v4_bodies_equivalent(const char *a, size_t alen, const char *b, size_t blen) {
+    if (alen == 0 && blen == 0) return true;
+    if (!a || !b) return false;
+    if (alen == blen && v4_fnv1a_64(a, alen) == v4_fnv1a_64(b, blen)) {
+        return true;
+    }
+    size_t min_len = (alen < blen) ? alen : blen;
+    size_t max_len = (alen > blen) ? alen : blen;
+    if (max_len - min_len > 16 || max_len < 16) {
+        return false;
+    }
+    size_t prefix = 0;
+    while (prefix < min_len && a[prefix] == b[prefix]) prefix++;
+    size_t suffix = 0;
+    while (suffix < (min_len - prefix) && a[alen - 1 - suffix] == b[blen - 1 - suffix]) suffix++;
+    return ((prefix + suffix) * 100U) >= (max_len * 85U);
+}
+
+static bool v4_confirm_baseline_absent_with_body(
     const char *host,
     int port,
     uint32_t timeout_sec,
     const char *orig_path,
     const char *m1,
     const char *m2,
-    int probe_status)
+    int probe_status,
+    const char *probe_body)
 {
     if (!host || host[0] == '\0' || port <= 0 || port > 65535) return true;
     char clean_path[512];
@@ -855,10 +948,12 @@ bool rico_v4_confirm_baseline_absent(
          * canary route instead of repeating the identical GET request to orig_path. */
         snprintf(clean_path, sizeof(clean_path), "/__rico_soft404_canary_9f8e7d");
     }
+    char host_hdr[320];
+    v4_format_host_header(host, port, host_hdr, sizeof(host_hdr));
     char base_req[1536];
     int bn = snprintf(base_req, sizeof(base_req),
-                      "GET %s HTTP/1.1\r\nHost: %s:%d\r\nUser-Agent: Rric00-AppSec-Baseline/1.0\r\nConnection: close\r\n\r\n",
-                      clean_path, host, port);
+                      "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: Rric00-AppSec-Baseline/1.0\r\nConnection: close\r\n\r\n",
+                      clean_path, host_hdr);
     if (bn <= 0 || (size_t)bn >= sizeof(base_req)) return true;
     rico_probe_http_response_t bresp;
     memset(&bresp, 0, sizeof(bresp));
@@ -872,9 +967,26 @@ bool rico_v4_confirm_baseline_absent(
     bool same_5xx = (probe_status >= 500 && bresp.http_status >= 500);
     bool m1_in_base = (m1 && m1[0] && bbody && strstr(bbody, m1) != NULL);
     bool m2_in_base = (m2 && m2[0] && bbody && strstr(bbody, m2) != NULL);
+    bool no_markers = ((!m1 || m1[0] == '\0') && (!m2 || m2[0] == '\0'));
+    bool body_unchanged = false;
+    if (no_markers && probe_body && bbody && bresp.http_status == probe_status) {
+        body_unchanged = v4_bodies_equivalent(probe_body, strlen(probe_body), bbody, strlen(bbody));
+    }
     rico_probe_secure_zero(&bresp, sizeof(bresp));
-    if (same_5xx || m1_in_base || m2_in_base) return false;
+    if (same_5xx || m1_in_base || m2_in_base || body_unchanged) return false;
     return true;
+}
+
+bool rico_v4_confirm_baseline_absent(
+    const char *host,
+    int port,
+    uint32_t timeout_sec,
+    const char *orig_path,
+    const char *m1,
+    const char *m2,
+    int probe_status)
+{
+    return v4_confirm_baseline_absent_with_body(host, port, timeout_sec, orig_path, m1, m2, probe_status, NULL);
 }
 
 bool rico_v4_is_not_soft404(
@@ -884,10 +996,12 @@ bool rico_v4_is_not_soft404(
     const char *probe_body)
 {
     if (!host || host[0] == '\0' || port <= 0 || port > 65535) return true;
+    char host_hdr[320];
+    v4_format_host_header(host, port, host_hdr, sizeof(host_hdr));
     char sreq[1024];
     int sn = snprintf(sreq, sizeof(sreq),
-                      "GET /__rico_soft404_canary_9f8e7d HTTP/1.1\r\nHost: %s:%d\r\nUser-Agent: Rric00-AppSec-Soft404/1.0\r\nConnection: close\r\n\r\n",
-                      host, port);
+                      "GET /__rico_soft404_canary_9f8e7d HTTP/1.1\r\nHost: %s\r\nUser-Agent: Rric00-AppSec-Soft404/1.0\r\nConnection: close\r\n\r\n",
+                      host_hdr);
     if (sn <= 0 || (size_t)sn >= sizeof(sreq)) return true;
     rico_probe_http_response_t sresp;
     memset(&sresp, 0, sizeof(sresp));
@@ -900,7 +1014,8 @@ bool rico_v4_is_not_soft404(
     bool is_soft404 = false;
     if (sresp.http_status == 200) {
         const char *sbody = rico_v4_http_body(sresp.resp_buf);
-        if (sbody && probe_body && strlen(sbody) > 16 && strcmp(sbody, probe_body) == 0) {
+        if (sbody && probe_body && strlen(sbody) > 16 &&
+            v4_bodies_equivalent(sbody, strlen(sbody), probe_body, strlen(probe_body))) {
             is_soft404 = true;
         }
     }
@@ -937,10 +1052,10 @@ bool rico_v4_confirm_http_finding(
         if (!rico_v4_is_not_soft404(host, port, timeout_sec, rbody)) {
             return false;
         }
-        if (orig_path && strchr(orig_path, '?') != NULL) {
-            const char *m1 = (markers && marker_count > 0) ? markers[0] : "";
-            const char *m2 = (markers && marker_count > 1) ? markers[1] : "";
-            return rico_v4_confirm_baseline_absent(host, port, timeout_sec, orig_path, m1, m2, probe_status);
+        const char *m1 = (markers && marker_count > 0) ? markers[0] : "";
+        const char *m2 = (markers && marker_count > 1) ? markers[1] : "";
+        if ((orig_path && strchr(orig_path, '?') != NULL) || !markers || marker_count == 0) {
+            return v4_confirm_baseline_absent_with_body(host, port, timeout_sec, orig_path, m1, m2, probe_status, rbody);
         }
     }
     return true;
@@ -1064,6 +1179,33 @@ bool rico_v4_match_body_or_json_key(
     if (text_markers && marker_count > 0) {
         if (rico_v4_body_contains_any_ci(resp_buf, text_markers, marker_count)) {
             return true;
+        }
+    }
+    return false;
+}
+
+bool rico_v4_has_dom_sink_dataflow(const char *resp_buf) {
+    if (!resp_buf) return false;
+    const char *body = rico_v4_http_body(resp_buf);
+    if (!body || body[0] == '\0') return false;
+    static const char *const k_sinks[] = { ".innerHTML", ".outerHTML", "insertAdjacentHTML" };
+    static const char *const k_sources[] = { "location.", "URLSearchParams", "document.URL", "window.name", "document.referrer" };
+    for (size_t s = 0; s < 3; s++) {
+        const char *cur = body;
+        size_t slen = strlen(k_sinks[s]);
+        while ((cur = strstr(cur, k_sinks[s])) != NULL) {
+            const char *after = cur + slen;
+            while (*after == ' ' || *after == '\t') after++;
+            if (*after == '=' || *after == '(') {
+                size_t win = strlen(after);
+                if (win > 120U) win = 120U;
+                for (size_t k = 0; k < 5; k++) {
+                    if (v4_contains_ci_span(after, win, k_sources[k])) {
+                        return true;
+                    }
+                }
+            }
+            cur += slen;
         }
     }
     return false;

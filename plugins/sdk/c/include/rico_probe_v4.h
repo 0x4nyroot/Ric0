@@ -180,6 +180,15 @@ int rico_session_set_cookie(
     const char *value
 );
 
+/**
+ * Parses a raw Cookie header string ("k1=v1; k2=v2" or single value) into the session jar.
+ * If no '=' is present, falls back to setting cookie "rico_session".
+ */
+int rico_session_set_cookie_header(
+    rico_http_session_t *sess,
+    const char *raw_cookie_header
+);
+
 int rico_session_extract_csrf(
     rico_http_session_t *sess,
     const char *http_resp_buf,
@@ -316,6 +325,13 @@ bool rico_v4_match_body_or_json_key(
     const char *const text_markers[],
     size_t marker_count
 );
+
+/**
+ * Checks whether an HTML/JS body exhibits an actual DOM sink assignment (e.g.,
+ * innerHTML/outerHTML/insertAdjacentHTML) in close proximity (<=120 bytes) to a
+ * user-controlled DOM source (location., URLSearchParams, document.URL, window.name).
+ */
+bool rico_v4_has_dom_sink_dataflow(const char *resp_buf);
 
 /* ============================================================================
  * MODULE 2: MULTI-ROLE / MULTI-TENANT MATRIX ENGINE (v4/rico_authz_matrix.c)
