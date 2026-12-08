@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [4.1.1] — Nuclei YAML Compatibility, Static Analysis & CI Hardening
+
+### Fixed
+- **Nuclei YAML Template Compatibility (`template_engine.go`, `template_sync.go`):** Added flexible `UnmarshalYAML` decoders across `TemplateInfo`, `TemplateMatcher`, `TemplateExtractor`, and `TemplateRequestStep` to accept comma-separated `tags` strings, `metadata.tags`, `classification.cwe-id`, scalar/sequence `author`/`path`/`raw`/`words`/`regex`/`dsl`/`kval`/`json`/`status`, and Nuclei `kval` header underscore normalization.
+- **`golangci-lint` & Security Gates:** Resolved `gosec` `G301`/`G306`/`G402`/`G505`/`G115` issues across `checkpoint.go`, `template_sync.go`, `traffic_proxy.go`, `ws_audit.go`, `race_h2.go`, and `cmd/rico/db.go`; removed unused helpers in `surface_model.go` and `template_engine.go`; fixed `ineffassign` in `ws_audit.go`; migrated gRPC reflection in `grpc_audit.go` from deprecated `grpc_reflection_v1alpha` to `grpc_reflection_v1` (`SA1019`).
+- **CI Subprocess E2E Portability:** Updated `TestMCPBinarySubprocess_AutonomousPentestAndTemplates` to build `rico-mcp` in a temporary directory if `bin/rico-mcp` is not pre-built, and updated `.github/workflows/go_control_plane.yml` to build `../bin/rico-mcp`.
+
+---
+
 ## [4.1.0] — Autonomous Web/API Pentest Maturity, Modern Protocols & C11 HTTP Stack
 
 ### Added
