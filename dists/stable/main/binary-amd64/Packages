@@ -40,3 +40,24 @@ Description: Evidence-Driven Security Validation Platform
  fail-closed Ed25519 scope enforcement, and a Native Go Control Plane with
  built-in Model Context Protocol (MCP) server support.
 
+Package: ric0
+Version: 4.1.1
+Architecture: amd64
+Maintainer: Ric0 Maintainers <security@0x4nyroot.dev>
+Installed-Size: 96004
+Depends: libc6
+Suggests: postgresql-client
+Filename: pool/main/r/ric0/ric0_4.1.1_amd64.deb
+Size: 21931996
+MD5sum: 6c919647e30d6e995ccb28d38221831b
+SHA1: a827514bf0dd44709ae69a05d473cb68655842bc
+SHA256: 056bf0958c86195c3d67a33c1c377c29d8c94ccd9ac75ff28e9a0b787177df02
+Section: utils
+Priority: optional
+Homepage: https://github.com/0x4nyroot/Ric0
+Description: Evidence-Driven Security Validation Platform
+ Ric0 deterministically evaluates enterprise defensive controls (EDR, SIEM,
+ WAF, IAM, API, and Kubernetes) using atomic, zero-residue C11 probes,
+ fail-closed Ed25519 scope enforcement, and a Native Go Control Plane with
+ built-in Model Context Protocol (MCP) server support.
+
