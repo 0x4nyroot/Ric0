@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version without leading v (e.g. 4.0.1)'
+        description: 'Release version (e.g. 4.1.1 or v4.1.1)'
         required: true
         type: string
 
@@ -29,8 +29,9 @@ jobs:
         id: meta
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ inputs.version }}"
-            TAG="v${VERSION#v}"
+            RAW_VERSION="${{ inputs.version }}"
+            VERSION="${RAW_VERSION#v}"
+            TAG="v${VERSION}"
           else
             TAG="${GITHUB_REF_NAME}"
             VERSION="${TAG#v}"
