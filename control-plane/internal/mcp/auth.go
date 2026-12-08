@@ -140,6 +140,7 @@ var toolRequiredRole = map[string]string{
 	"rico_active_fuzz_audit":        RoleOperator,
 	"rico_auth_session_acquire":     RoleOperator,
 	"rico_template_scan":            RoleOperator,
+	"rico_template_sync":            RoleOperator,
 	"rico_exploit_verify":           RoleOperator,
 	"rico_waf_fingerprint":          RoleOperator,
 	"rico_dom_exploit":              RoleOperator,

@@ -28,8 +28,8 @@ func TestMCP_ToolsListDeterministicAndSchemas(t *testing.T) {
 		t.Fatalf("unmarshal tools/list: %v", err)
 	}
 
-	if len(resp.Result.Tools) != 98 {
-		t.Fatalf("expected 98 tools, got %d", len(resp.Result.Tools))
+	if len(resp.Result.Tools) != 99 {
+		t.Fatalf("expected 99 tools, got %d", len(resp.Result.Tools))
 	}
 
 	for i, tool := range resp.Result.Tools {

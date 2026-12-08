@@ -124,6 +124,7 @@ type TemplateScanOptions struct {
 	TemplateDirs      []string                                                          `json:"template_dirs,omitempty"`
 	InlineTemplates   []string                                                          `json:"inline_templates,omitempty"`
 	UseEmbedded       *bool                                                             `json:"use_embedded,omitempty"`
+	UseCached         *bool                                                             `json:"use_cached,omitempty"`
 	OASTBaseDomain    string                                                            `json:"oast_base_domain,omitempty"`
 	OASTChecker       OASTCallbackChecker                                               `json:"-"`
 	OASTBroker        OASTBroker                                                        `json:"-"`
@@ -307,6 +308,10 @@ func ExecuteTemplateScan(ctx context.Context, opts TemplateScanOptions) (*Templa
 	if opts.UseEmbedded != nil {
 		useEmbedded = *opts.UseEmbedded
 	}
+	useCached := true
+	if opts.UseCached != nil {
+		useCached = *opts.UseCached
+	}
 	byID := make(map[string]HTTPWorkflowTemplate)
 	if useEmbedded {
 		emb, eErr := LoadEmbeddedHTTPTemplates()
@@ -314,6 +319,11 @@ func ExecuteTemplateScan(ctx context.Context, opts TemplateScanOptions) (*Templa
 			return nil, eErr
 		}
 		for _, t := range emb {
+			byID[t.ID] = t
+		}
+	}
+	if useCached {
+		for _, t := range loadValidCachedTemplates(DefaultTemplateCacheDir()) {
 			byID[t.ID] = t
 		}
 	}
