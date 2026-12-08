@@ -203,6 +203,12 @@ func handleScanCommand(ctx context.Context) error {
 	if strings.TrimSpace(scanCheckpointFile) != "" {
 		cpStore = webprobe.NewFileCheckpointStore(scanCheckpointFile)
 	}
+	if scanPersistDB {
+		if pgStore, closeFn, pgErr := openPGCheckpointStore(ctx); pgErr == nil && pgStore != nil {
+			defer closeFn()
+			cpStore = pgStore
+		}
+	}
 
 	enableWAF := scanWAFTamper
 	enableDOM := scanDOMExploit
@@ -608,4 +614,94 @@ func persistCLIScanToDB(ctx context.Context, targetHost string, rep *webprobe.Au
 		return "", err
 	}
 	return createdRun.ID, nil
+}
+
+type pgCheckpointStore struct {
+	repo store.ScanCheckpointRepository
+}
+
+func openPGCheckpointStore(ctx context.Context) (webprobe.CheckpointStore, func(), error) {
+	cfg, err := store.LoadConfigFromEnv()
+	if err != nil {
+		cfg = store.DefaultConfig()
+	}
+	if err := store.ValidateConfig(cfg); err != nil {
+		return nil, func() {}, err
+	}
+	dbCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	pool, err := store.NewPostgresPool(dbCtx, cfg)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	return &pgCheckpointStore{repo: repository.NewScanCheckpointRepository(pool)}, func() { pool.Close() }, nil
+}
+
+func (p *pgCheckpointStore) Load(ctx context.Context, scanID string) (*webprobe.ScanCheckpoint, error) {
+	rec, err := p.repo.GetByScanID(ctx, scanID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	cp := &webprobe.ScanCheckpoint{
+		ScanID:          rec.ScanID,
+		TargetHost:      rec.TargetHost,
+		TargetPort:      rec.TargetPort,
+		UseTLS:          rec.UseTLS,
+		Profile:         rec.ScanProfile,
+		ShardIndex:      rec.ShardIndex,
+		ShardTotal:      rec.ShardTotal,
+		CompletedPhases: make(map[string]bool),
+		UpdatedAt:       rec.UpdatedAt.UTC().Format(time.RFC3339),
+	}
+	_ = json.Unmarshal(rec.CompletedPhases, &cp.CompletedPhases)
+	if len(rec.SurfaceJSON) > 0 && string(rec.SurfaceJSON) != "{}" {
+		var surf webprobe.TargetSurfaceModel
+		if json.Unmarshal(rec.SurfaceJSON, &surf) == nil {
+			cp.Surface = &surf
+		}
+	}
+	if len(rec.WAFReportJSON) > 0 {
+		var wr webprobe.WAFFingerprintReport
+		if json.Unmarshal(rec.WAFReportJSON, &wr) == nil {
+			cp.WAFReport = &wr
+		}
+	}
+	if len(rec.FindingsJSON) > 0 {
+		_ = json.Unmarshal(rec.FindingsJSON, &cp.Findings)
+	}
+	return cp, nil
+}
+
+func (p *pgCheckpointStore) Save(ctx context.Context, cp *webprobe.ScanCheckpoint) error {
+	if cp == nil {
+		return nil
+	}
+	phasesJSON, _ := json.Marshal(cp.CompletedPhases)
+	surfJSON := []byte("{}")
+	if cp.Surface != nil {
+		if b, err := json.Marshal(cp.Surface); err == nil {
+			surfJSON = b
+		}
+	}
+	var wafJSON []byte
+	if cp.WAFReport != nil {
+		wafJSON, _ = json.Marshal(cp.WAFReport)
+	}
+	findingsJSON, _ := json.Marshal(cp.Findings)
+	return p.repo.Upsert(ctx, &store.ScanCheckpointRecord{
+		ScanID:          cp.ScanID,
+		TargetHost:      cp.TargetHost,
+		TargetPort:      cp.TargetPort,
+		UseTLS:          cp.UseTLS,
+		ScanProfile:     cp.Profile,
+		ShardIndex:      cp.ShardIndex,
+		ShardTotal:      cp.ShardTotal,
+		CompletedPhases: phasesJSON,
+		SurfaceJSON:     surfJSON,
+		WAFReportJSON:   wafJSON,
+		FindingsJSON:    findingsJSON,
+	})
 }
