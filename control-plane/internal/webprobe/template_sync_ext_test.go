@@ -113,3 +113,68 @@ func TestSyncTemplatesWithOptions_RejectsArchiveTraversal(t *testing.T) {
 	}
 	_ = os.ErrNotExist
 }
+
+func TestParseHTTPWorkflowTemplates_NucleiCompatibility(t *testing.T) {
+	nucleiYAML := `id: CVE-2024-99999
+info:
+  name: Nuclei Format Compatibility Test
+  author:
+    - researcher1
+    - researcher2
+  severity: high
+  tags: cve,cve2024,nextjs,auth-bypass
+  classification:
+    cwe-id: CWE-287
+http:
+  - method: GET
+    path: "{{BaseURL}}/api/check"
+    payloads:
+      token:
+        - abc
+        - def
+    extractors:
+      - type: regex
+        name: leaked_token
+        group: 1
+        regex:
+          - "token=([a-z0-9]+)"
+          - "secret=([a-z0-9]+)"
+      - type: kval
+        name: hdr_val
+        kval:
+          - x_custom_hdr
+    matchers:
+      - type: status
+        status: 200
+      - type: word
+        words: "ok"
+`
+	parsed, err := ParseHTTPWorkflowTemplates([]byte(nucleiYAML))
+	if err != nil {
+		t.Fatalf("ParseHTTPWorkflowTemplates failed on Nuclei syntax: %v", err)
+	}
+	if len(parsed) != 1 {
+		t.Fatalf("expected 1 parsed template, got %d", len(parsed))
+	}
+	tpl := parsed[0]
+	if tpl.Info.Author != "researcher1, researcher2" {
+		t.Fatalf("unexpected author: %q", tpl.Info.Author)
+	}
+	if tpl.Info.CWE != "CWE-287" {
+		t.Fatalf("unexpected CWE: %q", tpl.Info.CWE)
+	}
+	if len(tpl.Info.Tags) != 4 || tpl.Info.Tags[0] != "cve" || tpl.Info.Tags[2] != "nextjs" {
+		t.Fatalf("unexpected parsed comma tags: %+v", tpl.Info.Tags)
+	}
+	step := tpl.effectiveSteps()[0]
+	if len(step.Path) != 1 || step.Path[0] != "{{BaseURL}}/api/check" {
+		t.Fatalf("unexpected scalar path: %+v", step.Path)
+	}
+	if len(step.Extractors) != 2 || len(step.Extractors[0].Regexes) != 2 || len(step.Extractors[1].KValKeys) != 1 {
+		t.Fatalf("unexpected extractors: %+v", step.Extractors)
+	}
+	extOut := applyExtractors(step.Extractors, 200, "X-Custom-Hdr: val123\r\n", "secret=xyz987")
+	if extOut["leaked_token"] != "xyz987" || extOut["hdr_val"] != "val123" {
+		t.Fatalf("unexpected extractor output: %+v", extOut)
+	}
+}

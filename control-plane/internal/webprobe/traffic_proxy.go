@@ -119,7 +119,7 @@ func LoadOrGenerateMITMCA(certPath, keyPath, commonName string, validDays int) (
 		if err := os.MkdirAll(filepath.Dir(kp), 0700); err != nil {
 			return "", "", false, err
 		}
-		if err := os.WriteFile(cp, []byte(certPEM), 0644); err != nil {
+		if err := os.WriteFile(cp, []byte(certPEM), 0600); err != nil {
 			return "", "", false, err
 		}
 		if err := os.WriteFile(kp, []byte(keyPEM), 0600); err != nil {
@@ -565,6 +565,7 @@ func (p *PassiveProxyRecorder) handleConnect(w http.ResponseWriter, r *http.Requ
 		_, _ = clientConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
 
 		tlsConn := tls.Server(clientConn, &tls.Config{
+			MinVersion: tls.VersionTLS12,
 			NextProtos: []string{"http/1.1"},
 			GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 				sni := host

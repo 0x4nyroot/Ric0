@@ -135,7 +135,7 @@ func getComposeFile() (string, error) {
 	// so `rico db up` works on any machine even outside the git repository.
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		cfgDir := filepath.Join(home, ".rric00")
-		if mkErr := os.MkdirAll(cfgDir, 0o755); mkErr == nil {
+		if mkErr := os.MkdirAll(cfgDir, 0o750); mkErr == nil {
 			fallback := filepath.Join(cfgDir, "docker-compose.yml")
 			if _, stErr := os.Stat(fallback); stErr != nil {
 				if wErr := os.WriteFile(fallback, []byte(defaultPortableCompose5099), 0o600); wErr == nil {

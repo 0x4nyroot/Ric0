@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,7 +98,7 @@ func (s *FileCheckpointStore) Save(_ context.Context, cp *ScanCheckpoint) error 
 		cp.CompletedPhases = make(map[string]bool)
 	}
 	p := s.pathFor(cp.ScanID)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(cp, "", "  ")
@@ -160,7 +161,7 @@ func ShardParamTargets(targets []ParamSurfaceTarget, shardIndex, shardTotal int)
 	for _, t := range targets {
 		h := fnv.New32a()
 		_, _ = h.Write([]byte(strings.ToUpper(t.Method) + "|" + t.Path + "|" + t.ParamLocation + "|" + t.ParamName))
-		if int(h.Sum32()%uint32(shardTotal)) == shardIndex {
+		if shardMatch(h.Sum32(), shardIndex, shardTotal) {
 			out = append(out, t)
 		}
 	}
@@ -176,9 +177,16 @@ func ShardStrings(items []string, shardIndex, shardTotal int) []string {
 	for _, it := range items {
 		h := fnv.New32a()
 		_, _ = h.Write([]byte(it))
-		if int(h.Sum32()%uint32(shardTotal)) == shardIndex {
+		if shardMatch(h.Sum32(), shardIndex, shardTotal) {
 			out = append(out, it)
 		}
 	}
 	return out
+}
+
+func shardMatch(hash uint32, shardIndex, shardTotal int) bool {
+	if shardTotal <= 1 || shardTotal > math.MaxUint32 {
+		return true
+	}
+	return int(int64(hash)%int64(shardTotal)) == shardIndex
 }

@@ -17,7 +17,6 @@ import (
 	"google.golang.org/grpc/encoding"
 	"google.golang.org/grpc/metadata"
 	rpbv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
-	rpb "google.golang.org/grpc/reflection/grpc_reflection_v1alpha"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -243,53 +242,7 @@ func ExecuteGRPCAudit(ctx context.Context, opts GRPCAuditOptions) (*GRPCAuditRep
 }
 
 func reflectGRPCServices(ctx context.Context, conn *grpc.ClientConn) ([]GRPCServiceSummary, error) {
-	// Try v1alpha first
-	if svcs, err := reflectV1Alpha(ctx, conn); err == nil && len(svcs) > 0 {
-		return svcs, nil
-	}
 	return reflectV1(ctx, conn)
-}
-
-func reflectV1Alpha(ctx context.Context, conn *grpc.ClientConn) ([]GRPCServiceSummary, error) {
-	cli := rpb.NewServerReflectionClient(conn)
-	stream, err := cli.ServerReflectionInfo(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = stream.CloseSend() }()
-
-	if err := stream.Send(&rpb.ServerReflectionRequest{
-		MessageRequest: &rpb.ServerReflectionRequest_ListServices{ListServices: "*"},
-	}); err != nil {
-		return nil, err
-	}
-	resp, err := stream.Recv()
-	if err != nil {
-		return nil, err
-	}
-	listResp := resp.GetListServicesResponse()
-	if listResp == nil {
-		return nil, fmt.Errorf("empty reflection list response")
-	}
-
-	var out []GRPCServiceSummary
-	for _, svc := range listResp.GetService() {
-		name := strings.TrimSpace(svc.GetName())
-		if name == "" {
-			continue
-		}
-		var methods []string
-		if err := stream.Send(&rpb.ServerReflectionRequest{
-			MessageRequest: &rpb.ServerReflectionRequest_FileContainingSymbol{FileContainingSymbol: name},
-		}); err == nil {
-			if fResp, rErr := stream.Recv(); rErr == nil && fResp.GetFileDescriptorResponse() != nil {
-				methods = extractMethodsFromFileDescBytes(fResp.GetFileDescriptorResponse().GetFileDescriptorProto(), name)
-			}
-		}
-		out = append(out, GRPCServiceSummary{Name: name, Methods: methods})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
 }
 
 func reflectV1(ctx context.Context, conn *grpc.ClientConn) ([]GRPCServiceSummary, error) {

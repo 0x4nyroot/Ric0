@@ -26,10 +26,11 @@ jobs:
           cd control-plane
           go mod verify
 
-      - name: Build Server Binary
+      - name: Build Server and MCP Binaries
         run: |
           cd control-plane
           go build -v -o bin/rico-server ./cmd/rico-server
+          go build -v -o ../bin/rico-mcp ./cmd/rico-mcp
 
       - name: Build C Ephemeral Runner
         run: |

@@ -3,7 +3,6 @@ package webprobe
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -668,8 +667,4 @@ func buildFormTemplate(fields []string) string {
 		vals.Set(f, "test")
 	}
 	return vals.Encode()
-}
-
-func fmtReportURL(scheme, host string, port int, path string) string {
-	return fmt.Sprintf("%s://%s:%d%s", scheme, host, port, path)
 }

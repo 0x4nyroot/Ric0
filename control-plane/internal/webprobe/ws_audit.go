@@ -3,7 +3,7 @@ package webprobe
 import (
 	"bufio"
 	"crypto/rand"
-	"crypto/sha1"
+	"crypto/sha1" // #nosec G505 - RFC 6455 Sec-WebSocket-Accept handshake requires SHA-1
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -205,7 +205,7 @@ func ExecuteWebSocketAudit(ctx context.Context, opts WSAuditOptions) (*WSAuditRe
 		if ctx.Err() != nil {
 			break
 		}
-		framePayload := fp.value
+		var framePayload string
 		if len(rep.ObservedMessageKeys) > 0 {
 			m := map[string]string{}
 			for _, k := range rep.ObservedMessageKeys {
@@ -331,8 +331,7 @@ func writeWSFrameText(conn net.Conn, text string) error {
 		hdr = append(hdr, byte(0x80|plen)) // MASK=1
 	} else if plen <= 65535 {
 		hdr = append(hdr, 0x80|126)
-		var ext [2]byte
-		binary.BigEndian.PutUint16(ext[:], uint16(plen))
+		ext := [2]byte{byte((plen >> 8) & 0xff), byte(plen & 0xff)} // #nosec G115 - plen bounded to <= 65535
 		hdr = append(hdr, ext[:]...)
 	} else {
 		return fmt.Errorf("ws payload too large")

@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"strings"
@@ -239,7 +240,7 @@ func runH2SinglePacketBurst(
 	gateFramer := http2.NewFramer(&gateBuf, bytes.NewReader(nil))
 
 	for i := 0; i < conc; i++ {
-		sid := uint32(1 + i*2)
+		sid := streamIDForBurstIndex(i)
 		if len(body) > 0 {
 			_ = preFramer.WriteHeaders(http2.HeadersFrameParam{
 				StreamID:      sid,
@@ -330,7 +331,7 @@ func runH2SinglePacketBurst(
 
 	out := make([]int, 0, conc)
 	for i := 0; i < conc; i++ {
-		sid := uint32(1 + i*2)
+		sid := streamIDForBurstIndex(i)
 		if st, ok := statusMap[sid]; ok {
 			out = append(out, st)
 		}
@@ -349,6 +350,13 @@ func runH2SinglePacketBurst(
 		spreadMs = (maxT - minT).Milliseconds()
 	}
 	return out, spreadMs, nil
+}
+
+func streamIDForBurstIndex(i int) uint32 {
+	if i < 0 || i > (math.MaxUint32-1)/2 {
+		return 1
+	}
+	return uint32(1 + i*2) // #nosec G115 - bounded to valid RFC 9113 client odd stream ID range
 }
 
 func runH1LastByteSyncBurst(

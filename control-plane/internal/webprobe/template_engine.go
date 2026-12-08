@@ -41,6 +41,60 @@ type TemplateInfo struct {
 	Remediation string   `yaml:"remediation,omitempty" json:"remediation,omitempty"`
 }
 
+// UnmarshalYAML normalizes Nuclei-style scalar or sequence fields (e.g. comma-separated tags, metadata.tags, classification.cwe-id).
+func (t *TemplateInfo) UnmarshalYAML(value *yaml.Node) error {
+	var raw struct {
+		Name           string    `yaml:"name"`
+		Author         yaml.Node `yaml:"author"`
+		Severity       string    `yaml:"severity"`
+		Description    string    `yaml:"description"`
+		CWE            yaml.Node `yaml:"cwe"`
+		OWASPRef       string    `yaml:"owasp_ref"`
+		Tags           yaml.Node `yaml:"tags"`
+		Remediation    string    `yaml:"remediation"`
+		Metadata       struct {
+			Tags yaml.Node `yaml:"tags"`
+		} `yaml:"metadata"`
+		Classification struct {
+			CWEID yaml.Node `yaml:"cwe-id"`
+		} `yaml:"classification"`
+	}
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+	t.Name = raw.Name
+	t.Severity = raw.Severity
+	t.Description = raw.Description
+	t.OWASPRef = raw.OWASPRef
+	t.Remediation = raw.Remediation
+
+	if authors, err := decodeFlexibleStringList(&raw.Author, false); err != nil {
+		return err
+	} else if len(authors) > 0 {
+		t.Author = strings.Join(authors, ", ")
+	}
+
+	tags, err := decodeFlexibleStringList(&raw.Tags, true)
+	if err != nil {
+		return err
+	}
+	if len(tags) == 0 {
+		if metaTags, mErr := decodeFlexibleStringList(&raw.Metadata.Tags, true); mErr == nil {
+			tags = metaTags
+		}
+	}
+	t.Tags = tags
+
+	if cwes, err := decodeFlexibleStringList(&raw.CWE, true); err != nil {
+		return err
+	} else if len(cwes) > 0 {
+		t.CWE = cwes[0]
+	} else if clsCWEs, cErr := decodeFlexibleStringList(&raw.Classification.CWEID, true); cErr == nil && len(clsCWEs) > 0 {
+		t.CWE = clsCWEs[0]
+	}
+	return nil
+}
+
 // TemplateMatcher evaluates whether an HTTP response satisfies a vulnerability condition.
 type TemplateMatcher struct {
 	Type            string   `yaml:"type" json:"type"` // status, word, regex, dsl, oast_callback
@@ -54,15 +108,110 @@ type TemplateMatcher struct {
 	Negative        bool     `yaml:"negative,omitempty" json:"negative,omitempty"`
 }
 
+// UnmarshalYAML accepts scalar strings or sequences for matcher list fields.
+func (m *TemplateMatcher) UnmarshalYAML(value *yaml.Node) error {
+	var raw struct {
+		Type            string    `yaml:"type"`
+		Part            yaml.Node `yaml:"part"`
+		Words           yaml.Node `yaml:"words"`
+		Regex           yaml.Node `yaml:"regex"`
+		Status          yaml.Node `yaml:"status"`
+		DSL             yaml.Node `yaml:"dsl"`
+		Condition       string    `yaml:"condition"`
+		CaseInsensitive bool      `yaml:"case-insensitive"`
+		Negative        bool      `yaml:"negative"`
+	}
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+	m.Type = raw.Type
+	m.Condition = raw.Condition
+	m.CaseInsensitive = raw.CaseInsensitive
+	m.Negative = raw.Negative
+
+	if parts, err := decodeFlexibleStringList(&raw.Part, false); err != nil {
+		return err
+	} else if len(parts) > 0 {
+		m.Part = parts[0]
+	}
+	var err error
+	if m.Words, err = decodeFlexibleStringList(&raw.Words, false); err != nil {
+		return err
+	}
+	if m.Regex, err = decodeFlexibleStringList(&raw.Regex, false); err != nil {
+		return err
+	}
+	if m.DSL, err = decodeFlexibleStringList(&raw.DSL, false); err != nil {
+		return err
+	}
+	if raw.Status.Kind == yaml.SequenceNode {
+		if err := raw.Status.Decode(&m.Status); err != nil {
+			return err
+		}
+	} else if raw.Status.Kind == yaml.ScalarNode && raw.Status.Tag != "!!null" && strings.TrimSpace(raw.Status.Value) != "" {
+		var code int
+		if err := raw.Status.Decode(&code); err != nil {
+			return err
+		}
+		m.Status = []int{code}
+	}
+	return nil
+}
+
 // TemplateExtractor pulls dynamic values from responses into per-workflow template variables.
 type TemplateExtractor struct {
-	Name  string `yaml:"name" json:"name"`
-	Type  string `yaml:"type" json:"type"` // regex, json, kval
-	Part  string `yaml:"part,omitempty" json:"part,omitempty"`
-	Regex string `yaml:"regex,omitempty" json:"regex,omitempty"`
-	Group int    `yaml:"group,omitempty" json:"group,omitempty"`
-	JSON  string `yaml:"json,omitempty" json:"json,omitempty"`
-	KVal  string `yaml:"kval,omitempty" json:"kval,omitempty"`
+	Name      string   `yaml:"name" json:"name"`
+	Type      string   `yaml:"type" json:"type"` // regex, json, kval
+	Part      string   `yaml:"part,omitempty" json:"part,omitempty"`
+	Regex     string   `yaml:"regex,omitempty" json:"regex,omitempty"`
+	Regexes   []string `yaml:"-" json:"-"`
+	Group     int      `yaml:"group,omitempty" json:"group,omitempty"`
+	JSON      string   `yaml:"json,omitempty" json:"json,omitempty"`
+	JSONPaths []string `yaml:"-" json:"-"`
+	KVal      string   `yaml:"kval,omitempty" json:"kval,omitempty"`
+	KValKeys  []string `yaml:"-" json:"-"`
+}
+
+// UnmarshalYAML allows regex/json/kval/part to be either a scalar string or a YAML sequence (Nuclei style).
+func (e *TemplateExtractor) UnmarshalYAML(value *yaml.Node) error {
+	var raw struct {
+		Name  string    `yaml:"name"`
+		Type  string    `yaml:"type"`
+		Part  yaml.Node `yaml:"part"`
+		Regex yaml.Node `yaml:"regex"`
+		Group int       `yaml:"group"`
+		JSON  yaml.Node `yaml:"json"`
+		KVal  yaml.Node `yaml:"kval"`
+	}
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+	e.Name = raw.Name
+	e.Type = raw.Type
+	e.Group = raw.Group
+
+	if parts, err := decodeFlexibleStringList(&raw.Part, false); err != nil {
+		return err
+	} else if len(parts) > 0 {
+		e.Part = parts[0]
+	}
+	var err error
+	if e.Regexes, err = decodeFlexibleStringList(&raw.Regex, false); err != nil {
+		return err
+	} else if len(e.Regexes) > 0 {
+		e.Regex = e.Regexes[0]
+	}
+	if e.JSONPaths, err = decodeFlexibleStringList(&raw.JSON, false); err != nil {
+		return err
+	} else if len(e.JSONPaths) > 0 {
+		e.JSON = e.JSONPaths[0]
+	}
+	if e.KValKeys, err = decodeFlexibleStringList(&raw.KVal, false); err != nil {
+		return err
+	} else if len(e.KValKeys) > 0 {
+		e.KVal = e.KValKeys[0]
+	}
+	return nil
 }
 
 // TemplateRequestStep defines one HTTP exchange inside a YAML template.
@@ -81,6 +230,103 @@ type TemplateRequestStep struct {
 	MatchersCond     string              `yaml:"matchers-condition,omitempty" json:"matchers_condition,omitempty"` // and (default), or
 	Matchers         []TemplateMatcher   `yaml:"matchers,omitempty" json:"matchers,omitempty"`
 	Extractors       []TemplateExtractor `yaml:"extractors,omitempty" json:"extractors,omitempty"`
+}
+
+// UnmarshalYAML accepts scalar or sequence values for path, raw, and payloads entries.
+func (s *TemplateRequestStep) UnmarshalYAML(value *yaml.Node) error {
+	var raw struct {
+		Method           string               `yaml:"method"`
+		Path             yaml.Node            `yaml:"path"`
+		Headers          map[string]string    `yaml:"headers"`
+		Body             string               `yaml:"body"`
+		Raw              yaml.Node            `yaml:"raw"`
+		CookieReuse      bool                 `yaml:"cookie-reuse"`
+		Payloads         map[string]yaml.Node `yaml:"payloads"`
+		Attack           string               `yaml:"attack"`
+		Redirects        bool                 `yaml:"redirects"`
+		MaxRedirects     int                  `yaml:"max-redirects"`
+		StopAtFirstMatch bool                 `yaml:"stop-at-first-match"`
+		MatchersCond     string               `yaml:"matchers-condition"`
+		Matchers         []TemplateMatcher    `yaml:"matchers"`
+		Extractors       []TemplateExtractor  `yaml:"extractors"`
+	}
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+	s.Method = raw.Method
+	s.Headers = raw.Headers
+	s.Body = raw.Body
+	s.CookieReuse = raw.CookieReuse
+	s.Attack = raw.Attack
+	s.Redirects = raw.Redirects
+	s.MaxRedirects = raw.MaxRedirects
+	s.StopAtFirstMatch = raw.StopAtFirstMatch
+	s.MatchersCond = raw.MatchersCond
+	s.Matchers = raw.Matchers
+	s.Extractors = raw.Extractors
+
+	var err error
+	if s.Path, err = decodeFlexibleStringList(&raw.Path, false); err != nil {
+		return err
+	}
+	if s.Raw, err = decodeFlexibleStringList(&raw.Raw, false); err != nil {
+		return err
+	}
+	if len(raw.Payloads) > 0 {
+		s.Payloads = make(map[string][]string, len(raw.Payloads))
+		for k, vNode := range raw.Payloads {
+			nodeCopy := vNode
+			vals, pErr := decodeFlexibleStringList(&nodeCopy, false)
+			if pErr != nil {
+				return pErr
+			}
+			s.Payloads[k] = vals
+		}
+	}
+	return nil
+}
+
+func decodeFlexibleStringList(node *yaml.Node, splitComma bool) ([]string, error) {
+	if node == nil || node.Kind == 0 || node.Tag == "!!null" {
+		return nil, nil
+	}
+	if node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	switch node.Kind {
+	case yaml.SequenceNode:
+		out := make([]string, 0, len(node.Content))
+		for _, item := range node.Content {
+			if item.Kind == yaml.AliasNode && item.Alias != nil {
+				item = item.Alias
+			}
+			if item.Kind == yaml.ScalarNode && item.Tag != "!!null" {
+				val := strings.TrimSpace(item.Value)
+				if val != "" {
+					out = append(out, val)
+				}
+			}
+		}
+		return out, nil
+	case yaml.ScalarNode:
+		raw := strings.TrimSpace(node.Value)
+		if raw == "" {
+			return nil, nil
+		}
+		if !splitComma {
+			return []string{raw}, nil
+		}
+		parts := strings.Split(raw, ",")
+		out := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("expected scalar or sequence YAML node, got kind %d", node.Kind)
+	}
 }
 
 // HTTPWorkflowTemplate mirrors Nuclei-style YAML template semantics natively in Ric0.
@@ -865,36 +1111,64 @@ func applyExtractors(extractors []TemplateExtractor, status int, hdrText, body s
 		hay := selectPart(ext.Part, hdrText, body)
 		switch strings.ToLower(strings.TrimSpace(ext.Type)) {
 		case "regex":
-			if ext.Regex == "" {
-				continue
+			patterns := ext.Regexes
+			if len(patterns) == 0 && ext.Regex != "" {
+				patterns = []string{ext.Regex}
 			}
-			re, err := regexp.Compile(ext.Regex)
-			if err != nil {
-				continue
-			}
-			m := re.FindStringSubmatch(hay)
-			grp := ext.Group
-			if grp < 0 || grp >= len(m) {
-				grp = 0
-			}
-			if len(m) > grp && m[grp] != "" {
-				res[name] = m[grp]
+			for _, pat := range patterns {
+				if pat == "" {
+					continue
+				}
+				re, err := regexp.Compile(pat)
+				if err != nil {
+					continue
+				}
+				m := re.FindStringSubmatch(hay)
+				grp := ext.Group
+				if grp < 0 || grp >= len(m) {
+					grp = 0
+				}
+				if len(m) > grp && m[grp] != "" {
+					res[name] = m[grp]
+					break
+				}
 			}
 		case "json":
 			var doc any
 			if err := json.Unmarshal([]byte(body), &doc); err != nil {
 				continue
 			}
-			if val, ok := lookupJSONDotPath(doc, ext.JSON); ok && val != "" {
-				res[name] = val
+			jsonPaths := ext.JSONPaths
+			if len(jsonPaths) == 0 && ext.JSON != "" {
+				jsonPaths = []string{ext.JSON}
+			}
+			for _, jp := range jsonPaths {
+				if val, ok := lookupJSONDotPath(doc, jp); ok && val != "" {
+					res[name] = val
+					break
+				}
 			}
 		case "kval":
+			kvalKeys := ext.KValKeys
+			if len(kvalKeys) == 0 && ext.KVal != "" {
+				kvalKeys = []string{ext.KVal}
+			}
 			for _, line := range strings.Split(hdrText, "\n") {
 				idx := strings.Index(line, ":")
 				if idx <= 0 {
 					continue
 				}
-				if strings.EqualFold(strings.TrimSpace(line[:idx]), strings.TrimSpace(ext.KVal)) {
+				hdrKey := strings.TrimSpace(line[:idx])
+				hdrKeyNorm := strings.ReplaceAll(hdrKey, "-", "_")
+				matchedKey := false
+				for _, k := range kvalKeys {
+					kTrim := strings.TrimSpace(k)
+					if strings.EqualFold(hdrKey, kTrim) || strings.EqualFold(hdrKeyNorm, kTrim) {
+						matchedKey = true
+						break
+					}
+				}
+				if matchedKey {
 					res[name] = strings.TrimSpace(line[idx+1:])
 					break
 				}
@@ -945,17 +1219,6 @@ func lookupJSONDotPath(doc any, dotPath string) (string, bool) {
 		}
 		return string(b), true
 	}
-}
-
-func evaluateTemplateMatchers(
-	matchers []TemplateMatcher,
-	outerCond string,
-	status int,
-	hdrText, body string,
-	oastHit bool,
-	oastSummary string,
-) (bool, string) {
-	return evaluateTemplateMatchersWithDuration(matchers, outerCond, status, hdrText, body, 0, oastHit, oastSummary)
 }
 
 func evaluateTemplateMatchersWithDuration(
@@ -1076,10 +1339,6 @@ func evalSingleMatcher(m TemplateMatcher, status int, hdrText, body string, dura
 		return false, "oast_callback"
 	}
 	return false, m.Type
-}
-
-func evalSimpleDSL(expr string, status int, hdrText, body string) bool {
-	return evalSimpleDSLWithDuration(expr, status, hdrText, body, 0)
 }
 
 func evalSimpleDSLWithDuration(expr string, status int, hdrText, body string, durationMs int64) bool {

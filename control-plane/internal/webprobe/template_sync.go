@@ -113,7 +113,7 @@ func SyncTemplatesWithOptions(ctx context.Context, opts TemplateSyncOptions) (*T
 	if cacheDir == "" {
 		cacheDir = DefaultTemplateCacheDir()
 	}
-	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+	if err := os.MkdirAll(cacheDir, 0o750); err != nil {
 		return nil, fmt.Errorf("create cache dir: %w", err)
 	}
 
@@ -426,7 +426,7 @@ func cloneTemplateRepo(ctx context.Context, repoURL, destDir string, subpaths []
 		return nil
 	} else {
 		_ = os.RemoveAll(destDir)
-		_ = os.MkdirAll(destDir, 0o755)
+		_ = os.MkdirAll(destDir, 0o750)
 		fbCmd := exec.CommandContext(ctx, "git", "clone", "--depth", "1", repoURL, destDir)
 		if fbOut, fbErr := fbCmd.CombinedOutput(); fbErr != nil {
 			return fmt.Errorf("git clone failed (sparse err=%s): %v (%s)", strings.TrimSpace(string(out)), fbErr, strings.TrimSpace(string(fbOut)))
