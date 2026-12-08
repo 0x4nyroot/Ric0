@@ -229,13 +229,18 @@ func ExecuteActiveFuzzAudit(ctx context.Context, opts ActiveFuzzOptions) (*Activ
 		for hk, hv := range reqHdrs {
 			req.Header.Set(hk, hv)
 		}
-		if mgr != nil && opts.ProfileName != "" {
-			if aErr := mgr.ApplyToRequest(ctx, opts.ProfileName, req, client, baseURL); aErr != nil {
-				return nil, aErr
-			}
-		}
 		t0 := time.Now()
-		resp, dErr := client.Do(req)
+		var resp *http.Response
+		var dErr error
+		if mgr != nil && opts.ProfileName != "" {
+			var bodySnap []byte
+			if pocBody != "" {
+				bodySnap = []byte(pocBody)
+			}
+			resp, dErr = mgr.DoRequestWithRecovery(ctx, opts.ProfileName, req, bodySnap, client, client, baseURL)
+		} else {
+			resp, dErr = client.Do(req)
+		}
 		latMs := time.Since(t0).Milliseconds()
 		report.ProbesSent++
 		if dErr != nil {

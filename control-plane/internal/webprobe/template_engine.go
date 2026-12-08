@@ -489,12 +489,18 @@ func runSingleTemplate(
 					req.Header.Set(k, v)
 				}
 			}
-			if mgr != nil && profileName != "" {
-				_ = mgr.ApplyToRequest(ctx, profileName, req, client, baseURL)
-			}
-
 			t0 := time.Now()
-			resp, dErr := execClient.Do(req)
+			var resp *http.Response
+			var dErr error
+			if mgr != nil && profileName != "" {
+				var bodySnap []byte
+				if spec.body != "" {
+					bodySnap = []byte(spec.body)
+				}
+				resp, dErr = mgr.DoRequestWithRecovery(ctx, profileName, req, bodySnap, execClient, client, baseURL)
+			} else {
+				resp, dErr = execClient.Do(req)
+			}
 			latMs := time.Since(t0).Milliseconds()
 			sent++
 			if dErr != nil {

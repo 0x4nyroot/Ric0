@@ -42,11 +42,13 @@ type AuthProfile struct {
 	CSRFHeader     string            `json:"csrf_header,omitempty"`
 	CSRFCookieName string            `json:"csrf_cookie_name,omitempty"`
 	CSRFToken      string            `json:"csrf_token,omitempty"`
-	TOTPSecret     string            `json:"totp_secret,omitempty"`
-	RefreshSpec    *TokenRefreshSpec `json:"refresh_spec,omitempty"`
+	TOTPSecret     string                   `json:"totp_secret,omitempty"`
+	RefreshSpec    *TokenRefreshSpec        `json:"refresh_spec,omitempty"`
+	BrowserLogin   *BrowserLoginAuthOptions `json:"browser_login,omitempty"`
 
-	expiresAt time.Time
-	etags     map[string]string
+	expiresAt      time.Time
+	lastRecoveryAt time.Time
+	etags          map[string]string
 }
 
 // RedactedAuthProfile is a safe-for-evidence summary containing zero raw credentials.
@@ -127,6 +129,10 @@ func cloneAuthProfile(in AuthProfile) AuthProfile {
 			}
 		}
 		out.RefreshSpec = &rs
+	}
+	if in.BrowserLogin != nil {
+		bl := *in.BrowserLogin
+		out.BrowserLogin = &bl
 	}
 	out.etags = make(map[string]string)
 	for k, v := range in.etags {
@@ -494,19 +500,12 @@ func (m *AuthProfileManager) DoWithProfile(
 		return nil, false, err
 	}
 
-	// Reactive single-retry refresh on HTTP 401 Unauthorized when RefreshSpec is configured.
+	// Reactive single-retry refresh on HTTP 401 Unauthorized or 302 login redirect.
 	refreshed := false
-	if resp.StatusCode == http.StatusUnauthorized {
-		m.mu.RLock()
-		p, exists := m.profiles[name]
-		canRefresh := exists && p.RefreshSpec != nil
-		m.mu.RUnlock()
-		if canRefresh {
+	if IsSessionExpiredResponse(resp) {
+		if recovered, rErr := m.RecoverSessionIfNeeded(ctx, name, resp, client, baseURL); recovered && rErr == nil {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 			_ = resp.Body.Close()
-			if rErr := m.RefreshProfile(ctx, name, client, baseURL); rErr != nil {
-				return nil, false, fmt.Errorf("reactive 401 refresh failed for profile %q: %w", name, rErr)
-			}
 			refreshed = true
 			retryReq, bErr := buildReq()
 			if bErr != nil {
@@ -521,6 +520,117 @@ func (m *AuthProfileManager) DoWithProfile(
 
 	m.CaptureResponseState(name, reqPath, resp)
 	return resp, refreshed, nil
+}
+
+// IsSessionExpiredResponse returns true on HTTP 401 or a 302/303/307 redirect to a login/auth page.
+func IsSessionExpiredResponse(resp *http.Response) bool {
+	if resp == nil {
+		return false
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return true
+	}
+	if resp.StatusCode == http.StatusFound || resp.StatusCode == http.StatusSeeOther || resp.StatusCode == http.StatusTemporaryRedirect {
+		loc := strings.ToLower(strings.TrimSpace(resp.Header.Get("Location")))
+		if loc != "" && (strings.Contains(loc, "/login") || strings.Contains(loc, "/signin") ||
+			strings.Contains(loc, "/auth") || strings.Contains(loc, "/sso") || strings.Contains(loc, "/oauth")) {
+			return true
+		}
+	}
+	return false
+}
+
+// RecoverSessionIfNeeded refreshes or re-acquires credentials via RefreshSpec or BrowserLogin on session expiry.
+func (m *AuthProfileManager) RecoverSessionIfNeeded(ctx context.Context, name string, resp *http.Response, client *http.Client, baseURL string) (bool, error) {
+	if !IsSessionExpiredResponse(resp) {
+		return false, nil
+	}
+	m.mu.Lock()
+	p, ok := m.profiles[name]
+	if !ok {
+		m.mu.Unlock()
+		return false, fmt.Errorf("unknown auth profile %q", name)
+	}
+	hasRefresh := p.RefreshSpec != nil
+	var browserCfg *BrowserLoginAuthOptions
+	if p.BrowserLogin != nil {
+		cp := *p.BrowserLogin
+		browserCfg = &cp
+	}
+	recentlyRecovered := !p.lastRecoveryAt.IsZero() && time.Since(p.lastRecoveryAt) < 2*time.Second
+	if !hasRefresh && browserCfg == nil {
+		m.mu.Unlock()
+		return false, nil
+	}
+	if recentlyRecovered {
+		m.mu.Unlock()
+		return true, nil
+	}
+	p.lastRecoveryAt = time.Now()
+	m.mu.Unlock()
+
+	if hasRefresh {
+		if err := m.RefreshProfile(ctx, name, client, baseURL); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	acq, err := AcquireBrowserAuthProfile(ctx, *browserCfg, m)
+	if err != nil || acq == nil {
+		return false, err
+	}
+	m.mu.Lock()
+	if cur, exists := m.profiles[name]; exists {
+		if acq.Profile.AuthBearer != "" {
+			cur.AuthBearer = acq.Profile.AuthBearer
+		}
+		for k, v := range acq.Profile.Cookies {
+			cur.Cookies[k] = v
+		}
+		if acq.Profile.CSRFToken != "" {
+			cur.CSRFToken = acq.Profile.CSRFToken
+		}
+	}
+	m.mu.Unlock()
+	return true, nil
+}
+
+// DoRequestWithRecovery applies auth profile credentials, executes req via execClient,
+// and performs a single mid-scan session recovery + retry if a 401 or login redirect occurs.
+func (m *AuthProfileManager) DoRequestWithRecovery(
+	ctx context.Context,
+	name string,
+	req *http.Request,
+	bodySnapshot []byte,
+	execClient *http.Client,
+	refreshClient *http.Client,
+	baseURL string,
+) (*http.Response, error) {
+	if m != nil && name != "" {
+		if err := m.ApplyToRequest(ctx, name, req, refreshClient, baseURL); err != nil {
+			return nil, err
+		}
+	}
+	resp, err := execClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if m != nil && name != "" && IsSessionExpiredResponse(resp) {
+		if recovered, rErr := m.RecoverSessionIfNeeded(ctx, name, resp, refreshClient, baseURL); recovered && rErr == nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			retryReq := req.Clone(ctx)
+			retryReq.Header = req.Header.Clone()
+			if bodySnapshot != nil {
+				retryReq.Body = io.NopCloser(bytes.NewReader(bodySnapshot))
+				retryReq.ContentLength = int64(len(bodySnapshot))
+			}
+			if err := m.ApplyToRequest(ctx, name, retryReq, refreshClient, baseURL); err == nil {
+				return execClient.Do(retryReq)
+			}
+		}
+	}
+	return resp, nil
 }
 
 // RedactedSnapshot returns credential-free metadata for signed evidence artifacts.
