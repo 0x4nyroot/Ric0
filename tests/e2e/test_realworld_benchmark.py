@@ -288,6 +288,30 @@ def test_enterprise_pentest_subprocess_mcp_and_precision_recall():
 
         auto = _parse_tool_json(resps[10])
         assert auto["findings_count"] >= 3 and auto["overall_verdict"] == "VULNERABILITIES_AND_EXPLOITS_CONFIRMED"
+
+        # Formal Phase 4.2 CI KPI Gate: Precision >= 0.95, Recall >= 0.80, Hardened FP == 0
+        expected_vulns = {"waf_cloudflare", "git_config", "graphql_introspection", "sqli_extract", "lfi_read", "waf_xss"}
+        observed_vulns = set()
+        if waf["detected"]:
+            observed_vulns.add("waf_cloudflare")
+        if "exposure-git-config" in found_tpl_ids:
+            observed_vulns.add("git_config")
+        if "misconfig-graphql-introspection" in found_tpl_ids:
+            observed_vulns.add("graphql_introspection")
+        if sqli["proofs_count"] >= 1:
+            observed_vulns.add("sqli_extract")
+        if lfi["proofs_count"] >= 1:
+            observed_vulns.add("lfi_read")
+        if waf_xss["findings_count"] >= 1:
+            observed_vulns.add("waf_xss")
+
+        tp = len(expected_vulns & observed_vulns)
+        fp = hardened["findings_count"]
+        fn = len(expected_vulns - observed_vulns)
+        precision = tp / (tp + fp) if (tp + fp) > 0 else 1.0
+        recall = tp / (tp + fn) if (tp + fn) > 0 else 1.0
+        assert precision >= 0.95, f"Precision gate failed: {precision:.4f} < 0.95"
+        assert recall >= 0.80, f"Recall gate failed: {recall:.4f} < 0.80"
     finally:
         target.close()
         sidecar_proc.terminate()
@@ -295,11 +319,13 @@ def test_enterprise_pentest_subprocess_mcp_and_precision_recall():
 
 
 def test_live_docker_juiceshop_or_vampi_if_running():
-    """Score Precision/Recall against live OWASP Juice Shop (:3000) or VAmPI (:5000) if active."""
+    """Score Precision/Recall against live OWASP Juice Shop (:3000), VAmPI (:5000), DVGA (:5013), or crAPI (:8888) if active."""
     targets = []
     for name, port, tags in [
         ("juice_shop", 3000, ["juice-shop", "cors", "headers"]),
         ("vampi", 5000, ["vampi", "api"]),
+        ("dvga", 5013, ["graphql", "api"]),
+        ("crapi", 8888, ["api", "cors", "headers"]),
     ]:
         try:
             s = socket.create_connection(("127.0.0.1", port), timeout=0.4)

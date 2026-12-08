@@ -57,6 +57,11 @@ var (
 	scanConcurrency     int
 	scanRPS             float64
 	scanMaxParams       int
+	scanID              string
+	scanResume          bool
+	scanCheckpointFile  string
+	scanShardIndex      int
+	scanShardTotal      int
 )
 
 var scanCmd = &cobra.Command{
@@ -113,6 +118,11 @@ func init() {
 	scanCmd.Flags().IntVar(&scanConcurrency, "concurrency", 8, "Maximum concurrent workers (1..32)")
 	scanCmd.Flags().Float64Var(&scanRPS, "rps", 0, "Global requests-per-second rate limit (0 = unlimited)")
 	scanCmd.Flags().IntVar(&scanMaxParams, "max-params", 15, "Maximum parameterized surfaces to fuzz/exploit")
+	scanCmd.Flags().StringVar(&scanID, "scan-id", "", "Optional explicit scan identifier for checkpointing and resume")
+	scanCmd.Flags().BoolVar(&scanResume, "resume", false, "Resume interrupted scan from --checkpoint-file if available")
+	scanCmd.Flags().StringVar(&scanCheckpointFile, "checkpoint-file", "", "JSON checkpoint file or directory path for resumable scans")
+	scanCmd.Flags().IntVar(&scanShardIndex, "shard-index", 0, "Zero-based worker shard index for distributed scans")
+	scanCmd.Flags().IntVar(&scanShardTotal, "shard-total", 1, "Total shard count for distributed scans")
 
 	rootCmd.AddCommand(scanCmd)
 }
@@ -175,6 +185,11 @@ func handleScanCommand(ctx context.Context) error {
 		oastBroker = oastSvc.NewBroker("cli-scan")
 	}
 
+	var cpStore webprobe.CheckpointStore
+	if strings.TrimSpace(scanCheckpointFile) != "" {
+		cpStore = webprobe.NewFileCheckpointStore(scanCheckpointFile)
+	}
+
 	enableWAF := scanWAFTamper
 	enableDOM := scanDOMExploit
 	rep, err := webprobe.ExecuteAutonomousScan(ctx, webprobe.AutonomousScanOptions{
@@ -200,6 +215,11 @@ func handleScanCommand(ctx context.Context) error {
 		Concurrency:      scanConcurrency,
 		RPS:              scanRPS,
 		MaxParams:        scanMaxParams,
+		ScanID:           scanID,
+		Resume:           scanResume,
+		CheckpointStore:  cpStore,
+		ShardIndex:       scanShardIndex,
+		ShardTotal:       scanShardTotal,
 		TimeoutSec:       scanTimeoutSec,
 	})
 	if err != nil {

@@ -25,3 +25,29 @@ services:
       interval: 5s
       timeout: 3s
       retries: 15
+
+  dvga:
+    image: dolevf/dvga:latest
+    container_name: rric00_bench_dvga
+    profiles: ["full"]
+    ports:
+      - "5013:5013"
+    restart: "no"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:5013/ || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  crapi_web:
+    image: crapi/crapi-web:latest
+    container_name: rric00_bench_crapi_web
+    profiles: ["full"]
+    ports:
+      - "8888:80"
+    restart: "no"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:80/ || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
