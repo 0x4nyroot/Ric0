@@ -409,7 +409,7 @@ func (s *Server) handleInitialize(req Request) ([]byte, error) {
 		},
 		ServerInfo: ServerInfo{
 			Name:    "rric00-mcp-server",
-			Version: "4.0.0",
+			Version: "4.1.0",
 		},
 		Instructions: "Rric00 Native Go MCP Server: Evidence-Driven Security Validation Platform. All tools adhere strictly to GEMINI.md (Port 5099, fail-closed scope, ephemeral pure C runner, zero residue).",
 	}

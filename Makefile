@@ -1,7 +1,7 @@
 # Rric00 (Rico) — Evidence-Driven Security Validation Platform
 # Master v3 Makefile
 
-RICO_VERSION ?= 4.0.0
+RICO_VERSION ?= 4.1.0
 GIT_COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 BUILD_DATE ?= $(shell date -u +%Y-%m-%d 2>/dev/null || echo unknown)
 GO_LDFLAGS := -s -w
