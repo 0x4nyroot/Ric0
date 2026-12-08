@@ -64,6 +64,12 @@ static void ensure_winsock_initialized(void) {
 #define ensure_winsock_initialized() ((void)0)
 #endif
 
+#if defined(MSG_NOSIGNAL) && !defined(_WIN32)
+#define RICO_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define RICO_SEND_FLAGS 0
+#endif
+
 /* ============================================================================
  * INTERNAL CRYPTOGRAPHIC HASH (STANDALONE SHA-256 FIPS 180-4)
  * Guarantees zero external library dependencies per GEMINI.md
@@ -828,6 +834,14 @@ static int rico_probe_tls_canary_handshake(
 static const char *rico_mem_ci_find(const char *hay, size_t hay_len, const char *needle);
 static bool rico_http_token_is_safe(const char *s);
 
+static bool rico_mem_has_seq(const char *buf, size_t len, const char *needle, size_t nlen) {
+    if (!buf || !needle || nlen == 0 || len < nlen) return false;
+    for (size_t i = 0; i <= len - nlen; i++) {
+        if (memcmp(buf + i, needle, nlen) == 0) return true;
+    }
+    return false;
+}
+
 #if !defined(_WIN32)
 typedef struct {
     void *ctx;
@@ -1018,14 +1032,6 @@ static void rico_openssl_close(rico_openssl_conn_t *conn) {
 }
 
 /* TLS Client HTTP Exchange over dynamic OpenSSL or static TLS 1.3 */
-static bool rico_mem_has_seq(const char *buf, size_t len, const char *needle, size_t nlen) {
-    if (!buf || !needle || nlen == 0 || len < nlen) return false;
-    for (size_t i = 0; i <= len - nlen; i++) {
-        if (memcmp(buf + i, needle, nlen) == 0) return true;
-    }
-    return false;
-}
-
 static int rico_probe_openssl_exchange(
     int sock,
     const char *target_host,
@@ -4949,9 +4955,9 @@ int rico_probe_h2_grpc_exchange(
         int w;
 #if !defined(_WIN32)
         w = (is_tls && tls.ssl) ? tls.fn_write(tls.ssl, wire + sent, (int)(wpos - sent))
-                                 : (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), 0);
+                                 : (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), RICO_SEND_FLAGS);
 #else
-        w = (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), 0);
+        w = (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), RICO_SEND_FLAGS);
 #endif
         if (w <= 0) break;
         sent += (size_t)w;
@@ -4989,7 +4995,7 @@ int rico_probe_h2_grpc_exchange(
                 if (is_tls && tls.ssl) (void)tls.fn_write(tls.ssl, ack, sizeof(ack));
                 else
 #endif
-                (void)send(sock, (const char *)ack, (int)sizeof(ack), 0);
+                (void)send(sock, (const char *)ack, (int)sizeof(ack), RICO_SEND_FLAGS);
             }
             if (ftype == 0x01U && sid == 1U) {
                 out_resp->response_headers_ok = true;
@@ -5023,7 +5029,7 @@ int rico_probe_h2_grpc_exchange(
     } else
 #endif
     {
-        (void)send(sock, (const char *)goaway, (int)sizeof(goaway), 0);
+        (void)send(sock, (const char *)goaway, (int)sizeof(goaway), RICO_SEND_FLAGS);
     }
     close(sock);
     return RICO_PROBE_OK;
@@ -5127,8 +5133,8 @@ int rico_probe_http2_exchange(
                                        out_resp->error_msg, sizeof(out_resp->error_msg));
     if (sock < 0 || !out_resp->connection_success) return RICO_PROBE_ERR_FAILED;
 
-    char alpn_selected[32] = {0};
 #if !defined(_WIN32)
+    char alpn_selected[32] = {0};
     rico_openssl_conn_t tls;
     memset(&tls, 0, sizeof(tls));
     if (is_tls) {
@@ -5279,9 +5285,9 @@ int rico_probe_http2_exchange(
         int w;
 #if !defined(_WIN32)
         w = (is_tls && tls.ssl) ? tls.fn_write(tls.ssl, wire + sent, (int)(wpos - sent))
-                                 : (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), 0);
+                                 : (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), RICO_SEND_FLAGS);
 #else
-        w = (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), 0);
+        w = (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), RICO_SEND_FLAGS);
 #endif
         if (w <= 0) break;
         sent += (size_t)w;
@@ -5325,7 +5331,7 @@ int rico_probe_http2_exchange(
                 if (is_tls && tls.ssl) (void)tls.fn_write(tls.ssl, ack, sizeof(ack));
                 else
 #endif
-                (void)send(sock, (const char *)ack, (int)sizeof(ack), 0);
+                (void)send(sock, (const char *)ack, (int)sizeof(ack), RICO_SEND_FLAGS);
             } else if (ftype == 0x06U && (fflags & 0x01U) == 0 && flen == 8U) {
                 uint8_t pack[17];
                 rico_h2_write_hdr(pack, 8U, 0x06U, 0x01U, 0U);
@@ -5334,7 +5340,7 @@ int rico_probe_http2_exchange(
                 if (is_tls && tls.ssl) (void)tls.fn_write(tls.ssl, pack, sizeof(pack));
                 else
 #endif
-                (void)send(sock, (const char *)pack, (int)sizeof(pack), 0);
+                (void)send(sock, (const char *)pack, (int)sizeof(pack), RICO_SEND_FLAGS);
             } else if ((ftype == 0x01U || ftype == 0x09U) && sid == 1U) {
                 size_t pad = 0;
                 size_t h_off = 0;
@@ -5395,7 +5401,7 @@ int rico_probe_http2_exchange(
     } else
 #endif
     {
-        (void)send(sock, (const char *)goaway, (int)sizeof(goaway), 0);
+        (void)send(sock, (const char *)goaway, (int)sizeof(goaway), RICO_SEND_FLAGS);
     }
     close(sock);
 
@@ -5689,7 +5695,11 @@ int rico_probe_http_exchange_opts(
         } else if (loc[0] == '/') {
             snprintf(path, sizeof(path), "%s", loc);
         } else {
-            snprintf(path, sizeof(path), "/%s", loc);
+            size_t llen = strlen(loc);
+            if (llen > sizeof(path) - 2U) llen = sizeof(path) - 2U;
+            path[0] = '/';
+            memcpy(path + 1, loc, llen);
+            path[1U + llen] = '\0';
         }
     }
 
@@ -5805,9 +5815,9 @@ int rico_probe_h2_security_audit(
         int w;
 #if !defined(_WIN32)
         w = (is_tls && tls.ssl) ? tls.fn_write(tls.ssl, wire + sent, (int)(wpos - sent))
-                                 : (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), 0);
+                                 : (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), RICO_SEND_FLAGS);
 #else
-        w = (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), 0);
+        w = (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), RICO_SEND_FLAGS);
 #endif
         if (w <= 0) break;
         sent += (size_t)w;

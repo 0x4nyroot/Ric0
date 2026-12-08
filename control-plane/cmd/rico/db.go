@@ -60,6 +60,20 @@ Subcommands:
 }
 
 func getComposeFile() (string, error) {
+	if dir, err := os.Getwd(); err == nil {
+		for {
+			direct := filepath.Join(dir, "deployments", "docker", "docker-compose.yml")
+			if _, sErr := os.Stat(direct); sErr == nil {
+				return direct, nil
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+
 	root := findProjectRoot()
 	candidates := []string{
 		filepath.Join(root, "deployments", "docker", "docker-compose.yml"),

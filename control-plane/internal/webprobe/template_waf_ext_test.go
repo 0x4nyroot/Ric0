@@ -116,9 +116,12 @@ http:
 }
 
 func TestTemplateEngine_PitchforkAndBasePathsFuzzing(t *testing.T) {
+	var seenMu sync.Mutex
 	var seen []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenMu.Lock()
 		seen = append(seen, r.URL.RequestURI())
+		seenMu.Unlock()
 		if r.URL.Path == "/v2/orders" && r.URL.Query().Get("p") == "payload2" {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("MATCH_V2_ORDERS"))
@@ -160,6 +163,8 @@ http:
 		t.Fatalf("ExecuteTemplateScan error: %v", err)
 	}
 	if len(rep.Findings) != 1 {
+		seenMu.Lock()
+		defer seenMu.Unlock()
 		t.Fatalf("expected 1 finding from endpoint + pitchfork fuzzing, got %d (seen=%v)", len(rep.Findings), seen)
 	}
 	if !strings.Contains(rep.Findings[0].MatchedURL, "/v2/orders?id=102&p=payload2") {

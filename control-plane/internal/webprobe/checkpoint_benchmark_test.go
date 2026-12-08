@@ -7,13 +7,17 @@ import (
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 )
 
 func TestCheckpointSaveLoadResumeAndSharding(t *testing.T) {
+	var hitsMu sync.Mutex
 	hits := make(map[string]int)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitsMu.Lock()
 		hits[r.URL.Path]++
+		hitsMu.Unlock()
 		if r.URL.Path == "/.git/config" {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("[core]\n\trepositoryformatversion = 0\n"))
@@ -63,7 +67,9 @@ func TestCheckpointSaveLoadResumeAndSharding(t *testing.T) {
 	if first.Resumed {
 		t.Fatalf("expected Resumed=false on initial run")
 	}
+	hitsMu.Lock()
 	gitHitsAfterFirst := hits["/.git/config"]
+	hitsMu.Unlock()
 	if gitHitsAfterFirst == 0 {
 		t.Fatalf("expected /.git/config probed during first run")
 	}
@@ -77,8 +83,11 @@ func TestCheckpointSaveLoadResumeAndSharding(t *testing.T) {
 	if !resumed.Resumed {
 		t.Fatalf("expected Resumed=true on second run")
 	}
-	if hits["/.git/config"] != gitHitsAfterFirst {
-		t.Fatalf("expected templates phase skipped on resume (hits=%d vs %d)", hits["/.git/config"], gitHitsAfterFirst)
+	hitsMu.Lock()
+	gitHitsAfterResume := hits["/.git/config"]
+	hitsMu.Unlock()
+	if gitHitsAfterResume != gitHitsAfterFirst {
+		t.Fatalf("expected templates phase skipped on resume (hits=%d vs %d)", gitHitsAfterResume, gitHitsAfterFirst)
 	}
 
 	// Deterministic sharding across 3 workers covers all items with zero overlap.

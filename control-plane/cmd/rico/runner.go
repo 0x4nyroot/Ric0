@@ -40,8 +40,13 @@ func isProjectRootDir(dir string) bool {
 			return true
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "GEMINI.md")); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, "deployments", "docker", "docker-compose.yml")); err == nil {
 		return true
+	}
+	if _, err := os.Stat(filepath.Join(dir, "GEMINI.md")); err == nil {
+		if _, cpErr := os.Stat(filepath.Join(dir, "control-plane", "go.mod")); cpErr == nil {
+			return true
+		}
 	}
 	return false
 }

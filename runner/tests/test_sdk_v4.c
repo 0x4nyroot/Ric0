@@ -5,6 +5,7 @@
 #include <math.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -361,6 +362,7 @@ static void test_http_transport_chunked_gzip_redirect_h2(void) {
 }
 
 int main(void) {
+    signal(SIGPIPE, SIG_IGN);
     test_fail_closed_http_classifier();
     test_session_and_csrf_jar();
     test_asn1_krb5_smb_ntlm_parsers();
