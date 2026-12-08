@@ -1705,6 +1705,7 @@ func BuiltinTools() []RegisteredTool {
 	tools = append(tools, continuousOpsTools()...)
 	tools = append(tools, pentestPhase1Tools()...)
 	tools = append(tools, pentestPhase2Tools()...)
+	tools = append(tools, reportingSDLCTools()...)
 	return withDefaultToolAnnotations(tools)
 }
 

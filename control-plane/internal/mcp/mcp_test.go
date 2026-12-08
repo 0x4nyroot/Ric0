@@ -132,8 +132,8 @@ func TestMCP_ToolsList(t *testing.T) {
 		t.Fatalf("expected tools array, got %T", resultMap["tools"])
 	}
 
-	if len(toolsList) != 99 {
-		t.Errorf("expected exactly 99 tools, got %d", len(toolsList))
+	if len(toolsList) != 101 {
+		t.Errorf("expected exactly 101 tools, got %d", len(toolsList))
 	}
 
 	// Verify key tools exist
