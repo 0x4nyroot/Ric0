@@ -99,6 +99,7 @@ type AutonomousScanReport struct {
 	DOMExploitReport     *DOMExploitReport          `json:"dom_exploit_report,omitempty"`
 	AuthzReport          *AuthzDiffReport           `json:"authz_report,omitempty"`
 	SaaSPostureReport    *SaaSPostureReport         `json:"saas_posture_report,omitempty"`
+	GraphQLReport        *DeepGraphQLAuditReport    `json:"graphql_report,omitempty"`
 	CRUDReport           *CRUDIsolationReport       `json:"crud_report,omitempty"`
 	NestedCRUDReport     *NestedCRUDExecutionReport `json:"nested_crud_report,omitempty"`
 	RecommendedC11Probes []string                   `json:"recommended_c11_probes,omitempty"`
@@ -465,6 +466,24 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 						Verdict: chk.Verdict, Severity: chk.Severity, CWE: cls.CWE,
 						CVSSv4Vector: cls.CVSSv4Vector, CVSSv4Score: cls.CVSSv4Score,
 						Method: "GET", URL: chk.Path, Evidence: chk.Reason,
+					})
+				}
+			}
+		}
+		if gqlPath != "" && ctx.Err() == nil {
+			if gr, gErr := ExecuteDeepGraphQLAudit(ctx, DeepGraphQLAuditOptions{
+				TargetHost: normHost, TargetPort: port, UseTLS: opts.UseTLS,
+				StrictTLS: opts.StrictTLS, CACertPEM: opts.CACertPEM,
+				Path: gqlPath, Profiles: profiles, ProfileName: profName,
+				TimeoutSec: timeout, DialContext: opts.DialContext,
+			}); gErr == nil && gr != nil {
+				rep.GraphQLReport = gr
+				for _, gf := range gr.Findings {
+					addFinding(UnifiedFinding{
+						Source: "graphql_deep", ID: gf.CheckID, Title: gf.Title,
+						Verdict: gf.Verdict, Severity: gf.Severity, CWE: gf.CWE,
+						CVSSv4Vector: gf.CVSSv4Vector, CVSSv4Score: gf.CVSSv4Score,
+						Method: "POST", URL: gqlPath, Evidence: gf.Evidence, Remediation: gf.Remediation,
 					})
 				}
 			}

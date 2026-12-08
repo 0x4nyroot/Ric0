@@ -316,7 +316,7 @@ func handleGraphQLAudit(ctx context.Context, s *Server, args map[string]any) (*C
 	if err := verifyScopeAuthorization(ctx, s, targetHost, strArg(args, "scope_token")); err != nil {
 		return errorResult(err.Error()), nil
 	}
-	baseURL, _, _, err := resolveHTTPBase(targetHost, args)
+	_, port, useTLS, err := resolveHTTPBase(targetHost, args)
 	if err != nil {
 		return errorResult(err.Error()), nil
 	}
@@ -326,50 +326,37 @@ func handleGraphQLAudit(ctx context.Context, s *Server, args map[string]any) (*C
 	}
 	gqlPath = normalizePath(gqlPath)
 
-	body := []byte(`{"query":"query RicoIntrospectionCheck { __schema { queryType { name } } }"}`)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+gqlPath, bytes.NewReader(body))
-	if err != nil {
-		return errorResult(err.Error()), nil
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if pName := strArg(args, "profile_name"); pName != "" {
+	var profiles []webprobe.AuthProfile
+	pName := strArg(args, "profile_name")
+	if pName != "" {
 		if rec, ok := s.getAuthProfile(wsID, pName); ok {
 			if h, v, uErr := s.unsealAuthHeader(rec); uErr == nil {
-				req.Header.Set(h, v)
+				profiles = append(profiles, webprobe.AuthProfile{
+					Name:         pName,
+					Role:         "operator",
+					ExtraHeaders: map[string]string{h: v},
+				})
 			}
 		}
 	}
 
-	client, err := buildMCPWebProbeClient(args, 10)
+	strictTLS, _ := args["strict_tls"].(bool)
+	caCertPEM := strArg(args, "ca_cert_pem")
+	rep, err := webprobe.ExecuteDeepGraphQLAudit(ctx, webprobe.DeepGraphQLAuditOptions{
+		TargetHost:  targetHost,
+		TargetPort:  port,
+		UseTLS:      useTLS,
+		StrictTLS:   strictTLS || strings.TrimSpace(caCertPEM) != "",
+		CACertPEM:   caCertPEM,
+		Path:        gqlPath,
+		Profiles:    profiles,
+		ProfileName: pName,
+		TimeoutSec:  parseTimeoutArg(args["timeout_seconds"], 10),
+	})
 	if err != nil {
 		return errorResult(fmt.Sprintf("graphql_audit: %v", err)), nil
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return errorResult(fmt.Sprintf("graphql_audit: %v", err)), nil
-	}
-	defer resp.Body.Close()
-	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-
-	introspectionEnabled := resp.StatusCode == http.StatusOK &&
-		strings.Contains(string(rawResp), `"__schema"`) &&
-		strings.Contains(string(rawResp), `"queryType"`)
-
-	return jsonResult(map[string]any{
-		"target_url":            baseURL + gqlPath,
-		"http_status":           resp.StatusCode,
-		"classification":        classifyHTTPFailClosed(resp.StatusCode),
-		"introspection_enabled": introspectionEnabled,
-		"hardening_verdict": func() string {
-			if resp.StatusCode == http.StatusNotFound {
-				return "ENDPOINT_NOT_FOUND_404"
-			}
-			if introspectionEnabled {
-				return "INTROSPECTION_EXPOSED"
-			}
-			return "INTROSPECTION_RESTRICTED"
-		}(),
-	}), nil
+	return jsonResult(rep), nil
 }
 
 func handleWebCORSCSRFAudit(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
