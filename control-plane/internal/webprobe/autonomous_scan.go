@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -47,8 +47,11 @@ type AutonomousScanOptions struct {
 	EnableTemplates   *bool                                                             `json:"enable_templates,omitempty"`
 	EnableFuzz        *bool                                                             `json:"enable_fuzz,omitempty"`
 	EnableExploit     *bool                                                             `json:"enable_exploit,omitempty"`
-	EnableDOMExploit  *bool                                                             `json:"enable_dom_exploit,omitempty"`
-	EnableAuthzDiff   *bool                                                             `json:"enable_authz_diff,omitempty"`
+	EnableDOMExploit    *bool                                                             `json:"enable_dom_exploit,omitempty"`
+	EnableAuthzDiff     *bool                                                             `json:"enable_authz_diff,omitempty"`
+	EnableSaaSPosture   *bool                                                             `json:"enable_saas_posture,omitempty"`
+	EnableCRUDIsolation *bool                                                             `json:"enable_crud_isolation,omitempty"`
+	EnableSPACrawl      *bool                                                             `json:"enable_spa_crawl,omitempty"`
 	OASTBaseDomain    string                                                            `json:"oast_base_domain,omitempty"`
 	OASTChecker       OASTCallbackChecker                                               `json:"-"`
 	OASTBroker        OASTBroker                                                        `json:"-"`
@@ -89,12 +92,17 @@ type AutonomousScanReport struct {
 	TargetPort          int                       `json:"target_port"`
 	UseTLS              bool                      `json:"use_tls"`
 	ScanProfile         string                    `json:"scan_profile"`
-	DiscoveredEndpoints int                       `json:"discovered_endpoints"`
-	WAFReport           *WAFFingerprintReport     `json:"waf_report,omitempty"`
-	TemplateReport      *TemplateScanReport       `json:"template_report,omitempty"`
-	DOMExploitReport    *DOMExploitReport         `json:"dom_exploit_report,omitempty"`
-	AuthzReport         *AuthzDiffReport          `json:"authz_report,omitempty"`
-	SeverityCounts      map[string]int            `json:"severity_counts"`
+	DiscoveredEndpoints  int                        `json:"discovered_endpoints"`
+	SurfaceModel         *TargetSurfaceSummary      `json:"surface_model,omitempty"`
+	WAFReport            *WAFFingerprintReport      `json:"waf_report,omitempty"`
+	TemplateReport       *TemplateScanReport        `json:"template_report,omitempty"`
+	DOMExploitReport     *DOMExploitReport          `json:"dom_exploit_report,omitempty"`
+	AuthzReport          *AuthzDiffReport           `json:"authz_report,omitempty"`
+	SaaSPostureReport    *SaaSPostureReport         `json:"saas_posture_report,omitempty"`
+	CRUDReport           *CRUDIsolationReport       `json:"crud_report,omitempty"`
+	NestedCRUDReport     *NestedCRUDExecutionReport `json:"nested_crud_report,omitempty"`
+	RecommendedC11Probes []string                   `json:"recommended_c11_probes,omitempty"`
+	SeverityCounts       map[string]int             `json:"severity_counts"`
 	FindingsCount       int                       `json:"findings_count"`
 	Findings            []UnifiedFinding          `json:"findings"`
 	Recommendations     *RecommendationChainReport `json:"recommendations,omitempty"`
@@ -142,7 +150,25 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 	runFuzz := boolDefault(opts.EnableFuzz, profileMode != "quick")
 	runExploit := boolDefault(opts.EnableExploit, profileMode == "full_exploit")
 	runDOM := boolDefault(opts.EnableDOMExploit, opts.SidecarURL != "")
+	runSPACrawl := boolDefault(opts.EnableSPACrawl, opts.SidecarURL != "")
 	runAuthz := boolDefault(opts.EnableAuthzDiff, len(opts.Profiles) >= 2)
+	runSaaS := boolDefault(opts.EnableSaaSPosture, profileMode != "quick")
+	runCRUD := boolDefault(opts.EnableCRUDIsolation, profileMode != "quick" && len(opts.Profiles) >= 2)
+
+	if opts.ScanBudgetSec > 0 {
+		var budgetCancel context.CancelFunc
+		ctx, budgetCancel = context.WithTimeout(ctx, time.Duration(opts.ScanBudgetSec)*time.Second)
+		defer budgetCancel()
+	}
+
+	concurrency := opts.Concurrency
+	if concurrency <= 0 {
+		concurrency = 8
+	}
+	if concurrency > 32 {
+		concurrency = 32
+	}
+	limiter := NewTokenBucketLimiter(opts.RPS)
 
 	timeout := opts.TimeoutSec
 	if timeout <= 0 || timeout > 60 {
@@ -183,6 +209,7 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 		Findings:       make([]UnifiedFinding, 0),
 	}
 
+	var findingsMu sync.Mutex
 	seenFindings := make(map[string]bool)
 	addFinding := func(f UnifiedFinding) {
 		sev := strings.ToLower(strings.TrimSpace(f.Severity))
@@ -191,6 +218,8 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 		}
 		f.Severity = sev
 		key := fmt.Sprintf("%s|%s|%s|%s|%s", f.Method, f.URL, f.Param, f.CWE, f.Title)
+		findingsMu.Lock()
+		defer findingsMu.Unlock()
 		if seenFindings[key] {
 			return
 		}
@@ -199,17 +228,12 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 		rep.Findings = append(rep.Findings, f)
 	}
 
-	// 2. Build Attack Surface (HAR import + OpenAPI + Active Discovery).
-	paramTargets := append([]ParamSurfaceTarget(nil), opts.ParamTargets...)
-	discoveredPaths := append([]string(nil), opts.SeedPaths...)
-	var passiveFingerprints []TechFingerprint
+	// 2. Build Unified Attack Surface Model (HAR/Postman/Burp + OpenAPI + Active Discovery + CDP SPA Crawl + Seeds).
+	surface := NewTargetSurfaceModel()
 
 	if strings.TrimSpace(opts.HARContent) != "" {
 		if ti, tErr := ImportTraffic([]byte(opts.HARContent), TrafficImportOptions{HostFilter: normHost}); tErr == nil && ti != nil {
-			passiveFingerprints = append(passiveFingerprints, ti.Fingerprints...)
-			for _, ep := range ti.Endpoints {
-				discoveredPaths = append(discoveredPaths, ep.Path)
-			}
+			surface.AddTrafficImport(ti)
 		}
 	}
 	if strings.TrimSpace(opts.OpenAPIPath) != "" {
@@ -219,11 +243,27 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 			OpenAPIPath: opts.OpenAPIPath, TimeoutSec: timeout, DialContext: opts.DialContext,
 		})
 		if dErr == nil {
-			for _, ep := range eps {
-				discoveredPaths = append(discoveredPaths, ep.Path)
-			}
+			surface.AddDiscoveredEndpoints(eps)
 		}
 	}
+	if runSPACrawl && strings.TrimSpace(opts.SidecarURL) != "" && ctx.Err() == nil {
+		bearer, cookieHdr := firstProfileAuth(profiles, profName)
+		entry := opts.DOMEntryPath
+		if entry == "" {
+			entry = "/"
+		}
+		if crawlRes, cErr := ExecuteSPACrawl(ctx, SPACrawlOptions{
+			SidecarURL: opts.SidecarURL, TargetHost: normHost, TargetPort: port,
+			UseTLS: opts.UseTLS, StrictTLS: opts.StrictTLS, CACertPEM: opts.CACertPEM,
+			EntryPath: entry, SeedPaths: opts.SeedPaths, AuthToken: bearer, Cookie: cookieHdr,
+			TimeoutSec: timeout,
+		}); cErr == nil && crawlRes != nil {
+			surface.AddSPACrawl(crawlRes)
+		}
+	}
+	surface.AddSeedPaths(opts.SeedPaths)
+	discoveredPaths := surface.Paths()
+
 	if runDisc {
 		ad, aErr := RunActiveDiscovery(ctx, ActiveDiscoveryOptions{
 			DiscoveryOptions: DiscoveryOptions{
@@ -236,32 +276,16 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 			Degradation:       opts.DegradationPolicy,
 		})
 		if aErr == nil && ad != nil {
-			for _, ep := range ad.Endpoints {
-				discoveredPaths = append(discoveredPaths, ep.Path)
-			}
-			for _, dp := range ad.DiscoveredParams {
-				paramTargets = append(paramTargets, ParamSurfaceTarget{
-					Method: "GET", Path: dp.Path, ParamLocation: "query", ParamName: dp.ParamName, BaselineValue: "1",
-				})
-			}
+			surface.AddActiveDiscovery(ad)
 		}
 	}
 
-	// Parse query params embedded inside seed_paths (e.g. /item?id=1) as fuzz/exploit targets.
-	for _, sp := range discoveredPaths {
-		if u, uErr := url.Parse("http://local" + sp); uErr == nil {
-			for k, vals := range u.Query() {
-				bVal := "1"
-				if len(vals) > 0 && vals[0] != "" {
-					bVal = vals[0]
-				}
-				paramTargets = append(paramTargets, ParamSurfaceTarget{
-					Method: "GET", Path: u.Path, ParamLocation: "query", ParamName: k, BaselineValue: bVal,
-				})
-			}
-		}
-	}
-	rep.DiscoveredEndpoints = len(uniqueNonEmptyStrings(discoveredPaths))
+	discoveredPaths = surface.Paths()
+	passiveFingerprints := surface.Fingerprints
+	surfSummary := surface.Summary()
+	rep.SurfaceModel = &surfSummary
+	rep.RecommendedC11Probes = surfSummary.RecommendedC11Probes
+	rep.DiscoveredEndpoints = surfSummary.TotalEndpoints
 
 	// 3. Active WAF Fingerprinting & Adaptive Tamper Decision.
 	wafTamper := runWAF
@@ -285,11 +309,16 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 
 	// 4. YAML Template Scan.
 	if runTpl && ctx.Err() == nil {
+		tplTags := opts.TemplateTags
+		if len(tplTags) == 0 && len(opts.TemplateDirs) == 0 {
+			// When no explicit tag filter is given, ExecuteTemplateScan runs all embedded templates.
+			tplTags = nil
+		}
 		tr, tErr := ExecuteTemplateScan(ctx, TemplateScanOptions{
 			TargetHost: normHost, TargetPort: port, UseTLS: opts.UseTLS,
 			StrictTLS: opts.StrictTLS, CACertPEM: opts.CACertPEM,
-			Concurrency: opts.Concurrency,
-			Tags: opts.TemplateTags, TemplateDirs: opts.TemplateDirs,
+			Concurrency: concurrency,
+			Tags: tplTags, TemplateDirs: opts.TemplateDirs,
 			OASTBaseDomain: opts.OASTBaseDomain, OASTChecker: opts.OASTChecker,
 			OASTBroker: opts.OASTBroker, OASTPollWindow: opts.OASTPollWindow,
 			Profiles: profiles, ProfileName: profName,
@@ -309,21 +338,15 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 		}
 	}
 
-	// 5. Multi-Position Fuzzing & Data-Extraction Exploit Verification (cap bounded for predictable runtime).
-	paramTargets = dedupeParamTargets(paramTargets)
+	// 5. Bounded Concurrent Multi-Position Fuzzing & Data-Extraction Exploit Verification.
 	maxParams := opts.MaxParams
 	if maxParams <= 0 {
-		maxParams = 15
+		maxParams = 40
 	}
-	if len(paramTargets) > maxParams {
-		paramTargets = paramTargets[:maxParams]
-	}
-	for _, pt := range paramTargets {
-		if ctx.Err() != nil {
-			break
-		}
-		if runFuzz {
-			fr, fErr := ExecuteActiveFuzzAudit(ctx, ActiveFuzzOptions{
+	paramTargets := surface.SynthesizeParamTargets(opts.ParamTargets, opts.SeedPaths, maxParams)
+	RunBoundedWorkers(ctx, paramTargets, concurrency, limiter, func(wCtx context.Context, pt ParamSurfaceTarget) {
+		if runFuzz && wCtx.Err() == nil {
+			fr, fErr := ExecuteActiveFuzzAudit(wCtx, ActiveFuzzOptions{
 				TargetHost: normHost, TargetPort: port, UseTLS: opts.UseTLS,
 				StrictTLS: opts.StrictTLS, CACertPEM: opts.CACertPEM,
 				Method: pt.Method, Path: pt.Path, ParamLocation: pt.ParamLocation,
@@ -343,12 +366,12 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 				}
 			}
 		}
-		if runExploit && ctx.Err() == nil {
+		if runExploit && wCtx.Err() == nil {
 			exploitVecs := []string{"sqli_extract", "lfi_read", "ssrf_fetch", "ssti_rce_proof", "xxe_read"}
 			if profileMode == "full_exploit" {
 				exploitVecs = append(exploitVecs, "crlf_inject", "host_cache_poison")
 			}
-			er, eErr := ExecuteExploitVerify(ctx, ExploitVerifyOptions{
+			er, eErr := ExecuteExploitVerify(wCtx, ExploitVerifyOptions{
 				TargetHost: normHost, TargetPort: port, UseTLS: opts.UseTLS,
 				StrictTLS: opts.StrictTLS, CACertPEM: opts.CACertPEM,
 				Method: pt.Method, Path: pt.Path, ParamLocation: pt.ParamLocation,
@@ -370,7 +393,7 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 				}
 			}
 		}
-	}
+	})
 
 	// 6. Active Browser CDP DOM Exploitation.
 	if runDOM && strings.TrimSpace(opts.SidecarURL) != "" && ctx.Err() == nil {
@@ -399,18 +422,62 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 		}
 	}
 
-	// 7. Multi-Role / Multi-Tenant Authz Differential Audit.
-	if runAuthz && len(profiles) >= 2 && len(discoveredPaths) > 0 && ctx.Err() == nil {
-		var authzTgt []AuthzDiffTarget
-		for _, sp := range uniqueNonEmptyStrings(discoveredPaths) {
-			clean := strings.SplitN(sp, "?", 2)[0]
-			if strings.HasPrefix(clean, "/") {
-				authzTgt = append(authzTgt, AuthzDiffTarget{Method: "GET", Path: clean, OwnerProfile: profiles[0].Name})
+	// 6.5. Automated SaaS Posture & GraphQL Audit.
+	if runSaaS && ctx.Err() == nil {
+		appPath := "/"
+		if len(discoveredPaths) > 0 && strings.HasPrefix(discoveredPaths[0], "/") {
+			appPath = discoveredPaths[0]
+		}
+		gqlPath := ""
+		if len(surface.GraphQLPaths) > 0 {
+			gqlPath = surface.GraphQLPaths[0]
+		}
+		var activeProf *AuthProfile
+		if len(profiles) > 0 {
+			pCopy := profiles[0]
+			if profName != "" {
+				for _, pr := range profiles {
+					if pr.Name == profName {
+						pCopy = pr
+						break
+					}
+				}
 			}
-			if len(authzTgt) >= 10 {
-				break
+			activeProf = &pCopy
+		}
+		if sr, sErr := ExecuteSaaSPostureAudit(ctx, SaaSPostureOptions{
+			TargetHost: normHost, TargetPort: port, UseTLS: opts.UseTLS,
+			StrictTLS: opts.StrictTLS, CACertPEM: opts.CACertPEM,
+			TimeoutSec: timeout, Profile: activeProf,
+			HealthOrAppPath: appPath, GraphQLPath: gqlPath,
+			DialContext: opts.DialContext,
+		}); sErr == nil && sr != nil {
+			rep.SaaSPostureReport = sr
+			for _, chk := range sr.Checks {
+				if strings.Contains(chk.Verdict, "CONFIRMED") || strings.Contains(chk.Verdict, "EXPOSED") ||
+					strings.Contains(chk.Verdict, "INSECURE") || strings.Contains(chk.Verdict, "MISSING") {
+					if chk.Severity == "info" {
+						continue
+					}
+					cls := ClassifyFinding(chk.Verdict, chk.OWASPRef, "", chk.Severity)
+					addFinding(UnifiedFinding{
+						Source: "saas_posture", ID: chk.CheckID, Title: chk.Verdict,
+						Verdict: chk.Verdict, Severity: chk.Severity, CWE: cls.CWE,
+						CVSSv4Vector: cls.CVSSv4Vector, CVSSv4Score: cls.CVSSv4Score,
+						Method: "GET", URL: chk.Path, Evidence: chk.Reason,
+					})
+				}
 			}
 		}
+	}
+
+	// 7. Multi-Method Authz Differential Audit (GET/POST/PUT/PATCH/DELETE BFLA+BOLA) & Stateful CRUD Isolation.
+	if runAuthz && len(profiles) >= 2 && len(discoveredPaths) > 0 && ctx.Err() == nil {
+		maxAuthz := opts.MaxAuthzTargets
+		if maxAuthz <= 0 {
+			maxAuthz = 30
+		}
+		authzTgt := surface.SynthesizeAuthzTargets(profiles[0], maxAuthz)
 		if len(authzTgt) > 0 {
 			ar, aErr := ExecuteAuthzDiff(ctx, AuthzDiffOptions{
 				TargetHost: normHost, TargetPort: port, UseTLS: opts.UseTLS,
@@ -432,6 +499,47 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 						}
 					}
 				}
+			}
+		}
+	}
+
+	if runCRUD && len(profiles) >= 2 && ctx.Err() == nil {
+		allEps := surface.ToDiscoveredEndpoints()
+		crudPlans := PlanCRUDResourcesFromEndpoints(allEps, CRUDPlanOptions{MaxResources: 10})
+		if len(crudPlans) > 0 {
+			if cr, cErr := ExecuteCRUDIsolationPlan(ctx, CRUDExecutionOptions{
+				TargetHost: normHost, TargetPort: port, UseTLS: opts.UseTLS,
+				StrictTLS: opts.StrictTLS, CACertPEM: opts.CACertPEM,
+				TimeoutSec: timeout, Profiles: profiles,
+				OwnerProfile: profiles[0].Name, CrossTenantProfile: profiles[1].Name,
+				Plans: crudPlans, DialContext: opts.DialContext,
+			}); cErr == nil && cr != nil {
+				rep.CRUDReport = cr
+				for _, rres := range cr.Resources {
+					for _, out := range rres.Outcomes {
+						if strings.Contains(out.Verdict, "CONFIRMED") || strings.Contains(out.Verdict, "VIOLATION") || strings.Contains(out.Verdict, "BYPASS") {
+							cls := ClassifyFinding(out.Verdict, "", "CWE-639", "critical")
+							addFinding(UnifiedFinding{
+								Source: "crud_isolation", ID: rres.ResourceName + ":" + out.Operation, Title: out.Verdict,
+								Verdict: out.Verdict, Severity: "critical", CWE: cls.CWE,
+								CVSSv4Vector: cls.CVSSv4Vector, CVSSv4Score: cls.CVSSv4Score,
+								Method: out.Method, URL: out.Path, Evidence: out.Reason,
+							})
+						}
+					}
+				}
+			}
+		}
+		nestedChains := PlanNestedCRUDChainsFromEndpoints(allEps, CRUDPlanOptions{MaxResources: 5})
+		if len(nestedChains) > 0 {
+			if ncr, nErr := ExecuteNestedCRUDChains(ctx, NestedCRUDExecutionOptions{
+				TargetHost: normHost, TargetPort: port, UseTLS: opts.UseTLS,
+				StrictTLS: opts.StrictTLS, CACertPEM: opts.CACertPEM,
+				TimeoutSec: timeout, Profiles: profiles,
+				OwnerProfile: profiles[0].Name, CrossTenantProfile: profiles[1].Name,
+				Chains: nestedChains, Degradation: opts.DegradationPolicy, DialContext: opts.DialContext,
+			}); nErr == nil && ncr != nil {
+				rep.NestedCRUDReport = ncr
 			}
 		}
 	}
