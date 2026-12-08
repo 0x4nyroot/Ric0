@@ -166,3 +166,46 @@ func TestTokenBucketLimiter_RateLimit(t *testing.T) {
 		t.Fatalf("expected token bucket limiter to pace beyond burst, elapsed=%v", elapsed)
 	}
 }
+
+func TestExecuteSPACrawl_Contract(t *testing.T) {
+	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/crawl" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"status":"SUCCESS",
+			"mode":"chrome-cdp-crawler",
+			"pages_visited":2,
+			"visited_pages":[{"path":"/","http_status":200},{"path":"/dashboard","http_status":200}],
+			"discovered_api_endpoints":[
+				{"path":"/api/v2/orders","methods":["POST"],"content_type":"application/json","body_sample":"{\"item\":\"book\"}","source":"cdp_network_xhr"}
+			],
+			"discovered_ws_endpoints":["/ws/notifications"],
+			"headless_executed":true,
+			"findings_count":0,
+			"verdict":"CONTROL_ENFORCED"
+		}`))
+	}))
+	defer sidecar.Close()
+
+	res, err := ExecuteSPACrawl(context.Background(), SPACrawlOptions{
+		SidecarURL: sidecar.URL,
+		TargetHost: "127.0.0.1",
+		TargetPort: 3000,
+	})
+	if err != nil {
+		t.Fatalf("ExecuteSPACrawl: %v", err)
+	}
+	if !res.HeadlessExecuted || len(res.DiscoveredEndpoints) != 1 || res.DiscoveredEndpoints[0].BodySample == "" {
+		t.Fatalf("unexpected SPACrawlResult: %+v", res)
+	}
+
+	m := NewTargetSurfaceModel()
+	m.AddSPACrawl(res)
+	pts := m.SynthesizeParamTargets(nil, nil, 10)
+	if len(pts) != 1 || pts[0].Method != http.MethodPost || pts[0].ParamLocation != "json_body" || pts[0].ParamName != "item" {
+		t.Fatalf("expected synthesized JSON body param from CDP crawl, got: %+v", pts)
+	}
+}
