@@ -389,3 +389,39 @@ func normalizeRetestMethod(m string) string {
 	}
 	return m
 }
+
+// BuildRetestOptionsFromAutonomousReport converts an AutonomousScanReport into targeted fix-verification RetestOptions.
+func BuildRetestOptionsFromAutonomousReport(rep *AutonomousScanReport) (RetestOptions, error) {
+	if rep == nil || len(rep.Findings) == 0 {
+		return RetestOptions{}, fmt.Errorf("autonomous scan report contains no findings to retest")
+	}
+	cases := make([]RetestCase, 0, len(rep.Findings))
+	for idx, f := range rep.Findings {
+		id := strings.TrimSpace(f.ID)
+		if id == "" {
+			id = fmt.Sprintf("auto-%03d", idx+1)
+		}
+		tc := RetestCase{
+			FindingID:        id,
+			SourceModule:     f.Source,
+			OriginalVerdict:  f.Verdict,
+			OriginalSeverity: f.Severity,
+			Method:           normalizeRetestMethod(f.Method),
+			Path:             f.URL,
+		}
+		if f.ExtractedData != "" {
+			tc.ForbiddenCanaries = []string{f.ExtractedData}
+		}
+		if tc.OriginalVerdict == "" {
+			tc.OriginalVerdict = f.Title
+		}
+		cases = append(cases, tc)
+	}
+	return RetestOptions{
+		BaselineRunID: rep.ScanID,
+		TargetHost:    rep.TargetHost,
+		TargetPort:    rep.TargetPort,
+		UseTLS:        rep.UseTLS,
+		Cases:         cases,
+	}, nil
+}

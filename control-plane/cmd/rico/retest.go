@@ -159,7 +159,13 @@ func parseRetestInputJSON(raw []byte) (webprobe.RetestOptions, error) {
 		return direct, nil
 	}
 
-	// Format 2: SaaSComplianceReport JSON (contains "findings").
+	// Format 2: AutonomousScanReport JSON (from `rico scan`).
+	var autoRep webprobe.AutonomousScanReport
+	if err := json.Unmarshal(raw, &autoRep); err == nil && autoRep.ScanProfile != "" && len(autoRep.Findings) > 0 {
+		return webprobe.BuildRetestOptionsFromAutonomousReport(&autoRep)
+	}
+
+	// Format 3: SaaSComplianceReport JSON (contains "findings").
 	var comp webprobe.SaaSComplianceReport
 	if err := json.Unmarshal(raw, &comp); err == nil && len(comp.Findings) > 0 {
 		cases := make([]webprobe.RetestCase, 0, len(comp.Findings))

@@ -62,6 +62,13 @@ var (
 	scanCheckpointFile  string
 	scanShardIndex      int
 	scanShardTotal      int
+	scanHTMLOut         string
+	scanSDLCProvider    string
+	scanSDLCEndpoint    string
+	scanSDLCToken       string
+	scanSDLCProject     string
+	scanSDLCMinSeverity string
+	scanSDLCDryRun      bool
 )
 
 var scanCmd = &cobra.Command{
@@ -98,8 +105,15 @@ func init() {
 	scanCmd.Flags().StringSliceVar(&scanTemplateDirs, "template-dir", nil, "Custom YAML template directory (repeatable)")
 	scanCmd.Flags().BoolVar(&scanWAFTamper, "waf-tamper", true, "Enable active WAF fingerprinting and adaptive tamper retries")
 	scanCmd.Flags().BoolVar(&scanDOMExploit, "dom-exploit", false, "Run active DOM Sidecar CDP exploitation when --sidecar-url is provided")
-	scanCmd.Flags().StringVar(&scanFormat, "format", "json", "Output format: json or sarif")
+	scanCmd.Flags().StringVar(&scanFormat, "format", "json", "Output format: json, sarif, or html")
 	scanCmd.Flags().StringVar(&scanOutPath, "out", "", "Optional output file path")
+	scanCmd.Flags().StringVar(&scanHTMLOut, "html-out", "", "Optional companion HTML report output file path")
+	scanCmd.Flags().StringVar(&scanSDLCProvider, "export-sdlc", "", "Optional SDLC export provider: jira, github, or linear")
+	scanCmd.Flags().StringVar(&scanSDLCEndpoint, "sdlc-url", "", "SDLC API base URL (Jira base, GitHub API base, or Linear GraphQL URL)")
+	scanCmd.Flags().StringVar(&scanSDLCToken, "sdlc-token", "", "SDLC API bearer/pat token")
+	scanCmd.Flags().StringVar(&scanSDLCProject, "sdlc-project", "", "Jira project key, owner/repo for GitHub, or team ID for Linear")
+	scanCmd.Flags().StringVar(&scanSDLCMinSeverity, "sdlc-min-severity", "medium", "Minimum severity to export to SDLC")
+	scanCmd.Flags().BoolVar(&scanSDLCDryRun, "sdlc-dry-run", false, "Prepare SDLC ticket payloads without sending network requests")
 	scanCmd.Flags().IntVar(&scanTimeoutSec, "timeout", 10, "Per-request timeout in seconds")
 
 	scanCmd.Flags().StringVar(&scanScopeToken, "scope-token", "", "Signed Ed25519 scope token (required for non-RFC1918/external targets)")
@@ -227,22 +241,62 @@ func handleScanCommand(ctx context.Context) error {
 	}
 
 	var outBytes []byte
-	if strings.EqualFold(strings.TrimSpace(scanFormat), "sarif") {
+	formatLower := strings.ToLower(strings.TrimSpace(scanFormat))
+	var merkleRoot string
+	if scanPersistDB {
+		runID, dbErr := persistCLIScanToDB(ctx, host, rep, scanScopeKeyFile, scanCampaignID)
+		if dbErr != nil {
+			return fmt.Errorf("persist-db failed: %w", dbErr)
+		}
+		merkleRoot = runID
+		if !jsonOut && formatLower == "json" {
+			fmt.Printf("Persisted WORM Ledger & Validation Run: %s (Port %d)\n", runID, store.DefaultDBPort)
+		}
+	}
+
+	switch formatLower {
+	case "sarif":
 		outBytes, err = webprobe.RenderAutonomousScanSARIF(rep)
-	} else {
+	case "html":
+		outBytes, err = webprobe.RenderAutonomousScanHTML(rep, merkleRoot)
+	default:
 		outBytes, err = json.MarshalIndent(rep, "", "  ")
 	}
 	if err != nil {
 		return err
 	}
 
-	if scanPersistDB {
-		runID, dbErr := persistCLIScanToDB(ctx, host, rep, scanScopeKeyFile, scanCampaignID)
-		if dbErr != nil {
-			return fmt.Errorf("persist-db failed: %w", dbErr)
+	if strings.TrimSpace(scanHTMLOut) != "" {
+		htmlBytes, hErr := webprobe.RenderAutonomousScanHTML(rep, merkleRoot)
+		if hErr != nil {
+			return fmt.Errorf("failed rendering HTML report: %w", hErr)
 		}
-		if !jsonOut && !strings.EqualFold(strings.TrimSpace(scanFormat), "sarif") {
-			fmt.Printf("Persisted WORM Ledger & Validation Run: %s (Port %d)\n", runID, store.DefaultDBPort)
+		if wErr := os.WriteFile(strings.TrimSpace(scanHTMLOut), htmlBytes, 0o600); wErr != nil {
+			return fmt.Errorf("failed writing HTML report %q: %w", scanHTMLOut, wErr)
+		}
+	}
+
+	if strings.TrimSpace(scanSDLCProvider) != "" {
+		owner, repo := "", ""
+		if parts := strings.SplitN(strings.TrimSpace(scanSDLCProject), "/", 2); len(parts) == 2 {
+			owner, repo = parts[0], parts[1]
+		}
+		sdlcRep, sErr := webprobe.ExportFindingsToSDLC(ctx, rep, webprobe.SDLCExportOptions{
+			Provider:    webprobe.SDLCProvider(scanSDLCProvider),
+			EndpointURL: scanSDLCEndpoint,
+			Token:       scanSDLCToken,
+			ProjectKey:  scanSDLCProject,
+			RepoOwner:   owner,
+			RepoName:    repo,
+			TeamID:      scanSDLCProject,
+			MinSeverity: scanSDLCMinSeverity,
+			DryRun:      scanSDLCDryRun,
+		})
+		if sErr != nil {
+			return fmt.Errorf("SDLC export failed: %w", sErr)
+		}
+		if !jsonOut {
+			fmt.Printf("SDLC Export (%s): exported=%d failed=%d\n", sdlcRep.Provider, sdlcRep.ExportedCount, sdlcRep.FailedCount)
 		}
 	}
 
@@ -252,7 +306,7 @@ func handleScanCommand(ctx context.Context) error {
 		}
 	}
 
-	if jsonOut || strings.EqualFold(strings.TrimSpace(scanFormat), "sarif") {
+	if jsonOut || formatLower == "sarif" || formatLower == "html" {
 		fmt.Println(string(outBytes))
 		return nil
 	}
