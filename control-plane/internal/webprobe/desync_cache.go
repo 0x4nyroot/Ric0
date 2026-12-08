@@ -111,20 +111,15 @@ func ExecuteDesyncAndCacheAudit(ctx context.Context, opts DesyncCacheAuditOption
 	baseSt, _, baseLat, _ := rawHTTP1Send(ctx, normHost, addr, opts.UseTLS, opts.StrictTLS, opts.CACertPEM, cleanReq, probeTimeout)
 	rep.BaselineLatencyMs = baseLat
 
-	// 2. CL.TE differential timing & ambiguous framing acceptance check
-	// Front-end using Content-Length: 4 forwards "1\r\nZ"; back-end using TE stalls waiting for terminating chunk, OR server accepts ambiguous CL+TE without 400!
+	// 2. CL.TE differential timing check (strict timing/stall corroboration to avoid FPs on body-ignoring routes)
+	// Front-end using Content-Length: 4 forwards "1\r\nZ"; back-end using TE stalls waiting for terminating chunk.
 	clteReq := fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\nZ\r\nQ", reqPath, addr)
 	clteSt, clteTimedOut, clteLat, clteErr := rawHTTP1Send(ctx, normHost, addr, opts.UseTLS, opts.StrictTLS, opts.CACertPEM, clteReq, time.Duration(minInt(timeout, 2))*time.Second)
 	if clteErr == nil && (clteTimedOut || clteLat > baseLat+1200) && baseSt > 0 && baseSt != 400 {
 		addFinding("http_desync_cl_te", "desync", "HTTP/1.1 CL.TE Ambiguous Framing Timing Anomaly",
 			"HTTP_DESYNC_CL_TE_SUSPECT", "high", "CWE-444",
-			fmt.Sprintf("CL+TE probe caused timeout/delay (%dms vs baseline %dms, timedOut=%v)", clteLat, baseLat, clteTimedOut),
+			fmt.Sprintf("CL+TE probe caused timeout/delay (%dms vs baseline %dms, timedOut=%v, status=%d)", clteLat, baseLat, clteTimedOut, clteSt),
 			"Reject requests containing both Content-Length and Transfer-Encoding with HTTP 400.")
-	} else if clteSt >= 200 && clteSt < 300 {
-		addFinding("http_desync_cl_te_accepted", "desync", "HTTP/1.1 Accepts Ambiguous Content-Length + Transfer-Encoding",
-			"HTTP_AMBIGUOUS_CL_TE_ACCEPTED", "medium", "CWE-444",
-			fmt.Sprintf("Server returned HTTP %d instead of 400 Bad Request for dual CL+TE headers.", clteSt),
-			"Enforce RFC 9112 Section 6.3 and reject messages with both Content-Length and Transfer-Encoding.")
 	}
 
 	// 3. TE.CL differential timing check
@@ -133,28 +128,24 @@ func ExecuteDesyncAndCacheAudit(ctx context.Context, opts DesyncCacheAuditOption
 	if teclErr == nil && (teclTimedOut || teclLat > baseLat+1200) && baseSt > 0 && baseSt != 400 {
 		addFinding("http_desync_te_cl", "desync", "HTTP/1.1 TE.CL Ambiguous Framing Timing Anomaly",
 			"HTTP_DESYNC_TE_CL_SUSPECT", "high", "CWE-444",
-			fmt.Sprintf("TE+CL probe caused timeout/delay (%dms vs baseline %dms, timedOut=%v)", teclLat, baseLat, teclTimedOut),
+			fmt.Sprintf("TE+CL probe caused timeout/delay (%dms vs baseline %dms, timedOut=%v, status=%d)", teclLat, baseLat, teclTimedOut, teclSt),
 			"Reject requests containing both Transfer-Encoding and Content-Length with HTTP 400.")
-	} else if teclSt >= 200 && teclSt < 300 && clteSt != teclSt {
-		addFinding("http_desync_te_cl_accepted", "desync", "HTTP/1.1 TE.CL Framing Accepted",
-			"HTTP_AMBIGUOUS_TE_CL_ACCEPTED", "medium", "CWE-444",
-			fmt.Sprintf("Server returned HTTP %d for TE.CL dual-header probe.", teclSt),
-			"Reject ambiguous Transfer-Encoding + Content-Length requests fail-closed.")
 	}
 
-	// 4. H2.CL & H2.TE check (via HTTP/2 ALPN if TLS enabled)
+	// 4. H2.TE forbidden header & H2.CL backend-downgrade timing check (via HTTP/2 ALPN if TLS enabled)
 	if opts.UseTLS {
-		if h2St, h2Err := rawH2HeaderSmuggleCheck(ctx, normHost, addr, scheme, reqPath, opts.StrictTLS, opts.CACertPEM, "transfer-encoding", "chunked", probeTimeout); h2Err == nil && h2St >= 200 && h2St < 300 {
+		if h2St, _, _, h2Err := sendRawH2HeadersFrame(ctx, normHost, addr, scheme, http.MethodPost, reqPath, opts.StrictTLS, opts.CACertPEM, map[string]string{"transfer-encoding": "chunked"}, []byte("ping"), probeTimeout); h2Err == nil && h2St >= 200 && h2St < 300 {
 			addFinding("http2_h2_te_accepted", "h2_desync", "HTTP/2 Accepted Forbidden Transfer-Encoding Header (H2.TE)",
 				"H2_TE_DESYNC_RISK", "high", "CWE-444",
 				fmt.Sprintf("HTTP/2 endpoint returned HTTP %d when forbidden header transfer-encoding: chunked was supplied.", h2St),
 				"Reject HTTP/2 requests containing connection-specific headers (Transfer-Encoding, Connection) per RFC 9113.")
 		}
-		if h2CLSt, h2CLErr := rawH2MismatchedCLCheck(ctx, normHost, addr, scheme, reqPath, opts.StrictTLS, opts.CACertPEM, probeTimeout); h2CLErr == nil && h2CLSt >= 200 && h2CLSt < 300 {
-			addFinding("http2_h2_cl_mismatch", "h2_desync", "HTTP/2 Accepted Mismatched Content-Length Header (H2.CL)",
-				"H2_CL_DESYNC_RISK", "high", "CWE-444",
-				fmt.Sprintf("HTTP/2 endpoint returned HTTP %d despite mismatched Content-Length vs DATA frame length.", h2CLSt),
-				"Validate that HTTP/2 content-length strictly matches summed DATA frame bytes per RFC 9113 Section 8.1.1.")
+		h2CLTimeout := time.Duration(minInt(timeout, 2)) * time.Second
+		if _, h2CLTimedOut, h2CLLat, h2CLErr := sendRawH2HeadersFrame(ctx, normHost, addr, scheme, http.MethodPost, reqPath, opts.StrictTLS, opts.CACertPEM, map[string]string{"content-length": "99"}, []byte("ping"), h2CLTimeout); h2CLErr == nil && (h2CLTimedOut || h2CLLat > baseLat+1200) && baseSt > 0 && baseSt != 400 {
+			addFinding("http2_h2_cl_mismatch", "h2_desync", "HTTP/2 -> HTTP/1.1 Content-Length Downgrade Stall (H2.CL)",
+				"H2_CL_DESYNC_CONFIRMED", "high", "CWE-444",
+				fmt.Sprintf("HTTP/2 endpoint stalled waiting on mismatched Content-Length (lat=%dms vs baseline=%dms, timedOut=%v).", h2CLLat, baseLat, h2CLTimedOut),
+				"Validate that HTTP/2 content-length strictly matches summed DATA frame bytes per RFC 9113 Section 8.1.1 before downgrading to HTTP/1.1.")
 		}
 	}
 
@@ -261,26 +252,19 @@ func rawHTTP1Send(ctx context.Context, host, addr string, useTLS, strictTLS bool
 	return resp.StatusCode, false, lat, nil
 }
 
-func rawH2HeaderSmuggleCheck(ctx context.Context, host, addr, scheme, reqPath string, strictTLS bool, caPEM, hdrName, hdrVal string, timeout time.Duration) (int, error) {
-	return sendRawH2HeadersFrame(ctx, host, addr, scheme, http.MethodPost, reqPath, strictTLS, caPEM, map[string]string{hdrName: hdrVal}, []byte("ping"), timeout)
-}
-
-func rawH2MismatchedCLCheck(ctx context.Context, host, addr, scheme, reqPath string, strictTLS bool, caPEM string, timeout time.Duration) (int, error) {
-	return sendRawH2HeadersFrame(ctx, host, addr, scheme, http.MethodPost, reqPath, strictTLS, caPEM, map[string]string{"content-length": "99"}, []byte("ping"), timeout)
-}
-
-func sendRawH2HeadersFrame(ctx context.Context, host, addr, scheme, method, reqPath string, strictTLS bool, caPEM string, extra map[string]string, body []byte, timeout time.Duration) (int, error) {
+func sendRawH2HeadersFrame(ctx context.Context, host, addr, scheme, method, reqPath string, strictTLS bool, caPEM string, extra map[string]string, body []byte, timeout time.Duration) (int, bool, int64, error) {
+	t0 := time.Now()
 	conn, err := dialRawSocket(ctx, host, addr, true, strictTLS, caPEM, []string{"h2"}, timeout)
 	if err != nil {
-		return 0, err
+		return 0, false, time.Since(t0).Milliseconds(), err
 	}
 	defer func() { _ = conn.Close() }()
 	if tc, ok := conn.(*tls.Conn); ok && tc.ConnectionState().NegotiatedProtocol != "h2" {
-		return 0, fmt.Errorf("h2 not negotiated")
+		return 0, false, time.Since(t0).Milliseconds(), fmt.Errorf("h2 not negotiated")
 	}
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	if _, err := io.WriteString(conn, http2.ClientPreface); err != nil {
-		return 0, err
+		return 0, false, time.Since(t0).Milliseconds(), err
 	}
 	fr := http2.NewFramer(conn, conn)
 	_ = fr.WriteSettings()
@@ -307,7 +291,11 @@ func sendRawH2HeadersFrame(ctx context.Context, host, addr, scheme, method, reqP
 	for {
 		f, fErr := fr.ReadFrame()
 		if fErr != nil {
-			return 0, fErr
+			timedOut := false
+			if ne, ok := fErr.(net.Error); ok && ne.Timeout() {
+				timedOut = true
+			}
+			return 0, timedOut, time.Since(t0).Milliseconds(), nil
 		}
 		switch v := f.(type) {
 		case *http2.SettingsFrame:
@@ -320,11 +308,11 @@ func sendRawH2HeadersFrame(ctx context.Context, host, addr, scheme, method, reqP
 				if hf.Name == ":status" {
 					var st int
 					_, _ = fmt.Sscanf(hf.Value, "%d", &st)
-					return st, nil
+					return st, false, time.Since(t0).Milliseconds(), nil
 				}
 			}
 		case *http2.RSTStreamFrame:
-			return 400, nil
+			return 400, false, time.Since(t0).Milliseconds(), nil
 		}
 	}
 }
