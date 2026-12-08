@@ -453,39 +453,63 @@ func ExecuteSaaSPostureAudit(ctx context.Context, opts SaaSPostureOptions) (*Saa
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
 		_ = resp.Body.Close()
 
-		// 1a. Security Headers.
-		missingHdrs := make([]string, 0, 4)
-		if resp.Header.Get("Content-Security-Policy") == "" {
-			missingHdrs = append(missingHdrs, "Content-Security-Policy")
-		}
-		if strings.ToLower(resp.Header.Get("X-Content-Type-Options")) != "nosniff" {
-			missingHdrs = append(missingHdrs, "X-Content-Type-Options:nosniff")
-		}
-		if opts.UseTLS && resp.Header.Get("Strict-Transport-Security") == "" {
-			missingHdrs = append(missingHdrs, "Strict-Transport-Security")
-		}
-		if len(missingHdrs) > 0 {
+		// 1a. Security Headers (fail-closed on 404/429/5xx per GEMINI.md 7.3 calibration).
+		if resp.StatusCode == http.StatusTooManyRequests {
 			addCheck(PostureCheckResult{
 				CheckID:    "saas_security_headers",
 				Category:   "headers",
 				Path:       opts.HealthOrAppPath,
 				HTTPStatus: resp.StatusCode,
-				Verdict:    "CONTROL_GAP_CONFIRMED",
-				Severity:   "medium",
-				OWASPRef:   "ASVS-v4.0-V14.4",
-				Reason:     "missing recommended security headers: " + strings.Join(missingHdrs, ", "),
-			})
-		} else {
-			addCheck(PostureCheckResult{
-				CheckID:    "saas_security_headers",
-				Category:   "headers",
-				Path:       opts.HealthOrAppPath,
-				HTTPStatus: resp.StatusCode,
-				Verdict:    "CONTROL_ENFORCED",
+				Verdict:    "INCONCLUSIVE_RATE_LIMITED_429",
 				Severity:   "info",
 				OWASPRef:   "ASVS-v4.0-V14.4",
-				Reason:     "required security headers present",
+				Reason:     "rate-limited (HTTP 429) prior to header inspection; synthetic throttle response excluded",
 			})
+		} else if resp.StatusCode == http.StatusNotFound || resp.StatusCode >= 500 {
+			addCheck(PostureCheckResult{
+				CheckID:    "saas_security_headers",
+				Category:   "headers",
+				Path:       opts.HealthOrAppPath,
+				HTTPStatus: resp.StatusCode,
+				Verdict:    fmt.Sprintf("INCONCLUSIVE_HTTP_%d", resp.StatusCode),
+				Severity:   "info",
+				OWASPRef:   "ASVS-v4.0-V14.4",
+				Reason:     fmt.Sprintf("endpoint returned HTTP %d; header posture not asserted on error page", resp.StatusCode),
+			})
+		} else {
+			missingHdrs := make([]string, 0, 4)
+			if resp.Header.Get("Content-Security-Policy") == "" {
+				missingHdrs = append(missingHdrs, "Content-Security-Policy")
+			}
+			if strings.ToLower(resp.Header.Get("X-Content-Type-Options")) != "nosniff" {
+				missingHdrs = append(missingHdrs, "X-Content-Type-Options:nosniff")
+			}
+			if opts.UseTLS && resp.Header.Get("Strict-Transport-Security") == "" {
+				missingHdrs = append(missingHdrs, "Strict-Transport-Security")
+			}
+			if len(missingHdrs) > 0 {
+				addCheck(PostureCheckResult{
+					CheckID:    "saas_security_headers",
+					Category:   "headers",
+					Path:       opts.HealthOrAppPath,
+					HTTPStatus: resp.StatusCode,
+					Verdict:    "CONTROL_GAP_CONFIRMED",
+					Severity:   "medium",
+					OWASPRef:   "ASVS-v4.0-V14.4",
+					Reason:     "missing recommended security headers: " + strings.Join(missingHdrs, ", "),
+				})
+			} else {
+				addCheck(PostureCheckResult{
+					CheckID:    "saas_security_headers",
+					Category:   "headers",
+					Path:       opts.HealthOrAppPath,
+					HTTPStatus: resp.StatusCode,
+					Verdict:    "CONTROL_ENFORCED",
+					Severity:   "info",
+					OWASPRef:   "ASVS-v4.0-V14.4",
+					Reason:     "required security headers present",
+				})
+			}
 		}
 
 		// 1b. CORS credential reflection check.
