@@ -257,6 +257,9 @@ int rico_session_init(
     sess->target_port = target_port;
     sess->use_tls = use_tls;
     sess->timeout_sec = (timeout_sec == 0 || timeout_sec > 60) ? 10U : timeout_sec;
+    sess->follow_redirects = false;
+    sess->max_redirects = 5U;
+    sess->enable_http2 = false;
     snprintf(sess->csrf_header_name, sizeof(sess->csrf_header_name), "X-CSRF-Token");
     return RICO_PROBE_OK;
 }
@@ -516,10 +519,19 @@ int rico_session_request(
     size_t total_len = (size_t)hdr_len + body_len;
     req_buf[total_len] = '\0';
 
-    int rc = rico_probe_http_exchange_ex(sess->target_host, sess->target_port,
-                                         req_buf, total_len,
-                                         sess->use_tls, true,
-                                         sess->timeout_sec, out_resp);
+    rico_http_exchange_opts_t ex_opts;
+    memset(&ex_opts, 0, sizeof(ex_opts));
+    ex_opts.force_tls = sess->use_tls;
+    ex_opts.enable_http2 = sess->enable_http2;
+    ex_opts.follow_redirects = sess->follow_redirects;
+    ex_opts.max_redirects = sess->max_redirects ? sess->max_redirects : 5U;
+    ex_opts.decode_chunked = true;
+    ex_opts.decode_gzip = true;
+    ex_opts.suppress_auto_bind_and_auth = true;
+
+    int rc = rico_probe_http_exchange_opts(sess->target_host, sess->target_port,
+                                           req_buf, total_len,
+                                           &ex_opts, sess->timeout_sec, out_resp);
 
     rico_probe_secure_zero(req_buf, sizeof(req_buf));
     if (rc == RICO_PROBE_OK) {

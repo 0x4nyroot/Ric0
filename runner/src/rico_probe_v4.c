@@ -1,3 +1,4 @@
+#include "../../plugins/sdk/c/src/v4/rico_http_codec.c"
 #include "../../plugins/sdk/c/src/v4/rico_http_session.c"
 #include "../../plugins/sdk/c/src/v4/rico_authz_matrix.c"
 #include "../../plugins/sdk/c/src/v4/rico_asn1_ldap.c"

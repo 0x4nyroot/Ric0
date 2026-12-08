@@ -164,6 +164,9 @@ typedef struct {
     char csrf_header_name[64];
     char csrf_token[RICO_V4_CSRF_MAX];
     char auth_bearer[512];
+    bool follow_redirects;
+    uint8_t max_redirects;
+    bool enable_http2;
 } rico_http_session_t;
 
 int rico_session_init(
@@ -332,6 +335,13 @@ bool rico_v4_match_body_or_json_key(
  * user-controlled DOM source (location., URLSearchParams, document.URL, window.name).
  */
 bool rico_v4_has_dom_sink_dataflow(const char *resp_buf);
+
+/* Pure C11 HTTP/1.1 chunked, gzip/deflate, and HPACK codecs (v4/rico_http_codec.c) */
+int rico_codec_dechunk(const char *in, size_t in_len, char *out, size_t out_cap, size_t *out_len);
+int rico_codec_inflate(const uint8_t *src, size_t src_len, bool is_gzip, uint8_t *dst, size_t dst_cap, size_t *dst_len);
+int rico_codec_normalize_http1(char *resp_buf, size_t *resp_len_io, size_t buf_cap, bool do_dechunk, bool do_gunzip);
+int rico_hpack_decode_huffman(const uint8_t *in, size_t in_len, char *out, size_t out_cap, size_t *out_len);
+int rico_hpack_decode_headers_to_http1(const uint8_t *blk, size_t blk_len, int *http_status_out, char *hdrs_out, size_t hdrs_cap, size_t *hdrs_len_out);
 
 /* ============================================================================
  * MODULE 2: MULTI-ROLE / MULTI-TENANT MATRIX ENGINE (v4/rico_authz_matrix.c)

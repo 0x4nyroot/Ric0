@@ -250,12 +250,123 @@ static void test_null_marker_baseline_fp_filter(void) {
     pthread_join(th, NULL);
 }
 
+typedef struct {
+    int listen_fd;
+    volatile int stop;
+} transport_mock_srv_t;
+
+static void *transport_mock_server_thread(void *arg) {
+    transport_mock_srv_t *srv = (transport_mock_srv_t *)arg;
+    /* Real gzip bytes for {"ok":true,"transport":"c11"} (29 bytes) */
+    static const uint8_t k_gz_json[] = {
+        0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x03,
+        0xab, 0x56, 0xca, 0xcf, 0x56, 0xb2, 0x2a, 0x29, 0x2a, 0x4d,
+        0xd5, 0x51, 0x2a, 0x29, 0x4a, 0xcc, 0x2b, 0x2e, 0xc8, 0x2f,
+        0x2a, 0x51, 0xb2, 0x52, 0x4a, 0x36, 0x34, 0x54, 0xaa, 0x05,
+        0x00, 0x64, 0xf4, 0x76, 0x2c, 0x1d, 0x00, 0x00, 0x00
+    };
+    while (!srv->stop) {
+        int cfd = accept(srv->listen_fd, NULL, NULL);
+        if (cfd < 0) break;
+        char buf[2048];
+        ssize_t n = recv(cfd, buf, sizeof(buf) - 1, 0);
+        if (n > 0) {
+            buf[n] = '\0';
+            if (strncmp(buf, "PRI * HTTP/2.0", 14) == 0) {
+                /* Send server SETTINGS + HEADERS(:status 200) + DATA({"h2":"ok"}) */
+                static const uint8_t h2_resp[] = {
+                    0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, /* SETTINGS */
+                    0x00, 0x00, 0x01, 0x01, 0x04, 0x00, 0x00, 0x00, 0x01, /* HEADERS stream 1 END_HEADERS */
+                    0x88,                                                 /* indexed :status 200 */
+                    0x00, 0x00, 0x0b, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, /* DATA stream 1 END_STREAM */
+                    '{', '"', 'h', '2', '"', ':', '"', 'o', 'k', '"', '}'
+                };
+                (void)send(cfd, (const char *)h2_resp, sizeof(h2_resp), 0);
+            } else if (strstr(buf, "GET /redir") != NULL) {
+                const char *r = "HTTP/1.1 302 Found\r\nLocation: /final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                (void)send(cfd, r, strlen(r), 0);
+            } else if (strstr(buf, "GET /final") != NULL) {
+                /* Chunked + gzipped response */
+                char hdr[256];
+                int hn = snprintf(hdr, sizeof(hdr),
+                                  "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                  "Transfer-Encoding: chunked\r\nContent-Encoding: gzip\r\nConnection: close\r\n\r\n"
+                                  "%zx\r\n", sizeof(k_gz_json));
+                (void)send(cfd, hdr, (size_t)hn, 0);
+                (void)send(cfd, (const char *)k_gz_json, sizeof(k_gz_json), 0);
+                (void)send(cfd, "\r\n0\r\n\r\n", 7, 0);
+            }
+        }
+        close(cfd);
+    }
+    return NULL;
+}
+
+static void test_http_transport_chunked_gzip_redirect_h2(void) {
+    /* 1. Direct chunked + gzip codec unit test */
+    const char *chunked = "5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
+    char dechunk_out[64];
+    size_t dlen = 0;
+    assert(rico_codec_dechunk(chunked, strlen(chunked), dechunk_out, sizeof(dechunk_out), &dlen) == RICO_PROBE_OK);
+    assert(dlen == 11 && strcmp(dechunk_out, "hello world") == 0);
+
+    /* 2. HPACK Huffman decode test (RFC 7541 Appendix C.4.1: "www.example.com" = f1e3 c2e5 f23a 6ba0 ab90 f4ff) */
+    static const uint8_t k_huff_sample[] = {0xf1, 0xe3, 0xc2, 0xe5, 0xf2, 0x3a, 0x6b, 0xa0, 0xab, 0x90, 0xf4, 0xff};
+    char huff_out[64];
+    size_t huff_len = 0;
+    assert(rico_hpack_decode_huffman(k_huff_sample, sizeof(k_huff_sample), huff_out, sizeof(huff_out), &huff_len) == RICO_PROBE_OK);
+    assert(strcmp(huff_out, "www.example.com") == 0);
+
+    /* 3. Live socket test for Redirect (302 -> /final) + Chunked + Gzip AND HTTP/2 h2c */
+    int lfd = socket(AF_INET, SOCK_STREAM, 0);
+    assert(lfd >= 0);
+    int opt = 1;
+    (void)setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(bind(lfd, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(listen(lfd, 8) == 0);
+    socklen_t alen = sizeof(addr);
+    assert(getsockname(lfd, (struct sockaddr *)&addr, &alen) == 0);
+    int port = ntohs(addr.sin_port);
+
+    transport_mock_srv_t srv = { .listen_fd = lfd, .stop = 0 };
+    pthread_t th;
+    assert(pthread_create(&th, NULL, transport_mock_server_thread, &srv) == 0);
+
+    rico_http_session_t sess;
+    assert(rico_session_init(&sess, "127.0.0.1", port, false, 3) == RICO_PROBE_OK);
+    sess.follow_redirects = true;
+    sess.max_redirects = 3;
+    rico_probe_http_response_t resp;
+    memset(&resp, 0, sizeof(resp));
+    assert(rico_session_request(&sess, "GET", "/redir", NULL, NULL, 0, &resp) == RICO_PROBE_OK);
+    assert(resp.http_status == 200);
+    assert(strstr(resp.resp_buf, "{\"ok\":true,\"transport\":\"c11\"}") != NULL);
+    rico_session_clear(&sess);
+
+    /* 4. Live HTTP/2 (h2c) request/response test */
+    memset(&resp, 0, sizeof(resp));
+    assert(rico_probe_http2_exchange("127.0.0.1", port, "GET", "/h2test", NULL, NULL, 0, false, 3, &resp) == RICO_PROBE_OK);
+    assert(resp.http_status == 200);
+    assert(strstr(resp.resp_buf, "{\"h2\":\"ok\"}") != NULL);
+
+    srv.stop = 1;
+    shutdown(lfd, SHUT_RDWR);
+    close(lfd);
+    pthread_join(th, NULL);
+}
+
 int main(void) {
     test_fail_closed_http_classifier();
     test_session_and_csrf_jar();
     test_asn1_krb5_smb_ntlm_parsers();
     test_crypto_cloud_doc_and_oast();
     test_null_marker_baseline_fp_filter();
+    test_http_transport_chunked_gzip_redirect_h2();
     printf("✓ All C11 SDK v4 unit tests passed.\n");
     return 0;
 }
