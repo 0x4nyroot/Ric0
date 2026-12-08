@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [4.1.0] — Autonomous Web/API Pentest Maturity, Modern Protocols & C11 HTTP Stack
+
+### Added
+- **Unified Attack Surface & Orchestration (`webprobe.TargetSurfaceModel`):** Unified OpenAPI 3.x, HAR/Postman/Burp imports, Active Discovery, Chrome CDP SPA crawling (`/crawl`), and seed paths into `ExecuteAutonomousScan` with bounded worker pools, token-bucket rate limiting, and live `OASTBroker` DNS/HTTP callback correlation (`oast.Service`).
+- **Modern Protocol & Vulnerability Engines:** Added HTTP/2 HPACK single-packet race condition testing (`race_h2.go`), raw-socket CL.TE/TE.CL/H2.CL/H2.TE desync & cache poisoning/deception (`desync_cache.go`), deep GraphQL introspection/field-suggestion/DoS/AuthZ auditing (`graphql_deep.go`), RFC 6455 WebSocket fuzzer & CSWSH replay (`ws_audit.go`), gRPC Server Reflection & metadata AuthZ testing (`grpc_audit.go`), mid-scan 401/login session recovery (`DoRequestWithRecovery`), and JWT/OAuth2/OIDC attack validation (`jwt_oauth_suite.go`).
+- **HTTPS MITM Passive Proxy & Real Chrome CDP SPA Crawler:** Added ECDSA P-256 dynamic CA/leaf TLS interception with WebSocket capture (`rico proxy init-ca` / `start`) and upgraded `services/dom-sidecar` `/crawl` with real CDP `Network.requestWillBeSent`, Shadow DOM/iframe traversal, interactive discovery, and source-map chunk extraction.
+- **Expanded Embedded YAML Catalog (`152` Templates) & Automatic CVE Sync (`rico_template_sync`):** Added `modern_ai_cloud_api.yaml` (`36` AI/LLM, vector DB, CI/CD, cloud, and proxy checks), Nuclei `cookie-reuse` / `batteringram` / `pitchfork` / `clusterbomb` / extended DSL (`duration`, `regex`, `base64`, `sha256`), `rico templates sync/list`, and the `rico_template_sync` MCP tool with automatic cached CVE loading in `rico_template_scan` and `ExecuteTemplateScan`.
+- **Native Go MCP Server (`101` Tools · `37` Resources · `24` Prompts):** Added `rico_template_sync`, `rico_report_export` (HTML/SARIF/JSON), and `rico_sdlc_export` (Jira/GitHub/Linear), and extended `rico_finding_retest` to ingest `AutonomousScanReport` JSON directly.
+- **Checkpoints, Master/Slave Web Sharding & CI Benchmark Gates:** Added PostgreSQL `:5099` Migration `017` (`scan_checkpoints`) + `ScanCheckpointRepository`, `FileCheckpointStore` (`--resume`), FNV target sharding across regional mTLS Slaves (`mcp-autonomous-scan`, `RunDistributedAutonomousScan`), and `EvaluateBenchmarkKPI` Precision/Recall/FP CI gates.
+- **Pure C11 HTTP Codec & Anti-FP Hardening:** Added pure-C11 zero-dependency HTTP/2 ALPN (`h2`/`h2c`), HPACK, RFC 9112 chunked, RFC 1951/1952 DEFLATE/gzip inflate, and 3xx credential-stripping redirect handling (`rico_http_codec.c`), plus `NULL`-marker baseline equivalence filtering (`v4_bodies_equivalent`), clean `Host` header formatting, and raw `Cookie:` handling.
+- **Executive HTML Reports, SDLC Ticketing & Boundary ADR:** Added `RenderAutonomousScanHTML`, `ExportFindingsToSDLC` (Jira REST v3, GitHub Issues, Linear GraphQL), `rico scan` governance/report flags (`--scope-token`, `--persist-db`, `--format html`, `--export-sdlc`), and `docs/architecture/webprobe_c11_boundary.md`.
+
+### Fixed
+- Resolved C11 GCC `-Werror=format-truncation`, Windows MSVC `C4013`/`C4189` and `Makefile.win` linking, and Linux `SIGPIPE` (`exit 141`) in HTTP/2 `GOAWAY` handling.
+- Resolved Go `-race` test concurrency races in `checkpoint_benchmark_test.go` and `template_waf_ext_test.go`.
+- Calibrated HTTP `404`/`429`/`5xx` fail-closed handling in `saas_security_headers` and stall-corroborated `desync_cache` framing checks after live lab validation.
+- Hardened `rico db up` / `findProjectRoot` portability outside git checkouts with automatic `~/.rric00/docker-compose.yml` fallback and `os.Executable()` root traversal.
+
+---
+
 ## [4.0.0] — Open-Source Platform Release
 
 ### Added

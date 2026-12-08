@@ -9,8 +9,9 @@ Welcome to the documentation for **Ric0** — an Evidence-Driven Security Valida
 - [**Multi-Node Verification Lab**](VERIFICATION_LAB.md) — Isolated 8-container Docker lab topology and automated verification suites (throughput, ASan/UBSan endurance, zero-residue audit, proxy tunneling, chaos resilience, EDR correlation, fail-closed scope, multi-OS HAL).
 
 ### Architecture & Specifications
-- [**System Architecture**](architecture/ARCHITECTURE.md) — High-level component design covering the Go Control Plane, pure C11 Ephemeral Runner, Wire Protocol v3, WORM Evidence Ledger, DAG Playbooks, and MCP gateway.
-- [**Native Go MCP Server**](architecture/native_go_mcp_server.md) — Full specification of the `98` MCP tools, `37` resources, `24` prompts, and client configurations for Claude Code, Gemini CLI, Antigravity, Cursor, and Windsurf.
+- [**System Architecture**](architecture/ARCHITECTURE.md) — High-level component design covering the Go Control Plane, WebProbe engine, pure C11 Ephemeral Runner, Wire Protocol v3, WORM Evidence Ledger, DAG Playbooks, and MCP gateway.
+- [**WebProbe vs. C11 Runner Boundary**](architecture/webprobe_c11_boundary.md) — Strategic division of responsibilities between Go `webprobe` + `dom-sidecar` and Pure C11 `rico-runner`.
+- [**Native Go MCP Server**](architecture/native_go_mcp_server.md) — Full specification of the `101` MCP tools, `37` resources, `24` prompts, and client configurations for Claude Code, Gemini CLI, Antigravity, Cursor, and Windsurf.
 - [**Plugin Coverage Matrix**](architecture/plugin_coverage_matrix.md) — Breakdown of the `1,192` plugin manifests (`1,191` compiled pure C11 probes across `11` runner catalogs and `13` MITRE ATT&CK tactic directories) plus `52` DAG playbooks.
 
 ### Security & Governance

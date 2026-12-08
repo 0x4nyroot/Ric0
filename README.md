@@ -19,7 +19,7 @@
   <a href="control-plane/go.mod"><img src="https://img.shields.io/badge/Control%20Plane-Go%201.23+-00ADD8.svg" alt="Go 1.23+" /></a>
   <a href="runner/"><img src="https://img.shields.io/badge/Ephemeral%20Runner-Pure%20C11-555555.svg" alt="Pure C11 Runner" /></a>
   <a href="docs/architecture/plugin_coverage_matrix.md"><img src="https://img.shields.io/badge/C11%20Probes-1%2C191%20Compiled-2ea44f.svg" alt="1,191 Compiled Probes" /></a>
-  <a href="docs/architecture/native_go_mcp_server.md"><img src="https://img.shields.io/badge/Native%20MCP-98%20Tools%20%C2%B7%2037%20Resources%20%C2%B7%2024%20Prompts-6f42c1.svg" alt="Native Go MCP Server" /></a>
+  <a href="docs/architecture/native_go_mcp_server.md"><img src="https://img.shields.io/badge/Native%20MCP-101%20Tools%20%C2%B7%2037%20Resources%20%C2%B7%2024%20Prompts-6f42c1.svg" alt="Native Go MCP Server" /></a>
   <a href="GEMINI.md"><img src="https://img.shields.io/badge/PostgreSQL-Port%205099%20Enforced-336791.svg" alt="PostgreSQL Port 5099" /></a>
 </p>
 
@@ -83,7 +83,7 @@ rico mcp serve
 | **Credential Safety** | LSASS / SAM / NTDS dumps on disk | **`0-byte` dump policy**; read-only ACL checks or single canary + `explicit_bzero` |
 | **AppSec Calibration** | Hardcoded routes & noisy false positives | Dynamic `target_path` / `api_prefix` + fail-closed `404` / `429` / `422` classification |
 | **Auditability** | Unstructured console logs | SHA-256 WORM Audit Ledger + Ed25519 attestation + offline RFC 6962 Merkle proofs |
-| **AI Integration** | Ad-hoc shell script generation | Native Go MCP Server (**`98` tools · `37` resources · `24` prompts**) + `24` guardrail skills |
+| **AI Integration** | Ad-hoc shell script generation | Native Go MCP Server (**`101` tools · `37` resources · `24` prompts**) + `24` guardrail skills |
 
 ---
 
@@ -106,11 +106,11 @@ Ric0 separates **orchestration**, **cryptographic scope enforcement**, **ephemer
 | Component | Binary / Path | Stack | Port / Transport | Core Responsibilities |
 | :--- | :--- | :--- | :--- | :--- |
 | **Control Plane** | `rico-server`, `rico` (`control-plane/`) | Go `1.23+` | REST `:8080` · gRPC mTLS `:9443` · Wire `:8443` | 10-state FSM · non-blocking priority queue · per-subnet limiter · Ed25519 scope gatekeeper · EDR/SIEM correlation · OAST listeners |
-| **MCP Gateway** | `rico-mcp` (`control-plane/cmd/rico-mcp`) | Go `1.23+` | JSON-RPC `2.0` (`stdio` / HTTP SSE) | `98` tools · `37` resources · `24` prompts · multi-tenant RBAC Bearer auth · ChaCha20-Poly1305 credential vault |
-| **Ephemeral Runner** | `rico-runner`, `rico_runner.exe` (`runner/`) | Pure C11 (`musl`/GCC/MinGW) | Wire v3 (`TCP` / `wss://` over proxy) | Zero external runtime deps · bounded memory arena · Linux/Win32 HAL · dual-stage scope + NIC + CRL · `explicit_bzero` wipe |
-| **Probes & Playbooks** | `plugins/`, `playbooks/` | C11 SDK v4 · YAML v3.1 | In-memory (`memory_arena_t`) | `1,191` compiled pure C11 probes (`1,192` manifests) · 5-phase lifecycle · `52` multi-stage DAG playbooks |
-| **Persistence & WORM** | `deployments/migrations/`, `internal/evidence/` | PostgreSQL `16` · S3 / MinIO | **Port `5099`** (enforced) · S3 API | ACID state store · append-only SHA-256 `audit_ledger` · Ed25519 attestation · offline RFC 6962 Merkle dossiers |
-| **DOM Sidecar** *(opt.)* | `services/dom-sidecar/` | Node · Chrome CDP | Local IPC (`rico_dom_audit`) | Same-origin script bundle scanner · runtime DOM sink & CSP/SPA verification |
+| **MCP Gateway** | `rico-mcp` (`control-plane/cmd/rico-mcp`) | Go `1.23+` | JSON-RPC `2.0` (`stdio` / HTTP SSE) | `101` tools · `37` resources · `24` prompts · multi-tenant RBAC Bearer auth · ChaCha20-Poly1305 credential vault |
+| **Ephemeral Runner** | `rico-runner`, `rico_runner.exe` (`runner/`) | Pure C11 (`musl`/GCC/MinGW) | Wire v3 (`TCP` / `wss://` over proxy) | Zero external runtime deps · bounded memory arena · Linux/Win32 HAL · HTTP/2 HPACK · gzip/chunked · `explicit_bzero` wipe |
+| **Web/API & Probes** | `webprobe/`, `plugins/`, `playbooks/` | Go `1.23+` · C11 SDK v4 · YAML | HTTP/2 · gRPC · WS · Memory Arena | Unified `TargetSurfaceModel` · `152` built-in CVE/exposure YAML templates · `1,191` C11 probes · `52` DAG playbooks |
+| **Persistence & WORM** | `deployments/migrations/`, `internal/evidence/` | PostgreSQL `16` · S3 / MinIO | **Port `5099`** (enforced) · S3 API | ACID state & `scan_checkpoints` · append-only SHA-256 `audit_ledger` · Ed25519 attestation · RFC 6962 Merkle proofs |
+| **DOM Sidecar** *(opt.)* | `services/dom-sidecar/` | Node · Chrome CDP | Local IPC (`rico_dom_audit`, `/crawl`) | Same-origin JS chunk scanner · headless CDP SPA crawler · DOM XSS/Proto/postMessage/Stored XSS verification |
 
 ---
 
@@ -201,7 +201,7 @@ See [docs/architecture/plugin_coverage_matrix.md](docs/architecture/plugin_cover
 | **WORM Evidence & Ledger** | `6` tools | `rico_evidence_list`, `rico_evidence_verify`, `rico_evidence_export`, `rico_evidence_dossier`, `rico_ledger_read`, `rico_ledger_verify` |
 | **Detection & OAST** | `8` tools | `rico_detection_providers`, `rico_detection_correlate`, `rico_detection_history`, `rico_oast_listener_start`, `rico_oast_register`, `rico_oast_interactions` |
 | **Platform Diagnostics** | `5` tools | `rico_runner_status`, `rico_db_status`, `rico_skills_list`, `rico_server_status`, `rico_cluster_status` |
-| **Active Pentest, Exploit & Graphs** | `13` tools | `rico_autonomous_pentest`, `rico_template_scan`, `rico_active_fuzz_audit`, `rico_exploit_verify`, `rico_dom_exploit`, `rico_waf_fingerprint`, `rico_auth_session_acquire`, `rico_traffic_import`, `rico_response_diff_audit`, `rico_finding_retest`, `rico_poc_generate`, `rico_finding_recommend_chain`, `rico_perm_graph_analyze` |
+| **Active Pentest, Sync & Reporting** | `16` tools | `rico_autonomous_pentest`, `rico_template_scan`, `rico_template_sync`, `rico_active_fuzz_audit`, `rico_exploit_verify`, `rico_dom_exploit`, `rico_waf_fingerprint`, `rico_auth_session_acquire`, `rico_traffic_import`, `rico_response_diff_audit`, `rico_finding_retest`, `rico_poc_generate`, `rico_finding_recommend_chain`, `rico_perm_graph_analyze`, `rico_report_export`, `rico_sdlc_export` |
 | **MCP Resources** | `37` URIs | `rico://rules/gemini`, `rico://plugins/catalog`, `rico://scope/active`, `rico://auth-profiles`, `rico://schedules`, `rico://drift/latest`, `rico://rbac/matrix`, `rico://skills/{name}` |
 | **MCP Prompts & Skills** | `24` + `24` | `security_posture_validation`, `full_b2b_saas_validation_engagement`, `cicd_sarif_security_gate`, `posture_drift_triage` + `24` AI skills (`skills/skills.yaml`) |
 
@@ -224,7 +224,7 @@ See [docs/architecture/plugin_coverage_matrix.md](docs/architecture/plugin_cover
 agy mcp add rico -- /path/to/Ric0/bin/rico-mcp
 ```
 
-See [docs/architecture/native_go_mcp_server.md](docs/architecture/native_go_mcp_server.md) for the complete 98-tool reference.
+See [docs/architecture/native_go_mcp_server.md](docs/architecture/native_go_mcp_server.md) for the complete 101-tool reference.
 
 ---
 
@@ -301,6 +301,14 @@ Produces `bin/rico`, `bin/rico-server`, `bin/rico-runner`, and `bin/rico-mcp`.
   --probe plugin-appsec-041-api_login_rate_limit \
   --params '{"target_host":"127.0.0.1","target_port":8080,"target_path":"/api/v1/auth/login"}'
 
+# Run unified autonomous Web/API pentest (HTML + SARIF + resumable checkpoint + PG :5099 WORM)
+./bin/rico scan --host 127.0.0.1 --port 3000 --openapi /openapi.json \
+  --persist-db --checkpoint-file ./scan.ckpt.json --format html --out report.html
+
+# Sync external Nuclei HTTP CVE templates into cache and verify remediation delta
+./bin/rico templates sync --source /path/to/nuclei-templates/http
+./bin/rico retest --report scan_report.json
+
 # Verify WORM forensic evidence and export an offline Merkle audit dossier
 ./bin/rico evidence list
 ./bin/rico evidence export <RUN_ID> --out audit_dossier.json
@@ -357,7 +365,8 @@ Ric0/
 - [Documentation Hub](docs/README.md)
 - [Usage Guide & Command Reference](docs/USAGE_GUIDE.md)
 - [System Architecture](docs/architecture/ARCHITECTURE.md)
-- [Native Go MCP Server (`98` Tools · `37` Resources · `24` Prompts)](docs/architecture/native_go_mcp_server.md)
+- [WebProbe vs. C11 Runner Architecture Boundary](docs/architecture/webprobe_c11_boundary.md)
+- [Native Go MCP Server (`101` Tools · `37` Resources · `24` Prompts)](docs/architecture/native_go_mcp_server.md)
 - [Plugin Coverage Matrix (`1,192` Manifests · `1,191` C11 Probes)](docs/architecture/plugin_coverage_matrix.md)
 - [Threat Model & Security Boundaries](docs/security/THREAT_MODEL.md)
 - [Multi-Node Verification Lab](docs/VERIFICATION_LAB.md)

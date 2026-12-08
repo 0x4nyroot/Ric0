@@ -31,7 +31,7 @@ Ric0 is an **Evidence-Driven Security Validation Platform** designed to empirica
 
 The platform consists of three core layers:
 
-- **Control Plane (`rico-server` / `rico`):** Written in Go (1.23+); manages task orchestration, deterministic validation FSM, PostgreSQL (Port `5099`) persistence, SHA-256 WORM audit ledger, mTLS gRPC clustering, REST API, and the Native Go MCP server (`98` tools, `37` resources, `24` prompts).
+- **Control Plane (`rico-server` / `rico`):** Written in Go (1.23+); manages task orchestration, deterministic validation FSM, autonomous Web/API pentest workflows (`webprobe`), PostgreSQL (Port `5099`) persistence, SHA-256 WORM audit ledger, mTLS gRPC clustering, REST API, and the Native Go MCP server (`101` tools, `37` resources, `24` prompts).
 - **Ephemeral Runner (`rico-runner`):** Written in pure C11 with zero external runtime dependencies (statically buildable with `musl-libc`); executes in-memory inside bounded arenas, wipes sensitive memory with `explicit_bzero` / `SecureZeroMemory`, and exits cleanly with zero system residue.
 - **Validation Plugin & Playbook Library (`plugins/` & `playbooks/`):** `1,192` declarative `plugin.yaml` manifests (`1,191` compiled pure C11 probes across 11 runner catalogs and 13 MITRE ATT&CK tactic directories) plus `52` multi-stage DAG validation playbooks.
 
@@ -286,6 +286,29 @@ Ric0 includes `400` pure C11 `appsec_*` probes and `60` `weblogic_*` probes for 
   --params '{"target_host":"127.0.0.1","target_port":8080}'
 ```
 
+### Example 4: Autonomous Web/API Pentest CLI (`rico scan`, `rico templates`, `rico proxy`, `rico retest`)
+
+```bash
+# 1. Sync external Nuclei HTTP CVE templates into local cache (~/.rric00/templates/cache)
+./bin/rico templates sync --source /path/to/nuclei-templates/http
+./bin/rico templates list
+
+# 2. Optional: capture authenticated browser/mobile HTTPS + WebSocket traffic into HAR
+./bin/rico proxy init-ca
+./bin/rico proxy start --listen 127.0.0.1:8888 --out captured.har
+
+# 3. Run autonomous pentest with Ed25519 scope enforcement, OAST, checkpoint resume, HTML report & WORM DB
+./bin/rico scan \
+  --host 127.0.0.1 --port 3000 \
+  --openapi /openapi.json \
+  --local-oast --persist-db \
+  --checkpoint-file ./scan.ckpt.json --resume \
+  --format html --out report.html
+
+# 4. Re-verify remediated findings from saved report JSON (fail-closed 404/429 calibration)
+./bin/rico retest --report scan_report.json
+```
+
 ---
 
 ## 10. Multi-Target Validation Campaigns (`rico campaign`)
@@ -383,7 +406,7 @@ Validate whether configured defensive telemetry platforms (CrowdStrike Falcon, M
 
 ## 14. Model Context Protocol (MCP) Integration (`rico mcp` / `rico-mcp`)
 
-Ric0 provides a native Go MCP server exposing `98` tools, `37` resources, and `24` prompts over `stdio` or streamable HTTP/SSE for AI agents (Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf).
+Ric0 provides a native Go MCP server exposing `101` tools, `37` resources, and `24` prompts over `stdio` or streamable HTTP/SSE for AI agents (Claude Code, Gemini CLI, Antigravity, Cursor, Windsurf).
 
 ```bash
 # Inspect all exposed MCP tools, resources, and prompts
