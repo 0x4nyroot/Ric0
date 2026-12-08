@@ -6,12 +6,14 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -70,6 +72,9 @@ type TemplateRequestStep struct {
 	Headers          map[string]string   `yaml:"headers,omitempty" json:"headers,omitempty"`
 	Body             string              `yaml:"body,omitempty" json:"body,omitempty"`
 	Raw              []string            `yaml:"raw,omitempty" json:"raw,omitempty"`
+	CookieReuse      bool                `yaml:"cookie-reuse,omitempty" json:"cookie_reuse,omitempty"`
+	Payloads         map[string][]string `yaml:"payloads,omitempty" json:"payloads,omitempty"`
+	Attack           string              `yaml:"attack,omitempty" json:"attack,omitempty"` // batteringram, pitchfork, clusterbomb
 	Redirects        bool                `yaml:"redirects,omitempty" json:"redirects,omitempty"`
 	MaxRedirects     int                 `yaml:"max-redirects,omitempty" json:"max_redirects,omitempty"`
 	StopAtFirstMatch bool                `yaml:"stop-at-first-match,omitempty" json:"stop_at_first_match,omitempty"`
@@ -126,6 +131,7 @@ type TemplateScanOptions struct {
 	Profiles          []AuthProfile                                                     `json:"profiles,omitempty"`
 	ProfileName       string                                                            `json:"profile_name,omitempty"`
 	DegradationPolicy *DegradationPolicy                                                `json:"degradation_policy,omitempty"`
+	BasePaths         []string                                                          `json:"base_paths,omitempty"`
 	DialContext       func(ctx context.Context, network, addr string) (net.Conn, error) `json:"-"`
 }
 
@@ -395,7 +401,7 @@ func ExecuteTemplateScan(ctx context.Context, opts TemplateScanOptions) (*Templa
 				if ctx.Err() != nil || guard.Tripped() {
 					return
 				}
-				found, reqsSent := runSingleTemplate(ctx, client, mgr, opts.ProfileName, baseURL, scheme, normHost, port, oastDomain, opts.OASTChecker, opts.OASTBroker, opts.OASTPollWindow, guard, tpl)
+				found, reqsSent := runSingleTemplate(ctx, client, mgr, opts.ProfileName, baseURL, scheme, normHost, port, oastDomain, opts.OASTChecker, opts.OASTBroker, opts.OASTPollWindow, opts.BasePaths, guard, tpl)
 				mu.Lock()
 				report.TemplatesExecuted++
 				report.RequestsSent += reqsSent
@@ -439,6 +445,7 @@ func runSingleTemplate(
 	oastChecker OASTCallbackChecker,
 	oastBroker OASTBroker,
 	oastPollWindow time.Duration,
+	basePaths []string,
 	guard *DegradationGuard,
 	tpl HTTPWorkflowTemplate,
 ) ([]TemplateFinding, int) {
@@ -449,12 +456,22 @@ func runSingleTemplate(
 		nonce, oastHost, oastHTTP = resolveOASTVars(ctx, nil, oastDomain, tpl.ID)
 	}
 	vars := map[string]string{
-		"BaseURL":  baseURL,
-		"Hostname": host,
-		"Port":     strconv.Itoa(port),
-		"OAST":     oastHost,
-		"OASTHTTP": oastHTTP,
-		"RandInt":  strconv.Itoa(int(time.Now().UnixNano() % 100000)),
+		"BaseURL":      baseURL,
+		"Hostname":     host,
+		"Port":         strconv.Itoa(port),
+		"OAST":         oastHost,
+		"OASTHTTP":     oastHTTP,
+		"RandInt":      strconv.Itoa(int(time.Now().UnixNano() % 100000)),
+		"EndpointPath": "/",
+	}
+
+	tplClient := client
+	if templateUsesCookieReuse(tpl) {
+		if jar, jErr := cookiejar.New(nil); jErr == nil {
+			cp := *client
+			cp.Jar = jar
+			tplClient = &cp
+		}
 	}
 
 	var findings []TemplateFinding
@@ -464,105 +481,111 @@ func runSingleTemplate(
 		if ctx.Err() != nil || guard.Tripped() {
 			break
 		}
-		reqs, err := expandStepRequests(step, baseURL, vars)
-		if err != nil {
-			continue
-		}
+		varSets := expandStepVarSets(step, vars, basePaths)
 		stepMatched := false
-		for _, spec := range reqs {
-			if ctx.Err() != nil || guard.Tripped() {
-				break
-			}
-			execClient := client
-			if !step.Redirects {
-				execClient = cloneClientNoRedirects(client)
-			}
-			req, rErr := http.NewRequestWithContext(ctx, spec.method, spec.fullURL, spec.bodyReader())
-			if rErr != nil {
+		for _, stepVars := range varSets {
+			reqs, err := expandStepRequests(step, baseURL, stepVars)
+			if err != nil {
 				continue
 			}
-			req.Header.Set("User-Agent", "Ric0-TemplateEngine/1.0")
-			for k, v := range spec.headers {
-				if strings.EqualFold(k, "Host") {
-					req.Host = v
-				} else {
-					req.Header.Set(k, v)
-				}
-			}
-			t0 := time.Now()
-			var resp *http.Response
-			var dErr error
-			if mgr != nil && profileName != "" {
-				var bodySnap []byte
-				if spec.body != "" {
-					bodySnap = []byte(spec.body)
-				}
-				resp, dErr = mgr.DoRequestWithRecovery(ctx, profileName, req, bodySnap, execClient, client, baseURL)
-			} else {
-				resp, dErr = execClient.Do(req)
-			}
-			latMs := time.Since(t0).Milliseconds()
-			sent++
-			if dErr != nil {
-				guard.Observe(0, latMs, dErr)
-				continue
-			}
-			bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, MaxDiffBodySize))
-			_ = resp.Body.Close()
-			guard.Observe(resp.StatusCode, latMs, nil)
-
-			hdrText := flattenHeaderString(resp.Header)
-			bodyStr := string(bodyBytes)
-
-			extracted := applyExtractors(step.Extractors, resp.StatusCode, hdrText, bodyStr)
-			for k, v := range extracted {
-				vars[k] = v
-			}
-
-			oastHit := false
-			oastSummary := ""
-			if usesOASTMatcher(step.Matchers) {
-				oastHit, oastSummary = checkOASTCallback(ctx, oastBroker, oastChecker, nonce, oastPollWindow)
-			}
-
-			if len(step.Matchers) == 0 {
-				continue
-			}
-			matched, evDetail := evaluateTemplateMatchers(step.Matchers, step.MatchersCond, resp.StatusCode, hdrText, bodyStr, oastHit, oastSummary)
-			if matched {
-				sum := sha256.Sum256(bodyBytes)
-				cls := ClassifyFinding(tpl.ID, "", tpl.Info.CWE, tpl.Info.Severity)
-				pocCurl := BuildRedactedCurlPoC(HTTPPoCSpec{
-					Method:      spec.method,
-					Scheme:      scheme,
-					TargetHost:  host,
-					TargetPort:  port,
-					Path:        spec.reqPath,
-					Headers:     spec.headers,
-					ContentType: spec.headers["Content-Type"],
-					Body:        spec.body,
-				})
-				findings = append(findings, TemplateFinding{
-					TemplateID:   tpl.ID,
-					Name:         tpl.Info.Name,
-					Severity:     tpl.Info.Severity,
-					CWE:          tpl.Info.CWE,
-					OWASPRef:     tpl.Info.OWASPRef,
-					CVSSv4Vector: cls.CVSSv4Vector,
-					CVSSv4Score:  cls.CVSSv4Score,
-					MatchedURL:   spec.fullURL,
-					Method:       spec.method,
-					HTTPStatus:   resp.StatusCode,
-					Extracted:    extracted,
-					Evidence:     evDetail,
-					Remediation:  tpl.Info.Remediation,
-					CurlPoC:      pocCurl,
-					BodySHA256:   hex.EncodeToString(sum[:]),
-				})
-				stepMatched = true
-				if step.StopAtFirstMatch {
+			for _, spec := range reqs {
+				if ctx.Err() != nil || guard.Tripped() {
 					break
 				}
+				execClient := tplClient
+				if !step.Redirects {
+					execClient = cloneClientNoRedirects(tplClient)
+				}
+				req, rErr := http.NewRequestWithContext(ctx, spec.method, spec.fullURL, spec.bodyReader())
+				if rErr != nil {
+					continue
+				}
+				req.Header.Set("User-Agent", "Ric0-TemplateEngine/1.0")
+				for k, v := range spec.headers {
+					if strings.EqualFold(k, "Host") {
+						req.Host = v
+					} else {
+						req.Header.Set(k, v)
+					}
+				}
+				t0 := time.Now()
+				var resp *http.Response
+				var dErr error
+				if mgr != nil && profileName != "" {
+					var bodySnap []byte
+					if spec.body != "" {
+						bodySnap = []byte(spec.body)
+					}
+					resp, dErr = mgr.DoRequestWithRecovery(ctx, profileName, req, bodySnap, execClient, tplClient, baseURL)
+				} else {
+					resp, dErr = execClient.Do(req)
+				}
+				latMs := time.Since(t0).Milliseconds()
+				sent++
+				if dErr != nil {
+					guard.Observe(0, latMs, dErr)
+					continue
+				}
+				bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, MaxDiffBodySize))
+				_ = resp.Body.Close()
+				guard.Observe(resp.StatusCode, latMs, nil)
+
+				hdrText := flattenHeaderString(resp.Header)
+				bodyStr := string(bodyBytes)
+
+				extracted := applyExtractors(step.Extractors, resp.StatusCode, hdrText, bodyStr)
+				for k, v := range extracted {
+					vars[k] = v
+				}
+
+				oastHit := false
+				oastSummary := ""
+				if usesOASTMatcher(step.Matchers) {
+					oastHit, oastSummary = checkOASTCallback(ctx, oastBroker, oastChecker, nonce, oastPollWindow)
+				}
+
+				if len(step.Matchers) == 0 {
+					continue
+				}
+				matched, evDetail := evaluateTemplateMatchersWithDuration(step.Matchers, step.MatchersCond, resp.StatusCode, hdrText, bodyStr, latMs, oastHit, oastSummary)
+				if matched {
+					sum := sha256.Sum256(bodyBytes)
+					cls := ClassifyFinding(tpl.ID, "", tpl.Info.CWE, tpl.Info.Severity)
+					pocCurl := BuildRedactedCurlPoC(HTTPPoCSpec{
+						Method:      spec.method,
+						Scheme:      scheme,
+						TargetHost:  host,
+						TargetPort:  port,
+						Path:        spec.reqPath,
+						Headers:     spec.headers,
+						ContentType: spec.headers["Content-Type"],
+						Body:        spec.body,
+					})
+					findings = append(findings, TemplateFinding{
+						TemplateID:   tpl.ID,
+						Name:         tpl.Info.Name,
+						Severity:     tpl.Info.Severity,
+						CWE:          tpl.Info.CWE,
+						OWASPRef:     tpl.Info.OWASPRef,
+						CVSSv4Vector: cls.CVSSv4Vector,
+						CVSSv4Score:  cls.CVSSv4Score,
+						MatchedURL:   spec.fullURL,
+						Method:       spec.method,
+						HTTPStatus:   resp.StatusCode,
+						Extracted:    extracted,
+						Evidence:     evDetail,
+						Remediation:  tpl.Info.Remediation,
+						CurlPoC:      pocCurl,
+						BodySHA256:   hex.EncodeToString(sum[:]),
+					})
+					stepMatched = true
+					if step.StopAtFirstMatch {
+						break
+					}
+				}
+			}
+			if stepMatched && step.StopAtFirstMatch {
+				break
 			}
 		}
 		if stepMatched && step.StopAtFirstMatch {
@@ -571,6 +594,150 @@ func runSingleTemplate(
 	}
 
 	return findings, sent
+}
+
+func templateUsesCookieReuse(tpl HTTPWorkflowTemplate) bool {
+	for _, st := range tpl.effectiveSteps() {
+		if st.CookieReuse {
+			return true
+		}
+	}
+	return false
+}
+
+func stepUsesEndpointVar(step TemplateRequestStep) bool {
+	if strings.Contains(step.Body, "{{EndpointPath}}") {
+		return true
+	}
+	for _, p := range step.Path {
+		if strings.Contains(p, "{{EndpointPath}}") {
+			return true
+		}
+	}
+	for _, r := range step.Raw {
+		if strings.Contains(r, "{{EndpointPath}}") {
+			return true
+		}
+	}
+	return false
+}
+
+func cloneVarsMap(src map[string]string) map[string]string {
+	out := make(map[string]string, len(src)+4)
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+func expandStepVarSets(step TemplateRequestStep, baseVars map[string]string, basePaths []string) []map[string]string {
+	epPaths := []string{baseVars["EndpointPath"]}
+	if stepUsesEndpointVar(step) && len(basePaths) > 0 {
+		epPaths = epPaths[:0]
+		seen := make(map[string]bool)
+		for _, p := range basePaths {
+			trimmed := strings.TrimSpace(p)
+			if trimmed == "" || seen[trimmed] {
+				continue
+			}
+			seen[trimmed] = true
+			epPaths = append(epPaths, trimmed)
+			if len(epPaths) >= 64 {
+				break
+			}
+		}
+		if len(epPaths) == 0 {
+			epPaths = []string{"/"}
+		}
+	}
+
+	var payloadSets []map[string]string
+	if len(step.Payloads) == 0 {
+		payloadSets = []map[string]string{nil}
+	} else {
+		keys := make([]string, 0, len(step.Payloads))
+		for k, vals := range step.Payloads {
+			if len(vals) > 0 {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		if len(keys) == 0 {
+			payloadSets = []map[string]string{nil}
+		} else {
+			mode := strings.ToLower(strings.TrimSpace(step.Attack))
+			if mode == "" {
+				mode = "batteringram"
+			}
+			switch mode {
+			case "pitchfork":
+				maxLen := len(step.Payloads[keys[0]])
+				for _, k := range keys[1:] {
+					if l := len(step.Payloads[k]); l < maxLen {
+						maxLen = l
+					}
+				}
+				for i := 0; i < maxLen && len(payloadSets) < 512; i++ {
+					m := make(map[string]string, len(keys))
+					for _, k := range keys {
+						m[k] = step.Payloads[k][i]
+					}
+					payloadSets = append(payloadSets, m)
+				}
+			case "clusterbomb":
+				payloadSets = append(payloadSets, map[string]string{})
+				for _, k := range keys {
+					vals := step.Payloads[k]
+					next := make([]map[string]string, 0, len(payloadSets)*len(vals))
+					for _, existing := range payloadSets {
+						for _, v := range vals {
+							if len(next) >= 512 {
+								break
+							}
+							cp := cloneVarsMap(existing)
+							cp[k] = v
+							next = append(next, cp)
+						}
+						if len(next) >= 512 {
+							break
+						}
+					}
+					payloadSets = next
+				}
+			default: // batteringram
+				for _, k := range keys {
+					for _, v := range step.Payloads[k] {
+						if len(payloadSets) >= 512 {
+							break
+						}
+						m := make(map[string]string, len(keys))
+						for _, allK := range keys {
+							m[allK] = v
+						}
+						payloadSets = append(payloadSets, m)
+					}
+				}
+			}
+		}
+	}
+
+	out := make([]map[string]string, 0, len(epPaths)*len(payloadSets))
+	for _, ep := range epPaths {
+		for _, pSet := range payloadSets {
+			m := cloneVarsMap(baseVars)
+			if ep != "" {
+				m["EndpointPath"] = ep
+			}
+			for k, v := range pSet {
+				m[k] = v
+			}
+			out = append(out, m)
+			if len(out) >= 512 {
+				return out
+			}
+		}
+	}
+	return out
 }
 
 type expandedHTTPReq struct {
@@ -778,13 +945,25 @@ func evaluateTemplateMatchers(
 	oastHit bool,
 	oastSummary string,
 ) (bool, string) {
+	return evaluateTemplateMatchersWithDuration(matchers, outerCond, status, hdrText, body, 0, oastHit, oastSummary)
+}
+
+func evaluateTemplateMatchersWithDuration(
+	matchers []TemplateMatcher,
+	outerCond string,
+	status int,
+	hdrText, body string,
+	durationMs int64,
+	oastHit bool,
+	oastSummary string,
+) (bool, string) {
 	condAnd := !strings.EqualFold(strings.TrimSpace(outerCond), "or")
 	var matchedNotes []string
 	allMatched := true
 	anyMatched := false
 
 	for _, m := range matchers {
-		ok, note := evalSingleMatcher(m, status, hdrText, body, oastHit, oastSummary)
+		ok, note := evalSingleMatcher(m, status, hdrText, body, durationMs, oastHit, oastSummary)
 		if m.Negative {
 			ok = !ok
 			if ok {
@@ -804,7 +983,7 @@ func evaluateTemplateMatchers(
 	return false, ""
 }
 
-func evalSingleMatcher(m TemplateMatcher, status int, hdrText, body string, oastHit bool, oastSummary string) (bool, string) {
+func evalSingleMatcher(m TemplateMatcher, status int, hdrText, body string, durationMs int64, oastHit bool, oastSummary string) (bool, string) {
 	part := selectPart(m.Part, hdrText, body)
 	andMode := strings.EqualFold(strings.TrimSpace(m.Condition), "and")
 
@@ -871,7 +1050,7 @@ func evalSingleMatcher(m TemplateMatcher, status int, hdrText, body string, oast
 		}
 		hits := 0
 		for _, expr := range m.DSL {
-			if evalSimpleDSL(expr, status, hdrText, body) {
+			if evalSimpleDSLWithDuration(expr, status, hdrText, body, durationMs) {
 				hits++
 			}
 		}
@@ -890,12 +1069,16 @@ func evalSingleMatcher(m TemplateMatcher, status int, hdrText, body string, oast
 }
 
 func evalSimpleDSL(expr string, status int, hdrText, body string) bool {
+	return evalSimpleDSLWithDuration(expr, status, hdrText, body, 0)
+}
+
+func evalSimpleDSLWithDuration(expr string, status int, hdrText, body string, durationMs int64) bool {
 	orClauses := strings.Split(expr, "||")
 	for _, orClause := range orClauses {
 		andTerms := strings.Split(orClause, "&&")
 		andOK := true
 		for _, term := range andTerms {
-			if !evalDSLAtom(strings.TrimSpace(term), status, hdrText, body) {
+			if !evalDSLAtom(strings.TrimSpace(term), status, hdrText, body, durationMs) {
 				andOK = false
 				break
 			}
@@ -907,40 +1090,110 @@ func evalSimpleDSL(expr string, status int, hdrText, body string) bool {
 	return false
 }
 
-func evalDSLAtom(atom string, status int, hdrText, body string) bool {
+func resolveDSLStringExpr(expr, hdrText, body string) string {
+	expr = strings.TrimSpace(expr)
+	switch {
+	case strings.HasPrefix(expr, "base64(") && strings.HasSuffix(expr, ")"):
+		inner := resolveDSLStringExpr(expr[len("base64("):len(expr)-1], hdrText, body)
+		return base64.StdEncoding.EncodeToString([]byte(inner))
+	case strings.HasPrefix(expr, "sha256(") && strings.HasSuffix(expr, ")"):
+		inner := resolveDSLStringExpr(expr[len("sha256("):len(expr)-1], hdrText, body)
+		sum := sha256.Sum256([]byte(inner))
+		return hex.EncodeToString(sum[:])
+	case strings.EqualFold(expr, "body"):
+		return body
+	case strings.EqualFold(expr, "header") || strings.EqualFold(expr, "all_headers"):
+		return hdrText
+	case strings.EqualFold(expr, "all"):
+		return hdrText + "\r\n\r\n" + body
+	default:
+		return strings.Trim(expr, "'\"")
+	}
+}
+
+func compareIntOp(lhs int64, op string, rhsStr string) bool {
+	rhs, err := strconv.ParseInt(strings.TrimSpace(rhsStr), 10, 64)
+	if err != nil {
+		return false
+	}
+	switch op {
+	case "==":
+		return lhs == rhs
+	case "!=":
+		return lhs != rhs
+	case ">=":
+		return lhs >= rhs
+	case "<=":
+		return lhs <= rhs
+	case ">":
+		return lhs > rhs
+	case "<":
+		return lhs < rhs
+	}
+	return false
+}
+
+func evalNumericComparison(expr string, lhs int64) (bool, bool) {
+	for _, op := range []string{">=", "<=", "==", "!=", ">", "<"} {
+		if idx := strings.Index(expr, op); idx >= 0 {
+			return compareIntOp(lhs, op, expr[idx+len(op):]), true
+		}
+	}
+	return false, false
+}
+
+func evalDSLAtom(atom string, status int, hdrText, body string, durationMs int64) bool {
 	neg := false
-	if strings.HasPrefix(atom, "!") {
+	if strings.HasPrefix(atom, "!") && !strings.HasPrefix(atom, "!=") {
 		neg = true
 		atom = strings.TrimSpace(atom[1:])
 	}
 	res := false
 	switch {
-	case strings.HasPrefix(atom, "status_code=="), strings.HasPrefix(atom, "status_code =="):
-		rhs := strings.TrimSpace(strings.SplitN(atom, "==", 2)[1])
-		code, err := strconv.Atoi(rhs)
-		res = err == nil && status == code
-	case strings.HasPrefix(atom, "status_code!="), strings.HasPrefix(atom, "status_code !="):
-		rhs := strings.TrimSpace(strings.SplitN(atom, "!=", 2)[1])
-		code, err := strconv.Atoi(rhs)
-		res = err == nil && status != code
+	case strings.HasPrefix(atom, "status_code"):
+		rest := strings.TrimSpace(strings.TrimPrefix(atom, "status_code"))
+		if ok, matched := evalNumericComparison(rest, int64(status)); matched {
+			res = ok
+		}
+	case strings.HasPrefix(atom, "duration"):
+		rest := strings.TrimSpace(strings.TrimPrefix(atom, "duration"))
+		if ok, matched := evalNumericComparison(rest, durationMs); matched {
+			res = ok
+		}
+	case strings.HasPrefix(atom, "len("):
+		if closeIdx := strings.Index(atom, ")"); closeIdx > 4 {
+			target := resolveDSLStringExpr(atom[4:closeIdx], hdrText, body)
+			rest := strings.TrimSpace(atom[closeIdx+1:])
+			if ok, matched := evalNumericComparison(rest, int64(len(target))); matched {
+				res = ok
+			}
+		}
 	case strings.HasPrefix(atom, "contains(") && strings.HasSuffix(atom, ")"):
 		inner := atom[len("contains(") : len(atom)-1]
 		args := strings.SplitN(inner, ",", 2)
 		if len(args) == 2 {
-			target := strings.TrimSpace(args[0])
-			needle := strings.Trim(strings.TrimSpace(args[1]), "'\"")
-			hay := body
-			if strings.EqualFold(target, "header") || strings.EqualFold(target, "all_headers") {
-				hay = hdrText
-			} else if strings.EqualFold(target, "all") {
-				hay = hdrText + "\r\n\r\n" + body
-			}
-			res = strings.Contains(hay, needle)
+			hay := resolveDSLStringExpr(args[0], hdrText, body)
+			needle := resolveDSLStringExpr(args[1], hdrText, body)
+			res = needle != "" && strings.Contains(hay, needle)
 		}
-	case strings.HasPrefix(atom, "len(body)>"), strings.HasPrefix(atom, "len(body) >"):
-		rhs := strings.TrimSpace(strings.SplitN(atom, ">", 2)[1])
-		n, err := strconv.Atoi(rhs)
-		res = err == nil && len(body) > n
+	case strings.HasPrefix(atom, "regex(") && strings.HasSuffix(atom, ")"):
+		inner := atom[len("regex(") : len(atom)-1]
+		args := strings.SplitN(inner, ",", 2)
+		if len(args) == 2 {
+			arg0 := strings.TrimSpace(args[0])
+			arg1 := strings.TrimSpace(args[1])
+			var hay, pat string
+			if strings.EqualFold(arg1, "body") || strings.EqualFold(arg1, "header") || strings.EqualFold(arg1, "all_headers") || strings.EqualFold(arg1, "all") {
+				pat = resolveDSLStringExpr(arg0, hdrText, body)
+				hay = resolveDSLStringExpr(arg1, hdrText, body)
+			} else {
+				hay = resolveDSLStringExpr(arg0, hdrText, body)
+				pat = resolveDSLStringExpr(arg1, hdrText, body)
+			}
+			if re, err := regexp.Compile(pat); err == nil {
+				res = re.MatchString(hay)
+			}
+		}
 	}
 	if neg {
 		return !res
