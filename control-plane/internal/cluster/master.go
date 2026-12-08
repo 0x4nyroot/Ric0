@@ -23,6 +23,7 @@ import (
 	"github.com/rric00/control-plane/internal/scope"
 	"github.com/rric00/control-plane/internal/statemachine"
 	"github.com/rric00/control-plane/internal/store"
+	"github.com/rric00/control-plane/internal/webprobe"
 	ricov3 "github.com/rric00/control-plane/pkg/proto/v3"
 	"github.com/rric00/control-plane/pkg/protocol"
 	"google.golang.org/grpc"
@@ -1632,4 +1633,208 @@ func firstNonEmpty(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// ShardDispatchSummary records execution telemetry for one Slave shard in a distributed web scan.
+type ShardDispatchSummary struct {
+	ShardIndex    int    `json:"shard_index"`
+	ShardTotal    int    `json:"shard_total"`
+	SlaveID       string `json:"slave_id"`
+	RunID         string `json:"run_id,omitempty"`
+	FindingsCount int    `json:"findings_count"`
+	Error         string `json:"error,omitempty"`
+}
+
+// DistributedWebScanResult aggregates multi-Slave autonomous web/API scan shards into one report.
+type DistributedWebScanResult struct {
+	ScanID       string                         `json:"scan_id"`
+	Shards       []ShardDispatchSummary         `json:"shards"`
+	MergedReport *webprobe.AutonomousScanReport `json:"merged_report"`
+}
+
+func (m *MasterServer) listEligibleSlavesForWebRelay(zone string) []string {
+	now := time.Now()
+	zone = strings.TrimSpace(zone)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var ids []string
+	for _, cs := range m.slaves {
+		cs.mu.RLock()
+		healthy := now.Sub(cs.lastHeartbeat) <= m.cfg.StaleSlaveTimeout
+		sid := cs.hello.GetSlaveId()
+		z := cs.hello.GetZone()
+		caps := cs.hello.GetCapabilities()
+		cs.mu.RUnlock()
+		if !healthy || !hasSlaveCapability(caps, CapabilitySlaveHTTPRelay) {
+			continue
+		}
+		if zone != "" && !strings.EqualFold(z, zone) {
+			continue
+		}
+		ids = append(ids, sid)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// RunDistributedAutonomousScan automatically shards an AutonomousScanOptions job across all healthy
+// Slave Control Planes advertising "slave-http-relay" (matching zone if set) and merges deduplicated findings.
+func (m *MasterServer) RunDistributedAutonomousScan(
+	ctx context.Context,
+	scopeID, workspaceID, zone string,
+	opts webprobe.AutonomousScanOptions,
+) (*DistributedWebScanResult, error) {
+	if strings.TrimSpace(scopeID) == "" {
+		return nil, status.Error(codes.InvalidArgument, "scope_id is required")
+	}
+	slaveIDs := m.listEligibleSlavesForWebRelay(zone)
+	if len(slaveIDs) == 0 {
+		return nil, status.Error(codes.FailedPrecondition, "no healthy Slave Control Planes advertising slave-http-relay available")
+	}
+
+	normHost, err := webprobe.ValidateAndNormalizeTargetHost(opts.TargetHost)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid target_host: %v", err)
+	}
+	opts.TargetHost = normHost
+	if opts.TargetPort <= 0 {
+		if opts.UseTLS {
+			opts.TargetPort = 443
+		} else {
+			opts.TargetPort = 80
+		}
+	}
+	shardTotal := len(slaveIDs)
+	scanID := strings.TrimSpace(opts.ScanID)
+	if scanID == "" {
+		scanID = fmt.Sprintf("dist-%s-%d-%d", normHost, opts.TargetPort, time.Now().Unix())
+	}
+
+	timeoutSec := opts.TimeoutSec
+	if timeoutSec <= 0 {
+		timeoutSec = 30
+	}
+
+	shardSummaries := make([]ShardDispatchSummary, shardTotal)
+	shardReports := make([]*webprobe.AutonomousScanReport, shardTotal)
+	var wg sync.WaitGroup
+
+	for i, sid := range slaveIDs {
+		wg.Add(1)
+		go func(shardIdx int, slaveID string) {
+			defer wg.Done()
+			shardOpts := opts
+			shardOpts.ScanID = scanID
+			shardOpts.ShardIndex = shardIdx
+			shardOpts.ShardTotal = shardTotal
+			// Run singleton posture/template/CRUD audits once on shard 0 while all shards split param fuzzing/exploitation.
+			if shardIdx > 0 {
+				f := false
+				shardOpts.EnableTemplates = &f
+				shardOpts.EnableSaaSPosture = &f
+				shardOpts.EnableCRUDIsolation = &f
+				shardOpts.EnableDOMExploit = &f
+			}
+
+			rawOpts, mErr := json.Marshal(shardOpts)
+			if mErr != nil {
+				shardSummaries[shardIdx] = ShardDispatchSummary{ShardIndex: shardIdx, ShardTotal: shardTotal, SlaveID: slaveID, Error: mErr.Error()}
+				return
+			}
+
+			resp, dErr := m.ExecuteRemoteTask(ctx, &ricov3.RemoteTaskRequest{
+				ScopeId:        scopeID,
+				WorkspaceId:    workspaceID,
+				Zone:           zone,
+				SlaveId:        slaveID,
+				PluginId:       PluginIDAutonomousScan,
+				TargetHost:     normHost,
+				TimeoutSeconds: int64(timeoutSec * 4),
+				Parameters: map[string]string{
+					ParamAutonomousScanOptionsJSON: string(rawOpts),
+					"target_port":                  strconv.Itoa(opts.TargetPort),
+				},
+			})
+			if dErr != nil {
+				shardSummaries[shardIdx] = ShardDispatchSummary{ShardIndex: shardIdx, ShardTotal: shardTotal, SlaveID: slaveID, Error: dErr.Error()}
+				return
+			}
+			var rep webprobe.AutonomousScanReport
+			if uErr := json.Unmarshal(resp.GetEvidenceJson(), &rep); uErr != nil {
+				shardSummaries[shardIdx] = ShardDispatchSummary{ShardIndex: shardIdx, ShardTotal: shardTotal, SlaveID: slaveID, RunID: resp.GetRunId(), Error: uErr.Error()}
+				return
+			}
+			shardReports[shardIdx] = &rep
+			shardSummaries[shardIdx] = ShardDispatchSummary{
+				ShardIndex:    shardIdx,
+				ShardTotal:    shardTotal,
+				SlaveID:       slaveID,
+				RunID:         resp.GetRunId(),
+				FindingsCount: rep.FindingsCount,
+				Error:         resp.GetErrorMessage(),
+			}
+		}(i, sid)
+	}
+	wg.Wait()
+
+	merged := MergeAutonomousScanReports(scanID, opts.TargetHost, opts.TargetPort, opts.UseTLS, opts.Profile, shardReports)
+	return &DistributedWebScanResult{
+		ScanID:       scanID,
+		Shards:       shardSummaries,
+		MergedReport: merged,
+	}, nil
+}
+
+// MergeAutonomousScanReports merges and deduplicates findings from multiple sharded scan reports.
+func MergeAutonomousScanReports(scanID, host string, port int, useTLS bool, profile string, reports []*webprobe.AutonomousScanReport) *webprobe.AutonomousScanReport {
+	out := &webprobe.AutonomousScanReport{
+		GeneratedAt:    time.Now().UTC().Format(time.RFC3339),
+		TargetHost:     host,
+		TargetPort:     port,
+		UseTLS:         useTLS,
+		ScanProfile:    profile,
+		ScanID:         scanID,
+		ShardTotal:     len(reports),
+		SeverityCounts: map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0},
+		Findings:       make([]webprobe.UnifiedFinding, 0),
+	}
+	seen := make(map[string]bool)
+	for _, r := range reports {
+		if r == nil {
+			continue
+		}
+		if r.DiscoveredEndpoints > out.DiscoveredEndpoints {
+			out.DiscoveredEndpoints = r.DiscoveredEndpoints
+		}
+		if r.SurfaceModel != nil && out.SurfaceModel == nil {
+			out.SurfaceModel = r.SurfaceModel
+		}
+		if r.WAFReport != nil && out.WAFReport == nil {
+			out.WAFReport = r.WAFReport
+		}
+		if r.DurationMs > out.DurationMs {
+			out.DurationMs = r.DurationMs
+		}
+		for _, f := range r.Findings {
+			k := fmt.Sprintf("%s|%s|%s|%s|%s", f.Method, f.URL, f.Param, f.CWE, f.Title)
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			sev := strings.ToLower(strings.TrimSpace(f.Severity))
+			if sev == "" {
+				sev = "medium"
+			}
+			out.SeverityCounts[sev]++
+			out.Findings = append(out.Findings, f)
+		}
+	}
+	out.FindingsCount = len(out.Findings)
+	if out.FindingsCount > 0 {
+		out.OverallVerdict = "VULNERABILITIES_AND_EXPLOITS_CONFIRMED"
+	} else {
+		out.OverallVerdict = "SCAN_COMPLETE_NO_FINDINGS"
+	}
+	return out
 }
