@@ -96,6 +96,14 @@ func (t HTTPWorkflowTemplate) effectiveSteps() []TemplateRequestStep {
 // OASTCallbackChecker verifies whether an injected out-of-band nonce received an interaction.
 type OASTCallbackChecker func(ctx context.Context, nonce string) (bool, string)
 
+// OASTBroker pre-registers out-of-band nonces with an OAST correlator and polls asynchronously.
+type OASTBroker interface {
+	AllocateNonce(ctx context.Context, tag string) (nonce string, fqdn string, err error)
+	PollInteraction(ctx context.Context, nonce string, wait time.Duration) (bool, string)
+}
+
+const defaultOASTPollWindow = 1500 * time.Millisecond
+
 // TemplateScanOptions configures YAML template execution against an HTTP/S target.
 type TemplateScanOptions struct {
 	TargetHost        string                                                            `json:"target_host"`
@@ -113,6 +121,8 @@ type TemplateScanOptions struct {
 	UseEmbedded       *bool                                                             `json:"use_embedded,omitempty"`
 	OASTBaseDomain    string                                                            `json:"oast_base_domain,omitempty"`
 	OASTChecker       OASTCallbackChecker                                               `json:"-"`
+	OASTBroker        OASTBroker                                                        `json:"-"`
+	OASTPollWindow    time.Duration                                                     `json:"-"`
 	Profiles          []AuthProfile                                                     `json:"profiles,omitempty"`
 	ProfileName       string                                                            `json:"profile_name,omitempty"`
 	DegradationPolicy *DegradationPolicy                                                `json:"degradation_policy,omitempty"`
@@ -385,7 +395,7 @@ func ExecuteTemplateScan(ctx context.Context, opts TemplateScanOptions) (*Templa
 				if ctx.Err() != nil || guard.Tripped() {
 					return
 				}
-				found, reqsSent := runSingleTemplate(ctx, client, mgr, opts.ProfileName, baseURL, scheme, normHost, port, oastDomain, opts.OASTChecker, guard, tpl)
+				found, reqsSent := runSingleTemplate(ctx, client, mgr, opts.ProfileName, baseURL, scheme, normHost, port, oastDomain, opts.OASTChecker, opts.OASTBroker, opts.OASTPollWindow, guard, tpl)
 				mu.Lock()
 				report.TemplatesExecuted++
 				report.RequestsSent += reqsSent
@@ -427,16 +437,23 @@ func runSingleTemplate(
 	port int,
 	oastDomain string,
 	oastChecker OASTCallbackChecker,
+	oastBroker OASTBroker,
+	oastPollWindow time.Duration,
 	guard *DegradationGuard,
 	tpl HTTPWorkflowTemplate,
 ) ([]TemplateFinding, int) {
-	nonce := randomHexNonce(6)
+	var nonce, oastHost, oastHTTP string
+	if oastBroker != nil && templateUsesOAST(tpl) {
+		nonce, oastHost, oastHTTP = resolveOASTVars(ctx, oastBroker, oastDomain, tpl.ID)
+	} else {
+		nonce, oastHost, oastHTTP = resolveOASTVars(ctx, nil, oastDomain, tpl.ID)
+	}
 	vars := map[string]string{
 		"BaseURL":  baseURL,
 		"Hostname": host,
 		"Port":     strconv.Itoa(port),
-		"OAST":     nonce + "." + oastDomain,
-		"OASTHTTP": "http://" + nonce + "." + oastDomain + "/oast/" + nonce,
+		"OAST":     oastHost,
+		"OASTHTTP": oastHTTP,
 		"RandInt":  strconv.Itoa(int(time.Now().UnixNano() % 100000)),
 	}
 
@@ -498,8 +515,8 @@ func runSingleTemplate(
 
 			oastHit := false
 			oastSummary := ""
-			if usesOASTMatcher(step.Matchers) && oastChecker != nil {
-				oastHit, oastSummary = oastChecker(ctx, nonce)
+			if usesOASTMatcher(step.Matchers) {
+				oastHit, oastSummary = checkOASTCallback(ctx, oastBroker, oastChecker, nonce, oastPollWindow)
 			}
 
 			if len(step.Matchers) == 0 {
@@ -961,6 +978,70 @@ func usesOASTMatcher(matchers []TemplateMatcher) bool {
 		}
 	}
 	return false
+}
+
+func templateUsesOAST(tpl HTTPWorkflowTemplate) bool {
+	for _, st := range tpl.effectiveSteps() {
+		if usesOASTMatcher(st.Matchers) {
+			return true
+		}
+		if strings.Contains(st.Body, "{{OAST") {
+			return true
+		}
+		for _, p := range st.Path {
+			if strings.Contains(p, "{{OAST") {
+				return true
+			}
+		}
+		for _, r := range st.Raw {
+			if strings.Contains(r, "{{OAST") {
+				return true
+			}
+		}
+		for _, v := range st.Headers {
+			if strings.Contains(v, "{{OAST") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func resolveOASTVars(ctx context.Context, broker OASTBroker, fallbackDomain, tag string) (nonce, oastHost, oastHTTP string) {
+	dom := strings.TrimSpace(fallbackDomain)
+	if dom == "" {
+		dom = "oast.rico.local"
+	}
+	if broker != nil {
+		if n, fqdn, err := broker.AllocateNonce(ctx, tag); err == nil && strings.TrimSpace(n) != "" {
+			nonce = strings.TrimSpace(n)
+			oastHost = strings.TrimSpace(fqdn)
+			if oastHost == "" {
+				oastHost = nonce + "." + dom
+			}
+			oastHTTP = "http://" + oastHost + "/oast/" + nonce
+			return nonce, oastHost, oastHTTP
+		}
+	}
+	nonce = randomHexNonce(6)
+	oastHost = nonce + "." + dom
+	oastHTTP = "http://" + oastHost + "/oast/" + nonce
+	return nonce, oastHost, oastHTTP
+}
+
+func checkOASTCallback(ctx context.Context, broker OASTBroker, checker OASTCallbackChecker, nonce string, wait time.Duration) (bool, string) {
+	if broker != nil {
+		if wait <= 0 {
+			wait = defaultOASTPollWindow
+		}
+		if hit, summary := broker.PollInteraction(ctx, nonce, wait); hit {
+			return true, summary
+		}
+	}
+	if checker != nil {
+		return checker(ctx, nonce)
+	}
+	return false, ""
 }
 
 func cloneClientNoRedirects(base *http.Client) *http.Client {

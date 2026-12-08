@@ -47,9 +47,12 @@ func webAPIExtTools() []RegisteredTool {
 						"target_port":  {Type: "integer", Description: "Target HTTP/HTTPS port"},
 						"upload_path":  {Type: "string", Description: "Multipart upload endpoint path"},
 						"field_name":   {Type: "string", Description: "Multipart form field name (default file)"},
-						"use_tls":      {Type: "boolean", Description: "Use HTTPS"},
-						"profile_name": {Type: "string", Description: "Optional stored auth profile name"},
-						"scope_token":  {Type: "string", Description: "Signed scope token if required"},
+						"use_tls":         {Type: "boolean", Description: "Use HTTPS"},
+						"strict_tls":      {Type: "boolean", Description: "Enforce strict X.509 certificate verification"},
+						"ca_cert_pem":     {Type: "string", Description: "Optional PEM-encoded custom CA certificate(s)"},
+						"timeout_seconds": {Type: "integer", Description: "HTTP request timeout in seconds (default 10)"},
+						"profile_name":    {Type: "string", Description: "Optional stored auth profile name"},
+						"scope_token":     {Type: "string", Description: "Signed scope token if required"},
 					},
 					Required: []string{"target_host", "upload_path"},
 				},
@@ -63,13 +66,16 @@ func webAPIExtTools() []RegisteredTool {
 				InputSchema: ToolInputSchema{
 					Type: "object",
 					Properties: map[string]PropertyDef{
-						"workspace_id": {Type: "string", Description: "Optional workspace UUID"},
-						"target_host":  {Type: "string", Description: "In-scope target host or IP"},
-						"target_port":  {Type: "integer", Description: "Target HTTP/HTTPS port"},
-						"graphql_path": {Type: "string", Description: "GraphQL endpoint path (default /graphql)"},
-						"use_tls":      {Type: "boolean", Description: "Use HTTPS"},
-						"profile_name": {Type: "string", Description: "Optional stored auth profile name"},
-						"scope_token":  {Type: "string", Description: "Signed scope token if required"},
+						"workspace_id":    {Type: "string", Description: "Optional workspace UUID"},
+						"target_host":     {Type: "string", Description: "In-scope target host or IP"},
+						"target_port":     {Type: "integer", Description: "Target HTTP/HTTPS port"},
+						"graphql_path":    {Type: "string", Description: "GraphQL endpoint path (default /graphql)"},
+						"use_tls":         {Type: "boolean", Description: "Use HTTPS"},
+						"strict_tls":      {Type: "boolean", Description: "Enforce strict X.509 certificate verification"},
+						"ca_cert_pem":     {Type: "string", Description: "Optional PEM-encoded custom CA certificate(s)"},
+						"timeout_seconds": {Type: "integer", Description: "HTTP request timeout in seconds (default 10)"},
+						"profile_name":    {Type: "string", Description: "Optional stored auth profile name"},
+						"scope_token":     {Type: "string", Description: "Signed scope token if required"},
 					},
 					Required: []string{"target_host"},
 				},
@@ -83,12 +89,15 @@ func webAPIExtTools() []RegisteredTool {
 				InputSchema: ToolInputSchema{
 					Type: "object",
 					Properties: map[string]PropertyDef{
-						"target_host": {Type: "string", Description: "In-scope target host or IP"},
-						"target_port": {Type: "integer", Description: "Target HTTP/HTTPS port"},
-						"target_path": {Type: "string", Description: "Endpoint path to inspect (default /)"},
-						"test_origin": {Type: "string", Description: "Untrusted Origin header for CORS reflection check (default https://untrusted.example.invalid)"},
-						"use_tls":     {Type: "boolean", Description: "Use HTTPS"},
-						"scope_token": {Type: "string", Description: "Signed scope token if required"},
+						"target_host":     {Type: "string", Description: "In-scope target host or IP"},
+						"target_port":     {Type: "integer", Description: "Target HTTP/HTTPS port"},
+						"target_path":     {Type: "string", Description: "Endpoint path to inspect (default /)"},
+						"test_origin":     {Type: "string", Description: "Untrusted Origin header for CORS reflection check (default https://untrusted.example.invalid)"},
+						"use_tls":         {Type: "boolean", Description: "Use HTTPS"},
+						"strict_tls":      {Type: "boolean", Description: "Enforce strict X.509 certificate verification"},
+						"ca_cert_pem":     {Type: "string", Description: "Optional PEM-encoded custom CA certificate(s)"},
+						"timeout_seconds": {Type: "integer", Description: "HTTP request timeout in seconds (default 10)"},
+						"scope_token":     {Type: "string", Description: "Signed scope token if required"},
 					},
 					Required: []string{"target_host"},
 				},
@@ -102,11 +111,14 @@ func webAPIExtTools() []RegisteredTool {
 				InputSchema: ToolInputSchema{
 					Type: "object",
 					Properties: map[string]PropertyDef{
-						"target_host": {Type: "string", Description: "In-scope target host or IP"},
-						"target_port": {Type: "integer", Description: "Target HTTP/HTTPS port"},
-						"target_path": {Type: "string", Description: "Web application entry path (default /)"},
-						"use_tls":     {Type: "boolean", Description: "Use HTTPS"},
-						"scope_token": {Type: "string", Description: "Signed scope token if required"},
+						"target_host":     {Type: "string", Description: "In-scope target host or IP"},
+						"target_port":     {Type: "integer", Description: "Target HTTP/HTTPS port"},
+						"target_path":     {Type: "string", Description: "Web application entry path (default /)"},
+						"use_tls":         {Type: "boolean", Description: "Use HTTPS"},
+						"strict_tls":      {Type: "boolean", Description: "Enforce strict X.509 certificate verification"},
+						"ca_cert_pem":     {Type: "string", Description: "Optional PEM-encoded custom CA certificate(s)"},
+						"timeout_seconds": {Type: "integer", Description: "HTTP request timeout in seconds (default 10)"},
+						"scope_token":     {Type: "string", Description: "Signed scope token if required"},
 					},
 					Required: []string{"target_host"},
 				},
@@ -215,6 +227,11 @@ func handleOpenAPIMultipartAudit(ctx context.Context, s *Server, args map[string
 		}
 	}
 
+	client, cErr := buildMCPWebProbeClient(args, 10)
+	if cErr != nil {
+		return errorResult(fmt.Sprintf("openapi_multipart_audit: %v", cErr)), nil
+	}
+
 	sendMultipart := func(filename, mimeType string, withAuth bool) (int, error) {
 		var buf bytes.Buffer
 		mw := multipart.NewWriter(&buf)
@@ -236,7 +253,6 @@ func handleOpenAPIMultipartAudit(ctx context.Context, s *Server, args map[string
 		if withAuth && authHdrName != "" {
 			req.Header.Set(authHdrName, authHdrVal)
 		}
-		client := &http.Client{Timeout: 10 * time.Second}
 		resp, err := client.Do(req)
 		if err != nil {
 			return 0, err
@@ -324,7 +340,10 @@ func handleGraphQLAudit(ctx context.Context, s *Server, args map[string]any) (*C
 		}
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client, err := buildMCPWebProbeClient(args, 10)
+	if err != nil {
+		return errorResult(fmt.Sprintf("graphql_audit: %v", err)), nil
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return errorResult(fmt.Sprintf("graphql_audit: %v", err)), nil
@@ -377,7 +396,10 @@ func handleWebCORSCSRFAudit(ctx context.Context, s *Server, args map[string]any)
 	}
 	req.Header.Set("Origin", testOrigin)
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client, err := buildMCPWebProbeClient(args, 10)
+	if err != nil {
+		return errorResult(fmt.Sprintf("web_cors_csrf_audit: %v", err)), nil
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return errorResult(fmt.Sprintf("web_cors_csrf_audit: %v", err)), nil
@@ -438,7 +460,10 @@ func handleDOMPostureTrace(ctx context.Context, s *Server, args map[string]any) 
 	if err != nil {
 		return errorResult(err.Error()), nil
 	}
-	client := &http.Client{Timeout: 10 * time.Second}
+	client, err := buildMCPWebProbeClient(args, 10)
+	if err != nil {
+		return errorResult(fmt.Sprintf("dom_posture_trace: %v", err)), nil
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return errorResult(fmt.Sprintf("dom_posture_trace: %v", err)), nil
@@ -472,4 +497,19 @@ func handleDOMPostureTrace(ctx context.Context, s *Server, args map[string]any) 
 		"csp_allows_unsafe_inline":     hasUnsafeInline,
 		"external_scripts_missing_sri": externalScriptsMissingSRI,
 	}), nil
+}
+
+func buildMCPWebProbeClient(args map[string]any, defaultTimeoutSec int) (*http.Client, error) {
+	strictTLS, _ := args["strict_tls"].(bool)
+	caCertPEM := strArg(args, "ca_cert_pem")
+	timeoutSec := parseTimeoutArg(args["timeout_seconds"], defaultTimeoutSec)
+	return webprobe.NewWebProbeHTTPClientWithTLS(
+		time.Duration(timeoutSec)*time.Second,
+		true,
+		nil,
+		&webprobe.TLSClientOptions{
+			StrictTLS: strictTLS || strings.TrimSpace(caCertPEM) != "",
+			CACertPEM: caCertPEM,
+		},
+	)
 }

@@ -51,6 +51,8 @@ type AutonomousScanOptions struct {
 	EnableAuthzDiff   *bool                                                             `json:"enable_authz_diff,omitempty"`
 	OASTBaseDomain    string                                                            `json:"oast_base_domain,omitempty"`
 	OASTChecker       OASTCallbackChecker                                               `json:"-"`
+	OASTBroker        OASTBroker                                                        `json:"-"`
+	OASTPollWindow    time.Duration                                                     `json:"-"`
 	DegradationPolicy *DegradationPolicy                                                `json:"degradation_policy,omitempty"`
 	TimeoutSec        int                                                               `json:"timeout_seconds,omitempty"`
 	DialContext       func(ctx context.Context, network, addr string) (net.Conn, error) `json:"-"`
@@ -283,6 +285,7 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 			StrictTLS: opts.StrictTLS, CACertPEM: opts.CACertPEM,
 			Tags: opts.TemplateTags, TemplateDirs: opts.TemplateDirs,
 			OASTBaseDomain: opts.OASTBaseDomain, OASTChecker: opts.OASTChecker,
+			OASTBroker: opts.OASTBroker, OASTPollWindow: opts.OASTPollWindow,
 			Profiles: profiles, ProfileName: profName,
 			DegradationPolicy: opts.DegradationPolicy, TimeoutSec: timeout, DialContext: opts.DialContext,
 		})
@@ -341,6 +344,7 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 				Method: pt.Method, Path: pt.Path, ParamLocation: pt.ParamLocation,
 				ParamName: pt.ParamName, BaselineValue: pt.BaselineValue, BaseBody: pt.BaseBody,
 				Vectors: exploitVecs, OASTBaseDomain: opts.OASTBaseDomain, OASTChecker: opts.OASTChecker,
+				OASTBroker: opts.OASTBroker, OASTPollWindow: opts.OASTPollWindow,
 				Profiles: profiles, ProfileName: profName,
 				DegradationPolicy: opts.DegradationPolicy, TimeoutSec: timeout, DialContext: opts.DialContext,
 			})
