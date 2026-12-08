@@ -72,6 +72,20 @@ func findProjectRoot() string {
 		}
 	}
 
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		for {
+			if isProjectRootDir(dir) {
+				return dir
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+
 	for _, sysDir := range systemDataDirs {
 		if info, err := os.Stat(filepath.Join(sysDir, "plugins")); err == nil && info.IsDir() {
 			return sysDir

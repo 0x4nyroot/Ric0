@@ -59,6 +59,51 @@ Subcommands:
   ping      Alias for status; verifies database connectivity and port 5099`)
 }
 
+const defaultPortableCompose5099 = `services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: rric00_postgres_5099
+    environment:
+      POSTGRES_DB: rric00_evidence_db
+      POSTGRES_USER: rric00_admin
+      POSTGRES_PASSWORD: rric00_secure_pass
+    command: -p 5099
+    ports:
+      - "5099:5099"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rric00_admin -d rric00_evidence_db -p 5099"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: minio/minio:RELEASE.2024-10-13T13-34-11Z
+    container_name: rric00_minio_worm
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_STORAGE_USE_HTTPS: "off"
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9000/minio/health/live || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  minio_data:
+`
+
 func getComposeFile() (string, error) {
 	if dir, err := os.Getwd(); err == nil {
 		for {
@@ -83,6 +128,22 @@ func getComposeFile() (string, error) {
 	for _, c := range candidates {
 		if _, err := os.Stat(c); err == nil {
 			return c, nil
+		}
+	}
+
+	// Standalone binary portability: materialize default PostgreSQL 5099 compose spec under ~/.rric00
+	// so `rico db up` works on any machine even outside the git repository.
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		cfgDir := filepath.Join(home, ".rric00")
+		if mkErr := os.MkdirAll(cfgDir, 0o755); mkErr == nil {
+			fallback := filepath.Join(cfgDir, "docker-compose.yml")
+			if _, stErr := os.Stat(fallback); stErr != nil {
+				if wErr := os.WriteFile(fallback, []byte(defaultPortableCompose5099), 0o600); wErr == nil {
+					return fallback, nil
+				}
+			} else {
+				return fallback, nil
+			}
 		}
 	}
 	return "", fmt.Errorf("docker-compose file for PostgreSQL 5099 not found (looked in: %v)", candidates)
