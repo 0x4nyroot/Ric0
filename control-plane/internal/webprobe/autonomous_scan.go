@@ -53,6 +53,11 @@ type AutonomousScanOptions struct {
 	OASTChecker       OASTCallbackChecker                                               `json:"-"`
 	OASTBroker        OASTBroker                                                        `json:"-"`
 	OASTPollWindow    time.Duration                                                     `json:"-"`
+	Concurrency       int                                                               `json:"concurrency,omitempty"`
+	RPS               float64                                                           `json:"rps,omitempty"`
+	MaxParams         int                                                               `json:"max_params,omitempty"`
+	MaxAuthzTargets   int                                                               `json:"max_authz_targets,omitempty"`
+	ScanBudgetSec     int                                                               `json:"scan_budget_sec,omitempty"`
 	DegradationPolicy *DegradationPolicy                                                `json:"degradation_policy,omitempty"`
 	TimeoutSec        int                                                               `json:"timeout_seconds,omitempty"`
 	DialContext       func(ctx context.Context, network, addr string) (net.Conn, error) `json:"-"`
@@ -283,6 +288,7 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 		tr, tErr := ExecuteTemplateScan(ctx, TemplateScanOptions{
 			TargetHost: normHost, TargetPort: port, UseTLS: opts.UseTLS,
 			StrictTLS: opts.StrictTLS, CACertPEM: opts.CACertPEM,
+			Concurrency: opts.Concurrency,
 			Tags: opts.TemplateTags, TemplateDirs: opts.TemplateDirs,
 			OASTBaseDomain: opts.OASTBaseDomain, OASTChecker: opts.OASTChecker,
 			OASTBroker: opts.OASTBroker, OASTPollWindow: opts.OASTPollWindow,
@@ -305,8 +311,12 @@ func ExecuteAutonomousScan(ctx context.Context, opts AutonomousScanOptions) (*Au
 
 	// 5. Multi-Position Fuzzing & Data-Extraction Exploit Verification (cap bounded for predictable runtime).
 	paramTargets = dedupeParamTargets(paramTargets)
-	if len(paramTargets) > 15 {
-		paramTargets = paramTargets[:15]
+	maxParams := opts.MaxParams
+	if maxParams <= 0 {
+		maxParams = 15
+	}
+	if len(paramTargets) > maxParams {
+		paramTargets = paramTargets[:maxParams]
 	}
 	for _, pt := range paramTargets {
 		if ctx.Err() != nil {
