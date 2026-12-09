@@ -21,7 +21,7 @@
 #include "probe_engine.h"
 
 /* Ric0 Ephemeral Runner Version */
-#define RICO_RUNNER_VERSION "4.0.0"
+#define RICO_RUNNER_VERSION "4.1.2"
 
 /**
  * Varsayılan Gömülü Control Plane Master Ed25519 Açık Anahtarı

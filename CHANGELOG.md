@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [4.1.2] — Webprobe Flow/OAST Calibration, AuthProfile Hydration & Runner Alias Parity
+
+### Fixed
+- **Nuclei `flow:` & `internal: true` Anti-FP Hardening (`control-plane/internal/webprobe/template_engine.go`)**: Added `Internal` support on `TemplateMatcher` / `TemplateExtractor`, `Flow` evaluation (`http(N)` / `request(N)` boolean logic & JS helper guards), and strict `part: interactsh_*` gating (fail-closed without HTTP body fallback when OAST did not fire) so pre-condition gate steps never emit false-positive `TemplateFinding` results.
+- **AuthProfile JSON Alias & MCP Profile Hydration (`control-plane/internal/webprobe/auth_profiles.go`, `control-plane/internal/mcp/tools_saas_validation.go`, `control-plane/internal/mcp/tools.go`)**: Added `AuthProfile.UnmarshalJSON` compatibility for stored/MCP fields (`bearer_token`, `token`, `secret_value`, `auth_type`, `header_name`, `role_label`, `tenant_label`) and `hydrateAuthProfiles` so `rico_saas_authz_diff` and `rico_saas_crud_isolation` can run directly with `profile_names` from encrypted stored profiles or inline profiles.
+- **C11 Runner Probe Alias Parity (`runner/src/probe_engine.c`)**: Added MITRE `plugin.yaml` <-> `probe.c` alias mappings and numbered domain-family resolution (`plugin-<family>-<NNN>-<variant>`) in `probe_engine_find` while keeping fail-closed `NULL` behavior for unknown plugins.
+
+---
+
 ## [4.1.1] — Nuclei YAML Compatibility, Static Analysis & CI Hardening
 
 ### Fixed

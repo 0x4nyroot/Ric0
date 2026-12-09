@@ -716,7 +716,7 @@ func RenderAutonomousScanSARIF(rep *AutonomousScanReport) ([]byte, error) {
 				"tool": map[string]any{
 					"driver": map[string]any{
 						"name":    "Rric00-AutonomousScanner",
-						"version": "4.1.1",
+						"version": "4.1.2",
 					},
 				},
 				"results": results,

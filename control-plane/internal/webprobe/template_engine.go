@@ -106,6 +106,7 @@ type TemplateMatcher struct {
 	Condition       string   `yaml:"condition,omitempty" json:"condition,omitempty"` // or (default), and
 	CaseInsensitive bool     `yaml:"case-insensitive,omitempty" json:"case_insensitive,omitempty"`
 	Negative        bool     `yaml:"negative,omitempty" json:"negative,omitempty"`
+	Internal        bool     `yaml:"internal,omitempty" json:"internal,omitempty"`
 }
 
 // UnmarshalYAML accepts scalar strings or sequences for matcher list fields.
@@ -120,6 +121,7 @@ func (m *TemplateMatcher) UnmarshalYAML(value *yaml.Node) error {
 		Condition       string    `yaml:"condition"`
 		CaseInsensitive bool      `yaml:"case-insensitive"`
 		Negative        bool      `yaml:"negative"`
+		Internal        bool      `yaml:"internal"`
 	}
 	if err := value.Decode(&raw); err != nil {
 		return err
@@ -128,6 +130,7 @@ func (m *TemplateMatcher) UnmarshalYAML(value *yaml.Node) error {
 	m.Condition = raw.Condition
 	m.CaseInsensitive = raw.CaseInsensitive
 	m.Negative = raw.Negative
+	m.Internal = raw.Internal
 
 	if parts, err := decodeFlexibleStringList(&raw.Part, false); err != nil {
 		return err
@@ -170,18 +173,20 @@ type TemplateExtractor struct {
 	JSONPaths []string `yaml:"-" json:"-"`
 	KVal      string   `yaml:"kval,omitempty" json:"kval,omitempty"`
 	KValKeys  []string `yaml:"-" json:"-"`
+	Internal  bool     `yaml:"internal,omitempty" json:"internal,omitempty"`
 }
 
 // UnmarshalYAML allows regex/json/kval/part to be either a scalar string or a YAML sequence (Nuclei style).
 func (e *TemplateExtractor) UnmarshalYAML(value *yaml.Node) error {
 	var raw struct {
-		Name  string    `yaml:"name"`
-		Type  string    `yaml:"type"`
-		Part  yaml.Node `yaml:"part"`
-		Regex yaml.Node `yaml:"regex"`
-		Group int       `yaml:"group"`
-		JSON  yaml.Node `yaml:"json"`
-		KVal  yaml.Node `yaml:"kval"`
+		Name     string    `yaml:"name"`
+		Type     string    `yaml:"type"`
+		Part     yaml.Node `yaml:"part"`
+		Regex    yaml.Node `yaml:"regex"`
+		Group    int       `yaml:"group"`
+		JSON     yaml.Node `yaml:"json"`
+		KVal     yaml.Node `yaml:"kval"`
+		Internal bool      `yaml:"internal"`
 	}
 	if err := value.Decode(&raw); err != nil {
 		return err
@@ -189,6 +194,7 @@ func (e *TemplateExtractor) UnmarshalYAML(value *yaml.Node) error {
 	e.Name = raw.Name
 	e.Type = raw.Type
 	e.Group = raw.Group
+	e.Internal = raw.Internal
 
 	if parts, err := decodeFlexibleStringList(&raw.Part, false); err != nil {
 		return err
@@ -333,6 +339,7 @@ func decodeFlexibleStringList(node *yaml.Node, splitComma bool) ([]string, error
 type HTTPWorkflowTemplate struct {
 	ID       string                `yaml:"id" json:"id"`
 	Info     TemplateInfo          `yaml:"info" json:"info"`
+	Flow     string                `yaml:"flow,omitempty" json:"flow,omitempty"`
 	Requests []TemplateRequestStep `yaml:"requests,omitempty" json:"requests,omitempty"`
 	HTTP     []TemplateRequestStep `yaml:"http,omitempty" json:"http,omitempty"`
 }
@@ -712,13 +719,14 @@ func runSingleTemplate(
 		nonce, oastHost, oastHTTP = resolveOASTVars(ctx, nil, oastDomain, tpl.ID)
 	}
 	vars := map[string]string{
-		"BaseURL":      baseURL,
-		"Hostname":     host,
-		"Port":         strconv.Itoa(port),
-		"OAST":         oastHost,
-		"OASTHTTP":     oastHTTP,
-		"RandInt":      strconv.Itoa(int(time.Now().UnixNano() % 100000)),
-		"EndpointPath": "/",
+		"BaseURL":         baseURL,
+		"Hostname":        host,
+		"Port":            strconv.Itoa(port),
+		"OAST":            oastHost,
+		"OASTHTTP":        oastHTTP,
+		"interactsh-url":  oastHost,
+		"RandInt":         strconv.Itoa(int(time.Now().UnixNano() % 100000)),
+		"EndpointPath":    "/",
 	}
 
 	tplClient := client
@@ -730,15 +738,24 @@ func runSingleTemplate(
 		}
 	}
 
-	var findings []TemplateFinding
+	steps := tpl.effectiveSteps()
+	stepCache := make(map[int]bool, len(steps))
+	stepFindings := make([][]TemplateFinding, len(steps))
 	sent := 0
 
-	for _, step := range tpl.effectiveSteps() {
-		if ctx.Err() != nil || guard.Tripped() {
-			break
+	execStep := func(stepIdx int) bool {
+		if stepIdx < 0 || stepIdx >= len(steps) {
+			return false
 		}
+		if cached, done := stepCache[stepIdx]; done {
+			return cached
+		}
+		step := steps[stepIdx]
+		internalGate := stepIsInternalGate(step)
 		varSets := expandStepVarSets(step, vars, basePaths)
 		stepMatched := false
+		var localFindings []TemplateFinding
+
 		for _, stepVars := range varSets {
 			reqs, err := expandStepRequests(step, baseURL, stepVars)
 			if err != nil {
@@ -805,36 +822,38 @@ func runSingleTemplate(
 				}
 				matched, evDetail := evaluateTemplateMatchersWithDuration(step.Matchers, step.MatchersCond, resp.StatusCode, hdrText, bodyStr, latMs, oastHit, oastSummary)
 				if matched {
-					sum := sha256.Sum256(bodyBytes)
-					cls := ClassifyFinding(tpl.ID, "", tpl.Info.CWE, tpl.Info.Severity)
-					pocCurl := BuildRedactedCurlPoC(HTTPPoCSpec{
-						Method:      spec.method,
-						Scheme:      scheme,
-						TargetHost:  host,
-						TargetPort:  port,
-						Path:        spec.reqPath,
-						Headers:     spec.headers,
-						ContentType: spec.headers["Content-Type"],
-						Body:        spec.body,
-					})
-					findings = append(findings, TemplateFinding{
-						TemplateID:   tpl.ID,
-						Name:         tpl.Info.Name,
-						Severity:     tpl.Info.Severity,
-						CWE:          tpl.Info.CWE,
-						OWASPRef:     tpl.Info.OWASPRef,
-						CVSSv4Vector: cls.CVSSv4Vector,
-						CVSSv4Score:  cls.CVSSv4Score,
-						MatchedURL:   spec.fullURL,
-						Method:       spec.method,
-						HTTPStatus:   resp.StatusCode,
-						Extracted:    extracted,
-						Evidence:     evDetail,
-						Remediation:  tpl.Info.Remediation,
-						CurlPoC:      pocCurl,
-						BodySHA256:   hex.EncodeToString(sum[:]),
-					})
 					stepMatched = true
+					if !internalGate {
+						sum := sha256.Sum256(bodyBytes)
+						cls := ClassifyFinding(tpl.ID, "", tpl.Info.CWE, tpl.Info.Severity)
+						pocCurl := BuildRedactedCurlPoC(HTTPPoCSpec{
+							Method:      spec.method,
+							Scheme:      scheme,
+							TargetHost:  host,
+							TargetPort:  port,
+							Path:        spec.reqPath,
+							Headers:     spec.headers,
+							ContentType: spec.headers["Content-Type"],
+							Body:        spec.body,
+						})
+						localFindings = append(localFindings, TemplateFinding{
+							TemplateID:   tpl.ID,
+							Name:         tpl.Info.Name,
+							Severity:     tpl.Info.Severity,
+							CWE:          tpl.Info.CWE,
+							OWASPRef:     tpl.Info.OWASPRef,
+							CVSSv4Vector: cls.CVSSv4Vector,
+							CVSSv4Score:  cls.CVSSv4Score,
+							MatchedURL:   spec.fullURL,
+							Method:       spec.method,
+							HTTPStatus:   resp.StatusCode,
+							Extracted:    extracted,
+							Evidence:     evDetail,
+							Remediation:  tpl.Info.Remediation,
+							CurlPoC:      pocCurl,
+							BodySHA256:   hex.EncodeToString(sum[:]),
+						})
+					}
 					if step.StopAtFirstMatch {
 						break
 					}
@@ -844,8 +863,47 @@ func runSingleTemplate(
 				break
 			}
 		}
-		if stepMatched && step.StopAtFirstMatch {
+
+		stepCache[stepIdx] = stepMatched
+		stepFindings[stepIdx] = localFindings
+		return stepMatched
+	}
+
+	if strings.TrimSpace(tpl.Flow) != "" {
+		if flowOK, parsed := evalNucleiFlow(tpl.Flow, func(oneBased int) bool {
+			return execStep(oneBased - 1)
+		}); parsed {
+			if !flowOK {
+				return nil, sent
+			}
+			var findings []TemplateFinding
+			for idx := range steps {
+				if stepCache[idx] && len(stepFindings[idx]) > 0 {
+					findings = append(findings, stepFindings[idx]...)
+				}
+			}
+			return findings, sent
+		}
+	}
+
+	var findings []TemplateFinding
+	for idx, step := range steps {
+		if ctx.Err() != nil || guard.Tripped() {
 			break
+		}
+		matched := execStep(idx)
+		if stepIsInternalGate(step) {
+			// Internal gating steps must pass before later steps execute, and never emit findings.
+			if !matched {
+				break
+			}
+			continue
+		}
+		if matched && len(stepFindings[idx]) > 0 {
+			findings = append(findings, stepFindings[idx]...)
+			if step.StopAtFirstMatch {
+				break
+			}
 		}
 	}
 
@@ -1257,6 +1315,62 @@ func evaluateTemplateMatchersWithDuration(
 }
 
 func evalSingleMatcher(m TemplateMatcher, status int, hdrText, body string, durationMs int64, oastHit bool, oastSummary string) (bool, string) {
+	partName := strings.ToLower(strings.TrimSpace(m.Part))
+	if strings.HasPrefix(partName, "interactsh_") {
+		if !oastHit {
+			return false, "oast_interactsh"
+		}
+		mType := strings.ToLower(strings.TrimSpace(m.Type))
+		andMode := strings.EqualFold(strings.TrimSpace(m.Condition), "and")
+		switch mType {
+		case "word":
+			if len(m.Words) > 0 {
+				hay := oastSummary
+				if m.CaseInsensitive || partName == "interactsh_protocol" {
+					hay = strings.ToLower(oastSummary)
+				}
+				hits := 0
+				for _, w := range m.Words {
+					needle := w
+					if m.CaseInsensitive || partName == "interactsh_protocol" {
+						needle = strings.ToLower(w)
+					}
+					if needle != "" && strings.Contains(hay, needle) {
+						hits++
+					}
+				}
+				if (andMode && hits == len(m.Words)) || (!andMode && hits > 0) {
+					return true, fmt.Sprintf("oast=%s", oastSummary)
+				}
+				// Only protocol matchers allow generic broker protocol tokens; request/response matchers must actually match.
+				if partName == "interactsh_protocol" {
+					lowSum := strings.ToLower(oastSummary)
+					if strings.Contains(lowSum, "callback") || strings.Contains(lowSum, "http") || strings.Contains(lowSum, "dns") {
+						return true, fmt.Sprintf("oast=%s", oastSummary)
+					}
+				}
+				return false, "oast_interactsh"
+			}
+		case "regex":
+			if len(m.Regex) > 0 {
+				hits := 0
+				for _, pat := range m.Regex {
+					if m.CaseInsensitive && !strings.HasPrefix(pat, "(?i)") {
+						pat = "(?i)" + pat
+					}
+					if re, err := regexp.Compile(pat); err == nil && re.MatchString(oastSummary) {
+						hits++
+					}
+				}
+				if (andMode && hits == len(m.Regex)) || (!andMode && hits > 0) {
+					return true, fmt.Sprintf("oast=%s", oastSummary)
+				}
+				return false, "oast_interactsh"
+			}
+		}
+		return true, "oast=" + oastSummary
+	}
+
 	part := selectPart(m.Part, hdrText, body)
 	andMode := strings.EqualFold(strings.TrimSpace(m.Condition), "and")
 
@@ -1501,7 +1615,8 @@ func flattenHeaderString(h http.Header) string {
 
 func usesOASTMatcher(matchers []TemplateMatcher) bool {
 	for _, m := range matchers {
-		if strings.EqualFold(strings.TrimSpace(m.Type), "oast_callback") {
+		if strings.EqualFold(strings.TrimSpace(m.Type), "oast_callback") ||
+			strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.Part)), "interactsh_") {
 			return true
 		}
 	}
@@ -1509,30 +1624,241 @@ func usesOASTMatcher(matchers []TemplateMatcher) bool {
 }
 
 func templateUsesOAST(tpl HTTPWorkflowTemplate) bool {
+	containsOASTToken := func(s string) bool {
+		return strings.Contains(s, "{{OAST") || strings.Contains(s, "{{interactsh-url")
+	}
 	for _, st := range tpl.effectiveSteps() {
 		if usesOASTMatcher(st.Matchers) {
 			return true
 		}
-		if strings.Contains(st.Body, "{{OAST") {
+		if containsOASTToken(st.Body) {
 			return true
 		}
 		for _, p := range st.Path {
-			if strings.Contains(p, "{{OAST") {
+			if containsOASTToken(p) {
 				return true
 			}
 		}
 		for _, r := range st.Raw {
-			if strings.Contains(r, "{{OAST") {
+			if containsOASTToken(r) {
 				return true
 			}
 		}
 		for _, v := range st.Headers {
-			if strings.Contains(v, "{{OAST") {
+			if containsOASTToken(v) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func stepIsInternalGate(step TemplateRequestStep) bool {
+	if len(step.Matchers) == 0 {
+		return false
+	}
+	for _, m := range step.Matchers {
+		if !m.Internal {
+			return false
+		}
+	}
+	return true
+}
+
+var (
+	flowFuncRe    = regexp.MustCompile(`(?s)(?:let|var|const)?\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*function\s*\(\s*\)\s*\{(.*?)\}|function\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*\(\s*\)\s*\{(.*?)\}`)
+	flowReturnRe  = regexp.MustCompile(`return\s+([^;]+);`)
+	flowGuardIfRe = regexp.MustCompile(`if\s*\(\s*!\s*((?:http|request)\(\s*\d+\s*\))\s*\)\s*return\s+false`)
+)
+
+// evalNucleiFlow evaluates Nuclei boolean flow expressions such as
+// "http(1) && http(2)" or JS helper wrappers ("base_check() || endpoint_check()").
+func evalNucleiFlow(flow string, evalStep func(oneBased int) bool) (bool, bool) {
+	trimmed := strings.TrimSpace(flow)
+	if trimmed == "" {
+		return true, false
+	}
+	// Inline simple JS function definitions (e.g. "let base_check = function () { return http(1) && http(2); };").
+	helpers := make(map[string]string)
+	cleaned := flowFuncRe.ReplaceAllStringFunc(trimmed, func(block string) string {
+		m := flowFuncRe.FindStringSubmatch(block)
+		name := m[1]
+		body := m[2]
+		if name == "" {
+			name = m[3]
+			body = m[4]
+		}
+		if strings.Contains(body, "iterate(") {
+			// Guard-only reduction for iterate(template.endpoints): must pass pre-loop guard and cannot succeed without external endpoints list.
+			if gm := flowGuardIfRe.FindStringSubmatch(body); len(gm) == 2 {
+				helpers[name] = "(" + gm[1] + " && false)"
+			} else {
+				helpers[name] = "false"
+			}
+		} else if rm := flowReturnRe.FindStringSubmatch(body); len(rm) == 2 {
+			helpers[name] = "(" + strings.TrimSpace(rm[1]) + ")"
+		}
+		return ""
+	})
+	expr := strings.TrimSpace(cleaned)
+	// Keep the last non-empty statement if multiple semicolon-separated lines remain.
+	if parts := strings.Split(expr, ";"); len(parts) > 1 {
+		for i := len(parts) - 1; i >= 0; i-- {
+			if s := strings.TrimSpace(parts[i]); s != "" {
+				expr = s
+				break
+			}
+		}
+	}
+	for name, body := range helpers {
+		expr = strings.ReplaceAll(expr, name+"()", body)
+	}
+	if !strings.Contains(expr, "http(") && !strings.Contains(expr, "request(") {
+		return false, false
+	}
+
+	p := &flowParser{src: expr, evalStep: evalStep}
+	val, ok := p.parseOr()
+	p.skipWS()
+	if !ok || p.pos < len(p.src) {
+		return false, false
+	}
+	return val, true
+}
+
+type flowParser struct {
+	src      string
+	pos      int
+	evalStep func(int) bool
+}
+
+func (p *flowParser) skipWS() {
+	for p.pos < len(p.src) {
+		c := p.src[p.pos]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			p.pos++
+		} else {
+			break
+		}
+	}
+}
+
+func (p *flowParser) parseOr() (bool, bool) {
+	left, ok := p.parseAnd()
+	if !ok {
+		return false, false
+	}
+	for {
+		p.skipWS()
+		if strings.HasPrefix(p.src[p.pos:], "||") {
+			p.pos += 2
+			if left {
+				// Short-circuit: parse RHS syntax without executing steps.
+				saved := p.evalStep
+				p.evalStep = nil
+				_, rhsOK := p.parseAnd()
+				p.evalStep = saved
+				if !rhsOK {
+					return false, false
+				}
+				continue
+			}
+			right, rOK := p.parseAnd()
+			if !rOK {
+				return false, false
+			}
+			left = left || right
+		} else {
+			break
+		}
+	}
+	return left, true
+}
+
+func (p *flowParser) parseAnd() (bool, bool) {
+	left, ok := p.parseUnary()
+	if !ok {
+		return false, false
+	}
+	for {
+		p.skipWS()
+		if strings.HasPrefix(p.src[p.pos:], "&&") {
+			p.pos += 2
+			if !left {
+				saved := p.evalStep
+				p.evalStep = nil
+				_, rhsOK := p.parseUnary()
+				p.evalStep = saved
+				if !rhsOK {
+					return false, false
+				}
+				continue
+			}
+			right, rOK := p.parseUnary()
+			if !rOK {
+				return false, false
+			}
+			left = left && right
+		} else {
+			break
+		}
+	}
+	return left, true
+}
+
+func (p *flowParser) parseUnary() (bool, bool) {
+	p.skipWS()
+	if p.pos < len(p.src) && p.src[p.pos] == '!' {
+		p.pos++
+		v, ok := p.parseUnary()
+		return !v, ok
+	}
+	if p.pos < len(p.src) && p.src[p.pos] == '(' {
+		p.pos++
+		v, ok := p.parseOr()
+		if !ok {
+			return false, false
+		}
+		p.skipWS()
+		if p.pos >= len(p.src) || p.src[p.pos] != ')' {
+			return false, false
+		}
+		p.pos++
+		return v, true
+	}
+	for _, lit := range []string{"true", "false"} {
+		if strings.HasPrefix(p.src[p.pos:], lit) {
+			p.pos += len(lit)
+			return lit == "true", true
+		}
+	}
+	for _, fn := range []string{"http(", "request("} {
+		if strings.HasPrefix(p.src[p.pos:], fn) {
+			p.pos += len(fn)
+			p.skipWS()
+			start := p.pos
+			for p.pos < len(p.src) && p.src[p.pos] >= '0' && p.src[p.pos] <= '9' {
+				p.pos++
+			}
+			if start == p.pos {
+				return false, false
+			}
+			idx, err := strconv.Atoi(p.src[start:p.pos])
+			if err != nil {
+				return false, false
+			}
+			p.skipWS()
+			if p.pos >= len(p.src) || p.src[p.pos] != ')' {
+				return false, false
+			}
+			p.pos++
+			if p.evalStep == nil {
+				return false, true
+			}
+			return p.evalStep(idx), true
+		}
+	}
+	return false, false
 }
 
 func resolveOASTVars(ctx context.Context, broker OASTBroker, fallbackDomain, tag string) (nonce, oastHost, oastHTTP string) {

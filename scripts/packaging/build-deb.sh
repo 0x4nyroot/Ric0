@@ -68,7 +68,7 @@ if [[ -z "${VERSION}" ]]; then
 fi
 VERSION="${VERSION#v}"
 if [[ -z "${VERSION}" ]]; then
-    VERSION="4.0.1"
+    VERSION="4.1.2"
 fi
 
 if [[ -z "${ARCH}" ]]; then

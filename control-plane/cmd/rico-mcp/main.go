@@ -33,7 +33,7 @@ func main() {
 	flag.Parse()
 
 	if *versionFlag {
-		fmt.Printf("rico-mcp version 4.1.1 (MCP Protocol: %s)\n", mcp.ProtocolVersion)
+		fmt.Printf("rico-mcp version 4.1.2 (MCP Protocol: %s)\n", mcp.ProtocolVersion)
 		os.Exit(0)
 	}
 

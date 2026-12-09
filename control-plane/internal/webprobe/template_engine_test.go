@@ -293,3 +293,179 @@ func TestExploitVerify_TimeBlindSQLi_CRLF_And_HostPoison(t *testing.T) {
 		t.Fatalf("expected HOST_HEADER_POISONING_CONFIRMED, got err=%v rep=%+v", err, hostRep)
 	}
 }
+
+func TestTemplateEngine_NucleiFlowAndInternalGate_PreventsFalsePositives(t *testing.T) {
+	bypassEnabled := false
+	var step2Hit bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			if r.Header.Get("X-Middleware-Subrequest") != "" && bypassEnabled {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("secret admin dashboard"))
+				return
+			}
+			w.Header().Set("X-Nextjs-Redirect", "/login")
+			w.WriteHeader(http.StatusFound + 5) // 307
+		case "/check_private_url":
+			// Echoes full URL (including "http") inside 404 JSON, like a generic API router.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"Not found: GET ` + r.URL.String() + `"}`))
+		case "/step2-after-gate":
+			step2Hit = true
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	u, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(u.Port())
+	useEmb := false
+	useCached := false
+
+	// 1. Nuclei CVE-2025-29927 style JS flow + internal:true gate: patched app returns 307 on step 2 -> 0 findings.
+	nextjsFlowYAML := `
+id: test-cve-2025-29927-flow
+info:
+  name: Next.js Middleware Bypass Flow Test
+  severity: critical
+  cwe: CWE-287
+flow: |
+  let base_check = function () {
+    return http(1) && http(2);
+  };
+  let endpoint_check = function () {
+    if (!http(3)) return false;
+    for (let endpoint_urls of iterate(template.endpoints)) {
+      set("endpoints", endpoint_urls);
+      if (!(http(4))) return false;
+    }
+    return true;
+  };
+  base_check() || endpoint_check()
+http:
+  - method: GET
+    path: ["/"]
+    headers:
+      X-Nextjs-Data: "1"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [307]
+        internal: true
+      - type: regex
+        part: header
+        regex: ["(?i)x-nextjs-redirect: .*/login"]
+        internal: true
+  - method: GET
+    path: ["/"]
+    headers:
+      X-Nextjs-Data: "1"
+      X-Middleware-Subrequest: "middleware:middleware"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: status
+        status: [307]
+        negative: true
+  - method: GET
+    path: ["/"]
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["secret admin dashboard"]
+  - method: GET
+    path: ["/"]
+    matchers:
+      - type: status
+        status: [200]
+`
+
+	// 2. Nuclei CVE-2024-11238 style boolean flow: http(1) fails (404!=200), so http(2) (status_code==404) must NOT run or match.
+	booleanFlowYAML := `
+id: test-cve-flow-short-circuit
+info:
+  name: Multi-Step Flow Gate Short-Circuit
+  severity: medium
+flow: http(1) && http(2)
+http:
+  - method: GET
+    path: ["/login.jsp"]
+    matchers:
+      - type: dsl
+        dsl: ["status_code == 200"]
+        internal: true
+  - method: GET
+    path: ["/step2-after-gate"]
+    matchers:
+      - type: dsl
+        dsl: ["status_code == 404"]
+`
+
+	// 3. Nuclei CVE-2024-24759 style interactsh_protocol matcher: must NOT match "http" in 404 HTTP body.
+	interactshYAML := `
+id: test-interactsh-protocol-matcher
+info:
+  name: MindsDB Interactsh Protocol Guard
+  severity: high
+http:
+  - method: GET
+    path: ["/check_private_url?url=https://{{interactsh-url}}/"]
+    matchers:
+      - type: word
+        part: interactsh_protocol
+        words: ["http"]
+`
+
+	rep, err := ExecuteTemplateScan(context.Background(), TemplateScanOptions{
+		TargetHost:      u.Hostname(),
+		TargetPort:      port,
+		UseEmbedded:     &useEmb,
+		UseCached:       &useCached,
+		InlineTemplates: []string{nextjsFlowYAML, booleanFlowYAML, interactshYAML},
+	})
+	if err != nil {
+		t.Fatalf("ExecuteTemplateScan patched: %v", err)
+	}
+	if rep.FindingsCount != 0 {
+		t.Fatalf("expected 0 findings on patched target, got %d (%+v)", rep.FindingsCount, rep.Findings)
+	}
+	if step2Hit {
+		t.Fatalf("expected http(2) in failed flow http(1)&&http(2) not to execute")
+	}
+
+	// Now enable bypass on mock server and confirm CVE-2025-29927 flow reports ONLY the bypass step (not the internal gate).
+	bypassEnabled = true
+	repVuln, err := ExecuteTemplateScan(context.Background(), TemplateScanOptions{
+		TargetHost:      u.Hostname(),
+		TargetPort:      port,
+		UseEmbedded:     &useEmb,
+		UseCached:       &useCached,
+		InlineTemplates: []string{nextjsFlowYAML},
+	})
+	if err != nil {
+		t.Fatalf("ExecuteTemplateScan vulnerable: %v", err)
+	}
+	if repVuln.FindingsCount != 1 || repVuln.Findings[0].HTTPStatus != 200 {
+		t.Fatalf("expected exactly 1 finding with HTTP 200 when flow passes, got %+v", repVuln.Findings)
+	}
+
+	// Ensure interactsh_request / interactsh_response word matchers do NOT fall back to generic protocol tokens ("http").
+	reqMatcher := TemplateMatcher{
+		Type:  "word",
+		Part:  "interactsh_request",
+		Words: []string{"sPassword"},
+	}
+	if ok, _ := evalSingleMatcher(reqMatcher, 200, "", "", 5, true, "http:/oast/123456"); ok {
+		t.Fatalf("expected interactsh_request matcher for 'sPassword' to fail when summary lacks 'sPassword'")
+	}
+	if ok, _ := evalSingleMatcher(reqMatcher, 200, "", "", 5, true, "http callback contained sPassword=secret"); !ok {
+		t.Fatalf("expected interactsh_request matcher for 'sPassword' to pass when summary contains 'sPassword'")
+	}
+}

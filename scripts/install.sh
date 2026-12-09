@@ -19,7 +19,7 @@ usage() {
 Usage: $(basename "$0") [options]
 
 Options:
-  --version <ver>   Release tag or version (e.g. v4.0.1 or 4.0.1; default: latest)
+  --version <ver>   Release tag or version (e.g. v4.1.2 or 4.1.2; default: latest)
   --prefix <dir>    Installation prefix (default: /usr/local for root, ~/.local with --user)
   --user            Install into ~/.local (no sudo required)
   -h, --help        Show this help message

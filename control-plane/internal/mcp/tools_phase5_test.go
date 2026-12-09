@@ -411,4 +411,21 @@ func TestPhase5_HardeningUpgrades(t *testing.T) {
 	if err != nil || mpRes.IsError || !strings.Contains(mpRes.Content[0].Text, "unauthenticated_upload_rejected") || !strings.Contains(mpRes.Content[0].Text, "disallowed_content_type_rejected") {
 		t.Fatalf("expected 3-check multipart audit output, got err=%v res=%+v", err, mpRes)
 	}
+
+	// Hydrate stored encrypted profile via profile_names in rico_saas_authz_diff.
+	azRes, err := handleSaaSAuthzDiff(ctx, srv, map[string]any{
+		"target_host":   host,
+		"target_port":   float64(port),
+		"profile_names": []any{"beta_member"},
+		"profiles":      []any{map[string]any{"name": "anon", "role": "anonymous"}},
+		"targets": []any{
+			map[string]any{
+				"path":          "/api/v1/orgs/acme/invoices",
+				"owner_profile": "beta_member",
+			},
+		},
+	})
+	if err != nil || azRes.IsError || !strings.Contains(azRes.Content[0].Text, `"has_bearer": true`) {
+		t.Fatalf("expected stored profile hydration with has_bearer=true, got err=%v res=%+v", err, azRes)
+	}
 }

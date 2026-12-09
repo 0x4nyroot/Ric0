@@ -61,6 +61,7 @@ func (b *mockAsyncOASTBroker) PollInteraction(ctx context.Context, nonce string,
 }
 
 func TestOASTBroker_AsyncTemplateAndExploitVerify(t *testing.T) {
+	t.Setenv("RICO_TEMPLATE_CACHE_DIR", t.TempDir())
 	broker := newMockAsyncOASTBroker("oast.test.local")
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -108,6 +109,7 @@ http:
 		TargetHost:      u.Hostname(),
 		TargetPort:      port,
 		UseEmbedded:     &useEmb,
+		UseCached:       &useEmb,
 		InlineTemplates: []string{tplYAML},
 		OASTBroker:      broker,
 		OASTPollWindow:  600 * time.Millisecond,

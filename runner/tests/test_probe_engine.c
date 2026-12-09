@@ -178,6 +178,16 @@ static void test_probe_lookup(void) {
     assert(probe_engine_find("-001") == NULL);
     assert(probe_engine_find("sysinfo") == NULL);
     assert(probe_engine_find("plugin-non-existent-xyz") == NULL);
+    assert(probe_engine_find("plugin-appsec-999-nonexistent") == NULL);
+
+    /* MITRE plugin.yaml <-> probe.c ID alias & numbered domain-family alias resolution */
+    const rico_probe_def_t *p_client18 = probe_engine_find("plugin-client-018-frame_ancestors_clickjacking");
+    assert(p_client18 != NULL);
+    assert(strcmp(p_client18->plugin_id, "plugin-client-018-clickjacking_frame_ancestors") == 0);
+
+    const rico_probe_def_t *p_t1070 = probe_engine_find("plugin-mitre-t1070-004-secure-wipe");
+    assert(p_t1070 != NULL);
+    assert(strcmp(p_t1070->plugin_id, "plugin-mitre-t1070-004-file-deletion") == 0);
 
     /* Robust parameter extraction with decoy key strings */
     char buf[64];

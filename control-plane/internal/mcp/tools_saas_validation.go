@@ -23,6 +23,69 @@ func decodeJSONField[T any](raw any, out *T) error {
 	return json.Unmarshal(b, out)
 }
 
+func hydrateAuthProfiles(ctx context.Context, s *Server, args map[string]any, rawProfiles []webprobe.AuthProfile) []webprobe.AuthProfile {
+	wsID := strArg(args, "workspace_id")
+	seen := make(map[string]struct{}, len(rawProfiles))
+	out := make([]webprobe.AuthProfile, 0, len(rawProfiles))
+
+	resolveStored := func(prof webprobe.AuthProfile) webprobe.AuthProfile {
+		if prof.AuthBearer != "" || prof.APIKeyValue != "" || len(prof.Cookies) > 0 || len(prof.ExtraHeaders) > 0 {
+			return prof
+		}
+		if strings.EqualFold(prof.Name, "anonymous") || strings.EqualFold(prof.Name, "anon") || strings.EqualFold(prof.Role, "anonymous") {
+			return prof
+		}
+		if s == nil {
+			return prof
+		}
+		rec, ok := s.getAuthProfile(wsID, prof.Name)
+		if !ok || rec == nil {
+			return prof
+		}
+		hdr, val, err := s.unsealAuthHeader(rec)
+		if err != nil {
+			return prof
+		}
+		if prof.Role == "" && rec.RoleLabel != "" {
+			prof.Role = rec.RoleLabel
+		}
+		if prof.TenantID == "" && rec.TenantLabel != "" {
+			prof.TenantID = rec.TenantLabel
+		}
+		if strings.EqualFold(rec.AuthType, "bearer") {
+			low := strings.ToLower(val)
+			if strings.HasPrefix(low, "bearer ") {
+				prof.AuthBearer = strings.TrimSpace(val[7:])
+			} else {
+				prof.AuthBearer = val
+			}
+		} else if hdr != "" {
+			if prof.ExtraHeaders == nil {
+				prof.ExtraHeaders = make(map[string]string)
+			}
+			prof.ExtraHeaders[hdr] = val
+		}
+		return prof
+	}
+
+	for _, p := range rawProfiles {
+		hydrated := resolveStored(p)
+		if _, dup := seen[hydrated.Name]; !dup {
+			seen[hydrated.Name] = struct{}{}
+			out = append(out, hydrated)
+		}
+	}
+	for _, pName := range extractStringSlice(args["profile_names"]) {
+		if _, exists := seen[pName]; exists {
+			continue
+		}
+		hydrated := resolveStored(webprobe.AuthProfile{Name: pName})
+		seen[hydrated.Name] = struct{}{}
+		out = append(out, hydrated)
+	}
+	return out
+}
+
 func handleSaaSAuthzDiff(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
 	if p := PrincipalFromContext(ctx); p != nil {
 		if _, zErr := p.ResolveExecutionZone(strArg(args, "zone")); zErr != nil {
@@ -53,6 +116,7 @@ func handleSaaSAuthzDiff(ctx context.Context, s *Server, args map[string]any) (*
 	if err := decodeJSONField(args["profiles"], &profiles); err != nil {
 		return errorResult(fmt.Sprintf("saas_authz_diff: invalid profiles: %v", err)), nil
 	}
+	profiles = hydrateAuthProfiles(ctx, s, args, profiles)
 	var targets []webprobe.AuthzDiffTarget
 	if err := decodeJSONField(args["targets"], &targets); err != nil {
 		return errorResult(fmt.Sprintf("saas_authz_diff: invalid targets: %v", err)), nil
@@ -115,6 +179,7 @@ func handleSaaSCRUDIsolation(ctx context.Context, s *Server, args map[string]any
 	if err := decodeJSONField(args["profiles"], &profiles); err != nil {
 		return errorResult(fmt.Sprintf("saas_crud_isolation: invalid profiles: %v", err)), nil
 	}
+	profiles = hydrateAuthProfiles(ctx, s, args, profiles)
 	var plans []webprobe.CRUDResourcePlan
 	if err := decodeJSONField(args["plans"], &plans); err != nil {
 		return errorResult(fmt.Sprintf("saas_crud_isolation: invalid plans: %v", err)), nil

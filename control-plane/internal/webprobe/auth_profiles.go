@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -49,6 +50,93 @@ type AuthProfile struct {
 	expiresAt      time.Time
 	lastRecoveryAt time.Time
 	etags          map[string]string
+}
+
+func stripBearerPrefix(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) > 7 && strings.EqualFold(trimmed[:7], "Bearer ") {
+		return strings.TrimSpace(trimmed[7:])
+	}
+	return trimmed
+}
+
+// UnmarshalJSON accepts both native AuthProfile JSON fields (auth_token, role, tenant_id)
+// and stored-profile / MCP alias fields (secret_value, auth_type, header_name, bearer_token, role_label, tenant_label).
+func (p *AuthProfile) UnmarshalJSON(data []byte) error {
+	type authProfileAlias AuthProfile
+	var alias authProfileAlias
+	if err := json.Unmarshal(data, &alias); err != nil {
+		return err
+	}
+	var extras struct {
+		BearerToken string `json:"bearer_token"`
+		Token       string `json:"token"`
+		RoleLabel   string `json:"role_label"`
+		TenantLabel string `json:"tenant_label"`
+		AuthType    string `json:"auth_type"`
+		HeaderName  string `json:"header_name"`
+		SecretValue string `json:"secret_value"`
+	}
+	if err := json.Unmarshal(data, &extras); err != nil {
+		return err
+	}
+
+	*p = AuthProfile(alias)
+	if p.Role == "" && strings.TrimSpace(extras.RoleLabel) != "" {
+		p.Role = extras.RoleLabel
+	}
+	if p.TenantID == "" && strings.TrimSpace(extras.TenantLabel) != "" {
+		p.TenantID = extras.TenantLabel
+	}
+	if p.AuthBearer == "" {
+		switch {
+		case strings.TrimSpace(extras.BearerToken) != "":
+			p.AuthBearer = stripBearerPrefix(extras.BearerToken)
+		case strings.TrimSpace(extras.Token) != "":
+			p.AuthBearer = stripBearerPrefix(extras.Token)
+		}
+	} else {
+		p.AuthBearer = stripBearerPrefix(p.AuthBearer)
+	}
+
+	if secret := strings.TrimSpace(extras.SecretValue); secret != "" {
+		authType := strings.ToLower(strings.TrimSpace(extras.AuthType))
+		hdrName := strings.TrimSpace(extras.HeaderName)
+		switch authType {
+		case "", "bearer":
+			if p.AuthBearer == "" {
+				p.AuthBearer = stripBearerPrefix(secret)
+			}
+		case "api_key", "custom_header":
+			if hdrName == "" {
+				hdrName = "X-API-Key"
+			}
+			if p.APIKeyHeader == "" {
+				p.APIKeyHeader = hdrName
+			}
+			if p.APIKeyValue == "" {
+				p.APIKeyValue = secret
+			}
+		case "cookie":
+			if p.ExtraHeaders == nil {
+				p.ExtraHeaders = make(map[string]string)
+			}
+			if _, exists := p.ExtraHeaders["Cookie"]; !exists {
+				p.ExtraHeaders["Cookie"] = secret
+			}
+		default:
+			if hdrName == "" {
+				hdrName = "Authorization"
+			}
+			if p.ExtraHeaders == nil {
+				p.ExtraHeaders = make(map[string]string)
+			}
+			if _, exists := p.ExtraHeaders[hdrName]; !exists {
+				p.ExtraHeaders[hdrName] = secret
+			}
+		}
+	}
+	return nil
 }
 
 // RedactedAuthProfile is a safe-for-evidence summary containing zero raw credentials.
