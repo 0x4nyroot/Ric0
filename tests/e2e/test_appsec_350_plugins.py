@@ -64,11 +64,11 @@ def _verify_preroute_behavioral_404(probe_c_path: str, symbol: str) -> None:
                 break
 
     t = threading.Thread(target=_serve, daemon=True)
-    t.start()
     try:
         with tempfile.NamedTemporaryFile(suffix=".so", delete=True) as tmp_so:
             ok_c, err_c = compile_probe_to_so(probe_c_path, tmp_so.name)
             assert ok_c, f"compile failed: {err_c}"
+            t.start()
 
             rc_crlf, json_crlf, _ = execute_probe_via_harness(
                 tmp_so.name, symbol,
@@ -88,7 +88,8 @@ def _verify_preroute_behavioral_404(probe_c_path: str, symbol: str) -> None:
             assert "ENDPOINT_NOT_FOUND_404" in verdict, f"Expected ENDPOINT_NOT_FOUND_404, got '{verdict}' ({json_404})"
     finally:
         srv.close()
-        t.join(timeout=1.0)
+        if t.is_alive():
+            t.join(timeout=1.0)
 
 
 def discover_new_plugins() -> List[Dict[str, Any]]:

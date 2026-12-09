@@ -983,6 +983,73 @@ func (m *memoryDetectionRepo) UpdateRunDetectionVerdict(ctx context.Context, run
 	return nil
 }
 
+type memoryScanCheckpointRepo struct {
+	mu   sync.RWMutex
+	data map[string]ScanCheckpointRecord
+}
+
+func newMemoryScanCheckpointRepo() *memoryScanCheckpointRepo {
+	return &memoryScanCheckpointRepo{data: make(map[string]ScanCheckpointRecord)}
+}
+
+func (m *memoryScanCheckpointRepo) Upsert(_ context.Context, cp *ScanCheckpointRecord) error {
+	if cp == nil || cp.ScanID == "" {
+		return fmt.Errorf("%w: scan_id is required", ErrValidation)
+	}
+	if cp.TargetPort == ProhibitedDBPort || cp.TargetPort < 1 || cp.TargetPort > 65535 {
+		return fmt.Errorf("%w: invalid target_port %d", ErrValidation, cp.TargetPort)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now().UTC()
+	rec := *cp
+	if rec.CreatedAt.IsZero() {
+		if existing, ok := m.data[cp.ScanID]; ok {
+			rec.CreatedAt = existing.CreatedAt
+		} else {
+			rec.CreatedAt = now
+		}
+	}
+	rec.UpdatedAt = now
+	m.data[cp.ScanID] = rec
+	return nil
+}
+
+func (m *memoryScanCheckpointRepo) GetByScanID(_ context.Context, scanID string) (*ScanCheckpointRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	rec, ok := m.data[scanID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := rec
+	return &cp, nil
+}
+
+func (m *memoryScanCheckpointRepo) ListRecent(_ context.Context, limit int) ([]ScanCheckpointRecord, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]ScanCheckpointRecord, 0, len(m.data))
+	for _, r := range m.data {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (m *memoryScanCheckpointRepo) Delete(_ context.Context, scanID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.data[scanID]; !ok {
+		return ErrNotFound
+	}
+	delete(m.data, scanID)
+	return nil
+}
+
 // NewMemoryRepositories instantiates in-memory thread-safe repositories for all domains.
 // This enables rapid local execution, testing, and zero-db development workflows.
 func NewMemoryRepositories() *Repositories {
@@ -997,5 +1064,6 @@ func NewMemoryRepositories() *Repositories {
 		Plugins:          newMemoryPluginRepo(),
 		ScopeRevocations: newMemoryScopeRevocationRepo(),
 		Detections:       newMemoryDetectionRepo(),
+		ScanCheckpoints:  newMemoryScanCheckpointRepo(),
 	}
 }

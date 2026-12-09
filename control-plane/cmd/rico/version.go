@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	Version   = "4.0.0"
+	Version   = "4.1.2"
 	GitCommit = "unknown"
 	BuildDate = "unknown"
 )

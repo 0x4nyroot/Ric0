@@ -1,0 +1,299 @@
+id: exposure-git-config
+info:
+  name: Exposed Git Configuration (.git/config)
+  severity: high
+  cwe: CWE-527
+  tags: [exposure, git, config, recon]
+  remediation: Block dotfile access at reverse proxy or web root and remove .git directories from deployment artifacts.
+http:
+  - method: GET
+    path:
+      - "/.git/config"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["[core]", "repositoryformatversion"]
+        condition: and
+      - type: word
+        words: ["<html", "<!doctype html"]
+        case-insensitive: true
+        negative: true
+---
+id: exposure-git-head
+info:
+  name: Exposed Git HEAD Reference (.git/HEAD)
+  severity: medium
+  cwe: CWE-527
+  tags: [exposure, git, recon]
+  remediation: Deny HTTP access to /.git/* paths on the web server.
+http:
+  - method: GET
+    path:
+      - "/.git/HEAD"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: regex
+        regex: ["^ref: refs/(heads|remotes|tags)/"]
+---
+id: exposure-dotenv-file
+info:
+  name: Exposed Environment Secrets (.env)
+  severity: critical
+  cwe: CWE-538
+  tags: [exposure, secrets, env]
+  remediation: Never store .env files inside publicly served web directories; rotate exposed credentials immediately.
+http:
+  - method: GET
+    path:
+      - "/.env"
+      - "/.env.production"
+      - "/.env.local"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: regex
+        regex: ["(?m)^[A-Z0-9_]{3,}=(?:sk_live|AKIA|postgres://|mysql://|redis://|mongodb\\+srv://|[A-Za-z0-9+/=_-]{8,})"]
+      - type: word
+        words: ["<!doctype html", "<html"]
+        case-insensitive: true
+        negative: true
+---
+id: exposure-docker-compose
+info:
+  name: Exposed Docker Compose Manifest
+  severity: medium
+  cwe: CWE-200
+  tags: [exposure, docker, devops]
+http:
+  - method: GET
+    path:
+      - "/docker-compose.yml"
+      - "/docker-compose.yaml"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["services:", "image:"]
+        condition: and
+---
+id: exposure-spring-actuator-env
+info:
+  name: Spring Boot Actuator /actuator/env Unauthenticated Disclosure
+  severity: critical
+  cwe: CWE-200
+  tags: [spring, actuator, exposure, secrets]
+http:
+  - method: GET
+    path:
+      - "/actuator/env"
+      - "/manage/env"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["propertySources", "activeProfiles"]
+        condition: and
+---
+id: exposure-spring-actuator-heapdump
+info:
+  name: Spring Boot Actuator Heapdump / Mappings / Beans Exposure
+  severity: high
+  cwe: CWE-200
+  tags: [spring, actuator, exposure]
+http:
+  - method: GET
+    path:
+      - "/actuator/beans"
+      - "/actuator/mappings"
+      - "/actuator/configprops"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["contexts", "dispatcherServlet", "beans"]
+        condition: or
+---
+id: exposure-envoy-admin
+info:
+  name: Exposed Envoy Proxy Admin Interface
+  severity: critical
+  cwe: CWE-284
+  tags: [panel, envoy, proxy, exposure]
+http:
+  - method: GET
+    path:
+      - "/config_dump"
+      - "/clusters"
+      - "/server_info"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"configs\":", "dynamic_active_clusters", "command_line_options"]
+---
+id: exposure-etcd-v3-keys
+info:
+  name: Unauthenticated etcd v2/v3 Keyspace Exposure
+  severity: critical
+  cwe: CWE-306
+  tags: [etcd, k8s, secrets, exposure]
+http:
+  - method: GET
+    path:
+      - "/v2/keys/?recursive=true"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"action\":\"get\"", "\"node\":{" ]
+        condition: and
+---
+id: exposure-consul-config
+info:
+  name: Unauthenticated HashiCorp Consul Agent / KV Exposure
+  severity: high
+  cwe: CWE-306
+  tags: [consul, exposure, cloud]
+http:
+  - method: GET
+    path:
+      - "/v1/agent/self"
+      - "/v1/kv/?recurse"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["Datacenter", "ModifyIndex", "CreateIndex"]
+---
+id: exposure-swagger-openapi-docs
+info:
+  name: Publicly Exposed Swagger / OpenAPI Specification
+  severity: info
+  cwe: CWE-200
+  tags: [api, openapi, swagger, recon]
+http:
+  - method: GET
+    path:
+      - "/swagger.json"
+      - "/openapi.json"
+      - "/v3/api-docs"
+      - "/api-docs"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"openapi\"", "\"swagger\"", "\"paths\""]
+---
+id: exposure-django-debug
+info:
+  name: Django Debug Mode / Settings Traceback Disclosure
+  severity: high
+  cwe: CWE-209
+  tags: [django, debug, python]
+http:
+  - method: GET
+    path:
+      - "/__rico_nonexistent_debug_404_check__"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [404, 500]
+      - type: word
+        words: ["You're seeing this error because you have", "DJANGO_SETTINGS_MODULE"]
+---
+id: exposure-laravel-ignition-debug
+info:
+  name: Laravel Ignition / Symfony Profiler Debug Exposure
+  severity: high
+  cwe: CWE-215
+  tags: [php, laravel, symfony, debug]
+http:
+  - method: GET
+    path:
+      - "/_ignition/health-check"
+      - "/_profiler/empty/search/results"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["can_execute_commands", "Symfony Profiler", "sf-toolbar"]
+---
+id: exposure-prometheus-metrics
+info:
+  name: Unauthenticated Prometheus /metrics Telemetry Endpoint
+  severity: low
+  cwe: CWE-200
+  tags: [metrics, prometheus, recon]
+http:
+  - method: GET
+    path:
+      - "/metrics"
+      - "/actuator/prometheus"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["# HELP ", "# TYPE "]
+        condition: and
+---
+id: exposure-phpinfo
+info:
+  name: Exposed phpinfo() Diagnostic Page
+  severity: medium
+  cwe: CWE-200
+  tags: [php, debug, exposure]
+http:
+  - method: GET
+    path:
+      - "/phpinfo.php"
+      - "/info.php"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["PHP Version", "DOCUMENT_ROOT", "System"]
+        condition: and
+---
+id: exposure-kubernetes-api-anon
+info:
+  name: Unauthenticated Kubernetes API / Kubelet Endpoint
+  severity: critical
+  cwe: CWE-306
+  tags: [k8s, kubelet, exposure]
+http:
+  - method: GET
+    path:
+      - "/api/v1/secrets"
+      - "/pods"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"kind\":", "\"SecretList\"", "\"PodList\""]

@@ -91,6 +91,10 @@ func init() {
 	recommendCmd.GroupID = groupValidation
 	runnerCmd.GroupID = groupValidation
 	campaignCmd.GroupID = groupValidation
+	importCmd.GroupID = groupValidation
+	retestCmd.GroupID = groupValidation
+	graphCmd.GroupID = groupValidation
+	templatesCmd.GroupID = groupValidation
 
 	scopeCmd.GroupID = groupSecurity
 	evidenceCmd.GroupID = groupSecurity

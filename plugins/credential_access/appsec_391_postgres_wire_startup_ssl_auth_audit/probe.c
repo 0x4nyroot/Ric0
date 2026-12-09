@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_391_postgres_wire_startup_ssl_auth_audit_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -110,8 +110,8 @@ static int probe_appsec_391_postgres_wire_startup_ssl_auth_audit_execute(rico_pr
         if (rico_probe_http_exchange(target_host, target_port, hreq, (uint32_t)timeout_sec, &hresp) == RICO_PROBE_OK &&
             hresp.connection_success) {
             http_status = hresp.http_status;
-            if (http_status == 404) verdict = "ENDPOINT_NOT_FOUND_404";
-            else if (http_status == 429) verdict = "RATE_LIMITED_429";
+            if (http_status == 404) verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
+            else if (http_status == 429) verdict = RICO_VERDICT_RATE_LIMITED_429;
             else if (http_status == 422) verdict = "INVALID_ID_FORMAT_REJECTED_422";
             else verdict = "POSTGRES_WIRE_NOT_EXPOSED_ON_HTTP_PORT";
         } else {
@@ -126,13 +126,13 @@ static int probe_appsec_391_postgres_wire_startup_ssl_auth_audit_execute(rico_pr
     rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"http_status\":%d,\"ssl_supported\":%s,\"verdict\":\"%s\","
-             "\"probe_id\":\"plugin-appsec-391-postgres_wire_startup_ssl_auth_audit\",\"status\":\"EVALUATED\"}",
+             "\"probe_id\":\"plugin-appsec-391-postgres_wire_startup_ssl_auth_audit\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
              esc_host, target_port, esc_path, http_status,
-             ssl_supported ? "true" : "false", verdict);
+             ssl_supported ? "true" : "false", verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "PostgreSQL (Port 5099 Policy) v3.0 Wire SSLRequest & Trust Auth Enforcement Audit evaluated: %s", verdict);

@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_385_memcached_ascii_stats_cachedump_audit_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -84,9 +84,9 @@ static int probe_appsec_385_memcached_ascii_stats_cachedump_audit_execute(rico_p
     } else if (strncmp(resp_buf, "HTTP/", 5) == 0) {
         const char *sp = strchr(resp_buf, ' ');
         if (sp && (sp - resp_buf) < 20) http_status = atoi(sp + 1);
-        if (http_status == 404 || strstr(resp_buf, "404 Not Found") != NULL) verdict = "ENDPOINT_NOT_FOUND_404";
-        else if (http_status == 429 || strstr(resp_buf, "429 Too Many") != NULL) verdict = "RATE_LIMITED_429";
-        else if (http_status == 422 || strstr(resp_buf, "422 Unprocessable") != NULL) verdict = "INVALID_ID_FORMAT_REJECTED_422";
+        if (http_status == 404) verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
+        else if (http_status == 429) verdict = RICO_VERDICT_RATE_LIMITED_429;
+        else if (http_status == 422) verdict = "INVALID_ID_FORMAT_REJECTED_422";
         else verdict = "MEMCACHED_NOT_EXPOSED_HTTP_RESPONDER";
     }
     rico_probe_secure_zero(resp_buf, sizeof(resp_buf));
@@ -96,12 +96,12 @@ static int probe_appsec_385_memcached_ascii_stats_cachedump_audit_execute(rico_p
     rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"http_status\":%d,\"verdict\":\"%s\","
-             "\"probe_id\":\"plugin-appsec-385-memcached_ascii_stats_cachedump_audit\",\"status\":\"EVALUATED\"}",
-             esc_host, target_port, esc_path, http_status, verdict);
+             "\"probe_id\":\"plugin-appsec-385-memcached_ascii_stats_cachedump_audit\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             esc_host, target_port, esc_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Memcached ASCII Wire Protocol Unauthenticated stats & items Slab Exposure Audit evaluated: %s", verdict);

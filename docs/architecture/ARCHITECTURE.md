@@ -61,13 +61,13 @@ flowchart LR
 - **Deterministic Validation FSM:** Enforces strict state transitions (`PENDING` → `SCOPE_VALIDATING` → `QUEUED` → `DISPATCHED` → `RUNNING` → `EVIDENCE_COLLECTED` → `CLEANUP_ORDERED` → `COMPLETED`). No run reaches `COMPLETED` until post-execution cleanup is verified.
 - **Fail-Closed Scope Gatekeeper:** Evaluates CIDR allowlists, explicit blocklists, forbidden ports (including PostgreSQL `5432`), time windows, Ed25519 signatures, and the in-memory/persisted Certificate Revocation List (CRL).
 - **Non-Blocking Priority JobQueue & Rate Limiter:** Per-subnet (`/24` IPv4, `/64` IPv6) token-bucket throttling with min-heap cooldown offloading so rate-limited subnets never cause Head-of-Line (HoL) blocking for healthy targets.
-- **Master/Slave Clustering:** Regional Slaves connect to Master Control Planes over mutual-TLS gRPC (`:9443`), enabling segmented DMZ, cloud, and on-premise validation with automatic failover.
-- **DAG Playbook Engine (`playbooks/`):** Executes `52` declarative YAML multi-stage Directed Acyclic Graph (DAG) playbooks with dependency gating and cleanup guarantees.
-- **Native Go MCP Server (`bin/rico-mcp`):** Exposes `85` tools, `37` resources, and `24` prompts over `stdio` or HTTP/SSE, backed by PostgreSQL Port `5099` governance storage and ChaCha20-Poly1305 encrypted auth profiles. See [Native Go MCP Server](native_go_mcp_server.md).
+- **Master/Slave Clustering & Web Sharding:** Regional Slaves connect to Master Control Planes over mutual-TLS gRPC (`:9443`), enabling segmented DMZ/cloud validation and automatic FNV-sharded distributed web scanning (`mcp-autonomous-scan`, `RunDistributedAutonomousScan`).
+- **DAG Playbook & Autonomous WebProbe Engines (`playbooks/`, `internal/webprobe/`):** Executes `52` declarative YAML DAG playbooks alongside the unified `TargetSurfaceModel` autonomous web/API pipeline (`152` built-in HTTP YAML templates, HTTP/2 single-packet race, desync/cache, deep GraphQL/WebSocket/gRPC, JWT/OAuth2/OIDC, live `OASTBroker`, and resumable `scan_checkpoints`).
+- **Native Go MCP Server (`bin/rico-mcp`):** Exposes `101` tools, `37` resources, and `24` prompts over `stdio` or HTTP/SSE, backed by PostgreSQL Port `5099` governance storage and ChaCha20-Poly1305 encrypted auth profiles. See [Native Go MCP Server](native_go_mcp_server.md) and [WebProbe vs. C11 Runner Boundary](webprobe_c11_boundary.md).
 - **Closed-Loop Detection & OAST (`internal/detection/`, `internal/oast/`):** Correlates executed probe telemetry with Wazuh, CrowdStrike Falcon, Microsoft Defender for Endpoint/Identity, and Splunk, and provides scoped out-of-band HTTP/DNS/SMTP callback verification.
 
 ### 2.2. Pure C11 Ephemeral Runner (`runner/`)
-- **Zero External Dependencies:** Written in strict ISO C11 (`-Wall -Wextra -Werror -pedantic`) with zero runtime dependency on Python, JVM, .NET, or dynamic OpenSSL libraries; statically buildable with `musl-libc`.
+- **Zero External Dependencies:** Written in strict ISO C11 (`-Wall -Wextra -Werror -pedantic`) with zero runtime dependency on Python, JVM, .NET, or dynamic OpenSSL libraries; statically buildable with `musl-libc`, and includes pure-C11 HTTP/2 HPACK, gzip/DEFLATE, chunked decoding, and 3xx redirect handling (`rico_http_codec.c`).
 - **Bounded Memory Arena (`arena.c`):** Bump-pointer allocation prevents heap fragmentation and bounds total memory usage (`< 6 MB` peak RSS observed with `4 MB` arena).
 - **Cross-Platform HAL (`runner/src/hal/`):** Abstracts process isolation, networking, secure memory wiping, monotonic time, and local interface verification across Linux (`prctl`, POSIX signals, `explicit_bzero`) and Windows (Win32 Job Objects with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `SecureZeroMemory`).
 - **Dual-Stage Scope Verification (`scope.c`):** Before executing any task, the runner independently verifies the Ed25519 signature over the canonical JSON scope payload, checks clock drift (`±60 s`), expiry, local NIC IP match, and CRL revocation status.
@@ -80,7 +80,7 @@ flowchart LR
 - **Enterprise Egress Transport:** Supports direct TCP and RFC 6455 WebSocket (`wss://`) encapsulation through authenticated HTTP CONNECT / SSL-inspection proxies while preserving end-to-end inner AEAD authentication.
 
 ### 2.4. Data Layer & WORM Evidence Ledger (`deployments/migrations/` & `internal/evidence/`)
-- **Mandatory PostgreSQL Port `5099`:** All relational state (`workspaces`, `scopes`, `targets`, `campaigns`, `validation_runs`, `evidence_artifacts`, `audit_ledger`, `detection_records`) is stored in PostgreSQL on Port `5099` with ACID guarantees.
+- **Mandatory PostgreSQL Port `5099`:** All relational state (`workspaces`, `scopes`, `targets`, `campaigns`, `validation_runs`, `evidence_artifacts`, `audit_ledger`, `detection_records`, `scan_checkpoints`) is stored in PostgreSQL on Port `5099` with ACID guarantees.
 - **Tamper-Evident Audit Ledger:** Every state transition and evidence artifact is hashed (SHA-256), chained to the previous block hash (`previous_hash` → `current_block_hash`), attested with Ed25519, and verifiable offline via RFC 6962 Merkle proofs (`rico evidence verify-proof`).
 - **WORM Object Vault:** Binary evidence payloads are stored immutably in S3/MinIO object storage separated from relational metadata.
 

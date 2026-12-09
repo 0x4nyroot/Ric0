@@ -24,6 +24,8 @@ const (
 	PluginIDDiscoverEndpoints = "mcp-discover-endpoints"
 	// PluginIDWorkflowRun routes stateful multi-step HTTP/TLS validation workflows to a remote Slave Control Plane.
 	PluginIDWorkflowRun = "mcp-workflow-run"
+	// PluginIDAutonomousScan routes a sharded autonomous web/API scan to a remote Slave Control Plane.
+	PluginIDAutonomousScan = "mcp-autonomous-scan"
 
 	// CapabilitySlaveHTTPRelay advertises Slave-side HTTP/TLS discovery and workflow execution capability.
 	CapabilitySlaveHTTPRelay = "slave-http-relay"
@@ -32,18 +34,21 @@ const (
 	ParamDiscoveryOptionsJSON = "__rico_discovery_options_json"
 	// ParamWorkflowOptionsJSON carries JSON-encoded webprobe.WorkflowOptions over Master<->Slave mTLS gRPC.
 	ParamWorkflowOptionsJSON = "__rico_workflow_options_json"
+	// ParamAutonomousScanOptionsJSON carries JSON-encoded webprobe.AutonomousScanOptions over Master<->Slave mTLS gRPC.
+	ParamAutonomousScanOptionsJSON = "__rico_autonomous_scan_options_json"
 	// ParamCampaignItemParamsJSON carries per-plugin parameter override maps aligned with RemoteCampaignRequest.PluginIds.
 	ParamCampaignItemParamsJSON = "__rico_campaign_item_params_json"
 
-	maxDiscoveryOptionsJSONBytes = 64 * 1024
-	maxWorkflowOptionsJSONBytes  = 256 * 1024
+	maxDiscoveryOptionsJSONBytes      = 64 * 1024
+	maxWorkflowOptionsJSONBytes       = 256 * 1024
+	maxAutonomousScanOptionsJSONBytes = 512 * 1024
 )
 
 // IsSlaveLocalTaskPlugin reports whether pluginID executes directly inside the regional Slave
 // Control Plane (rather than requiring an attached Pure C Runner).
 func IsSlaveLocalTaskPlugin(pluginID string) bool {
 	switch strings.TrimSpace(pluginID) {
-	case PluginIDDiscoverEndpoints, PluginIDWorkflowRun:
+	case PluginIDDiscoverEndpoints, PluginIDWorkflowRun, PluginIDAutonomousScan:
 		return true
 	default:
 		return false
@@ -154,6 +159,27 @@ func validateSlaveWebTaskTarget(pluginID, targetHost string, params map[string]s
 				}
 				if !strings.EqualFold(optNorm, normHost) {
 					return "", 0, "", "", fmt.Errorf("SCOPE_VIOLATION: workflow options target_host %q does not match authorized target_host %q", optNorm, normHost)
+				}
+			}
+			jsonPort = opts.TargetPort
+			useTLS = opts.UseTLS
+		}
+	case PluginIDAutonomousScan:
+		if raw := strings.TrimSpace(params[ParamAutonomousScanOptionsJSON]); raw != "" {
+			if len(raw) > maxAutonomousScanOptionsJSONBytes {
+				return "", 0, "", "", fmt.Errorf("SCOPE_VIOLATION: %s exceeds maximum size (%d bytes)", ParamAutonomousScanOptionsJSON, maxAutonomousScanOptionsJSONBytes)
+			}
+			var opts webprobe.AutonomousScanOptions
+			if uErr := json.Unmarshal([]byte(raw), &opts); uErr != nil {
+				return "", 0, "", "", fmt.Errorf("invalid %s payload: %w", ParamAutonomousScanOptionsJSON, uErr)
+			}
+			if optRaw := strings.TrimSpace(opts.TargetHost); optRaw != "" {
+				optNorm, hErr := webprobe.ValidateAndNormalizeTargetHost(optRaw)
+				if hErr != nil {
+					return "", 0, "", "", fmt.Errorf("SCOPE_VIOLATION: autonomous scan options %w", hErr)
+				}
+				if !strings.EqualFold(optNorm, normHost) {
+					return "", 0, "", "", fmt.Errorf("SCOPE_VIOLATION: autonomous scan target_host %q does not match authorized target_host %q", optNorm, normHost)
 				}
 			}
 			jsonPort = opts.TargetPort
@@ -332,6 +358,47 @@ func decodeWorkflowOptionsForOrder(order *ricov3.ExecuteTaskOrder) (webprobe.Wor
 	return opts, nil
 }
 
+func decodeAutonomousScanOptionsForOrder(order *ricov3.ExecuteTaskOrder) (webprobe.AutonomousScanOptions, error) {
+	params := order.GetParameters()
+	raw := strings.TrimSpace(params[ParamAutonomousScanOptionsJSON])
+	if raw == "" {
+		return webprobe.AutonomousScanOptions{}, errors.New("missing serialized autonomous scan options payload")
+	}
+	if len(raw) > maxAutonomousScanOptionsJSONBytes {
+		return webprobe.AutonomousScanOptions{}, fmt.Errorf("SCOPE_VIOLATION: autonomous scan options JSON exceeds %d bytes", maxAutonomousScanOptionsJSONBytes)
+	}
+	var opts webprobe.AutonomousScanOptions
+	if err := json.Unmarshal([]byte(raw), &opts); err != nil {
+		return opts, fmt.Errorf("malformed autonomous scan options JSON: %w", err)
+	}
+
+	rawAuthHost := strings.TrimSpace(order.GetTargetHost())
+	if rawAuthHost == "" {
+		return opts, errors.New("SCOPE_VIOLATION: order missing target_host")
+	}
+	authorizedHost, err := webprobe.ValidateAndNormalizeTargetHost(rawAuthHost)
+	if err != nil {
+		return opts, fmt.Errorf("SCOPE_VIOLATION: %w", err)
+	}
+	if optRaw := strings.TrimSpace(opts.TargetHost); optRaw != "" {
+		optNorm, hErr := webprobe.ValidateAndNormalizeTargetHost(optRaw)
+		if hErr != nil {
+			return opts, fmt.Errorf("SCOPE_VIOLATION: autonomous scan %w", hErr)
+		}
+		if !strings.EqualFold(optNorm, authorizedHost) {
+			return opts, fmt.Errorf("SCOPE_VIOLATION: autonomous scan target_host %q mismatches authorized host %q", optNorm, authorizedHost)
+		}
+	}
+	opts.TargetHost = authorizedHost
+
+	effectivePort, pErr := resolveEffectiveSlaveWebPort(opts.TargetPort, opts.UseTLS, params)
+	if pErr != nil {
+		return opts, pErr
+	}
+	opts.TargetPort = effectivePort
+	return opts, nil
+}
+
 func (s *SlaveNode) executeSlaveWebTask(ctx context.Context, sendEnv func(*ricov3.SlaveEnvelope) error, order *ricov3.ExecuteTaskOrder) {
 	start := time.Now()
 	taskID := order.GetTaskId()
@@ -356,6 +423,7 @@ func (s *SlaveNode) executeSlaveWebTask(ctx context.Context, sendEnv func(*ricov
 	var (
 		discOpts      webprobe.DiscoveryOptions
 		wfOpts        webprobe.WorkflowOptions
+		autoOpts      webprobe.AutonomousScanOptions
 		normHost      string
 		effectivePort int
 	)
@@ -379,6 +447,15 @@ func (s *SlaveNode) executeSlaveWebTask(ctx context.Context, sendEnv func(*ricov
 		}
 		normHost = wfOpts.TargetHost
 		effectivePort = wfOpts.TargetPort
+	case PluginIDAutonomousScan:
+		var err error
+		autoOpts, err = decodeAutonomousScanOptionsForOrder(order)
+		if err != nil {
+			result.ErrorMessage = err.Error()
+			return
+		}
+		normHost = autoOpts.TargetHost
+		effectivePort = autoOpts.TargetPort
 	default:
 		result.ErrorMessage = fmt.Sprintf("unsupported slave-local plugin %q", order.GetPluginId())
 		return
@@ -478,6 +555,35 @@ func (s *SlaveNode) executeSlaveWebTask(ctx context.Context, sendEnv func(*ricov
 		payloadObj = wfRes
 		statusStr, _ := wfRes["status"].(string)
 		execOK = strings.EqualFold(statusStr, "SUCCESS")
+
+	case PluginIDAutonomousScan:
+		if s.cfg.HTTPDialContext != nil {
+			autoOpts.DialContext = s.cfg.HTTPDialContext
+		}
+		autoRep, aErr := webprobe.ExecuteAutonomousScan(taskCtx, autoOpts)
+		if aErr != nil {
+			if s.isTaskRevoked(taskID) {
+				result.ErrorMessage = "SCOPE_VIOLATION: task revoked during execution"
+				return
+			}
+			result.ErrorMessage = fmt.Sprintf("slave %s autonomous scan failed: %v", s.cfg.SlaveID, aErr)
+			return
+		}
+		if s.isTaskRevoked(taskID) {
+			result.ErrorMessage = "SCOPE_VIOLATION: task revoked during execution"
+			return
+		}
+		rawRep, mErr := json.Marshal(autoRep)
+		if mErr != nil {
+			result.ErrorMessage = fmt.Sprintf("marshal autonomous scan report: %v", mErr)
+			return
+		}
+		var obj map[string]any
+		_ = json.Unmarshal(rawRep, &obj)
+		obj["slave_id"] = s.cfg.SlaveID
+		obj["zone"] = s.cfg.Zone
+		payloadObj = obj
+		execOK = true
 	}
 
 	evBytes, err := json.Marshal(payloadObj)

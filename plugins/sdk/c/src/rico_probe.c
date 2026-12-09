@@ -64,6 +64,12 @@ static void ensure_winsock_initialized(void) {
 #define ensure_winsock_initialized() ((void)0)
 #endif
 
+#if defined(MSG_NOSIGNAL) && !defined(_WIN32)
+#define RICO_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define RICO_SEND_FLAGS 0
+#endif
+
 /* ============================================================================
  * INTERNAL CRYPTOGRAPHIC HASH (STANDALONE SHA-256 FIPS 180-4)
  * Guarantees zero external library dependencies per GEMINI.md
@@ -828,6 +834,14 @@ static int rico_probe_tls_canary_handshake(
 static const char *rico_mem_ci_find(const char *hay, size_t hay_len, const char *needle);
 static bool rico_http_token_is_safe(const char *s);
 
+static bool rico_mem_has_seq(const char *buf, size_t len, const char *needle, size_t nlen) {
+    if (!buf || !needle || nlen == 0 || len < nlen) return false;
+    for (size_t i = 0; i <= len - nlen; i++) {
+        if (memcmp(buf + i, needle, nlen) == 0) return true;
+    }
+    return false;
+}
+
 #if !defined(_WIN32)
 typedef struct {
     void *ctx;
@@ -1065,13 +1079,14 @@ static int rico_probe_openssl_exchange(
                         break;
                     }
                 }
-                if (rico_mem_ci_find(out_resp->resp_buf, hdr_bytes, "connection: close") != NULL &&
-                    rico_mem_ci_find(out_resp->resp_buf, hdr_bytes, "content-length:") == NULL &&
-                    rico_mem_ci_find(out_resp->resp_buf, hdr_bytes, "transfer-encoding:") == NULL) {
-                    break;
-                }
-                if (rico_mem_ci_find(out_resp->resp_buf, hdr_bytes, "transfer-encoding:") != NULL &&
-                    strstr(bsep + 4, "0\r\n\r\n") != NULL) {
+                if (rico_mem_ci_find(out_resp->resp_buf, hdr_bytes, "transfer-encoding:") != NULL) {
+                    size_t b_len = total_recv - hdr_bytes;
+                    if ((b_len >= 5U && memcmp(bsep + 4, "0\r\n\r\n", 5U) == 0) ||
+                        rico_mem_has_seq(bsep + 4, b_len, "\r\n0\r\n\r\n", 7U)) {
+                        break;
+                    }
+                } else if (rico_mem_ci_find(out_resp->resp_buf, hdr_bytes, "connection: close") != NULL &&
+                           rico_mem_ci_find(out_resp->resp_buf, hdr_bytes, "content-length:") == NULL) {
                     break;
                 }
             }
@@ -1090,6 +1105,10 @@ static int rico_probe_openssl_exchange(
 static int s_force_tls_exchange = 0;
 static int s_active_auth_role = 0; /* 0 = User A / Primary, 1 = User B / Secondary */
 static int s_suppress_auto_auth = 0;
+static int s_in_opts_exchange = 0;
+
+extern int rico_codec_normalize_http1(char *resp_buf, size_t *resp_len_io, size_t buf_cap, bool do_dechunk, bool do_gunzip);
+extern int rico_hpack_decode_headers_to_http1(const uint8_t *blk, size_t blk_len, int *http_status_out, char *hdrs_out, size_t hdrs_cap, size_t *hdrs_len_out);
 
 static bool rico_extract_role_credentials(
     const char *params_json,
@@ -1189,9 +1208,13 @@ static bool rico_http_response_buf_complete(const char *buf, size_t total_recv) 
         }
         return false;
     }
-    if (rico_mem_ci_find(buf, hdr_bytes, "transfer-encoding:") != NULL &&
-        strstr(bsep + 4, "0\r\n\r\n") != NULL) {
-        return true;
+    if (rico_mem_ci_find(buf, hdr_bytes, "transfer-encoding:") != NULL) {
+        size_t b_len = total_recv - hdr_bytes;
+        if ((b_len >= 5U && memcmp(bsep + 4, "0\r\n\r\n", 5U) == 0) ||
+            rico_mem_has_seq(bsep + 4, b_len, "\r\n0\r\n\r\n", 7U)) {
+            return true;
+        }
+        return false;
     }
     if (rico_mem_ci_find(buf, hdr_bytes, "connection: close") != NULL &&
         total_recv > hdr_bytes) {
@@ -1937,6 +1960,25 @@ int rico_probe_http_exchange_len(
     }
     if (timeout_sec == 0) timeout_sec = 2;
 
+    if (s_in_opts_exchange == 0 && s_active_probe_ctx &&
+        s_active_probe_ctx->params_json && s_active_probe_ctx->params_json[0] != '\0') {
+        bool p_h2 = rico_probe_param_get_bool(s_active_probe_ctx->params_json, "enable_http2", false);
+        bool p_redir = rico_probe_param_get_bool(s_active_probe_ctx->params_json, "follow_redirects", false);
+        if (p_h2 || p_redir) {
+            rico_http_exchange_opts_t auto_opts;
+            memset(&auto_opts, 0, sizeof(auto_opts));
+            auto_opts.force_tls = (s_force_tls_exchange > 0) || (target_port == 443 || target_port == 8443) ||
+                                  rico_probe_param_get_bool(s_active_probe_ctx->params_json, "use_tls", false);
+            auto_opts.enable_http2 = p_h2;
+            auto_opts.follow_redirects = p_redir;
+            int64_t mr = rico_probe_param_get_int(s_active_probe_ctx->params_json, "max_redirects", 5);
+            auto_opts.max_redirects = (mr > 0 && mr <= 10) ? (uint8_t)mr : 5U;
+            auto_opts.decode_chunked = true;
+            auto_opts.decode_gzip = true;
+            return rico_probe_http_exchange_opts(target_host, target_port, http_req, req_len, &auto_opts, timeout_sec, out_resp);
+        }
+    }
+
     rico_ensure_preflight_auth(target_host, target_port, timeout_sec);
 
     char bind_stage[16384];
@@ -2004,6 +2046,9 @@ int rico_probe_http_exchange_len(
             out_resp->timeout_or_reset = true;
             return RICO_PROBE_ERR_FAILED;
         }
+        if (tls_rc == RICO_PROBE_OK) {
+            (void)rico_codec_normalize_http1(out_resp->resp_buf, &out_resp->resp_len, sizeof(out_resp->resp_buf), true, true);
+        }
         return (tls_rc == RICO_PROBE_OK) ? RICO_PROBE_OK : RICO_PROBE_ERR_FAILED;
     }
 
@@ -2063,6 +2108,7 @@ int rico_probe_http_exchange_len(
             out_resp->http_status = atoi(sp + 1);
         }
     }
+    (void)rico_codec_normalize_http1(out_resp->resp_buf, &out_resp->resp_len, sizeof(out_resp->resp_buf), true, true);
 
     return RICO_PROBE_OK;
 }
@@ -4909,9 +4955,9 @@ int rico_probe_h2_grpc_exchange(
         int w;
 #if !defined(_WIN32)
         w = (is_tls && tls.ssl) ? tls.fn_write(tls.ssl, wire + sent, (int)(wpos - sent))
-                                 : (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), 0);
+                                 : (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), RICO_SEND_FLAGS);
 #else
-        w = (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), 0);
+        w = (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), RICO_SEND_FLAGS);
 #endif
         if (w <= 0) break;
         sent += (size_t)w;
@@ -4949,7 +4995,7 @@ int rico_probe_h2_grpc_exchange(
                 if (is_tls && tls.ssl) (void)tls.fn_write(tls.ssl, ack, sizeof(ack));
                 else
 #endif
-                (void)send(sock, (const char *)ack, (int)sizeof(ack), 0);
+                (void)send(sock, (const char *)ack, (int)sizeof(ack), RICO_SEND_FLAGS);
             }
             if (ftype == 0x01U && sid == 1U) {
                 out_resp->response_headers_ok = true;
@@ -4983,10 +5029,682 @@ int rico_probe_h2_grpc_exchange(
     } else
 #endif
     {
-        (void)send(sock, (const char *)goaway, (int)sizeof(goaway), 0);
+        (void)send(sock, (const char *)goaway, (int)sizeof(goaway), RICO_SEND_FLAGS);
     }
     close(sock);
     return RICO_PROBE_OK;
+}
+
+static bool rico_ci_eq_local(const char *a, const char *b) {
+    if (!a || !b) return false;
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return false;
+        a++; b++;
+    }
+    return *a == *b;
+}
+
+static bool rico_ci_prefix_local(const char *s, const char *prefix, size_t plen) {
+    if (!s || !prefix) return false;
+    for (size_t i = 0; i < plen; i++) {
+        if (s[i] == '\0' || tolower((unsigned char)s[i]) != tolower((unsigned char)prefix[i])) return false;
+    }
+    return true;
+}
+
+static size_t rico_hpack_write_int(uint8_t *out, size_t cap, uint8_t prefix_mask, uint8_t prefix_bits, uint32_t val) {
+    if (cap == 0) return 0;
+    uint32_t max_prefix = (1U << prefix_bits) - 1U;
+    if (val < max_prefix) {
+        out[0] = (uint8_t)(prefix_mask | (uint8_t)val);
+        return 1U;
+    }
+    out[0] = (uint8_t)(prefix_mask | (uint8_t)max_prefix);
+    val -= max_prefix;
+    size_t p = 1U;
+    while (val >= 128U) {
+        if (p >= cap) return 0;
+        out[p++] = (uint8_t)((val & 0x7fU) | 0x80U);
+        val >>= 7;
+    }
+    if (p >= cap) return 0;
+    out[p++] = (uint8_t)val;
+    return p;
+}
+
+static size_t rico_hpack_lit_ex(uint8_t *out, size_t cap, uint8_t name_idx, const char *val) {
+    size_t vlen = val ? strlen(val) : 0;
+    size_t p = rico_hpack_write_int(out, cap, 0x00U, 4U, name_idx);
+    if (p == 0) return 0;
+    size_t lp = rico_hpack_write_int(out + p, cap - p, 0x00U, 7U, (uint32_t)vlen);
+    if (lp == 0 || p + lp + vlen > cap) return 0;
+    p += lp;
+    if (vlen > 0) memcpy(out + p, val, vlen);
+    return p + vlen;
+}
+
+static size_t rico_hpack_lit_named_ex(uint8_t *out, size_t cap, const char *name, const char *val) {
+    size_t nlen = name ? strlen(name) : 0;
+    size_t vlen = val ? strlen(val) : 0;
+    if (nlen == 0 || cap < 3U) return 0;
+    size_t p = 0;
+    out[p++] = 0x00U;
+    size_t nlp = rico_hpack_write_int(out + p, cap - p, 0x00U, 7U, (uint32_t)nlen);
+    if (nlp == 0 || p + nlp + nlen >= cap) return 0;
+    p += nlp;
+    for (size_t i = 0; i < nlen; i++) {
+        out[p + i] = (uint8_t)tolower((unsigned char)name[i]);
+    }
+    p += nlen;
+    size_t vlp = rico_hpack_write_int(out + p, cap - p, 0x00U, 7U, (uint32_t)vlen);
+    if (vlp == 0 || p + vlp + vlen > cap) return 0;
+    p += vlp;
+    if (vlen > 0) memcpy(out + p, val, vlen);
+    return p + vlen;
+}
+
+int rico_probe_http2_exchange(
+    const char *target_host,
+    int target_port,
+    const char *method,
+    const char *path,
+    const char *extra_headers,
+    const char *body,
+    size_t body_len,
+    bool force_tls,
+    uint32_t timeout_sec,
+    rico_probe_http_response_t *out_resp)
+{
+    if (!out_resp) return RICO_PROBE_ERR_INVALID;
+    memset(out_resp, 0, sizeof(*out_resp));
+    if (!target_host || target_host[0] == '\0') target_host = "127.0.0.1";
+    if (target_port <= 0 || target_port > 65535) target_port = force_tls ? 443 : 80;
+    if (target_port == 5432) return RICO_PROBE_ERR_INVALID;
+    if (!method || method[0] == '\0') method = "GET";
+    if (!path || path[0] == '\0') path = "/";
+    if (!rico_http_token_is_safe(path) || !rico_is_safe_http_method(method)) return RICO_PROBE_ERR_INVALID;
+    if (timeout_sec == 0) timeout_sec = 4U;
+
+    ensure_winsock_initialized();
+
+    bool is_tls = force_tls || (target_port == 443 || target_port == 8443);
+    int sock = rico_tcp_connect_socket(target_host, target_port, timeout_sec,
+                                       &out_resp->connection_success,
+                                       out_resp->error_msg, sizeof(out_resp->error_msg));
+    if (sock < 0 || !out_resp->connection_success) return RICO_PROBE_ERR_FAILED;
+
+#if !defined(_WIN32)
+    char alpn_selected[32] = {0};
+    rico_openssl_conn_t tls;
+    memset(&tls, 0, sizeof(tls));
+    if (is_tls) {
+        static const uint8_t k_alpn_h2_h1[12] = { 2U, 'h', '2', 8U, 'h', 't', 't', 'p', '/', '1', '.', '1' };
+        if (rico_openssl_open(sock, target_host, k_alpn_h2_h1, sizeof(k_alpn_h2_h1), &tls,
+                              out_resp->tls_version, sizeof(out_resp->tls_version),
+                              out_resp->tls_cipher, sizeof(out_resp->tls_cipher),
+                              alpn_selected, sizeof(alpn_selected)) != RICO_PROBE_OK) {
+            close(sock);
+            snprintf(out_resp->error_msg, sizeof(out_resp->error_msg), "TLS h2/http1.1 ALPN handshake failed");
+            return RICO_PROBE_ERR_FAILED;
+        }
+        out_resp->tls_established = true;
+        if (strcmp(alpn_selected, "h2") != 0) {
+            char h1_req[8192];
+            int hn = 0;
+            if (body && body_len > 0) {
+                hn = snprintf(h1_req, sizeof(h1_req),
+                              "%s %s HTTP/1.1\r\nHost: %s\r\n%sContent-Length: %zu\r\nConnection: close\r\n\r\n",
+                              method, path, target_host, extra_headers ? extra_headers : "", body_len);
+            } else {
+                hn = snprintf(h1_req, sizeof(h1_req),
+                              "%s %s HTTP/1.1\r\nHost: %s\r\n%sConnection: close\r\n\r\n",
+                              method, path, target_host, extra_headers ? extra_headers : "");
+            }
+            if (hn <= 0 || (size_t)hn + body_len >= sizeof(h1_req)) {
+                rico_openssl_close(&tls);
+                close(sock);
+                return RICO_PROBE_ERR_INVALID;
+            }
+            if (body && body_len > 0) memcpy(h1_req + hn, body, body_len);
+            size_t tot_req = (size_t)hn + body_len;
+            size_t sent_h1 = 0;
+            while (sent_h1 < tot_req) {
+                int w = tls.fn_write(tls.ssl, h1_req + sent_h1, (int)(tot_req - sent_h1));
+                if (w <= 0) break;
+                sent_h1 += (size_t)w;
+            }
+            size_t rtot = 0;
+            while (rtot < sizeof(out_resp->resp_buf) - 1U) {
+                int r = tls.fn_read(tls.ssl, out_resp->resp_buf + rtot, (int)(sizeof(out_resp->resp_buf) - 1U - rtot));
+                if (r <= 0) break;
+                rtot += (size_t)r;
+                out_resp->resp_buf[rtot] = '\0';
+                if (rico_http_response_buf_complete(out_resp->resp_buf, rtot)) break;
+            }
+            out_resp->resp_len = rtot;
+            rico_openssl_close(&tls);
+            close(sock);
+            if (rtot >= 12 && strncmp(out_resp->resp_buf, "HTTP/", 5) == 0) {
+                const char *sp = strchr(out_resp->resp_buf, ' ');
+                if (sp && (sp - out_resp->resp_buf) < 20) out_resp->http_status = atoi(sp + 1);
+            }
+            (void)rico_codec_normalize_http1(out_resp->resp_buf, &out_resp->resp_len, sizeof(out_resp->resp_buf), true, true);
+            return (rtot > 0) ? RICO_PROBE_OK : RICO_PROBE_ERR_FAILED;
+        }
+    }
+#else
+    if (is_tls) {
+        close(sock);
+        snprintf(out_resp->error_msg, sizeof(out_resp->error_msg), "TLS h2 unavailable in static/win32 build");
+        return RICO_PROBE_ERR_FAILED;
+    }
+#endif
+
+    static const char k_h2_preface[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+    uint8_t wire[12288];
+    size_t wpos = 0;
+    memcpy(wire + wpos, k_h2_preface, sizeof(k_h2_preface) - 1U);
+    wpos += sizeof(k_h2_preface) - 1U;
+
+    rico_h2_write_hdr(wire + wpos, 0U, 0x04U, 0x00U, 0U);
+    wpos += 9U;
+
+    uint8_t hpack[4096];
+    size_t hlen = 0;
+    if (strcmp(method, "GET") == 0) hpack[hlen++] = 0x82U;
+    else if (strcmp(method, "POST") == 0) hpack[hlen++] = 0x83U;
+    else hlen += rico_hpack_lit_ex(hpack + hlen, sizeof(hpack) - hlen, 2U, method);
+
+    hpack[hlen++] = is_tls ? 0x87U : 0x86U;
+    hlen += rico_hpack_lit_ex(hpack + hlen, sizeof(hpack) - hlen, 4U, path);
+
+    char auth_val[280];
+    if ((is_tls && target_port == 443) || (!is_tls && target_port == 80)) {
+        snprintf(auth_val, sizeof(auth_val), "%s", target_host);
+    } else {
+        snprintf(auth_val, sizeof(auth_val), "%s:%d", target_host, target_port);
+    }
+    hlen += rico_hpack_lit_ex(hpack + hlen, sizeof(hpack) - hlen, 1U, auth_val);
+    hlen += rico_hpack_lit_named_ex(hpack + hlen, sizeof(hpack) - hlen, "accept-encoding", "gzip, deflate");
+
+    if (extra_headers && extra_headers[0] != '\0') {
+        const char *line = extra_headers;
+        while (*line) {
+            const char *eol = strstr(line, "\r\n");
+            size_t llen = eol ? (size_t)(eol - line) : strlen(line);
+            if (llen > 0) {
+                const char *col = memchr(line, ':', llen);
+                if (col && col > line) {
+                    size_t nlen = (size_t)(col - line);
+                    const char *vp = col + 1;
+                    size_t vlen = llen - nlen - 1U;
+                    while (vlen > 0 && (*vp == ' ' || *vp == '\t')) { vp++; vlen--; }
+                    if (nlen < 64U && vlen < 1024U) {
+                        char hname[64], hval[1024];
+                        memcpy(hname, line, nlen);
+                        hname[nlen] = '\0';
+                        memcpy(hval, vp, vlen);
+                        hval[vlen] = '\0';
+                        if (!rico_ci_eq_local(hname, "host") &&
+                            !rico_ci_eq_local(hname, "connection") &&
+                            !rico_ci_eq_local(hname, "transfer-encoding") &&
+                            !rico_ci_eq_local(hname, "accept-encoding")) {
+                            hlen += rico_hpack_lit_named_ex(hpack + hlen, sizeof(hpack) - hlen, hname, hval);
+                        }
+                    }
+                }
+            }
+            if (!eol) break;
+            line = eol + 2;
+        }
+    }
+
+    bool has_body = (body != NULL && body_len > 0);
+    uint8_t hflags = has_body ? 0x04U : 0x05U;
+    if (wpos + 9U + hlen + (has_body ? 9U + body_len : 0U) >= sizeof(wire)) {
+#if !defined(_WIN32)
+        if (is_tls && tls.ssl) rico_openssl_close(&tls);
+#endif
+        close(sock);
+        return RICO_PROBE_ERR_INVALID;
+    }
+    rico_h2_write_hdr(wire + wpos, (uint32_t)hlen, 0x01U, hflags, 1U);
+    wpos += 9U;
+    memcpy(wire + wpos, hpack, hlen);
+    wpos += hlen;
+
+    if (has_body) {
+        rico_h2_write_hdr(wire + wpos, (uint32_t)body_len, 0x00U, 0x01U, 1U);
+        wpos += 9U;
+        memcpy(wire + wpos, body, body_len);
+        wpos += body_len;
+    }
+
+    size_t sent = 0;
+    while (sent < wpos) {
+        int w;
+#if !defined(_WIN32)
+        w = (is_tls && tls.ssl) ? tls.fn_write(tls.ssl, wire + sent, (int)(wpos - sent))
+                                 : (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), RICO_SEND_FLAGS);
+#else
+        w = (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), RICO_SEND_FLAGS);
+#endif
+        if (w <= 0) break;
+        sent += (size_t)w;
+    }
+
+    uint8_t rbuf[16384];
+    size_t rtot = 0;
+    char dec_hdrs[2048];
+    dec_hdrs[0] = '\0';
+    size_t dec_hdrs_len = 0;
+    char data_body[RICO_PROBE_MAX_DATA_LEN];
+    size_t data_body_len = 0;
+    int status_code = 0;
+    bool stream1_ended = false;
+    size_t parse_pos = 0;
+
+    while (!stream1_ended && rtot < sizeof(rbuf)) {
+        int r;
+#if !defined(_WIN32)
+        r = (is_tls && tls.ssl) ? tls.fn_read(tls.ssl, rbuf + rtot, (int)(sizeof(rbuf) - rtot))
+                                 : (int)recv(sock, (char *)(rbuf + rtot), (int)(sizeof(rbuf) - rtot), 0);
+#else
+        r = (int)recv(sock, (char *)(rbuf + rtot), (int)(sizeof(rbuf) - rtot), 0);
+#endif
+        if (r <= 0) break;
+        rtot += (size_t)r;
+
+        while (parse_pos + 9U <= rtot) {
+            uint32_t flen = ((uint32_t)rbuf[parse_pos] << 16) | ((uint32_t)rbuf[parse_pos + 1] << 8) | (uint32_t)rbuf[parse_pos + 2];
+            uint8_t ftype = rbuf[parse_pos + 3];
+            uint8_t fflags = rbuf[parse_pos + 4];
+            uint32_t sid = (((uint32_t)rbuf[parse_pos + 5] & 0x7fU) << 24) | ((uint32_t)rbuf[parse_pos + 6] << 16) |
+                           ((uint32_t)rbuf[parse_pos + 7] << 8) | (uint32_t)rbuf[parse_pos + 8];
+            if (parse_pos + 9U + flen > rtot) break;
+            const uint8_t *fpay = rbuf + parse_pos + 9U;
+
+            if (ftype == 0x04U && (fflags & 0x01U) == 0) {
+                uint8_t ack[9];
+                rico_h2_write_hdr(ack, 0U, 0x04U, 0x01U, 0U);
+#if !defined(_WIN32)
+                if (is_tls && tls.ssl) (void)tls.fn_write(tls.ssl, ack, sizeof(ack));
+                else
+#endif
+                (void)send(sock, (const char *)ack, (int)sizeof(ack), RICO_SEND_FLAGS);
+            } else if (ftype == 0x06U && (fflags & 0x01U) == 0 && flen == 8U) {
+                uint8_t pack[17];
+                rico_h2_write_hdr(pack, 8U, 0x06U, 0x01U, 0U);
+                memcpy(pack + 9U, fpay, 8U);
+#if !defined(_WIN32)
+                if (is_tls && tls.ssl) (void)tls.fn_write(tls.ssl, pack, sizeof(pack));
+                else
+#endif
+                (void)send(sock, (const char *)pack, (int)sizeof(pack), RICO_SEND_FLAGS);
+            } else if ((ftype == 0x01U || ftype == 0x09U) && sid == 1U) {
+                size_t pad = 0;
+                size_t h_off = 0;
+                if (ftype == 0x01U && (fflags & 0x08U) && flen > 0) {
+                    pad = fpay[0];
+                    h_off = 1U;
+                }
+                if (ftype == 0x01U && (fflags & 0x20U)) h_off += 5U;
+                if (h_off + pad <= flen) {
+                    int st = 0;
+                    char tmp_h[1536];
+                    size_t tmp_hl = 0;
+                    if (rico_hpack_decode_headers_to_http1(fpay + h_off, flen - h_off - pad, &st,
+                                                           tmp_h, sizeof(tmp_h), &tmp_hl) == RICO_PROBE_OK) {
+                        if (st > 0) status_code = st;
+                        if (tmp_hl > 0 && dec_hdrs_len + tmp_hl < sizeof(dec_hdrs)) {
+                            memcpy(dec_hdrs + dec_hdrs_len, tmp_h, tmp_hl);
+                            dec_hdrs_len += tmp_hl;
+                            dec_hdrs[dec_hdrs_len] = '\0';
+                        }
+                    }
+                }
+                if (fflags & 0x01U) stream1_ended = true;
+            } else if (ftype == 0x00U && sid == 1U) {
+                size_t pad = 0;
+                size_t d_off = 0;
+                if ((fflags & 0x08U) && flen > 0) {
+                    pad = fpay[0];
+                    d_off = 1U;
+                }
+                if (d_off + pad <= flen) {
+                    size_t pay_sz = flen - d_off - pad;
+                    size_t room = (data_body_len < sizeof(data_body) - 1U) ? (sizeof(data_body) - 1U - data_body_len) : 0U;
+                    size_t cpy = (pay_sz < room) ? pay_sz : room;
+                    if (cpy > 0) {
+                        memcpy(data_body + data_body_len, fpay + d_off, cpy);
+                        data_body_len += cpy;
+                        data_body[data_body_len] = '\0';
+                    }
+                }
+                if (fflags & 0x01U) stream1_ended = true;
+            } else if (ftype == 0x03U && sid == 1U) {
+                stream1_ended = true;
+            } else if (ftype == 0x07U) {
+                stream1_ended = true;
+            }
+            parse_pos += 9U + flen;
+        }
+    }
+
+    uint8_t goaway[17];
+    rico_h2_write_hdr(goaway, 8U, 0x07U, 0x00U, 0U);
+    memset(goaway + 9, 0, 8U);
+#if !defined(_WIN32)
+    if (is_tls && tls.ssl) {
+        (void)tls.fn_write(tls.ssl, goaway, sizeof(goaway));
+        rico_openssl_close(&tls);
+    } else
+#endif
+    {
+        (void)send(sock, (const char *)goaway, (int)sizeof(goaway), RICO_SEND_FLAGS);
+    }
+    close(sock);
+
+    if (status_code <= 0) {
+        out_resp->timeout_or_reset = true;
+        return RICO_PROBE_ERR_FAILED;
+    }
+
+    out_resp->http_status = status_code;
+    int top_n = snprintf(out_resp->resp_buf, sizeof(out_resp->resp_buf),
+                         "HTTP/2 %d OK\r\n%s\r\n", status_code, dec_hdrs);
+    if (top_n <= 0 || (size_t)top_n >= sizeof(out_resp->resp_buf)) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+    size_t room = sizeof(out_resp->resp_buf) - 1U - (size_t)top_n;
+    size_t cpy = (data_body_len < room) ? data_body_len : room;
+    if (cpy > 0) {
+        memcpy(out_resp->resp_buf + top_n, data_body, cpy);
+    }
+    out_resp->resp_len = (size_t)top_n + cpy;
+    out_resp->resp_buf[out_resp->resp_len] = '\0';
+    (void)rico_codec_normalize_http1(out_resp->resp_buf, &out_resp->resp_len, sizeof(out_resp->resp_buf), false, true);
+    return RICO_PROBE_OK;
+}
+
+static bool rico_parse_raw_http1_req(
+    const char *http_req,
+    size_t req_len,
+    char *method_out, size_t method_cap,
+    char *path_out, size_t path_cap,
+    char *hdrs_out, size_t hdrs_cap,
+    const char **body_ptr_out,
+    size_t *body_len_out)
+{
+    if (!http_req || req_len == 0) return false;
+    const char *sep = NULL;
+    for (size_t i = 0; i + 3 < req_len; i++) {
+        if (http_req[i] == '\r' && http_req[i + 1] == '\n' && http_req[i + 2] == '\r' && http_req[i + 3] == '\n') {
+            sep = http_req + i;
+            break;
+        }
+    }
+    const char *eol1 = memchr(http_req, '\n', req_len);
+    if (!eol1) return false;
+    size_t l1_len = (size_t)(eol1 - http_req);
+    if (l1_len > 0 && http_req[l1_len - 1] == '\r') l1_len--;
+
+    const char *sp1 = memchr(http_req, ' ', l1_len);
+    if (!sp1) return false;
+    size_t mlen = (size_t)(sp1 - http_req);
+    if (mlen == 0 || mlen >= method_cap) return false;
+    memcpy(method_out, http_req, mlen);
+    method_out[mlen] = '\0';
+
+    const char *pstart = sp1 + 1;
+    size_t rem1 = l1_len - mlen - 1U;
+    const char *sp2 = memchr(pstart, ' ', rem1);
+    size_t plen = sp2 ? (size_t)(sp2 - pstart) : rem1;
+    if (plen == 0 || plen >= path_cap) return false;
+    memcpy(path_out, pstart, plen);
+    path_out[plen] = '\0';
+
+    const char *hstart = eol1 + 1;
+    size_t hlen = sep ? (size_t)(sep + 2 - hstart) : (req_len - (size_t)(hstart - http_req));
+    if (hlen >= hdrs_cap) hlen = hdrs_cap - 1U;
+    if (hlen > 0) memcpy(hdrs_out, hstart, hlen);
+    hdrs_out[hlen] = '\0';
+
+    if (sep && (size_t)(sep + 4 - http_req) <= req_len) {
+        *body_ptr_out = sep + 4;
+        *body_len_out = req_len - (size_t)(sep + 4 - http_req);
+    } else {
+        *body_ptr_out = NULL;
+        *body_len_out = 0;
+    }
+    return true;
+}
+
+static bool rico_extract_location_header(const char *resp_buf, char *loc_out, size_t loc_cap) {
+    if (!resp_buf || !loc_out || loc_cap == 0) return false;
+    loc_out[0] = '\0';
+    const char *sep = strstr(resp_buf, "\r\n\r\n");
+    size_t hdr_len = sep ? (size_t)(sep - resp_buf) : strlen(resp_buf);
+    const char *line = resp_buf;
+    while (line < resp_buf + hdr_len) {
+        const char *eol = strstr(line, "\r\n");
+        if (!eol || eol > resp_buf + hdr_len) eol = resp_buf + hdr_len;
+        size_t llen = (size_t)(eol - line);
+        if (llen > 9U && rico_ci_prefix_local(line, "Location:", 9U)) {
+            const char *v = line + 9U;
+            while (v < eol && (*v == ' ' || *v == '\t')) v++;
+            size_t vlen = (size_t)(eol - v);
+            while (vlen > 0 && (v[vlen - 1] == ' ' || v[vlen - 1] == '\t')) vlen--;
+            if (vlen > 0 && vlen < loc_cap) {
+                memcpy(loc_out, v, vlen);
+                loc_out[vlen] = '\0';
+                return true;
+            }
+        }
+        line = eol + 2;
+    }
+    return false;
+}
+
+static void rico_strip_sensitive_headers_for_cross_host(char *hdrs, size_t cap) {
+    char clean[4096];
+    size_t out_n = 0;
+    const char *line = hdrs;
+    while (*line) {
+        const char *eol = strstr(line, "\r\n");
+        size_t llen = eol ? (size_t)(eol - line) : strlen(line);
+        if (llen > 0) {
+            bool drop = (rico_ci_prefix_local(line, "authorization:", 14) ||
+                         rico_ci_prefix_local(line, "cookie:", 7) ||
+                         rico_ci_prefix_local(line, "host:", 5) ||
+                         rico_ci_prefix_local(line, "content-length:", 15));
+            if (!drop && out_n + llen + 2U < sizeof(clean)) {
+                memcpy(clean + out_n, line, llen);
+                out_n += llen;
+                clean[out_n++] = '\r';
+                clean[out_n++] = '\n';
+            }
+        }
+        if (!eol) break;
+        line = eol + 2;
+    }
+    clean[out_n] = '\0';
+    snprintf(hdrs, cap, "%s", clean);
+}
+
+int rico_probe_http_exchange_opts(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    size_t req_len,
+    const rico_http_exchange_opts_t *opts,
+    uint32_t timeout_sec,
+    rico_probe_http_response_t *out_resp)
+{
+    if (!out_resp || !http_req || req_len == 0) return RICO_PROBE_ERR_INVALID;
+    rico_http_exchange_opts_t cfg;
+    if (opts) {
+        cfg = *opts;
+    } else {
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.decode_chunked = true;
+        cfg.decode_gzip = true;
+    }
+    if (cfg.max_redirects == 0) cfg.max_redirects = 5U;
+    if (cfg.max_redirects > 10U) cfg.max_redirects = 10U;
+
+    char cur_host[256];
+    snprintf(cur_host, sizeof(cur_host), "%s", (target_host && target_host[0]) ? target_host : "127.0.0.1");
+    int cur_port = target_port > 0 ? target_port : (cfg.force_tls ? 443 : 80);
+    bool cur_tls = cfg.force_tls || (cur_port == 443 || cur_port == 8443);
+
+    char method[32] = {0};
+    char path[1024] = {0};
+    char hdrs[4096] = {0};
+    const char *body_ptr = NULL;
+    size_t body_len = 0;
+    if (!rico_parse_raw_http1_req(http_req, req_len, method, sizeof(method), path, sizeof(path), hdrs, sizeof(hdrs), &body_ptr, &body_len)) {
+        return RICO_PROBE_ERR_INVALID;
+    }
+
+    char body_copy[8192];
+    if (body_ptr && body_len > 0) {
+        if (body_len >= sizeof(body_copy)) return RICO_PROBE_ERR_INVALID;
+        memcpy(body_copy, body_ptr, body_len);
+        body_copy[body_len] = '\0';
+    } else {
+        body_copy[0] = '\0';
+        body_len = 0;
+    }
+
+    int prev_in = s_in_opts_exchange;
+    s_in_opts_exchange = 1;
+
+    int rc = RICO_PROBE_ERR_FAILED;
+    for (uint8_t hop = 0; hop <= cfg.max_redirects; hop++) {
+        if (cfg.enable_http2 || cfg.force_h2c) {
+            rc = rico_probe_http2_exchange(cur_host, cur_port, method, path, hdrs,
+                                           body_len > 0 ? body_copy : NULL, body_len,
+                                           cur_tls && !cfg.force_h2c, timeout_sec, out_resp);
+        } else {
+            char hop_req[12288];
+            char extra_only[4096];
+            size_t eo = 0;
+            const char *hl = hdrs;
+            while (*hl) {
+                const char *eol = strstr(hl, "\r\n");
+                size_t llen = eol ? (size_t)(eol - hl) : strlen(hl);
+                if (llen > 0 &&
+                    !rico_ci_prefix_local(hl, "host:", 5) &&
+                    !rico_ci_prefix_local(hl, "connection:", 11) &&
+                    !rico_ci_prefix_local(hl, "content-length:", 15)) {
+                    if (eo + llen + 2U < sizeof(extra_only)) {
+                        memcpy(extra_only + eo, hl, llen);
+                        eo += llen;
+                        extra_only[eo++] = '\r';
+                        extra_only[eo++] = '\n';
+                    }
+                }
+                if (!eol) break;
+                hl = eol + 2;
+            }
+            extra_only[eo] = '\0';
+
+            char host_line[300];
+            if ((cur_tls && cur_port == 443) || (!cur_tls && cur_port == 80)) {
+                snprintf(host_line, sizeof(host_line), "%s", cur_host);
+            } else {
+                snprintf(host_line, sizeof(host_line), "%s:%d", cur_host, cur_port);
+            }
+            int hn = 0;
+            if (body_len > 0) {
+                hn = snprintf(hop_req, sizeof(hop_req),
+                              "%s %s HTTP/1.1\r\nHost: %s\r\n%sContent-Length: %zu\r\nConnection: close\r\n\r\n",
+                              method, path, host_line, extra_only, body_len);
+            } else {
+                hn = snprintf(hop_req, sizeof(hop_req),
+                              "%s %s HTTP/1.1\r\nHost: %s\r\n%sConnection: close\r\n\r\n",
+                              method, path, host_line, extra_only);
+            }
+            if (hn <= 0 || (size_t)hn + body_len >= sizeof(hop_req)) {
+                rc = RICO_PROBE_ERR_INVALID;
+                break;
+            }
+            if (body_len > 0) memcpy(hop_req + hn, body_copy, body_len);
+            size_t tot_hop = (size_t)hn + body_len;
+
+            int prev_tls = s_force_tls_exchange;
+            int prev_bind = s_suppress_http_binding;
+            int prev_auth = s_suppress_auto_auth;
+            if (cur_tls) s_force_tls_exchange = 1;
+            if (cfg.suppress_auto_bind_and_auth) {
+                s_suppress_http_binding = 1;
+                s_suppress_auto_auth = 1;
+            }
+            rc = rico_probe_http_exchange_len(cur_host, cur_port, hop_req, tot_hop, timeout_sec, out_resp);
+            s_force_tls_exchange = prev_tls;
+            s_suppress_http_binding = prev_bind;
+            s_suppress_auto_auth = prev_auth;
+        }
+
+        if (rc != RICO_PROBE_OK || !cfg.follow_redirects || hop == cfg.max_redirects) {
+            break;
+        }
+        int st = out_resp->http_status;
+        if (st != 301 && st != 302 && st != 303 && st != 307 && st != 308) {
+            break;
+        }
+        char loc[1024];
+        if (!rico_extract_location_header(out_resp->resp_buf, loc, sizeof(loc)) || !rico_http_token_is_safe(loc)) {
+            break;
+        }
+        if (st == 301 || st == 302 || st == 303) {
+            if (strcmp(method, "GET") != 0 && strcmp(method, "HEAD") != 0) {
+                snprintf(method, sizeof(method), "GET");
+                body_copy[0] = '\0';
+                body_len = 0;
+            }
+        }
+        if (strncmp(loc, "http://", 7) == 0 || strncmp(loc, "https://", 8) == 0) {
+            bool new_tls = (strncmp(loc, "https://", 8) == 0);
+            const char *hp = loc + (new_tls ? 8 : 7);
+            const char *slash = strchr(hp, '/');
+            size_t hplen = slash ? (size_t)(slash - hp) : strlen(hp);
+            if (hplen == 0 || hplen >= 256U) break;
+            char hostport[256];
+            memcpy(hostport, hp, hplen);
+            hostport[hplen] = '\0';
+            char new_host[256] = {0};
+            int new_port = new_tls ? 443 : 80;
+            char *col = strrchr(hostport, ':');
+            if (col && strchr(hostport, ']') == NULL) {
+                *col = '\0';
+                new_port = atoi(col + 1);
+                if (new_port <= 0 || new_port > 65535 || new_port == 5432) break;
+            }
+            snprintf(new_host, sizeof(new_host), "%s", hostport);
+            bool cross_host = (!rico_ci_eq_local(new_host, cur_host) || new_port != cur_port || new_tls != cur_tls);
+            if (cross_host) {
+                if (!cfg.allow_cross_host_redirect) break;
+                rico_strip_sensitive_headers_for_cross_host(hdrs, sizeof(hdrs));
+            }
+            snprintf(cur_host, sizeof(cur_host), "%s", new_host);
+            cur_port = new_port;
+            cur_tls = new_tls;
+            snprintf(path, sizeof(path), "%s", slash ? slash : "/");
+        } else if (loc[0] == '/') {
+            snprintf(path, sizeof(path), "%s", loc);
+        } else {
+            size_t llen = strlen(loc);
+            if (llen > sizeof(path) - 2U) llen = sizeof(path) - 2U;
+            path[0] = '/';
+            memcpy(path + 1, loc, llen);
+            path[1U + llen] = '\0';
+        }
+    }
+
+    s_in_opts_exchange = prev_in;
+    return rc;
 }
 
 int rico_probe_h2_security_audit(
@@ -5097,9 +5815,9 @@ int rico_probe_h2_security_audit(
         int w;
 #if !defined(_WIN32)
         w = (is_tls && tls.ssl) ? tls.fn_write(tls.ssl, wire + sent, (int)(wpos - sent))
-                                 : (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), 0);
+                                 : (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), RICO_SEND_FLAGS);
 #else
-        w = (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), 0);
+        w = (int)send(sock, (const char *)(wire + sent), (int)(wpos - sent), RICO_SEND_FLAGS);
 #endif
         if (w <= 0) break;
         sent += (size_t)w;

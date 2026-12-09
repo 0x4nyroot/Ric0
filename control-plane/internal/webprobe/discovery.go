@@ -2,7 +2,6 @@ package webprobe
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -57,6 +56,8 @@ type DiscoveryOptions struct {
 	TargetHost   string                                                            `json:"target_host"`
 	TargetPort   int                                                               `json:"target_port"`
 	UseTLS       bool                                                              `json:"use_tls"`
+	StrictTLS    bool                                                              `json:"strict_tls,omitempty"`
+	CACertPEM    string                                                            `json:"ca_cert_pem,omitempty"`
 	OpenAPIPath  string                                                            `json:"openapi_path,omitempty"`
 	AuthToken    string                                                            `json:"auth_token,omitempty"`
 	AuthHeader   string                                                            `json:"auth_header,omitempty"`
@@ -119,29 +120,17 @@ func ValidateDiscoveryOptions(opts *DiscoveryOptions) error {
 	return nil
 }
 
-func newDiscoveryHTTPClient(opts DiscoveryOptions) *http.Client {
-	dialFn := opts.DialContext
-	if dialFn == nil {
-		dialFn = (&net.Dialer{
-			Timeout: time.Duration(opts.TimeoutSec) * time.Second,
-		}).DialContext
-	}
-	// #nosec G402 - discovery intentionally inspects self-signed / staging certs
-	tlsCfg := &tls.Config{
-		ServerName:         opts.TargetHost,
-		InsecureSkipVerify: true,
-	}
-	tr := &http.Transport{
-		DialContext:     dialFn,
-		TLSClientConfig: tlsCfg,
-	}
-	return &http.Client{
-		Timeout:   time.Duration(opts.TimeoutSec) * time.Second,
-		Transport: tr,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
+func newDiscoveryHTTPClient(opts DiscoveryOptions) (*http.Client, error) {
+	return NewWebProbeHTTPClientWithTLS(
+		time.Duration(opts.TimeoutSec)*time.Second,
+		true,
+		opts.DialContext,
+		&TLSClientOptions{
+			ServerName: opts.TargetHost,
+			StrictTLS:  opts.StrictTLS,
+			CACertPEM:  opts.CACertPEM,
 		},
-	}
+	)
 }
 
 func fetchDiscoveryPath(ctx context.Context, client *http.Client, opts DiscoveryOptions, reqPath string) (int, http.Header, []byte, error) {
@@ -472,7 +461,10 @@ func DiscoverTargetEndpoints(ctx context.Context, opts DiscoveryOptions) (map[st
 	if err := ValidateDiscoveryOptions(&opts); err != nil {
 		return nil, nil, err
 	}
-	client := newDiscoveryHTTPClient(opts)
+	client, err := newDiscoveryHTTPClient(opts)
+	if err != nil {
+		return nil, nil, err
+	}
 	defer func() {
 		if tr, ok := client.Transport.(*http.Transport); ok && tr != nil {
 			tr.CloseIdleConnections()

@@ -86,9 +86,9 @@ static int probe_appsec_113_session_race_condition_execute(rico_probe_ctx_t *ctx
     if (ex_rc == RICO_PROBE_OK && total_resp > 0) {
         http_status = bres.last_status;
         if (http_status == 404 || strcmp(bres.verdict, "ENDPOINT_NOT_FOUND_404") == 0) {
-            verdict = "ENDPOINT_NOT_FOUND_404";
+            verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
         } else if (http_status == 429 || strcmp(bres.verdict, "RATE_LIMITED_429") == 0) {
-            verdict = "RATE_LIMITED_429";
+            verdict = RICO_VERDICT_RATE_LIMITED_429;
         } else if (http_status == 422 || strcmp(bres.verdict, "INVALID_ID_FORMAT_REJECTED_422") == 0) {
             verdict = "INVALID_ID_FORMAT_REJECTED_422";
         } else if (bres.count_2xx >= 2) {
@@ -105,10 +105,10 @@ static int probe_appsec_113_session_race_condition_execute(rico_probe_ctx_t *ctx
         http_status = 0;
     }
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-113-session_race_condition\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-113-session_race_condition\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Session Limit Concurrency and Race Condition Canary evaluated: %s", verdict);

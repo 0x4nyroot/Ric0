@@ -17,7 +17,7 @@
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static const char *probe_appsec_226_http_backtick_host_header_routing_ci_str(const char *haystack, const char *needle) {
     if (!haystack || !needle) return NULL;
@@ -57,6 +57,16 @@ static int probe_appsec_226_http_backtick_host_header_routing_execute(rico_probe
         if (p > 0 && p <= 65535) target_port = (int)p;
         int64_t t = rico_probe_param_get_int(ctx->params_json, "timeout_sec", 5);
         if (t > 0 && t <= 30) timeout_sec = (int)t;
+    }
+
+    if (target_port == 5432) {
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-226-http_backtick_host_header_routing\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 target_host);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
     }
 
     if (rico_probe_resolve_http_path(ctx->params_json, "/", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
@@ -104,9 +114,9 @@ static int probe_appsec_226_http_backtick_host_header_routing_execute(rico_probe
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {
-        verdict = "ENDPOINT_NOT_FOUND_404";
+        verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
     } else if (resp.http_status == 429) {
-        verdict = "RATE_LIMITED_429";
+        verdict = RICO_VERDICT_RATE_LIMITED_429;
     } else if (resp.http_status == 422) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (resp.http_status == 400 || resp.http_status == 403 || resp.http_status == 405 ||
@@ -123,10 +133,10 @@ static int probe_appsec_226_http_backtick_host_header_routing_execute(rico_probe
     char escaped_path[512];
     rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-226-http_backtick_host_header_routing\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-226-http_backtick_host_header_routing\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "%s evaluated: %s", "Malformed Backtick & Trailing-Dot Host Header Parser Check", verdict);

@@ -103,7 +103,7 @@ static int probe_ad_055_ad_tier0_logon_restriction_gpo_execute(rico_probe_ctx_t 
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"tier0_logon_restriction_missing\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"tier0_logon_restriction_missing\":true") || rico_v4_body_contains_any_ci(resp.resp_buf, (const char *const[]){ "cpassword=", "Groups.xml", "SYSVOL", "gPCFileSysPath" }, 4U))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.98;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

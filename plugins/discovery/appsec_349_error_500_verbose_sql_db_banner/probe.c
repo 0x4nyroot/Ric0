@@ -17,7 +17,7 @@
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static const char *probe_appsec_349_error_500_verbose_sql_db_banner_ci_str(const char *haystack, const char *needle) {
     if (!haystack || !needle) return NULL;
@@ -33,6 +33,7 @@ static const char *probe_appsec_349_error_500_verbose_sql_db_banner_ci_str(const
     }
     return NULL;
 }
+
 
 static int probe_appsec_349_error_500_verbose_sql_db_banner_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -57,6 +58,16 @@ static int probe_appsec_349_error_500_verbose_sql_db_banner_execute(rico_probe_c
         if (p > 0 && p <= 65535) target_port = (int)p;
         int64_t t = rico_probe_param_get_int(ctx->params_json, "timeout_sec", 5);
         if (t > 0 && t <= 30) timeout_sec = (int)t;
+    }
+
+    if (target_port == 5432) {
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-349-error_500_verbose_sql_db_banner\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 target_host);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
     }
 
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/items", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
@@ -113,13 +124,13 @@ static int probe_appsec_349_error_500_verbose_sql_db_banner_execute(rico_probe_c
     uint64_t elapsed_ms = (t_end >= t_start) ? (t_end - t_start) : 0;
     (void)elapsed_ms;
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_349_error_500_verbose_sql_db_banner_ci_str(resp_body, "at Object.") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_349_error_500_verbose_sql_db_banner_ci_str(resp_body, "SQLSTATE") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_349_error_500_verbose_sql_db_banner_ci_str(resp_body, "SQLSTATE") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "SQLSTATE" }, 1U, (const char *const[]){ "SQLSTATE", "SQLSTATE[", "pg_query", "Syntax error in SQL", "sqlite3.OperationalError", "You have an error in your SQL" }, 6U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {
-        verdict = "ENDPOINT_NOT_FOUND_404";
+        verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
     } else if (resp.http_status == 429) {
-        verdict = "RATE_LIMITED_429";
+        verdict = RICO_VERDICT_RATE_LIMITED_429;
     } else if (resp.http_status == 422) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (resp.http_status == 400 || resp.http_status == 403 || resp.http_status == 405 ||
@@ -127,9 +138,11 @@ static int probe_appsec_349_error_500_verbose_sql_db_banner_execute(rico_probe_c
         verdict = "WAF_OR_PARSER_BLOCKED";
     } else if (is_echo_mirror) {
         verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_LEAK";
-    } else if (has_m1 || has_m2) {
+    } else if ((has_m1 || has_m2) &&
+               rico_v4_confirm_baseline_absent(target_host, target_port, (uint32_t)timeout_sec, target_path, "at Object.", "SQLSTATE", resp.http_status)) {
         verdict = "ERROR_OR_INJECTION_SIGNATURE_LEAKED";
-    } else if (resp.http_status >= 500) {
+    } else if (resp.http_status >= 500 &&
+               rico_v4_confirm_baseline_absent(target_host, target_port, (uint32_t)timeout_sec, target_path, "", "", resp.http_status)) {
         verdict = "BACKEND_5XX_UNHANDLED_EXCEPTION";
     } else {
         verdict = "INPUT_SANITIZED_NO_LEAK";
@@ -138,10 +151,10 @@ static int probe_appsec_349_error_500_verbose_sql_db_banner_execute(rico_probe_c
     char escaped_path[512];
     rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-349-error_500_verbose_sql_db_banner\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-349-error_500_verbose_sql_db_banner\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "%s evaluated: %s", "Malformed Content-Type & Invalid Cast Error Stack-Trace Exposure Audit", verdict);

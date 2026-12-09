@@ -1056,6 +1056,15 @@ func BuiltinTools() []RegisteredTool {
 							Type:        "string",
 							Description: "Entry path to audit (default: /)",
 						},
+						"allowed_hosts": {
+							Type:        "array",
+							Description: "Optional additional in-scope hostnames permitted by the CDP Fetch network scope lock",
+							Items:       &PropertyDef{Type: "string"},
+						},
+						"use_headless": {
+							Type:        "boolean",
+							Description: "Enable Headless Chrome CDP runtime inspection with fail-closed network scope lock (default: true)",
+						},
 						"auth_token": {
 							Type:        "string",
 							Description: "Optional Bearer token",
@@ -1116,13 +1125,15 @@ func BuiltinTools() []RegisteredTool {
 						"target_port":     {Type: "integer", Description: "Target TCP port (port 5432 prohibited)"},
 						"use_tls":         {Type: "boolean", Description: "Use HTTPS/TLS (HTTP/2 enabled by default)"},
 						"enable_http2":    {Type: "boolean", Description: "Enable HTTP/2 negotiation (default true)"},
-						"profiles":        {Type: "array", Items: &PropertyDef{Type: "object"}, Description: "List of AuthProfile objects (anonymous, tenant_a_member, tenant_a_admin, tenant_b_member, etc.)"},
+						"profiles":        {Type: "array", Items: &PropertyDef{Type: "object"}, Description: "List of AuthProfile objects (auth_token or auth_type+secret_value, role/role_label, tenant_id/tenant_label) or stored profile name references"},
+						"profile_names":   {Type: "array", Items: &PropertyDef{Type: "string"}, Description: "Optional stored encrypted AuthProfile names (from rico_auth_profile_manage) to hydrate automatically"},
+						"workspace_id":    {Type: "string", Description: "Optional workspace UUID for stored AuthProfile lookup"},
 						"targets":         {Type: "array", Items: &PropertyDef{Type: "object"}, Description: "List of AuthzDiffTarget endpoints with owner_profile, canary_tokens, allowed_roles, and optional mutating_header_overrides"},
 						"timeout_seconds": {Type: "integer", Description: "Per-request timeout in seconds"},
 						"scope_token":     {Type: "string", Description: "Signed Ed25519 scope authorization token"},
 						"zone":            {Type: "string", Description: "Optional regional zone"},
 					},
-					Required: []string{"target_host", "profiles", "targets"},
+					Required: []string{"target_host", "targets"},
 				},
 			},
 			Handler: handleSaaSAuthzDiff,
@@ -1138,7 +1149,9 @@ func BuiltinTools() []RegisteredTool {
 						"target_port":          {Type: "integer", Description: "Target TCP port (port 5432 prohibited)"},
 						"use_tls":              {Type: "boolean", Description: "Use HTTPS/TLS"},
 						"openapi_path":         {Type: "string", Description: "Optional OpenAPI/Swagger path for automatic CRUD planning when plans is omitted"},
-						"profiles":             {Type: "array", Items: &PropertyDef{Type: "object"}, Description: "List of AuthProfile objects"},
+						"profiles":             {Type: "array", Items: &PropertyDef{Type: "object"}, Description: "List of AuthProfile objects or stored profile name references"},
+						"profile_names":        {Type: "array", Items: &PropertyDef{Type: "string"}, Description: "Optional stored encrypted AuthProfile names to hydrate automatically"},
+						"workspace_id":         {Type: "string", Description: "Optional workspace UUID for stored AuthProfile lookup"},
 						"owner_profile":        {Type: "string", Description: "Profile name that creates and cleans up test resources"},
 						"cross_tenant_profile": {Type: "string", Description: "Foreign tenant profile name tested for unauthorized access"},
 						"plans":                {Type: "array", Items: &PropertyDef{Type: "object"}, Description: "Optional explicit CRUDResourcePlan list"},
@@ -1694,6 +1707,9 @@ func BuiltinTools() []RegisteredTool {
 	tools = append(tools, saasExtTools()...)
 	tools = append(tools, webAPIExtTools()...)
 	tools = append(tools, continuousOpsTools()...)
+	tools = append(tools, pentestPhase1Tools()...)
+	tools = append(tools, pentestPhase2Tools()...)
+	tools = append(tools, reportingSDLCTools()...)
 	return withDefaultToolAnnotations(tools)
 }
 

@@ -76,7 +76,7 @@ static int probe_weblogic_049_api_version_shadow_deprecation_execute(rico_probe_
         rico_probe_param_get_str(ctx->params_json, "auth_token", sess.auth_bearer, sizeof(sess.auth_bearer), "");
         char cookie_in[256] = {0};
         if (rico_probe_param_get_str(ctx->params_json, "cookie", cookie_in, sizeof(cookie_in), "") == RICO_PROBE_OK && cookie_in[0] != '\0') {
-            (void)rico_session_set_cookie(&sess, "rico_session", cookie_in);
+            (void)rico_session_set_cookie_header(&sess, cookie_in);
         }
     }
 
@@ -104,8 +104,9 @@ static int probe_weblogic_049_api_version_shadow_deprecation_execute(rico_probe_
                                      strstr(bptr, "\"username\"") != NULL || strstr(bptr, "[{") != NULL));
             bool semantic_gap = (http_status >= 200 && http_status < 300 && !rico_v4_body_is_rejection(resp.resp_buf) &&
                                  undeprecated && exposes_records);
+            static const char *const k_real_markers[] = { "\"id\"", "\"items\"", "\"users\"", "\"version\"", "\"data\"" };
             if (http_status >= 200 && http_status < 300 &&
-                (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"shadow_api_v0_exposed\":true") || semantic_gap)) {
+                ((rico_v4_has_acceptance_indicator(resp.resp_buf, "\"shadow_api_v0_exposed\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && !rico_v4_is_echo_mirror(resp.resp_buf) && rico_v4_body_contains_any_ci(resp.resp_buf, k_real_markers, 5U) && (!rico_v4_has_header_ci(resp.resp_buf, "Deprecation") && !rico_v4_is_html_shell(resp.resp_buf)))) || semantic_gap)) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                 confidence_score = 0.99;
             } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 409 || http_status == 410) {

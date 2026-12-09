@@ -17,7 +17,7 @@
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static const char *probe_appsec_233_cookie_prefix_secure_http_downgrade_ci_str(const char *haystack, const char *needle) {
     if (!haystack || !needle) return NULL;
@@ -33,6 +33,7 @@ static const char *probe_appsec_233_cookie_prefix_secure_http_downgrade_ci_str(c
     }
     return NULL;
 }
+
 
 static int probe_appsec_233_cookie_prefix_secure_http_downgrade_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -57,6 +58,16 @@ static int probe_appsec_233_cookie_prefix_secure_http_downgrade_execute(rico_pro
         if (p > 0 && p <= 65535) target_port = (int)p;
         int64_t t = rico_probe_param_get_int(ctx->params_json, "timeout_sec", 5);
         if (t > 0 && t <= 30) timeout_sec = (int)t;
+    }
+
+    if (target_port == 5432) {
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-233-cookie_prefix_secure_http_downgrade\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 target_host);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
     }
 
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/auth/me", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
@@ -102,14 +113,14 @@ static int probe_appsec_233_cookie_prefix_secure_http_downgrade_execute(rico_pro
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_233_cookie_prefix_secure_http_downgrade_ci_str(resp_body, "session_valid") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_233_cookie_prefix_secure_http_downgrade_ci_str(resp_body, "logged_in") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_233_cookie_prefix_secure_http_downgrade_ci_str(resp_body, "logged_in") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "session_valid", "logged_in" }, 2U, (const char *const[]){ "logged_in" }, 1U));
     bool has_err_word = (resp_body[0] != '\0' && (probe_appsec_233_cookie_prefix_secure_http_downgrade_ci_str(resp_body, "\"error\"") != NULL || probe_appsec_233_cookie_prefix_secure_http_downgrade_ci_str(resp_body, "unauthorized") != NULL || probe_appsec_233_cookie_prefix_secure_http_downgrade_ci_str(resp_body, "AccessDenied") != NULL || probe_appsec_233_cookie_prefix_secure_http_downgrade_ci_str(resp_body, "forbidden") != NULL));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {
-        verdict = "ENDPOINT_NOT_FOUND_404";
+        verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
     } else if (resp.http_status == 429) {
-        verdict = "RATE_LIMITED_429";
+        verdict = RICO_VERDICT_RATE_LIMITED_429;
     } else if (resp.http_status == 422) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (resp.http_status == 400 || resp.http_status == 401 || resp.http_status == 403 ||
@@ -120,9 +131,11 @@ static int probe_appsec_233_cookie_prefix_secure_http_downgrade_execute(rico_pro
         verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_AUTH_CONTEXT";
     } else if (has_err_word && !has_m1) {
         verdict = "APPLICATION_ERROR_REJECTED";
-    } else if (resp.http_status >= 500) {
+    } else if (resp.http_status >= 500 &&
+               rico_v4_confirm_baseline_absent(target_host, target_port, (uint32_t)timeout_sec, target_path, "", "", resp.http_status)) {
         verdict = "BACKEND_5XX_HANDLER_ERROR";
-    } else if (has_m1 || has_m2) {
+    } else if ((has_m1 || has_m2) &&
+               rico_v4_confirm_baseline_absent(target_host, target_port, (uint32_t)timeout_sec, target_path, "session_valid", "logged_in", resp.http_status)) {
         verdict = "CONTROL_BYPASS_ACCEPTED";
     } else {
         verdict = "NO_SENSITIVE_DATA_RETURNED";
@@ -131,10 +144,10 @@ static int probe_appsec_233_cookie_prefix_secure_http_downgrade_execute(rico_pro
     char escaped_path[512];
     rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-233-cookie_prefix_secure_http_downgrade\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-233-cookie_prefix_secure_http_downgrade\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "%s evaluated: %s", "__Secure- / __Host- Cookie Prefix Enforcement Over Plain HTTP", verdict);

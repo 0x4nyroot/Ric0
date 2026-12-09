@@ -12,7 +12,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_360_http2_grpc_alpn_frame_audit_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -39,6 +39,16 @@ static int probe_appsec_360_http2_grpc_alpn_frame_audit_execute(rico_probe_ctx_t
         if (t > 0 && t <= 30) timeout_sec = (int)t;
     }
 
+    if (target_port == 5432) {
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-360-http2_grpc_alpn_frame_audit\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 target_host);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
+    }
+
     if (rico_probe_resolve_http_path(ctx->params_json, "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo",
                                      target_path, sizeof(target_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid or unsafe target_path / api_prefix parameter rejected fail-closed");
@@ -60,9 +70,9 @@ static int probe_appsec_360_http2_grpc_alpn_frame_audit_execute(rico_probe_ctx_t
     if (rc != RICO_PROBE_OK || !h2.connected) {
         verdict = "TARGET_UNREACHABLE";
     } else if (h2.http_status == 404) {
-        verdict = "ENDPOINT_NOT_FOUND_404";
+        verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
     } else if (h2.http_status == 429) {
-        verdict = "RATE_LIMITED_429";
+        verdict = RICO_VERDICT_RATE_LIMITED_429;
     } else if (h2.http_status == 422) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (h2.http_status == 401 || h2.http_status == 403 || h2.grpc_status == 7 || h2.grpc_status == 16) {
@@ -88,14 +98,14 @@ static int probe_appsec_360_http2_grpc_alpn_frame_audit_execute(rico_probe_ctx_t
              "\"alpn_negotiated\":\"%s\",\"tls_established\":%s,"
              "\"response_headers_ok\":%s,\"h2_settings_acked\":%s,\"goaway_received\":%s,"
              "\"data_len\":%zu,\"verdict\":\"%s\","
-             "\"probe_id\":\"plugin-appsec-360-http2_grpc_alpn_frame_audit\",\"status\":\"EVALUATED\"}",
+             "\"probe_id\":\"plugin-appsec-360-http2_grpc_alpn_frame_audit\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
              target_host, target_port, esc_path,
              h2.http_status, h2.grpc_status, esc_msg,
              h2.alpn_negotiated, h2.tls_established ? "true" : "false",
              h2.response_headers_ok ? "true" : "false",
              h2.h2_settings_acked ? "true" : "false",
              h2.goaway_received ? "true" : "false",
-             h2.data_len, verdict);
+             h2.data_len, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message),

@@ -76,7 +76,7 @@ static int probe_weblogic_027_logout_server_side_revocation_execute(rico_probe_c
         rico_probe_param_get_str(ctx->params_json, "auth_token", sess.auth_bearer, sizeof(sess.auth_bearer), "");
         char cookie_in[256] = {0};
         if (rico_probe_param_get_str(ctx->params_json, "cookie", cookie_in, sizeof(cookie_in), "") == RICO_PROBE_OK && cookie_in[0] != '\0') {
-            (void)rico_session_set_cookie(&sess, "rico_session", cookie_in);
+            (void)rico_session_set_cookie_header(&sess, cookie_in);
         }
     }
 
@@ -98,10 +98,11 @@ static int probe_weblogic_027_logout_server_side_revocation_execute(rico_probe_c
     if (ctx->params_json && ctx->params_json[0] != '\0') {
         (void)rico_probe_param_get_str(ctx->params_json, "verify_path", verify_path, sizeof(verify_path), "");
     }
+    static const char *const k_real_markers[] = { "\"authenticated\":true", "\"email\"", "\"user_id\"", "\"username\"", "\"session\"" };
     if (src == RICO_PROBE_OK && resp.connection_success &&
         resp.http_status >= 200 && resp.http_status < 300 &&
         !rico_v4_body_is_rejection(resp.resp_buf) &&
-        !rico_v4_has_acceptance_indicator(resp.resp_buf, "\"post_logout_token_accepted\":true") &&
+        !(rico_v4_has_acceptance_indicator(resp.resp_buf, "\"post_logout_token_accepted\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && !rico_v4_is_echo_mirror(resp.resp_buf) && rico_v4_body_contains_any_ci(resp.resp_buf, k_real_markers, 5U))) &&
         (verify_path[0] != '\0' || saved_bearer[0] != '\0')) {
         const char *chk_path = (verify_path[0] != '\0') ? verify_path : "/api/v1/auth/me";
         rico_http_session_t old_sess;

@@ -181,6 +181,25 @@ func TestExecuteSaaSPostureAudit_SecureVsMisconfigured(t *testing.T) {
 	if badRep.OverallVerdict != "CONTROL_GAP_CONFIRMED" || badRep.FindingsCount != 4 {
 		t.Fatalf("expected 4 posture findings, got %+v", badRep)
 	}
+
+	// 3. Fail-closed 429/404 rate-limit guard: must NOT report CONTROL_GAP_CONFIRMED on 429 or 404.
+	rlSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":"rate limit exceeded"}`))
+	}))
+	defer rlSrv.Close()
+	rlHost, rlPort := parseHostPortFromURL(t, rlSrv.URL)
+	rlRep, err := ExecuteSaaSPostureAudit(context.Background(), SaaSPostureOptions{
+		TargetHost:      rlHost,
+		TargetPort:      rlPort,
+		HealthOrAppPath: "/api/adoptions",
+	})
+	if err != nil {
+		t.Fatalf("ExecuteSaaSPostureAudit 429: %v", err)
+	}
+	if rlRep.FindingsCount != 0 || rlRep.Checks[0].Verdict != "INCONCLUSIVE_RATE_LIMITED_429" {
+		t.Fatalf("expected fail-closed INCONCLUSIVE_RATE_LIMITED_429 with 0 findings on 429, got %+v", rlRep)
+	}
 }
 
 func TestBuildSaaSComplianceReport_CIGatePassBlockAndMarkdown(t *testing.T) {

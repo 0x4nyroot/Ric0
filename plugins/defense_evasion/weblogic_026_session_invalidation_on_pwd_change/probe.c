@@ -76,7 +76,7 @@ static int probe_weblogic_026_session_invalidation_on_pwd_change_execute(rico_pr
         rico_probe_param_get_str(ctx->params_json, "auth_token", sess.auth_bearer, sizeof(sess.auth_bearer), "");
         char cookie_in[256] = {0};
         if (rico_probe_param_get_str(ctx->params_json, "cookie", cookie_in, sizeof(cookie_in), "") == RICO_PROBE_OK && cookie_in[0] != '\0') {
-            (void)rico_session_set_cookie(&sess, "rico_session", cookie_in);
+            (void)rico_session_set_cookie_header(&sess, cookie_in);
         }
     }
 
@@ -101,7 +101,7 @@ static int probe_weblogic_026_session_invalidation_on_pwd_change_execute(rico_pr
     if (src == RICO_PROBE_OK && resp.connection_success &&
         resp.http_status >= 200 && resp.http_status < 300 &&
         !rico_v4_body_is_rejection(resp.resp_buf) &&
-        !rico_v4_has_acceptance_indicator(resp.resp_buf, "\"stale_session_still_valid\":true") &&
+        !(rico_v4_has_acceptance_indicator(resp.resp_buf, "\"stale_session_still_valid\":true") || rico_v4_body_contains_any_ci(resp.resp_buf, (const char *const[]){ "\"session_valid\":true", "\"authenticated\":true", "\"user_id\":" }, 3U)) &&
         (verify_path[0] != '\0' || saved_bearer[0] != '\0')) {
         const char *chk_path = (verify_path[0] != '\0') ? verify_path : "/api/v1/auth/me";
         rico_http_session_t old_sess;
@@ -130,12 +130,8 @@ static int probe_weblogic_026_session_invalidation_on_pwd_change_execute(rico_pr
     rico_probe_secure_zero(verify_path, sizeof(verify_path));
 
     /* Step 2: Mandatory LIFO canary rollback for controlled_canary_rollback tier */
-    if (src == RICO_PROBE_OK && resp.connection_success) {
-        rico_probe_http_response_t rb_resp;
-        memset(&rb_resp, 0, sizeof(rb_resp));
-        (void)rico_session_request(&sess, "POST", target_path, "Content-Type: application/json\r\nX-Rico-Canary-Rollback: true\r\n",
-                                   "{\"canary_id\":\"rico-canary-026\",\"rollback\":true}", 47, &rb_resp);
-        rico_probe_secure_zero(&rb_resp, sizeof(rb_resp));
+    if (resp.connection_success) {
+        (void)rico_session_rollback_canary(&sess, target_path, &resp, "rico-canary-026");
     }
     rico_session_clear(&sess);
 
@@ -148,7 +144,7 @@ static int probe_weblogic_026_session_invalidation_on_pwd_change_execute(rico_pr
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_BLOCKED_BY_DEFENSE);
                 confidence_score = 0.99;
             } else if (http_status >= 200 && http_status < 300 &&
-                       (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"stale_session_still_valid\":true") ||
+                       ((rico_v4_has_acceptance_indicator(resp.resp_buf, "\"stale_session_still_valid\":true") || rico_v4_body_contains_any_ci(resp.resp_buf, (const char *const[]){ "\"session_valid\":true", "\"authenticated\":true", "\"user_id\":" }, 3U)) ||
                         stale_session_gap ||
                         rico_v4_json_has_kv_bool(resp.resp_buf, "revoked", false))) {
                 snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);

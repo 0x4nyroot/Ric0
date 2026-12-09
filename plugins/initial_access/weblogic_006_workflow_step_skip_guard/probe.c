@@ -76,7 +76,7 @@ static int probe_weblogic_006_workflow_step_skip_guard_execute(rico_probe_ctx_t 
         rico_probe_param_get_str(ctx->params_json, "auth_token", sess.auth_bearer, sizeof(sess.auth_bearer), "");
         char cookie_in[256] = {0};
         if (rico_probe_param_get_str(ctx->params_json, "cookie", cookie_in, sizeof(cookie_in), "") == RICO_PROBE_OK && cookie_in[0] != '\0') {
-            (void)rico_session_set_cookie(&sess, "rico_session", cookie_in);
+            (void)rico_session_set_cookie_header(&sess, cookie_in);
         }
     }
 
@@ -91,12 +91,8 @@ static int probe_weblogic_006_workflow_step_skip_guard_execute(rico_probe_ctx_t 
     }
 
     /* Step 2: Mandatory LIFO canary rollback for controlled_canary_rollback tier */
-    if (src == RICO_PROBE_OK && resp.connection_success) {
-        rico_probe_http_response_t rb_resp;
-        memset(&rb_resp, 0, sizeof(rb_resp));
-        (void)rico_session_request(&sess, "POST", target_path, "Content-Type: application/json\r\nX-Rico-Canary-Rollback: true\r\n",
-                                   "{\"canary_id\":\"rico-canary-006\",\"rollback\":true}", 47, &rb_resp);
-        rico_probe_secure_zero(&rb_resp, sizeof(rb_resp));
+    if (resp.connection_success) {
+        (void)rico_session_rollback_canary(&sess, target_path, &resp, "rico-canary-006");
     }
     rico_session_clear(&sess);
 

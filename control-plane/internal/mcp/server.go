@@ -409,7 +409,7 @@ func (s *Server) handleInitialize(req Request) ([]byte, error) {
 		},
 		ServerInfo: ServerInfo{
 			Name:    "rric00-mcp-server",
-			Version: "4.0.0",
+			Version: "4.1.2",
 		},
 		Instructions: "Rric00 Native Go MCP Server: Evidence-Driven Security Validation Platform. All tools adhere strictly to GEMINI.md (Port 5099, fail-closed scope, ephemeral pure C runner, zero residue).",
 	}
@@ -834,6 +834,21 @@ var systemDataDirs = []string{
 	"/usr/local/share/ric0",
 }
 
+func isProjectRootDir(dir string) bool {
+	if info, err := os.Stat(filepath.Join(dir, "plugins")); err == nil && info.IsDir() {
+		if _, err := os.Stat(filepath.Join(dir, "Makefile")); err == nil {
+			return true
+		}
+		if pbInfo, err := os.Stat(filepath.Join(dir, "playbooks")); err == nil && pbInfo.IsDir() {
+			return true
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "GEMINI.md")); err == nil {
+		return true
+	}
+	return false
+}
+
 func findProjectRoot() string {
 	if root := os.Getenv("RICO_ROOT"); root != "" {
 		return root
@@ -841,7 +856,7 @@ func findProjectRoot() string {
 
 	if dir, err := os.Getwd(); err == nil {
 		for {
-			if _, err := os.Stat(filepath.Join(dir, "GEMINI.md")); err == nil {
+			if isProjectRootDir(dir) {
 				return dir
 			}
 			parent := filepath.Dir(dir)

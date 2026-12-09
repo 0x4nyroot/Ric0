@@ -348,6 +348,41 @@ int rico_probe_http_exchange_ex(
     rico_probe_http_response_t *out_resp
 );
 
+typedef struct {
+    bool force_tls;
+    bool enable_http2;
+    bool force_h2c;
+    bool follow_redirects;
+    uint8_t max_redirects;
+    bool allow_cross_host_redirect;
+    bool decode_chunked;
+    bool decode_gzip;
+    bool suppress_auto_bind_and_auth;
+} rico_http_exchange_opts_t;
+
+int rico_probe_http_exchange_opts(
+    const char *target_host,
+    int target_port,
+    const char *http_req,
+    size_t req_len,
+    const rico_http_exchange_opts_t *opts,
+    uint32_t timeout_sec,
+    rico_probe_http_response_t *out_resp
+);
+
+int rico_probe_http2_exchange(
+    const char *target_host,
+    int target_port,
+    const char *method,
+    const char *path,
+    const char *extra_headers,
+    const char *body,
+    size_t body_len,
+    bool force_tls,
+    uint32_t timeout_sec,
+    rico_probe_http_response_t *out_resp
+);
+
 int rico_probe_resolve_http_path(
     const char *params_json,
     const char *default_path,
