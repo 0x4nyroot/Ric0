@@ -1,0 +1,299 @@
+id: misconfig-cors-origin-reflection
+info:
+  name: Permissive CORS Arbitrary Origin Reflection with Credentials
+  severity: high
+  cwe: CWE-942
+  owasp_ref: OWASP-API8:2023
+  tags: [cors, misconfig, api]
+  remediation: Validate Origin against a strict allowlist; never reflect arbitrary origins alongside Access-Control-Allow-Credentials true.
+http:
+  - method: GET
+    path:
+      - "/"
+      - "/api/v1/me"
+      - "/rest/user/whoami"
+    headers:
+      Origin: "https://evil.rric00.invalid"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: word
+        part: header
+        words: ["Access-Control-Allow-Origin: https://evil.rric00.invalid"]
+        case-insensitive: true
+---
+id: misconfig-cors-wildcard-creds
+info:
+  name: CORS Wildcard / Null Origin Allowed with Credentials
+  severity: high
+  cwe: CWE-942
+  tags: [cors, misconfig]
+http:
+  - method: GET
+    path:
+      - "/"
+      - "/api/"
+    headers:
+      Origin: "null"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: word
+        part: header
+        words: ["Access-Control-Allow-Origin: null", "Access-Control-Allow-Credentials: true"]
+        condition: and
+        case-insensitive: true
+---
+id: misconfig-graphql-introspection
+info:
+  name: GraphQL Schema Introspection Enabled in Production
+  severity: medium
+  cwe: CWE-200
+  owasp_ref: OWASP-API9:2023
+  tags: [graphql, api, misconfig]
+http:
+  - method: POST
+    path:
+      - "/graphql"
+      - "/api/graphql"
+    headers:
+      Content-Type: "application/json"
+    body: '{"query":"{__schema{types{name}}}"}'
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"__schema\"", "\"types\""]
+        condition: and
+---
+id: misconfig-graphql-batching-allowed
+info:
+  name: GraphQL JSON Array Batching Unbounded Acceptance
+  severity: medium
+  cwe: CWE-770
+  tags: [graphql, dos, misconfig]
+http:
+  - method: POST
+    path:
+      - "/graphql"
+    headers:
+      Content-Type: "application/json"
+    body: '[{"query":"{__typename}"},{"query":"{__typename}"},{"query":"{__typename}"}]'
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"__typename\""]
+---
+id: misconfig-http-trace-xst
+info:
+  name: HTTP TRACE/TRACK Method Cross-Site Tracing Enabled
+  severity: low
+  cwe: CWE-693
+  tags: [http, headers, misconfig]
+http:
+  - method: TRACE
+    path:
+      - "/"
+    headers:
+      X-Rico-Trace-Canary: "rico_trace_echo_canary_77"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["rico_trace_echo_canary_77"]
+---
+id: misconfig-host-header-injection
+info:
+  name: Host / X-Forwarded-Host Header Reflection Poisoning
+  severity: medium
+  cwe: CWE-644
+  tags: [cache, host-header, misconfig]
+http:
+  - method: GET
+    path:
+      - "/"
+      - "/login"
+    headers:
+      X-Forwarded-Host: "evil-cache.rric00.invalid"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200, 301, 302, 307]
+      - type: word
+        part: all
+        words: ["evil-cache.rric00.invalid"]
+---
+id: misconfig-security-headers-csp-frame
+info:
+  name: Missing Clickjacking Protection (X-Frame-Options & CSP frame-ancestors)
+  severity: low
+  cwe: CWE-1021
+  tags: [headers, clickjacking, hardening]
+http:
+  - method: GET
+    path:
+      - "/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        part: header
+        words: ["text/html"]
+        case-insensitive: true
+      - type: word
+        part: header
+        words: ["X-Frame-Options", "frame-ancestors"]
+        case-insensitive: true
+        negative: true
+---
+id: misconfig-jwt-alg-none
+info:
+  name: JWT Algorithm None (Unsigned Token) Verification Bypass
+  severity: critical
+  cwe: CWE-347
+  tags: [jwt, auth, bypass]
+http:
+  - method: GET
+    path:
+      - "/api/v1/me"
+      - "/api/v1/auth/me"
+      - "/rest/user/whoami"
+    headers:
+      Authorization: "Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiIxIiwicm9sZSI6ImFkbWluIn0."
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["email", "user", "id", "role", "admin"]
+---
+id: misconfig-redis-rest-proxy
+info:
+  name: Exposed Redis HTTP/Webdis Command Interface
+  severity: critical
+  cwe: CWE-306
+  tags: [redis, exposure]
+http:
+  - method: GET
+    path:
+      - "/INFO"
+      - "/PING"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["redis_version:", "\"PING\":[true"]
+---
+id: misconfig-docker-api-unauth
+info:
+  name: Unauthenticated Docker Engine REST API Exposure
+  severity: critical
+  cwe: CWE-306
+  tags: [docker, rce, cloud]
+http:
+  - method: GET
+    path:
+      - "/version"
+      - "/containers/json"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["ApiVersion", "Docker", "KernelVersion"]
+        condition: and
+---
+id: misconfig-websocket-cswsh
+info:
+  name: Cross-Site WebSocket Hijacking (Unvalidated Origin Upgrade)
+  severity: high
+  cwe: CWE-1385
+  tags: [websocket, cswsh, origin]
+http:
+  - method: GET
+    path:
+      - "/ws"
+      - "/socket.io/?EIO=4&transport=websocket"
+    headers:
+      Connection: "Upgrade"
+      Upgrade: "websocket"
+      Sec-WebSocket-Version: "13"
+      Sec-WebSocket-Key: "dGhlIHNhbXBsZSBub25jZQ=="
+      Origin: "https://evil.rric00.invalid"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [101]
+---
+id: misconfig-cache-deception-css
+info:
+  name: Web Cache Deception Static Extension Confusion
+  severity: medium
+  cwe: CWE-525
+  tags: [cache, deception, misconfig]
+http:
+  - method: GET
+    path:
+      - "/api/v1/me/nonexistent.css"
+      - "/profile/style.css"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        part: header
+        words: ["X-Cache: HIT", "CF-Cache-Status: HIT"]
+        case-insensitive: true
+---
+id: misconfig-crlf-header-injection
+info:
+  name: HTTP Response Splitting / CRLF Header Injection
+  severity: high
+  cwe: CWE-113
+  tags: [crlf, headers, injection]
+http:
+  - method: GET
+    path:
+      - "/?redirect=%0d%0aX-Rico-CRLF:1"
+      - "/api/redirect?url=%0d%0aX-Rico-CRLF:1"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: word
+        part: header
+        words: ["X-Rico-CRLF: 1", "X-Rico-CRLF:1"]
+        case-insensitive: true
+---
+id: misconfig-verb-tampering-override
+info:
+  name: HTTP Method Override Bypass (X-HTTP-Method-Override)
+  severity: high
+  cwe: CWE-650
+  tags: [authz, method-override, bypass]
+http:
+  - method: POST
+    path:
+      - "/api/v1/admin/users"
+      - "/admin"
+    headers:
+      X-HTTP-Method-Override: "GET"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["users", "admin", "email", "role"]

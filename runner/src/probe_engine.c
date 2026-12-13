@@ -171,6 +171,61 @@ const rico_probe_def_t *probe_engine_find(const char *id_or_technique) {
         }
     }
 
+    /* 5. Known MITRE plugin.yaml <-> probe.c ID alias mapping */
+    static const struct {
+        const char *alias;
+        const char *canonical;
+    } kMitreAliases[] = {
+        {"plugin-mitre-t1070-004-secure-wipe", "plugin-mitre-t1070-004-file-deletion"},
+        {"plugin-mitre-t1070-006-timestomp-canary", "plugin-mitre-t1070-006-timestomping"},
+        {"plugin-mitre-t1112-registry-canary", "plugin-mitre-t1112-modify-registry"},
+        {"plugin-mitre-t1204-002-signature-canary", "plugin-mitre-t1204-002-user-exec-canary"},
+        {"plugin-mitre-t1505-webshell-canary", "plugin-mitre-t1505-webshell-lifecycle"},
+        {"plugin-mitre-t1547-001-registry-run", "plugin-mitre-t1547-001-reg-run-keys"},
+        {"plugin-mitre-t1564-001-hidden-file-canary", "plugin-mitre-t1564-001-hidden-canary"},
+    };
+    for (size_t k = 0; k < sizeof(kMitreAliases) / sizeof(kMitreAliases[0]); k++) {
+        if (strcasecmp(id_or_technique, kMitreAliases[k].alias) == 0) {
+            for (size_t i = 0; i < s_registry_count; i++) {
+                const rico_probe_def_t *probe = s_registry[i];
+                if (probe && probe->plugin_id && strcmp(probe->plugin_id, kMitreAliases[k].canonical) == 0) {
+                    return probe;
+                }
+            }
+        }
+    }
+
+    /* 6. Domain-family numbered alias resolution: plugin-<family>-<NNN>-<variant> -> <family>_<NNN> */
+    static const char *const kFamilies[] = {
+        "appsec", "weblogic", "ad", "cloud", "k8s", "net", "proto", "client", "cicd",
+    };
+    const char *sub = id_or_technique;
+    if (strncasecmp(sub, "plugin-", 7) == 0) {
+        sub += 7;
+    }
+    for (size_t f = 0; f < sizeof(kFamilies) / sizeof(kFamilies[0]); f++) {
+        size_t flen = strlen(kFamilies[f]);
+        if (strncasecmp(sub, kFamilies[f], flen) == 0 &&
+            (sub[flen] == '-' || sub[flen] == '_') &&
+            isdigit((unsigned char)sub[flen + 1]) &&
+            isdigit((unsigned char)sub[flen + 2]) &&
+            isdigit((unsigned char)sub[flen + 3]) &&
+            (sub[flen + 4] == '-' || sub[flen + 4] == '_')) {
+            char short_key[32];
+            if (flen + 4 < sizeof(short_key)) {
+                memcpy(short_key, sub, flen + 4);
+                short_key[flen + 4] = '\0';
+                for (size_t i = 0; i < s_registry_count; i++) {
+                    const rico_probe_def_t *probe = s_registry[i];
+                    if (probe && probe->plugin_id && probe_id_normalized_match(probe->plugin_id, short_key)) {
+                        return probe;
+                    }
+                }
+            }
+            break;
+        }
+    }
+
     return NULL;
 }
 

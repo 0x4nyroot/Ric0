@@ -95,9 +95,9 @@ static int probe_appsec_109_oauth_refresh_token_rotation_execute(rico_probe_ctx_
         http_status = resp.http_status;
         /* Strict Fail-Closed Evaluation Order */
         if (http_status == 404) {
-            verdict = "ENDPOINT_NOT_FOUND_404";
+            verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
         } else if (http_status == 429) {
-            verdict = "RATE_LIMITED_429";
+            verdict = RICO_VERDICT_RATE_LIMITED_429;
         } else if (http_status == 422) {
             verdict = "INVALID_ID_FORMAT_REJECTED_422";
         } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {
@@ -134,10 +134,10 @@ static int probe_appsec_109_oauth_refresh_token_rotation_execute(rico_probe_ctx_
     rico_probe_secure_zero(rtok, sizeof(rtok));
     rico_probe_secure_zero(post_body, sizeof(post_body));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-109-oauth_refresh_token_rotation\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-109-oauth_refresh_token_rotation\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "OAuth 2.0 Refresh Token Reuse and Invalidation Canary evaluated: %s", verdict);

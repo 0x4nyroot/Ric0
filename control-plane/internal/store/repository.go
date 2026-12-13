@@ -132,6 +132,32 @@ type DetectionRepository interface {
 	UpdateRunDetectionVerdict(ctx context.Context, runID string, verdict, dossierHash string, correlatedAt time.Time) error
 }
 
+// ScanCheckpointRecord models durable scan phase & findings state stored in public.scan_checkpoints.
+type ScanCheckpointRecord struct {
+	ScanID          string    `json:"scan_id"`
+	WorkspaceID     string    `json:"workspace_id,omitempty"`
+	TargetHost      string    `json:"target_host"`
+	TargetPort      int       `json:"target_port"`
+	UseTLS          bool      `json:"use_tls"`
+	ScanProfile     string    `json:"scan_profile"`
+	ShardIndex      int       `json:"shard_index"`
+	ShardTotal      int       `json:"shard_total"`
+	CompletedPhases []byte    `json:"completed_phases"`
+	SurfaceJSON     []byte    `json:"surface_json"`
+	WAFReportJSON   []byte    `json:"waf_report_json,omitempty"`
+	FindingsJSON    []byte    `json:"findings_json"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+// ScanCheckpointRepository defines CRUD operations for resumable scan checkpoints on PostgreSQL (Port 5099).
+type ScanCheckpointRepository interface {
+	Upsert(ctx context.Context, cp *ScanCheckpointRecord) error
+	GetByScanID(ctx context.Context, scanID string) (*ScanCheckpointRecord, error)
+	ListRecent(ctx context.Context, limit int) ([]ScanCheckpointRecord, error)
+	Delete(ctx context.Context, scanID string) error
+}
+
 // Repositories aggregates all table repository contracts into a unified access container.
 type Repositories struct {
 	Workspaces       WorkspaceRepository
@@ -144,5 +170,6 @@ type Repositories struct {
 	Plugins          PluginRepository
 	ScopeRevocations ScopeRevocationRepository
 	Detections       DetectionRepository
+	ScanCheckpoints  ScanCheckpointRepository
 }
 

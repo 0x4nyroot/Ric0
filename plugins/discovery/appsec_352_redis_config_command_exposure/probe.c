@@ -14,7 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static bool r352_ci_contains(const char *hay, const char *needle) {
     if (!hay || !needle || !*needle) return false;
@@ -63,6 +63,16 @@ static int probe_appsec_352_redis_config_command_exposure_execute(rico_probe_ctx
         int64_t t = rico_probe_param_get_int(ctx->params_json, "timeout_sec", 3);
         if (t > 0 && t <= 30) timeout_sec = (int)t;
         rico_probe_param_get_str(ctx->params_json, "auth_token", auth_pass, sizeof(auth_pass), "");
+    }
+
+    if (target_port == 5432) {
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-352-redis_config_command_exposure\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 target_host);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
     }
 
     if (auth_pass[0] != '\0' && !r352_secret_safe(auth_pass)) {
@@ -124,15 +134,17 @@ static int probe_appsec_352_redis_config_command_exposure_execute(rico_probe_ctx
 
     rico_probe_secure_zero(resp_buf, sizeof(resp_buf));
 
-    char telemetry[1024];
-    snprintf(telemetry, sizeof(telemetry),
+    char telemetry[2048];
+    const char *canonical_v = rico_v4_canonical_verdict(verdict);
+    if (!canonical_v || canonical_v[0] == '\0') canonical_v = RICO_VERDICT_CONTROL_ENFORCED;
+snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"config_exposed\":%s,"
              "\"acl_exposed\":%s,\"verdict\":\"%s\","
-             "\"probe_id\":\"plugin-appsec-352-redis_config_command_exposure\",\"status\":\"EVALUATED\"}",
+             "\"probe_id\":\"plugin-appsec-352-redis_config_command_exposure\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
              target_host, target_port,
              config_exposed ? "true" : "false",
              acl_exposed ? "true" : "false",
-             verdict);
+             verdict, canonical_v);
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message),

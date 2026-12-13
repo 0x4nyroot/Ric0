@@ -134,11 +134,98 @@ func PlanCRUDResourcesFromEndpoints(endpoints []DiscoveredEndpoint, opts CRUDPla
 	return plans
 }
 
+// NestedCRUDChain represents a multi-level parent->child resource hierarchy (e.g. /orgs/{id} -> /orgs/{id}/projects/{id})
+// with deterministic top-down creation order and reverse LIFO cleanup order to respect foreign-key constraints.
+type NestedCRUDChain struct {
+	RootResource string             `json:"root_resource"`
+	Depth        int                `json:"depth"`
+	Levels       []CRUDResourcePlan `json:"levels"`        // parent -> child -> grandchild (create order)
+	CleanupOrder []string           `json:"cleanup_order"` // strict LIFO reverse resource paths (delete order)
+}
+
+// PlanNestedCRUDChainsFromEndpoints groups paired CRUD plans into multi-level parent->child chains
+// with explicit reverse LIFO cleanup ordering for zero-residue stateful isolation testing.
+func PlanNestedCRUDChainsFromEndpoints(endpoints []DiscoveredEndpoint, opts CRUDPlanOptions) []NestedCRUDChain {
+	flat := PlanCRUDResourcesFromEndpoints(endpoints, opts)
+	if len(flat) == 0 {
+		return nil
+	}
+
+	// Build parent -> children map based on ItemPathPattern prefix match:
+	// e.g. parent.ItemPathPattern = "/api/orgs/{id}" matches child.CollectionPath = "/api/orgs/{id}/projects"
+	// (normalizing parameter placeholder names like {org_id} == {id}).
+	normPattern := func(p string) string {
+		segs := strings.Split(p, "/")
+		for i, s := range segs {
+			if rePathParamSegment.MatchString(s) {
+				segs[i] = "{param}"
+			}
+		}
+		return strings.Join(segs, "/")
+	}
+
+	byNormItem := make(map[string]int, len(flat))
+	for i, pl := range flat {
+		byNormItem[normPattern(pl.ItemPathPattern)] = i
+	}
+
+	parentOf := make(map[int]int)
+	childrenOf := make(map[int][]int)
+	for i, pl := range flat {
+		normColl := normPattern(pl.CollectionPath)
+		lastSlash := strings.LastIndex(normColl, "/")
+		if lastSlash <= 0 {
+			continue
+		}
+		prefix := normColl[:lastSlash]
+		if pIdx, ok := byNormItem[prefix]; ok && pIdx != i {
+			parentOf[i] = pIdx
+			childrenOf[pIdx] = append(childrenOf[pIdx], i)
+		}
+	}
+
+	chains := make([]NestedCRUDChain, 0)
+	var walk func(idx int, trail []CRUDResourcePlan)
+	walk = func(idx int, trail []CRUDResourcePlan) {
+		next := append(append([]CRUDResourcePlan(nil), trail...), flat[idx])
+		kids := childrenOf[idx]
+		if len(kids) == 0 {
+			if len(next) >= 2 {
+				cleanup := make([]string, 0, len(next))
+				for k := len(next) - 1; k >= 0; k-- {
+					cleanup = append(cleanup, next[k].ItemPathPattern)
+				}
+				chains = append(chains, NestedCRUDChain{
+					RootResource: next[0].ResourceName,
+					Depth:        len(next),
+					Levels:       next,
+					CleanupOrder: cleanup,
+				})
+			}
+			return
+		}
+		for _, kIdx := range kids {
+			if len(next) < 6 { // cycle / depth safety bound
+				walk(kIdx, next)
+			}
+		}
+	}
+
+	for i := range flat {
+		if _, hasParent := parentOf[i]; !hasParent {
+			walk(i, nil)
+		}
+	}
+	return chains
+}
+
 // CRUDExecutionOptions configures execution of a stateful multi-tenant CRUD isolation test with LIFO cleanup.
 type CRUDExecutionOptions struct {
 	TargetHost        string                                                            `json:"target_host"`
 	TargetPort        int                                                               `json:"target_port"`
 	UseTLS            bool                                                              `json:"use_tls"`
+	StrictTLS         bool                                                              `json:"strict_tls,omitempty"`
+	CACertPEM         string                                                            `json:"ca_cert_pem,omitempty"`
 	EnableHTTP2       *bool                                                             `json:"enable_http2,omitempty"`
 	TimeoutSec        int                                                               `json:"timeout_seconds,omitempty"`
 	Profiles          []AuthProfile                                                     `json:"profiles"`
@@ -232,7 +319,19 @@ func ExecuteCRUDIsolationPlan(ctx context.Context, opts CRUDExecutionOptions) (*
 	if opts.EnableHTTP2 != nil {
 		enableHTTP2 = *opts.EnableHTTP2
 	}
-	client := NewWebProbeHTTPClient(time.Duration(timeoutSec)*time.Second, enableHTTP2, opts.DialContext)
+	client, err := NewWebProbeHTTPClientWithTLS(
+		time.Duration(timeoutSec)*time.Second,
+		enableHTTP2,
+		opts.DialContext,
+		&TLSClientOptions{
+			ServerName: opts.TargetHost,
+			StrictTLS:  opts.StrictTLS,
+			CACertPEM:  opts.CACertPEM,
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
 	scheme := "http"
 	if opts.UseTLS {
 		scheme = "https"

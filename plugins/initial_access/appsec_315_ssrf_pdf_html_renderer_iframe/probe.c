@@ -34,6 +34,7 @@ static const char *probe_appsec_315_ssrf_pdf_html_renderer_iframe_ci_str(const c
     return NULL;
 }
 
+
 static int probe_appsec_315_ssrf_pdf_html_renderer_iframe_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
@@ -113,13 +114,13 @@ static int probe_appsec_315_ssrf_pdf_html_renderer_iframe_execute(rico_probe_ctx
     uint64_t elapsed_ms = (t_end >= t_start) ? (t_end - t_start) : 0;
     (void)elapsed_ms;
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_315_ssrf_pdf_html_renderer_iframe_ci_str(resp_body, "instance-id") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_315_ssrf_pdf_html_renderer_iframe_ci_str(resp_body, "%PDF-") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_315_ssrf_pdf_html_renderer_iframe_ci_str(resp_body, "%PDF-") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "AccessKeyId", "SecretAccessKey" }, 2U, (const char *const[]){ "%PDF-", "ami-id", "computeMetadata" }, 3U));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {
-        verdict = "ENDPOINT_NOT_FOUND_404";
+        verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
     } else if (resp.http_status == 429) {
-        verdict = "RATE_LIMITED_429";
+        verdict = RICO_VERDICT_RATE_LIMITED_429;
     } else if (resp.http_status == 422) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (resp.http_status == 400 || resp.http_status == 403 || resp.http_status == 405 ||
@@ -127,9 +128,11 @@ static int probe_appsec_315_ssrf_pdf_html_renderer_iframe_execute(rico_probe_ctx
         verdict = "WAF_OR_PARSER_BLOCKED";
     } else if (is_echo_mirror) {
         verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_LEAK";
-    } else if (has_m1 || has_m2) {
+    } else if ((has_m1 || has_m2) &&
+               rico_v4_confirm_baseline_absent(target_host, target_port, (uint32_t)timeout_sec, target_path, "instance-id", "%PDF-", resp.http_status)) {
         verdict = "ERROR_OR_INJECTION_SIGNATURE_LEAKED";
-    } else if (resp.http_status >= 500) {
+    } else if (resp.http_status >= 500 &&
+               rico_v4_confirm_baseline_absent(target_host, target_port, (uint32_t)timeout_sec, target_path, "", "", resp.http_status)) {
         verdict = "BACKEND_5XX_UNHANDLED_EXCEPTION";
     } else {
         verdict = "INPUT_SANITIZED_NO_LEAK";
@@ -138,10 +141,10 @@ static int probe_appsec_315_ssrf_pdf_html_renderer_iframe_execute(rico_probe_ctx
     char escaped_path[512];
     rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-315-ssrf_pdf_html_renderer_iframe\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-315-ssrf_pdf_html_renderer_iframe\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "%s evaluated: %s", "Server-Side HTML-to-PDF Renderer <iframe> SSRF Sanitization Canary", verdict);

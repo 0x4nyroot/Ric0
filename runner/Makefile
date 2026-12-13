@@ -94,7 +94,7 @@ windows: check_windows_cc $(WIN_BIN) $(WIN_TEST_BIN)
 $(WIN_BIN): src/main.c $(COMMON_WIN_SRC) | bin
 	$(WIN_CC) $(WIN_CFLAGS) $^ $(WIN_LDFLAGS) -o $@
 
-$(WIN_TEST_BIN): tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c src/rico_probe.c $(HAL_WINDOWS_SRC) $(WIN_AD_PROBE_SRC) | bin
+$(WIN_TEST_BIN): tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c src/rico_probe.c ../plugins/sdk/c/src/v4/rico_http_codec.c $(HAL_WINDOWS_SRC) $(WIN_AD_PROBE_SRC) | bin
 	$(WIN_CC) $(WIN_CFLAGS) $^ $(WIN_LDFLAGS) -o $@
 
 test_windows: $(WIN_TEST_BIN)
@@ -171,10 +171,10 @@ ASAN_TEST_BINS = $(patsubst bin/%, bin/asan_%, $(TEST_BINS))
 CLANG_ASAN_TEST_BINS = $(patsubst bin/%, bin/clang_asan_%, $(TEST_BINS))
 CLANG_UBSAN_TEST_BINS = $(patsubst bin/%, bin/clang_ubsan_%, $(TEST_BINS))
 
-bin/test_hal_windows_mock: tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c src/rico_probe.c $(HAL_WINDOWS_SRC) $(WIN_AD_PROBE_SRC) | bin
+bin/test_hal_windows_mock: tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c src/rico_probe.c ../plugins/sdk/c/src/v4/rico_http_codec.c $(HAL_WINDOWS_SRC) $(WIN_AD_PROBE_SRC) | bin
 	$(CC) $(CFLAGS) -DRICO_WIN32_SHIM_TEST $^ $(LDFLAGS) -ldl -lpthread -o $@
 
-bin/asan_test_hal_windows_mock: tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c src/rico_probe.c $(HAL_WINDOWS_SRC) $(WIN_AD_PROBE_SRC) | bin
+bin/asan_test_hal_windows_mock: tests/test_hal_windows_mock.c src/arena.c src/cleanup.c src/executor.c src/rico_probe.c ../plugins/sdk/c/src/v4/rico_http_codec.c $(HAL_WINDOWS_SRC) $(WIN_AD_PROBE_SRC) | bin
 	$(CC) $(ASAN_CFLAGS) -DRICO_WIN32_SHIM_TEST $^ $(ASAN_LDFLAGS) -ldl -lpthread -o $@
 
 bin/asan_%: tests/%.c $(ASAN_OBJS) | bin

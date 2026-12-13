@@ -110,9 +110,9 @@ static int probe_appsec_244_session_concurrent_token_rotation_execute(rico_probe
     if (rc != RICO_PROBE_OK || total_resp == 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (http_status == 404 || strcmp(bres.verdict, "ENDPOINT_NOT_FOUND_404") == 0) {
-        verdict = "ENDPOINT_NOT_FOUND_404";
+        verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
     } else if (http_status == 429 || strcmp(bres.verdict, "RATE_LIMITED_429") == 0) {
-        verdict = "RATE_LIMITED_429";
+        verdict = RICO_VERDICT_RATE_LIMITED_429;
     } else if (http_status == 422 || strcmp(bres.verdict, "INVALID_ID_FORMAT_REJECTED_422") == 0) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (bres.count_2xx >= 2) {
@@ -130,11 +130,11 @@ static int probe_appsec_244_session_concurrent_token_rotation_execute(rico_probe
     char escaped_path[512];
     rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,"
-             "\"burst_2xx\":%d,\"burst_4xx\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-244-session_concurrent_token_rotation\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, bres.count_2xx, c4xx, verdict);
+             "\"burst_2xx\":%d,\"burst_4xx\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-244-session_concurrent_token_rotation\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, bres.count_2xx, c4xx, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "%s evaluated: %s", "Refresh Token Replay & Single-Use Rotation Enforcement Audit", verdict);

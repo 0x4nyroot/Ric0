@@ -1,0 +1,715 @@
+id: exposure-go-pprof-debug
+info:
+  name: Exposed Go net/http/pprof Profiling Endpoint
+  severity: high
+  cwe: CWE-200
+  tags: [exposure, go, pprof, debug]
+  remediation: Bind pprof to loopback/internal admin listener only and disable debug handlers on public HTTP routers.
+http:
+  - method: GET
+    path:
+      - "/debug/pprof/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["Types of profiles available:", "goroutine", "heap"]
+        condition: and
+---
+id: exposure-ollama-api-tags
+info:
+  name: Unauthenticated Ollama LLM Inference API (/api/tags)
+  severity: high
+  cwe: CWE-306
+  tags: [ai, llm, exposure, unauth]
+  remediation: Place Ollama behind an authenticated reverse proxy and restrict binding to localhost.
+http:
+  - method: GET
+    path:
+      - "/api/tags"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"models":', '"digest":', '"details":']
+        condition: and
+---
+id: exposure-openai-vllm-models
+info:
+  name: Unauthenticated OpenAI-Compatible / vLLM Models API (/v1/models)
+  severity: medium
+  cwe: CWE-306
+  tags: [ai, llm, vllm, exposure]
+  remediation: Require bearer API keys on inference model listing and completion endpoints.
+http:
+  - method: GET
+    path:
+      - "/v1/models"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"object":"list"', '"data":[', '"model"']
+        condition: or
+      - type: word
+        words: ['"id":', '"owned_by":']
+        condition: and
+---
+id: exposure-qdrant-collections-unauth
+info:
+  name: Unauthenticated Qdrant Vector Database API (/collections)
+  severity: high
+  cwe: CWE-306
+  tags: [ai, vectordb, qdrant, exposure]
+  remediation: Enable Qdrant API-key authentication and restrict network exposure to trusted workloads.
+http:
+  - method: GET
+    path:
+      - "/collections"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"result":', '"collections":', '"status":"ok"']
+        condition: and
+---
+id: exposure-chromadb-v1-collections
+info:
+  name: Unauthenticated ChromaDB Vector Store API
+  severity: high
+  cwe: CWE-306
+  tags: [ai, vectordb, chroma, exposure]
+  remediation: Configure Chroma token/basic authentication provider and isolate internal service ports.
+http:
+  - method: GET
+    path:
+      - "/api/v1/collections"
+      - "/api/v2/tenants/default_tenant/databases/default_database/collections"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"id":', '"metadata":', '"dimension":']
+        condition: and
+---
+id: exposure-weaviate-v1-schema
+info:
+  name: Unauthenticated Weaviate Vector Schema (/v1/schema)
+  severity: high
+  cwe: CWE-306
+  tags: [ai, vectordb, weaviate, exposure]
+  remediation: Disable anonymous access in Weaviate (AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=false).
+http:
+  - method: GET
+    path:
+      - "/v1/schema"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"classes":', '"vectorizer":']
+        condition: and
+---
+id: exposure-mlflow-experiments-unauth
+info:
+  name: Unauthenticated MLflow Tracking Server API
+  severity: high
+  cwe: CWE-306
+  tags: [ai, mlflow, devops, exposure]
+  remediation: Enforce Basic/OIDC authentication before exposing MLflow tracking UI or artifact endpoints.
+http:
+  - method: GET
+    path:
+      - "/api/2.0/mlflow/experiments/search?max_results=5"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"experiments":', '"experiment_id":', '"artifact_location":']
+        condition: and
+---
+id: exposure-ray-dashboard-jobs
+info:
+  name: Unauthenticated Ray Cluster Jobs API
+  severity: critical
+  cwe: CWE-306
+  tags: [ai, ray, rce, exposure]
+  remediation: Restrict Ray Dashboard port 8265 to localhost/VPN and enforce cluster auth; unauthenticated Jobs API permits arbitrary code execution.
+http:
+  - method: GET
+    path:
+      - "/api/jobs/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"job_id":', '"submission_id":', '"entrypoint":']
+        condition: and
+---
+id: exposure-jupyter-notebook-api
+info:
+  name: Unauthenticated Jupyter Server API (/api/kernelspecs)
+  severity: critical
+  cwe: CWE-306
+  tags: [ai, jupyter, rce, exposure]
+  remediation: Require Jupyter token/password authentication and never bind --ServerApp.token='' publicly.
+http:
+  - method: GET
+    path:
+      - "/api/kernelspecs"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"default":', '"kernelspecs":', '"spec":']
+        condition: and
+---
+id: exposure-langserve-playground
+info:
+  name: Exposed LangServe OpenAPI Schema
+  severity: medium
+  cwe: CWE-200
+  tags: [ai, langchain, api, exposure]
+  remediation: Disable public OpenAPI/playground routes on production LangServe inference services.
+http:
+  - method: GET
+    path:
+      - "/openapi.json"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"openapi":', '/invoke', '/batch', '/stream']
+        condition: and
+---
+id: exposure-ai-plugin-manifest
+info:
+  name: Exposed AI Plugin Manifest (/.well-known/ai-plugin.json)
+  severity: info
+  cwe: CWE-200
+  tags: [ai, discovery, api]
+  remediation: Ensure AI plugin manifests do not leak internal API endpoints or auth metadata unexpectedly.
+http:
+  - method: GET
+    path:
+      - "/.well-known/ai-plugin.json"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"schema_version":', '"name_for_model":']
+        condition: and
+---
+id: exposure-mcp-sse-unauth
+info:
+  name: Unauthenticated MCP SSE Endpoint (/sse)
+  severity: high
+  cwe: CWE-306
+  tags: [ai, mcp, exposure, auth]
+  remediation: Enforce bearer/mTLS authentication on HTTP/SSE MCP endpoints and validate Origin headers against DNS rebinding.
+http:
+  - method: GET
+    path:
+      - "/sse"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        part: header
+        words: ["text/event-stream"]
+        case-insensitive: true
+      - type: word
+        words: ["event: endpoint", "data: /message"]
+        condition: or
+---
+id: exposure-github-workflows-webroot
+info:
+  name: Exposed GitHub Actions Workflow YAML in Webroot
+  severity: medium
+  cwe: CWE-538
+  tags: [exposure, cicd, github, devops]
+  remediation: Exclude .github directory from web deployment artifacts and block dot-directories at the proxy.
+http:
+  - method: GET
+    path:
+      - "/.github/workflows/ci.yml"
+      - "/.github/workflows/deploy.yml"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["jobs:", "runs-on:"]
+        condition: and
+      - type: word
+        words: ["<html", "<!doctype html"]
+        case-insensitive: true
+        negative: true
+---
+id: exposure-gitlab-ci-yml
+info:
+  name: Exposed .gitlab-ci.yml Pipeline Definition
+  severity: medium
+  cwe: CWE-538
+  tags: [exposure, cicd, gitlab, devops]
+  remediation: Remove .gitlab-ci.yml from public web roots and block hidden files via server rules.
+http:
+  - method: GET
+    path:
+      - "/.gitlab-ci.yml"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["stages:", "script:"]
+        condition: and
+      - type: word
+        words: ["<html", "<!doctype html"]
+        case-insensitive: true
+        negative: true
+---
+id: exposure-terraform-state-file
+info:
+  name: Exposed Terraform State File (terraform.tfstate)
+  severity: critical
+  cwe: CWE-538
+  tags: [exposure, cloud, terraform, secrets]
+  remediation: Store Terraform state exclusively in encrypted private remote backends and purge tfstate files from web roots immediately.
+http:
+  - method: GET
+    path:
+      - "/terraform.tfstate"
+      - "/.terraform/terraform.tfstate"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"terraform_version":', '"resources":']
+        condition: and
+---
+id: exposure-kubeconfig-yaml
+info:
+  name: Exposed Kubernetes Kubeconfig File
+  severity: critical
+  cwe: CWE-522
+  tags: [exposure, kubernetes, k8s, secrets]
+  remediation: Remove kubeconfig files from web directories and revoke exposed cluster client certificates/tokens immediately.
+http:
+  - method: GET
+    path:
+      - "/.kube/config"
+      - "/kubeconfig"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["apiVersion: v1", "clusters:", "contexts:"]
+        condition: and
+---
+id: exposure-docker-config-json
+info:
+  name: Exposed Docker Registry Credentials (.docker/config.json)
+  severity: critical
+  cwe: CWE-522
+  tags: [exposure, docker, secrets]
+  remediation: Deny access to hidden .docker directories and rotate exposed registry auth tokens.
+http:
+  - method: GET
+    path:
+      - "/.docker/config.json"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"auths":', '"auth":']
+        condition: and
+---
+id: exposure-pulumi-stack-json
+info:
+  name: Exposed Pulumi IaC Project Manifest
+  severity: low
+  cwe: CWE-200
+  tags: [exposure, cloud, iac]
+  remediation: Exclude IaC repository manifests from public web serving.
+http:
+  - method: GET
+    path:
+      - "/Pulumi.yaml"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["name:", "runtime:"]
+        condition: and
+      - type: word
+        words: ["<html", "<!doctype html"]
+        case-insensitive: true
+        negative: true
+---
+id: exposure-saml-sp-metadata
+info:
+  name: Exposed SAML Service Provider Metadata
+  severity: info
+  cwe: CWE-200
+  tags: [sso, saml, auth, recon]
+  remediation: Review published SAML metadata for unnecessary internal hostnames or certificate details.
+http:
+  - method: GET
+    path:
+      - "/saml/metadata"
+      - "/Shibboleth.sso/Metadata"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["EntityDescriptor", "urn:oasis:names:tc:SAML:2.0:metadata"]
+        condition: and
+---
+id: exposure-oauth-wellknown-clients
+info:
+  name: OAuth 2.0 Authorization Server Metadata Discovery
+  severity: info
+  cwe: CWE-200
+  tags: [oauth, oidc, auth, api]
+  remediation: Verify OAuth metadata restricts insecure grant types and requires PKCE S256 for public clients.
+http:
+  - method: GET
+    path:
+      - "/.well-known/oauth-authorization-server"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"authorization_endpoint":', '"token_endpoint":']
+        condition: and
+---
+id: exposure-apple-app-site-association
+info:
+  name: Exposed Mobile Deep-Link Association File
+  severity: info
+  cwe: CWE-200
+  tags: [mobile, recon, api]
+  remediation: Audit exposed iOS Universal Links routes for undocumented sensitive endpoints.
+http:
+  - method: GET
+    path:
+      - "/.well-known/apple-app-site-association"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"applinks":', '"details":']
+        condition: and
+---
+id: exposure-firebase-init-json
+info:
+  name: Exposed Firebase Hosting Configuration (/__/firebase/init.json)
+  severity: low
+  cwe: CWE-200
+  tags: [cloud, firebase, exposure]
+  remediation: Lock down Firebase Realtime DB/Firestore/Storage security rules even when client config keys are public.
+http:
+  - method: GET
+    path:
+      - "/__/firebase/init.json"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"apiKey":', '"projectId":', '"authDomain":']
+        condition: and
+---
+id: exposure-supabase-rest-anon-swagger
+info:
+  name: Exposed Supabase / PostgREST OpenAPI Schema (/rest/v1/)
+  severity: medium
+  cwe: CWE-200
+  tags: [api, supabase, postgrest, exposure]
+  remediation: Restrict anonymous schema introspection on PostgREST and enforce Row-Level Security (RLS) on all tables.
+http:
+  - method: GET
+    path:
+      - "/rest/v1/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"swagger":"2.0"', '"PostgREST"']
+        condition: and
+---
+id: exposure-hasura-v1-version-metadata
+info:
+  name: Exposed Hasura GraphQL Engine Version Endpoint
+  severity: low
+  cwe: CWE-200
+  tags: [graphql, hasura, api]
+  remediation: Restrict /v1/version and console metadata endpoints to trusted internal networks.
+http:
+  - method: GET
+    path:
+      - "/v1/version"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"version":', '"resource_version":']
+        condition: or
+---
+id: exposure-temporal-ui-namespaces
+info:
+  name: Unauthenticated Temporal Workflow Namespaces API
+  severity: medium
+  cwe: CWE-306
+  tags: [devops, api, exposure]
+  remediation: Enable OIDC/JWT authorization on Temporal Web UI and gRPC frontend services.
+http:
+  - method: GET
+    path:
+      - "/api/v1/namespaces"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"namespaces":', '"namespaceInfo":']
+        condition: and
+---
+id: exposure-sentry-relay-status
+info:
+  name: Exposed Sentry REST API Root (/api/0/)
+  severity: info
+  cwe: CWE-200
+  tags: [devops, api, recon]
+  remediation: Ensure Sentry internal API routes require authenticated API tokens.
+http:
+  - method: GET
+    path:
+      - "/api/0/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"version":', '"user":']
+        condition: and
+---
+id: exposure-opentelemetry-metrics
+info:
+  name: Exposed Go / OpenTelemetry Runtime Metrics (/metrics)
+  severity: low
+  cwe: CWE-200
+  tags: [metrics, observability, go]
+  remediation: Serve Prometheus/OTel metrics exclusively on an isolated internal management port.
+http:
+  - method: GET
+    path:
+      - "/metrics"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["# HELP ", "# TYPE ", "go_goroutines"]
+        condition: and
+---
+id: exposure-envoy-config-dump
+info:
+  name: Exposed Envoy Proxy Admin /config_dump
+  severity: high
+  cwe: CWE-200
+  tags: [envoy, proxy, cloud, exposure]
+  remediation: Never expose the Envoy admin interface outside localhost; route topologies and cluster secrets can leak.
+http:
+  - method: GET
+    path:
+      - "/config_dump"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"configs":', 'type.googleapis.com/envoy.admin']
+        condition: and
+---
+id: exposure-nginx-vts-status
+info:
+  name: Exposed Nginx Virtual Host Traffic Status JSON
+  severity: medium
+  cwe: CWE-200
+  tags: [nginx, proxy, exposure]
+  remediation: Restrict vhost_traffic_status_display to internal monitoring CIDR blocks.
+http:
+  - method: GET
+    path:
+      - "/status/format/json"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"nginxVersion":', '"serverZones":']
+        condition: and
+---
+id: exposure-haproxy-stats-csv
+info:
+  name: Exposed HAProxy Statistics CSV Endpoint
+  severity: medium
+  cwe: CWE-200
+  tags: [haproxy, proxy, exposure]
+  remediation: Require HTTP Basic auth and internal IP allowlisting on HAProxy stats listeners.
+http:
+  - method: GET
+    path:
+      - "/haproxy?stats;csv"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["# pxname,svname,", "FRONTEND", "BACKEND"]
+        condition: and
+---
+id: exposure-varnish-xkey-header-leak
+info:
+  name: Exposed Cache / Proxy Internal Debug Headers
+  severity: low
+  cwe: CWE-200
+  tags: [cache, headers, proxy]
+  remediation: Strip internal cache topology headers (X-Varnish, X-Cache-Hits) at the edge before returning client responses.
+http:
+  - method: GET
+    path:
+      - "/"
+    matchers-condition: and
+    matchers:
+      - type: word
+        part: header
+        words: ["X-Varnish:", "X-Cache-Hits:"]
+        condition: and
+        case-insensitive: true
+---
+id: exposure-vault-metrics-prometheus
+info:
+  name: Unauthenticated HashiCorp Vault Telemetry Metrics
+  severity: medium
+  cwe: CWE-200
+  tags: [vault, secrets, observability]
+  remediation: Enable unauthenticated_metrics_access = false in Vault telemetry configuration.
+http:
+  - method: GET
+    path:
+      - "/v1/sys/metrics?format=prometheus"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["vault_core_", "vault_runtime_"]
+        condition: or
+---
+id: exposure-vault-health-unsealed
+info:
+  name: HashiCorp Vault Unsealed Health Endpoint Exposed
+  severity: info
+  cwe: CWE-200
+  tags: [vault, secrets, recon]
+  remediation: Restrict Vault listener reachability to authorized service mesh / VPC networks.
+http:
+  - method: GET
+    path:
+      - "/v1/sys/health"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"initialized":true', '"sealed":false']
+        condition: and
+---
+id: exposure-elasticsearch-cat-indices
+info:
+  name: Unauthenticated Elasticsearch Indices Catalog (/_cat/indices)
+  severity: critical
+  cwe: CWE-306
+  tags: [elasticsearch, database, exposure]
+  remediation: Enable xpack.security TLS + RBAC authentication on Elasticsearch nodes and block public port 9200.
+http:
+  - method: GET
+    path:
+      - "/_cat/indices?format=json"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"health":', '"index":', '"docs.count":']
+        condition: and
+---
+id: exposure-opensearch-cluster-health
+info:
+  name: Unauthenticated OpenSearch / Elasticsearch Cluster Health
+  severity: high
+  cwe: CWE-306
+  tags: [opensearch, elasticsearch, exposure]
+  remediation: Enable fine-grained access control and TLS on OpenSearch HTTP interfaces.
+http:
+  - method: GET
+    path:
+      - "/_cluster/health"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"cluster_name":', '"number_of_nodes":', '"active_shards":']
+        condition: and
+---
+id: vuln-dvga-graphql-system-diagnostics
+info:
+  name: DVGA Exposed GraphQL System Diagnostics / Debug Query
+  severity: high
+  cwe: CWE-200
+  tags: [graphql, dvga, api]
+  remediation: Disable debug resolvers such as systemDiagnostics/systemHealth in production GraphQL schemas.
+http:
+  - method: POST
+    path:
+      - "/graphql"
+    headers:
+      Content-Type: "application/json"
+    body: '{"query":"{ systemHealth }"}'
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ['"systemHealth":']
+        condition: and

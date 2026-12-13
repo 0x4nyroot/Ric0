@@ -4,6 +4,7 @@ AR ?= ar
 
 LIB = libricoprobe.a
 SRC = src/rico_probe.c \
+      src/v4/rico_http_codec.c \
       src/v4/rico_http_session.c \
       src/v4/rico_authz_matrix.c \
       src/v4/rico_asn1_ldap.c \

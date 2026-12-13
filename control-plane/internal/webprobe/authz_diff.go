@@ -41,6 +41,8 @@ type AuthzDiffOptions struct {
 	TargetHost   string                                                            `json:"target_host"`
 	TargetPort   int                                                               `json:"target_port"`
 	UseTLS       bool                                                              `json:"use_tls"`
+	StrictTLS    bool                                                              `json:"strict_tls,omitempty"`
+	CACertPEM    string                                                            `json:"ca_cert_pem,omitempty"`
 	EnableHTTP2  *bool                                                             `json:"enable_http2,omitempty"`
 	TimeoutSec   int                                                               `json:"timeout_seconds,omitempty"`
 	Profiles     []AuthProfile                                                     `json:"profiles"`
@@ -159,7 +161,19 @@ func ExecuteAuthzDiff(ctx context.Context, opts AuthzDiffOptions) (*AuthzDiffRep
 		enableHTTP2 = *opts.EnableHTTP2
 	}
 
-	client := NewWebProbeHTTPClient(time.Duration(timeoutSec)*time.Second, enableHTTP2, opts.DialContext)
+	client, err := NewWebProbeHTTPClientWithTLS(
+		time.Duration(timeoutSec)*time.Second,
+		enableHTTP2,
+		opts.DialContext,
+		&TLSClientOptions{
+			ServerName: opts.TargetHost,
+			StrictTLS:  opts.StrictTLS,
+			CACertPEM:  opts.CACertPEM,
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
 	scheme := "http"
 	if opts.UseTLS {
 		scheme = "https"

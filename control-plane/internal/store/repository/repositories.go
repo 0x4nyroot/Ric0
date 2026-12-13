@@ -15,5 +15,6 @@ func NewRepositories(db store.DBTX) *store.Repositories {
 		Plugins:          NewPluginRepository(db),
 		ScopeRevocations: NewScopeRevocationRepository(db),
 		Detections:       NewDetectionRepository(db),
+		ScanCheckpoints:  NewScanCheckpointRepository(db),
 	}
 }

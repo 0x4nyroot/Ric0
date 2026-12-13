@@ -132,8 +132,8 @@ func TestMCP_ToolsList(t *testing.T) {
 		t.Fatalf("expected tools array, got %T", resultMap["tools"])
 	}
 
-	if len(toolsList) != 85 {
-		t.Errorf("expected exactly 85 tools, got %d", len(toolsList))
+	if len(toolsList) != 101 {
+		t.Errorf("expected exactly 101 tools, got %d", len(toolsList))
 	}
 
 	// Verify key tools exist
@@ -171,6 +171,8 @@ func TestMCP_ToolsList(t *testing.T) {
 		"rico_saas_asvs_report":        false,
 		"rico_saas_blueprint_generate": false,
 		"rico_saas_blueprint_run":      false,
+		"rico_active_fuzz_audit":       false,
+		"rico_auth_session_acquire":    false,
 	}
 
 	for _, toolItem := range toolsList {

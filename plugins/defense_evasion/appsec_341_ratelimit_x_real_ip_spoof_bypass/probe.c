@@ -118,9 +118,9 @@ static int probe_appsec_341_ratelimit_x_real_ip_spoof_bypass_execute(rico_probe_
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {
-        verdict = "ENDPOINT_NOT_FOUND_404";
+        verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
     } else if (resp.http_status == 429) {
-        verdict = "RATE_LIMITED_429";
+        verdict = RICO_VERDICT_RATE_LIMITED_429;
     } else if (resp.http_status == 422) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (base_resp.http_status == 429 && resp.http_status == 200) {
@@ -136,10 +136,10 @@ static int probe_appsec_341_ratelimit_x_real_ip_spoof_bypass_execute(rico_probe_
     char escaped_path[512];
     rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-341-ratelimit_x_real_ip_spoof_bypass\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-341-ratelimit_x_real_ip_spoof_bypass\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "%s evaluated: %s", "Spoofed X-Real-IP & True-Client-IP Rate-Limit Evasion Differential Check", verdict);

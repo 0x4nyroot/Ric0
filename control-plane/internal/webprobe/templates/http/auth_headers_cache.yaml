@@ -1,0 +1,421 @@
+id: auth-cors-null-origin
+info:
+  name: CORS Trust of Null Origin (Sandboxed Iframe Bypass)
+  severity: high
+  cwe: CWE-942
+  tags: [cors, auth, browser]
+http:
+  - method: GET
+    path:
+      - "/"
+      - "/api"
+    headers:
+      Origin: "null"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: word
+        part: header
+        words: ["Access-Control-Allow-Origin: null"]
+        case-insensitive: true
+      - type: word
+        part: header
+        words: ["Access-Control-Allow-Credentials: true"]
+        case-insensitive: true
+---
+id: auth-oidc-discovery-weak-config
+info:
+  name: OIDC Discovery Configuration Exposure & Weak Policy Check
+  severity: low
+  cwe: CWE-200
+  tags: [oidc, oauth, sso, auth]
+http:
+  - method: GET
+    path:
+      - "/.well-known/openid-configuration"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"jwks_uri\"", "\"authorization_endpoint\""]
+        condition: and
+---
+id: auth-jwks-private-key-leak
+info:
+  name: JWKS Endpoint Exposing Private Key Material
+  severity: critical
+  cwe: CWE-321
+  tags: [jwt, jwks, crypto, auth]
+http:
+  - method: GET
+    path:
+      - "/.well-known/jwks.json"
+      - "/oauth/jwks"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"keys\"", "\"kty\""]
+        condition: and
+      - type: regex
+        regex: ["\"(d|p|q|dp|dq|qi)\"\\s*:"]
+---
+id: auth-acl-bypass-xff-header
+info:
+  name: Reverse Proxy ACL Bypass via X-Forwarded-For Localhost Spoof
+  severity: high
+  cwe: CWE-290
+  tags: [bypass, acl, headers, auth]
+http:
+  - method: GET
+    path:
+      - "/admin"
+      - "/internal"
+    headers:
+      X-Forwarded-For: "127.0.0.1"
+      X-Real-IP: "127.0.0.1"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["admin", "internal", "dashboard"]
+        case-insensitive: true
+        condition: or
+      - type: word
+        words: ["Access Denied", "Forbidden", "Unauthorized"]
+        case-insensitive: true
+        negative: true
+---
+id: auth-acl-bypass-x-original-url
+info:
+  name: Path-Based ACL Bypass via X-Original-URL / X-Rewrite-URL
+  severity: high
+  cwe: CWE-284
+  tags: [bypass, acl, headers]
+http:
+  - method: GET
+    path:
+      - "/robots.txt"
+    headers:
+      X-Original-URL: "/admin"
+      X-Rewrite-URL: "/admin"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["admin", "users", "settings"]
+        case-insensitive: true
+        condition: and
+      - type: word
+        words: ["User-agent:"]
+        negative: true
+---
+id: cache-poisoning-x-forwarded-host
+info:
+  name: Web Cache / Link Generation X-Forwarded-Host Reflection
+  severity: medium
+  cwe: CWE-644
+  tags: [cache, poisoning, headers]
+http:
+  - method: GET
+    path:
+      - "/"
+    headers:
+      X-Forwarded-Host: "canary-cache-rric00.invalid"
+      X-Host: "canary-cache-rric00.invalid"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200, 301, 302]
+      - type: word
+        part: all
+        words: ["canary-cache-rric00.invalid"]
+---
+id: headers-missing-nosniff
+info:
+  name: Missing X-Content-Type-Options nosniff Header
+  severity: low
+  cwe: CWE-16
+  tags: [headers, hardening]
+http:
+  - method: GET
+    path:
+      - "/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        part: header
+        words: ["X-Content-Type-Options: nosniff"]
+        case-insensitive: true
+        negative: true
+---
+id: headers-missing-hsts-tls
+info:
+  name: Missing Strict-Transport-Security (HSTS) Header
+  severity: low
+  cwe: CWE-523
+  tags: [headers, hsts, tls]
+http:
+  - method: GET
+    path:
+      - "/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        part: header
+        words: ["Strict-Transport-Security:"]
+        case-insensitive: true
+        negative: true
+---
+id: exposure-ds-store-macos
+info:
+  name: macOS .DS_Store Directory Index Metadata Disclosure
+  severity: low
+  cwe: CWE-538
+  tags: [exposure, dsstore, recon]
+http:
+  - method: GET
+    path:
+      - "/.DS_Store"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["Bud1"]
+---
+id: exposure-svn-entries
+info:
+  name: Subversion Repository Metadata Exposure (.svn/entries / wc.db)
+  severity: high
+  cwe: CWE-527
+  tags: [exposure, svn, vcs]
+http:
+  - method: GET
+    path:
+      - "/.svn/entries"
+      - "/.svn/wc.db"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["SQLite format 3", "dir\n"]
+        condition: or
+---
+id: exposure-mercurial-hg
+info:
+  name: Mercurial Repository Metadata Exposure (.hg/requires)
+  severity: medium
+  cwe: CWE-527
+  tags: [exposure, hg, vcs]
+http:
+  - method: GET
+    path:
+      - "/.hg/requires"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["revlogv1", "dotencode"]
+        condition: or
+---
+id: exposure-npmrc-yarnrc-secrets
+info:
+  name: Package Registry Auth Token File Disclosure (.npmrc / .netrc)
+  severity: critical
+  cwe: CWE-538
+  tags: [exposure, secrets, npm]
+http:
+  - method: GET
+    path:
+      - "/.npmrc"
+      - "/.netrc"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["_authToken=", "password ", "machine "]
+        condition: or
+---
+id: exposure-backup-sql-dump
+info:
+  name: Public Database SQL Backup Dump Disclosure
+  severity: critical
+  cwe: CWE-530
+  tags: [exposure, backup, database, sql]
+http:
+  - method: GET
+    path:
+      - "/backup.sql"
+      - "/dump.sql"
+      - "/db.sql"
+      - "/database.sql"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["CREATE TABLE", "INSERT INTO", "pg_dump", "MySQL dump"]
+        case-insensitive: true
+        condition: or
+---
+id: exposure-phpmyadmin-panel
+info:
+  name: phpMyAdmin / Adminer Database Admin Panel Exposed
+  severity: medium
+  cwe: CWE-200
+  tags: [panel, database, php]
+http:
+  - method: GET
+    path:
+      - "/phpmyadmin/"
+      - "/adminer.php"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["phpMyAdmin", "Adminer"]
+        condition: or
+---
+id: exposure-robots-sensitive-paths
+info:
+  name: Robots.txt Disclosing Sensitive Admin / Internal Paths
+  severity: info
+  cwe: CWE-200
+  tags: [recon, robots]
+http:
+  - method: GET
+    path:
+      - "/robots.txt"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: regex
+        regex: ["Disallow:\\s+/(admin|internal|backup|private|graphql|swagger)"]
+---
+id: exposure-htaccess-htpasswd
+info:
+  name: Apache .htaccess or .htpasswd File Public Disclosure
+  severity: high
+  cwe: CWE-538
+  tags: [exposure, apache, auth]
+http:
+  - method: GET
+    path:
+      - "/.htaccess"
+      - "/.htpasswd"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["RewriteRule", "AuthUserFile", "$apr1$"]
+        condition: or
+---
+id: exposure-aws-credentials-file
+info:
+  name: Exposed AWS CLI Credentials or S3 Config File
+  severity: critical
+  cwe: CWE-798
+  tags: [exposure, aws, secrets]
+http:
+  - method: GET
+    path:
+      - "/.aws/credentials"
+      - "/.s3cfg"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["aws_access_key_id", "aws_secret_access_key", "secret_key"]
+        case-insensitive: true
+        condition: or
+---
+id: misconfig-cookie-missing-httponly-secure
+info:
+  name: Session Set-Cookie Missing HttpOnly Flag
+  severity: medium
+  cwe: CWE-1004
+  tags: [cookie, auth, session]
+http:
+  - method: GET
+    path:
+      - "/"
+      - "/login"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: word
+        part: header
+        words: ["Set-Cookie:"]
+        case-insensitive: true
+      - type: word
+        part: header
+        words: ["httponly"]
+        case-insensitive: true
+        negative: true
+---
+id: misconfig-http-smuggling-te-cl-hint
+info:
+  name: Ambiguous TE/CL Reverse Proxy Header Handling Indicator
+  severity: medium
+  cwe: CWE-444
+  tags: [smuggling, proxy, http]
+http:
+  - method: POST
+    path:
+      - "/"
+    headers:
+      Transfer-Encoding: "chunked"
+      Content-Length: "4"
+    body: "0\r\n\r\n"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200, 502]
+      - type: word
+        words: ["Bad Gateway", "200 OK"]
+        part: all
+        condition: or
+---
+id: exposure-ssh-private-key-webroot
+info:
+  name: Exposed SSH Private Key in Web Root
+  severity: critical
+  cwe: CWE-798
+  tags: [exposure, ssh, secrets]
+http:
+  - method: GET
+    path:
+      - "/.ssh/id_rsa"
+      - "/.ssh/id_ed25519"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["BEGIN OPENSSH PRIVATE KEY", "BEGIN RSA PRIVATE KEY"]
+        condition: or

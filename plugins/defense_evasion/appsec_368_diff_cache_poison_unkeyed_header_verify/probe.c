@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_368_diff_cache_poison_unkeyed_header_verify_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -97,9 +97,9 @@ static int probe_appsec_368_diff_cache_poison_unkeyed_header_verify_execute(rico
     if (http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (http_status == 404) {
-        verdict = "ENDPOINT_NOT_FOUND_404";
+        verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
     } else if (http_status == 429) {
-        verdict = "RATE_LIMITED_429";
+        verdict = RICO_VERDICT_RATE_LIMITED_429;
     } else if (http_status == 422) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (http_status == 400 || http_status == 403) {
@@ -131,14 +131,14 @@ static int probe_appsec_368_diff_cache_poison_unkeyed_header_verify_execute(rico
     rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"http_status\":%d,\"reflected_step1\":%s,\"persisted_step2\":%s,"
-             "\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-368-diff_cache_poison_unkeyed_header_verify\",\"status\":\"EVALUATED\"}",
+             "\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-368-diff_cache_poison_unkeyed_header_verify\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
              esc_host, target_port, esc_path, http_status,
              reflected_step1 ? "true" : "false",
-             persisted_step2 ? "true" : "false", verdict);
+             persisted_step2 ? "true" : "false", verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Two-Step Persistent Web Cache Poisoning Verification Audit evaluated: %s", verdict);

@@ -1,0 +1,514 @@
+id: framework-spring-actuator-mappings
+info:
+  name: Spring Boot Actuator Mappings & Beans Endpoint Exposure
+  severity: high
+  cwe: CWE-200
+  tags: [spring, actuator, java, exposure]
+http:
+  - method: GET
+    path:
+      - "/actuator/mappings"
+      - "/actuator/beans"
+      - "/actuator/conditions"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["dispatcherServlet", "\"contexts\"", "\"beans\""]
+        condition: or
+---
+id: framework-spring-actuator-threaddump-logfile
+info:
+  name: Spring Boot Actuator Logfile & Threaddump Exposure
+  severity: high
+  cwe: CWE-532
+  tags: [spring, actuator, logs]
+http:
+  - method: GET
+    path:
+      - "/actuator/logfile"
+      - "/actuator/threaddump"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"threads\"", "INFO ", "ERROR ", "org.springframework"]
+        condition: or
+---
+id: framework-spring-jolokia-mbean
+info:
+  name: Spring Boot / Java Jolokia MBean List Exposure
+  severity: critical
+  cwe: CWE-94
+  tags: [spring, jolokia, java, rce]
+http:
+  - method: GET
+    path:
+      - "/actuator/jolokia/list"
+      - "/jolokia/list"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"value\"", "java.lang", "ch.qos.logback"]
+        condition: or
+---
+id: framework-laravel-telescope-horizon
+info:
+  name: Laravel Telescope & Horizon Unauthenticated Debug Panel
+  severity: high
+  cwe: CWE-200
+  tags: [laravel, php, debug, panel]
+http:
+  - method: GET
+    path:
+      - "/telescope/requests"
+      - "/horizon/api/stats"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["Laravel Telescope", "Horizon", "failedJobs", "recentRequests"]
+        condition: or
+---
+id: framework-symfony-profiler
+info:
+  name: Symfony Web Debug Profiler Unauthenticated Exposure
+  severity: high
+  cwe: CWE-215
+  tags: [symfony, php, profiler]
+http:
+  - method: GET
+    path:
+      - "/_profiler/empty/search/results?limit=10"
+      - "/app_dev.php/_profiler/"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["Symfony Profiler", "sf-toolbar"]
+        condition: or
+---
+id: framework-rails-info-routes
+info:
+  name: Ruby on Rails Route Table & Environment Disclosure
+  severity: medium
+  cwe: CWE-200
+  tags: [rails, ruby, exposure]
+http:
+  - method: GET
+    path:
+      - "/rails/info/routes"
+      - "/rails/info/properties"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["Routes", "Controller#Action", "Rails version"]
+        condition: or
+---
+id: framework-nextjs-stack-frame
+info:
+  name: Next.js Development Original Stack Frame Source Leak
+  severity: medium
+  cwe: CWE-209
+  tags: [nextjs, node, debug]
+http:
+  - method: GET
+    path:
+      - "/__nextjs_original-stack-frame?isServer=true&file=package.json&methodName=a&lineNumber=1&column=1"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"originalCodeFrame\"", "\"originalStackFrame\""]
+        condition: or
+---
+id: framework-aspnet-trace-elmah
+info:
+  name: ASP.NET Trace.axd & ELMAH Error Log Exposure
+  severity: high
+  cwe: CWE-209
+  tags: [aspnet, dotnet, logs]
+http:
+  - method: GET
+    path:
+      - "/trace.axd"
+      - "/elmah.axd"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["Application Trace", "Error Log for"]
+        condition: or
+---
+id: framework-apache-server-status
+info:
+  name: Apache HTTPD Server Status & Info Disclosure
+  severity: medium
+  cwe: CWE-200
+  tags: [apache, server, recon]
+http:
+  - method: GET
+    path:
+      - "/server-status"
+      - "/server-info"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["Apache Server Status", "Apache Server Information", "Current Time:"]
+        condition: or
+---
+id: framework-nginx-stub-status
+info:
+  name: Nginx stub_status & Off-by-Slash Alias Traversal Check
+  severity: medium
+  cwe: CWE-22
+  tags: [nginx, server, recon]
+http:
+  - method: GET
+    path:
+      - "/nginx_status"
+      - "/stub_status"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["Active connections:", "server accepts handled requests"]
+        condition: and
+---
+id: framework-php-fpm-status
+info:
+  name: PHP-FPM Status & Ping Endpoint Exposure
+  severity: low
+  cwe: CWE-200
+  tags: [php, fpm, recon]
+http:
+  - method: GET
+    path:
+      - "/status?full"
+      - "/fpm-status"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["process manager:", "accepted conn:"]
+        condition: and
+---
+id: framework-tomcat-manager-unauth
+info:
+  name: Apache Tomcat Manager Default Credentials / Exposure
+  severity: critical
+  cwe: CWE-798
+  tags: [tomcat, java, default-creds]
+http:
+  - method: GET
+    path:
+      - "/manager/html"
+      - "/host-manager/html"
+    headers:
+      Authorization: "Basic dG9tY2F0OnRvbWNhdA=="
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["Tomcat Web Application Manager", "Tomcat Virtual Host Manager"]
+        condition: or
+---
+id: framework-graphql-graphiql-playground
+info:
+  name: GraphiQL / Apollo GraphQL Playground Exposed
+  severity: low
+  cwe: CWE-200
+  tags: [graphql, playground, api]
+http:
+  - method: GET
+    path:
+      - "/graphiql"
+      - "/graphql/playground"
+      - "/playground"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["GraphiQL", "GraphQL Playground"]
+        case-insensitive: true
+        condition: or
+---
+id: framework-wordpress-rest-users
+info:
+  name: WordPress REST API User Enumeration (/wp-json/wp/v2/users)
+  severity: low
+  cwe: CWE-200
+  tags: [wordpress, enum, api]
+http:
+  - method: GET
+    path:
+      - "/wp-json/wp/v2/users"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"slug\":", "\"avatar_urls\":"]
+        condition: and
+---
+id: framework-wordpress-debug-log
+info:
+  name: WordPress Debug Log & XML-RPC Endpoint Exposure
+  severity: medium
+  cwe: CWE-532
+  tags: [wordpress, logs]
+http:
+  - method: GET
+    path:
+      - "/wp-content/debug.log"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: regex
+        regex: ["PHP (Fatal|Warning|Notice|Parse) error:"]
+---
+id: framework-java-webxml-exposure
+info:
+  name: Java Servlet WEB-INF/web.xml Deployment Descriptor Disclosure
+  severity: high
+  cwe: CWE-538
+  tags: [java, tomcat, exposure]
+http:
+  - method: GET
+    path:
+      - "/WEB-INF/web.xml"
+      - "/META-INF/MANIFEST.MF"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["<web-app", "Manifest-Version:"]
+        condition: or
+---
+id: framework-node-package-json
+info:
+  name: Node.js package.json Dependency Manifest Public Exposure
+  severity: info
+  cwe: CWE-200
+  tags: [node, dependency, recon]
+http:
+  - method: GET
+    path:
+      - "/package.json"
+      - "/composer.json"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"dependencies\"", "\"devDependencies\"", "\"require\""]
+        condition: or
+---
+id: framework-express-error-stacktrace
+info:
+  name: Verbose Express/Node/Python Error Stacktrace Disclosure on Malformed Type
+  severity: medium
+  cwe: CWE-209
+  tags: [cwe-209, stacktrace, api]
+http:
+  - method: POST
+    path:
+      - "/api"
+      - "/rest/user/login"
+    headers:
+      Content-Type: "application/json"
+    body: "{bad_json_syntax_probe"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [400, 500]
+      - type: regex
+        regex: ["(SyntaxError: Unexpected token|at JSON\\.parse|node_modules/|Traceback \\(most recent call last\\))"]
+---
+id: framework-swagger-config-json
+info:
+  name: Exposed OpenAPI / Swagger Specification JSON
+  severity: low
+  cwe: CWE-200
+  tags: [swagger, openapi, api]
+http:
+  - method: GET
+    path:
+      - "/openapi.json"
+      - "/swagger.json"
+      - "/api-docs"
+      - "/v3/api-docs"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"openapi\"", "\"swagger\"", "\"paths\""]
+        condition: or
+---
+id: framework-grpc-web-reflection-probe
+info:
+  name: gRPC Server Reflection / Gateway Service Descriptor Exposure
+  severity: low
+  cwe: CWE-200
+  tags: [grpc, api, recon]
+http:
+  - method: GET
+    path:
+      - "/v1/reflection"
+      - "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200, 415]
+      - type: word
+        part: all
+        words: ["application/grpc", "ServerReflection"]
+        condition: or
+---
+id: framework-druid-monitor-unauth
+info:
+  name: Alibaba Druid Connection Pool Monitor Unauthenticated Exposure
+  severity: high
+  cwe: CWE-200
+  tags: [java, druid, panel]
+http:
+  - method: GET
+    path:
+      - "/druid/index.html"
+      - "/druid/websession.json"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["Druid Stat Index", "\"ResultCode\":1"]
+        condition: or
+---
+id: framework-h2-console-exposed
+info:
+  name: H2 Database Web Console Exposed
+  severity: critical
+  cwe: CWE-306
+  tags: [java, h2, database, rce]
+http:
+  - method: GET
+    path:
+      - "/h2-console"
+      - "/h2-console/"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["H2 Console", "org.h2.Driver"]
+        condition: or
+---
+id: framework-nacos-unauth-configs
+info:
+  name: Alibaba Nacos Unauthenticated Config Listing Exposure
+  severity: critical
+  cwe: CWE-306
+  tags: [java, nacos, secrets]
+http:
+  - method: GET
+    path:
+      - "/nacos/v1/cs/configs?dataId=&group=&appName=&config_tags=&pageNo=1&pageSize=10&search=accurate"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["\"pageItems\"", "\"totalCount\""]
+        condition: and
+---
+id: framework-xxljob-executor-unauth
+info:
+  name: XXL-JOB Admin / Executor Dashboard Exposure
+  severity: high
+  cwe: CWE-306
+  tags: [java, xxljob, rce]
+http:
+  - method: GET
+    path:
+      - "/xxl-job-admin/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["XXL-JOB", "jobinfo"]
+        condition: and
+---
+id: framework-fastapi-redoc-docs
+info:
+  name: FastAPI ReDoc Interactive Schema Exposure
+  severity: info
+  cwe: CWE-200
+  tags: [fastapi, python, openapi]
+http:
+  - method: GET
+    path:
+      - "/redoc"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["redoc.standalone.js", "openapi.json"]
+        condition: or
+---
+id: framework-django-admin-login
+info:
+  name: Django Admin Interface Exposed
+  severity: info
+  cwe: CWE-200
+  tags: [django, python, panel]
+http:
+  - method: GET
+    path:
+      - "/admin/login/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        words: ["csrfmiddlewaretoken", "Django administration"]
+        condition: and

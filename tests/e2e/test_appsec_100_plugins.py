@@ -342,9 +342,15 @@ def validate_tier3_static_guardrails(probe_c_path: str, manifest_yaml_path: str)
 def compile_probe_to_so(probe_c_path: str, out_so_path: str) -> Tuple[bool, str]:
     """Compile a probe into a temporary shared library for behavioral execution."""
     extra_srcs: List[str] = []
+    extra_inc: List[str] = []
     with open(probe_c_path, "r", encoding="utf-8") as f:
         if "rico_probe_v4.h" in f.read():
             extra_srcs = sorted(glob.glob(os.path.join(WORKSPACE_ROOT, "plugins/sdk/c/src/v4/*.c")))
+            extra_srcs.extend([
+                os.path.join(WORKSPACE_ROOT, "runner/src/crypto/monocypher.c"),
+                os.path.join(WORKSPACE_ROOT, "runner/src/crypto/monocypher-ed25519.c"),
+            ])
+            extra_inc = [f"-I{os.path.join(WORKSPACE_ROOT, 'runner/include/crypto')}"]
     cmd = [
         "gcc",
         "-shared",
@@ -356,9 +362,11 @@ def compile_probe_to_so(probe_c_path: str, out_so_path: str) -> Tuple[bool, str]
         "-std=c11",
         "-O2",
         f"-I{SDK_INCLUDE_DIR}",
+        *extra_inc,
         probe_c_path,
         SDK_SRC_FILE,
         *extra_srcs,
+        "-lm",
         "-o",
         out_so_path,
     ]

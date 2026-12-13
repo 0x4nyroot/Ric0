@@ -91,17 +91,17 @@ static int probe_appsec_041_api_login_rate_limit_execute(rico_probe_ctx_t *ctx) 
         if (throttled) {
             verdict = "RATE_LIMIT_THROTTLED_429";
         } else if (not_found_count == connected_bursts) {
-            verdict = "ENDPOINT_NOT_FOUND_404";
+            verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
         } else if (http_status == 422) {
             verdict = "INVALID_ID_FORMAT_REJECTED_422";
         } else {
             verdict = "NO_RATE_LIMIT_DETECTED";
         }
     }
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-041-api_login_rate_limit\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-041-api_login_rate_limit\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "API Login 10-Burst Synthetic Rate-Limiting Canary evaluated: %s", verdict);

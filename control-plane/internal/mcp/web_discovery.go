@@ -38,6 +38,15 @@ func parseDiscoveryOptions(args map[string]any) (discoveryOptions, error) {
 		opts.UseTLS = true
 	}
 
+	if rawStrict, ok := args["strict_tls"]; ok && rawStrict != nil {
+		b, isBool := rawStrict.(bool)
+		if !isBool {
+			return opts, fmt.Errorf("strict_tls must be a boolean")
+		}
+		opts.StrictTLS = b
+	}
+	opts.CACertPEM = strArg(args, "ca_cert_pem")
+
 	if rawOA := strings.TrimSpace(strArg(args, "openapi_path")); rawOA != "" {
 		if hasHTTPControlOrSpace(rawOA) {
 			return opts, fmt.Errorf("openapi_path contains invalid control or whitespace characters")

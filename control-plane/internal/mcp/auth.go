@@ -97,7 +97,12 @@ var toolRequiredRole = map[string]string{
 	"rico_openapi_synthesize":     RoleViewer,
 	"rico_schedule_list":          RoleViewer,
 	"rico_drift_evaluate":         RoleViewer,
-	"rico_report_sarif_export":    RoleViewer,
+	"rico_report_sarif_export":     RoleViewer,
+	"rico_report_export":           RoleViewer,
+	"rico_traffic_import":          RoleViewer,
+	"rico_poc_generate":            RoleViewer,
+	"rico_perm_graph_analyze":      RoleViewer,
+	"rico_finding_recommend_chain": RoleViewer,
 
 	// Active probe & campaign execution tools (operator tier)
 	"rico_execute_probe":   RoleOperator,
@@ -131,6 +136,17 @@ var toolRequiredRole = map[string]string{
 	"rico_dom_posture_trace":         RoleOperator,
 	"rico_schedule_create":           RoleOperator,
 	"rico_schedule_toggle":           RoleOperator,
+	"rico_finding_retest":            RoleOperator,
+	"rico_sdlc_export":               RoleOperator,
+	"rico_response_diff_audit":       RoleOperator,
+	"rico_active_fuzz_audit":        RoleOperator,
+	"rico_auth_session_acquire":     RoleOperator,
+	"rico_template_scan":            RoleOperator,
+	"rico_template_sync":            RoleOperator,
+	"rico_exploit_verify":           RoleOperator,
+	"rico_waf_fingerprint":          RoleOperator,
+	"rico_dom_exploit":              RoleOperator,
+	"rico_autonomous_pentest":       RoleOperator,
 
 	// Cryptographic scope token signing & revocation (admin tier)
 	"rico_scope_generate_token": RoleAdmin,

@@ -13,7 +13,7 @@
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_131_api_pagination_limit_dos_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -39,6 +39,16 @@ static int probe_appsec_131_api_pagination_limit_dos_execute(rico_probe_ctx_t *c
     }
 
     char resolved_path[512] = {0};
+    if (target_port == 5432) {
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-131-api_pagination_limit_dos\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 target_host);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
+    }
+
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/items?limit=1000000000&offset=9999999", resolved_path, sizeof(resolved_path)) != RICO_PROBE_OK) {
         snprintf(ctx->message, sizeof(ctx->message), "Invalid target_path or api_prefix parameter");
         return RICO_PROBE_ERR_INVALID;
@@ -66,10 +76,10 @@ static int probe_appsec_131_api_pagination_limit_dos_execute(rico_probe_ctx_t *c
 
     if (ex_rc == RICO_PROBE_OK && resp.connection_success) {
         http_status = resp.http_status;
-        if (http_status == 404 || strstr(resp.resp_buf, "404 Not Found")) {
-            verdict = "ENDPOINT_NOT_FOUND_404";
-        } else if (http_status == 429 || strstr(resp.resp_buf, "429 Too Many Requests")) {
-            verdict = "RATE_LIMITED_429";
+        if (http_status == 404) {
+            verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
+        } else if (http_status == 429) {
+            verdict = RICO_VERDICT_RATE_LIMITED_429;
         } else if (http_status == 422 || strstr(resp.resp_buf, "422 Unprocessable Entity")) {
             verdict = "SCHEMA_TYPE_MISMATCH_REJECTED_422";
         } else if (http_status == 400 || http_status == 403 || strstr(resp.resp_buf, "limit exceeded") || strstr(resp.resp_buf, "pagination")) {
@@ -82,10 +92,16 @@ static int probe_appsec_131_api_pagination_limit_dos_execute(rico_probe_ctx_t *c
         http_status = 0;
     }
 
-    char telemetry[1536];
+
+    if (http_status > 0 && resp.connection_success &&
+        strcmp(rico_v4_canonical_verdict(verdict), RICO_VERDICT_CONTROL_GAP_CONFIRMED) == 0 &&
+        !rico_v4_confirm_http_finding(target_host, target_port, 2U, resolved_path, http_status, resp.resp_buf, NULL, 0, false)) {
+        verdict = "SOFT404_OR_BASELINE_FILTERED_SAFE";
+    }
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-131-api_pagination_limit_dos\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-131-api_pagination_limit_dos\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "API Pagination Extreme Limit and Offset Exhaustion Canary evaluated: %s", verdict);
@@ -116,7 +132,7 @@ const rico_probe_def_t g_probe_appsec_131_api_pagination_limit_dos = {
     .tactic              = "discovery",
     .description         = "Validates API endpoint maximum pagination bounds against resource exhaustion (limit=1000000000&offset=9999999)",
     .version             = "1.0.0",
-    .supported_platforms = RICO_PLATFORM_LINUX,
+    .supported_platforms = RICO_PLATFORM_LINUX | RICO_PLATFORM_WINDOWS | RICO_PLATFORM_MACOS,
     .required_privilege  = RICO_PRIVILEGE_UNPRIVILEGED,
     .pre_check           = probe_appsec_131_api_pagination_limit_dos_pre_check,
     .execute             = probe_appsec_131_api_pagination_limit_dos_execute,

@@ -101,7 +101,7 @@ static int probe_net_016_ftp_anonymous_and_ftps_enforce_execute(rico_probe_ctx_t
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"ftp_anonymous_or_cleartext_allowed\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"ftp_anonymous_or_cleartext_allowed\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "anonymous_login", "ftps_required", "ftp_anonymous_or_cleartext_allowed" }, 3U, (const char *const[]){ "230 Login successful", "230 Anonymous", "USER anonymous" }, 3U)))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.98;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 407) {

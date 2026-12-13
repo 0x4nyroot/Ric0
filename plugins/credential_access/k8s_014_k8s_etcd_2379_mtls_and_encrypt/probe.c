@@ -80,7 +80,7 @@ static int probe_k8s_014_k8s_etcd_2379_mtls_and_encrypt_execute(rico_probe_ctx_t
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"etcd_2379_unauth_or_no_mtls\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"etcd_2379_unauth_or_no_mtls\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "kvs", "header", "cluster_id", "etcd_2379_unauth_or_no_mtls" }, 4U, (const char *const[]){ "/registry/secrets/", "etcdserverpb" }, 2U)))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.99;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

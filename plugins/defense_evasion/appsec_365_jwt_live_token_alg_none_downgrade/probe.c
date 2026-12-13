@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_365_jwt_live_token_alg_none_downgrade_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -96,9 +96,9 @@ static int probe_appsec_365_jwt_live_token_alg_none_downgrade_execute(rico_probe
     } else if (http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (http_status == 404) {
-        verdict = "ENDPOINT_NOT_FOUND_404";
+        verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
     } else if (http_status == 429) {
-        verdict = "RATE_LIMITED_429";
+        verdict = RICO_VERDICT_RATE_LIMITED_429;
     } else if (http_status == 422) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (http_status == 400 || http_status == 401 || http_status == 403) {
@@ -113,6 +113,12 @@ static int probe_appsec_365_jwt_live_token_alg_none_downgrade_execute(rico_probe
     } else {
         verdict = "NO_SENSITIVE_CLAIMS_ACCEPTED";
     }
+
+    if (http_status > 0 && resp.connection_success &&
+        strcmp(rico_v4_canonical_verdict(verdict), RICO_VERDICT_CONTROL_GAP_CONFIRMED) == 0 &&
+        !rico_v4_confirm_http_finding(target_host, target_port, (uint32_t)timeout_sec, target_path, http_status, resp.resp_buf, NULL, 0, false)) {
+        verdict = "SOFT404_OR_BASELINE_FILTERED_SAFE";
+    }
     rico_probe_secure_zero(&resp, sizeof(resp));
 
     char esc_host[256];
@@ -120,13 +126,13 @@ static int probe_appsec_365_jwt_live_token_alg_none_downgrade_execute(rico_probe
     rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"http_status\":%d,\"used_live_token\":%s,\"verdict\":\"%s\","
-             "\"probe_id\":\"plugin-appsec-365-jwt_live_token_alg_none_downgrade\",\"status\":\"EVALUATED\"}",
+             "\"probe_id\":\"plugin-appsec-365-jwt_live_token_alg_none_downgrade\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
              esc_host, target_port, esc_path, http_status,
-             used_live ? "true" : "false", verdict);
+             used_live ? "true" : "false", verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Live JWT Payload-Preserving alg:none Signature Strip Downgrade Audit evaluated: %s", verdict);

@@ -98,7 +98,7 @@ static int probe_net_023_egress_icmp_and_nonstd_port_dlp_execute(rico_probe_ctx_
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"egress_nonstd_port_allowed\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"egress_nonstd_port_allowed\":true") || (!rico_v4_body_is_rejection(resp.resp_buf) && rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "egress_allowed", "icmp_allowed", "egress_nonstd_port_allowed" }, 3U, (const char *const[]){ "egress_reachable", "outbound_ok" }, 2U)))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.98;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405 || http_status == 407) {

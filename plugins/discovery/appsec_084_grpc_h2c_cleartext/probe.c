@@ -68,9 +68,9 @@ static int probe_appsec_084_grpc_h2c_cleartext_execute(rico_probe_ctx_t *ctx) {
         if (http_status <= 0) {
             verdict = "DEFENSE_CONNECTION_RESET";
         } else if (http_status == 404) {
-            verdict = "ENDPOINT_NOT_FOUND_404";
+            verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
         } else if (http_status == 429) {
-            verdict = "RATE_LIMITED_429";
+            verdict = RICO_VERDICT_RATE_LIMITED_429;
         } else if (http_status == 422) {
             verdict = "INVALID_ID_FORMAT_REJECTED_422";
         } else if (http_status == 400 || http_status == 426 || http_status == 505 || strstr(resp.resp_buf, "400 Bad Request") || strstr(resp.resp_buf, "426 Upgrade Required")) {
@@ -85,10 +85,16 @@ static int probe_appsec_084_grpc_h2c_cleartext_execute(rico_probe_ctx_t *ctx) {
         http_status = 0;
     }
 
-    char telemetry[1536];
+
+    if (http_status > 0 && resp.connection_success &&
+        strcmp(rico_v4_canonical_verdict(verdict), RICO_VERDICT_CONTROL_GAP_CONFIRMED) == 0 &&
+        !rico_v4_confirm_http_finding(target_host, target_port, 2U, resolved_path, http_status, resp.resp_buf, NULL, 0, false)) {
+        verdict = "SOFT404_OR_BASELINE_FILTERED_SAFE";
+    }
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-084-grpc_h2c_cleartext\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-084-grpc_h2c_cleartext\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "gRPC Cleartext HTTP/2 (h2c) Prior Knowledge Audit evaluated: %s", verdict);

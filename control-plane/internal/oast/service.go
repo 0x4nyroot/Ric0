@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -75,6 +76,86 @@ type Service struct {
 	stopOnce sync.Once
 	stopCh   chan struct{}
 	wg       sync.WaitGroup
+	seq      atomic.Uint64
+}
+
+// ServiceBroker adapts *Service to allocate pre-registered OAST nonces and poll asynchronously.
+type ServiceBroker struct {
+	svc   *Service
+	runID string
+}
+
+// NewBroker creates an OASTBroker-compatible adapter bound to runID.
+func (s *Service) NewBroker(runID string) *ServiceBroker {
+	cleanRun := strings.TrimSpace(runID)
+	if cleanRun == "" {
+		cleanRun = fmt.Sprintf("webprobe-%d", time.Now().UnixNano())
+	}
+	return &ServiceBroker{svc: s, runID: cleanRun}
+}
+
+// AllocateNonce registers a deterministic, server-tracked OAST nonce and returns (nonce, fqdn, err).
+func (b *ServiceBroker) AllocateNonce(_ context.Context, tag string) (string, string, error) {
+	if b == nil || b.svc == nil {
+		return "", "", errors.New("oast broker: service is nil")
+	}
+	cleanTag := strings.TrimSpace(tag)
+	if cleanTag == "" {
+		cleanTag = "probe"
+	}
+	n := b.svc.seq.Add(1)
+	stepID := fmt.Sprintf("%s-%d", cleanTag, n)
+	nonce, err := b.svc.GenerateNonce(b.runID, stepID, "")
+	if err != nil {
+		return "", "", err
+	}
+	st := b.svc.Status()
+	domain := strings.TrimSpace(st.BaseDomain)
+	if domain == "" {
+		domain = "oast.rico.local"
+	}
+	// When running on an explicit loopback/IP listener without custom wildcard domain,
+	// return the HTTP listener host:port directly so HTTP callbacks route without external DNS.
+	if st.HTTPListenAddr != "" && (domain == "oast.rico.local" || net.ParseIP(strings.Split(domain, ":")[0]) != nil) {
+		return nonce, st.HTTPListenAddr, nil
+	}
+	return nonce, nonce + "." + domain, nil
+}
+
+// PollInteraction polls the OAST service for a recorded callback matching nonce up to wait duration.
+func (b *ServiceBroker) PollInteraction(ctx context.Context, nonce string, wait time.Duration) (bool, string) {
+	if b == nil || b.svc == nil || strings.TrimSpace(nonce) == "" {
+		return false, ""
+	}
+	check := func() (bool, string) {
+		hits := b.svc.QueryInteractions("", nonce, "")
+		if len(hits) > 0 {
+			return true, fmt.Sprintf("%s:%s", hits[0].Protocol, hits[0].RequestSummary)
+		}
+		return false, ""
+	}
+	if hit, summary := check(); hit {
+		return true, summary
+	}
+	if wait <= 0 {
+		return false, ""
+	}
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return check()
+		case <-deadline.C:
+			return check()
+		case <-ticker.C:
+			if hit, summary := check(); hit {
+				return true, summary
+			}
+		}
+	}
 }
 
 // NewService constructs an OAST correlation service using an ephemeral 32-byte HMAC key if none is supplied.
@@ -397,7 +478,7 @@ func (s *Service) Stop(ctx context.Context) error {
 func extractNonceFromHTTP(r *http.Request, baseDomain string) string {
 	trimmed := strings.Trim(r.URL.Path, "/")
 	parts := strings.Split(trimmed, "/")
-	if len(parts) >= 2 && parts[0] == "oast" {
+	if len(parts) >= 2 && (parts[0] == "oast" || parts[0] == "ssrf" || parts[0] == "xxe") {
 		return parts[1]
 	}
 	if len(parts) == 1 && len(parts[0]) == 24 {

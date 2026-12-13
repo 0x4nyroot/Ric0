@@ -16,7 +16,7 @@ func TestFindProjectRoot_EnvOverride(t *testing.T) {
 	}
 }
 
-func TestFindProjectRoot_WalksUpToGeminiMD(t *testing.T) {
+func TestFindProjectRoot_WalksUpToProjectMarker(t *testing.T) {
 	t.Setenv("RICO_ROOT", "")
 	origDir, err := os.Getwd()
 	if err != nil {
@@ -25,8 +25,11 @@ func TestFindProjectRoot_WalksUpToGeminiMD(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chdir(origDir) })
 
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "GEMINI.md"), []byte("# Rric00 Rules\n"), 0644); err != nil {
-		t.Fatalf("failed creating GEMINI.md fixture: %v", err)
+	if err := os.MkdirAll(filepath.Join(root, "plugins"), 0755); err != nil {
+		t.Fatalf("failed creating plugins dir fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "Makefile"), []byte("all:\n"), 0644); err != nil {
+		t.Fatalf("failed creating Makefile fixture: %v", err)
 	}
 	nested := filepath.Join(root, "control-plane", "cmd", "rico-mcp")
 	if err := os.MkdirAll(nested, 0755); err != nil {
@@ -88,7 +91,7 @@ func TestFindProjectRoot_FallbackWhenAbsent(t *testing.T) {
 	}
 
 	if got := findProjectRoot(); got != "." {
-		t.Fatalf("expected fallback '.' when GEMINI.md and system dirs are absent, got %q", got)
+		t.Fatalf("expected fallback '.' when project markers and system dirs are absent, got %q", got)
 	}
 }
 

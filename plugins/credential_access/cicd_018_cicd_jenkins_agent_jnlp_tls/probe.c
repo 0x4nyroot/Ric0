@@ -80,7 +80,7 @@ static int probe_cicd_018_cicd_jenkins_agent_jnlp_tls_execute(rico_probe_ctx_t *
                 http_status = resp.http_status;
                 if (!rico_v4_classify_fail_closed_http(http_status, false, false, verdict, sizeof(verdict))) {
                     if (http_status >= 200 && http_status < 300 &&
-                        rico_v4_has_acceptance_indicator(resp.resp_buf, "\"jenkins_cleartext_jnlp_enabled\":true")) {
+                        (rico_v4_has_acceptance_indicator(resp.resp_buf, "\"jenkins_cleartext_jnlp_enabled\":true") || rico_v4_has_header_ci(resp.resp_buf, "X-Jenkins-JNLP-Port") || (!rico_v4_body_is_rejection(resp.resp_buf) && rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "jnlp_port", "agent_protocols", "jenkins_cleartext_jnlp_enabled" }, 3U, (const char *const[]){ "Jenkins-Agent-Protocols", "JNLP4-connect", "X-Jenkins-JNLP-Port" }, 3U)))) {
                         snprintf(verdict, sizeof(verdict), "%s", RICO_VERDICT_CONTROL_GAP_CONFIRMED);
                         confidence_score = 0.99;
                     } else if (http_status == 400 || http_status == 401 || http_status == 403 || http_status == 405) {

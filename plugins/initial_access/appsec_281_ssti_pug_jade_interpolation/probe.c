@@ -17,7 +17,7 @@
 #if !defined(_WIN32)
 #include <unistd.h>
 #endif
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static const char *probe_appsec_281_ssti_pug_jade_interpolation_ci_str(const char *haystack, const char *needle) {
     if (!haystack || !needle) return NULL;
@@ -57,6 +57,16 @@ static int probe_appsec_281_ssti_pug_jade_interpolation_execute(rico_probe_ctx_t
         if (p > 0 && p <= 65535) target_port = (int)p;
         int64_t t = rico_probe_param_get_int(ctx->params_json, "timeout_sec", 5);
         if (t > 0 && t <= 30) timeout_sec = (int)t;
+    }
+
+    if (target_port == 5432) {
+        char tel5432[512];
+        snprintf(tel5432, sizeof(tel5432),
+                 "{\"target_host\":\"%s\",\"target_port\":5432,\"http_status\":0,\"verdict\":\"SCOPE_VIOLATION\",\"probe_id\":\"plugin-appsec-281-ssti_pug_jade_interpolation\",\"reason\":\"FORBIDDEN_STANDARD_PG_PORT_5432\",\"status\":\"EVALUATED\"}",
+                 target_host);
+        rico_probe_set_telemetry(ctx, tel5432);
+        snprintf(ctx->message, sizeof(ctx->message), "Forbidden port 5432 rejected fail-closed with SCOPE_VIOLATION");
+        return RICO_PROBE_OK;
     }
 
     if (rico_probe_resolve_http_path(ctx->params_json, "/api/v1/preview?name=%23%7B7*7%7D_rric00", target_path, sizeof(target_path)) != RICO_PROBE_OK) {
@@ -106,16 +116,16 @@ static int probe_appsec_281_ssti_pug_jade_interpolation_execute(rico_probe_ctx_t
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {
-        verdict = "ENDPOINT_NOT_FOUND_404";
+        verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
     } else if (resp.http_status == 429) {
-        verdict = "RATE_LIMITED_429";
+        verdict = RICO_VERDICT_RATE_LIMITED_429;
     } else if (resp.http_status == 422) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (resp.http_status == 400 || resp.http_status == 403 || resp.http_status == 405 || resp.http_status == 406) {
         verdict = "WAF_OR_INPUT_BLOCKED";
     } else if (is_echo_mirror) {
         verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_LEAK";
-    } else if (has_eval && !raw_expr) {
+    } else if (has_eval && !raw_expr && rico_v4_confirm_baseline_absent(target_host, target_port, (uint32_t)timeout_sec, target_path, "49_rric00", NULL, http_status)) {
         verdict = "SSTI_EVALUATION_DETECTED";
     } else if (resp.http_status >= 500) {
         verdict = "TEMPLATE_ENGINE_5XX_ERROR";
@@ -126,10 +136,10 @@ static int probe_appsec_281_ssti_pug_jade_interpolation_execute(rico_probe_ctx_t
     char escaped_path[512];
     rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-281-ssti_pug_jade_interpolation\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-281-ssti_pug_jade_interpolation\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "%s evaluated: %s", "Node.js Pug / Jade (#{7*7}) Inline Interpolation SSTI Canary", verdict);

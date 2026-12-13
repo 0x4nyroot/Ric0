@@ -114,7 +114,7 @@ func continuousOpsTools() []RegisteredTool {
 					Type: "object",
 					Properties: map[string]PropertyDef{
 						"session_id":   {Type: "string", Description: "Optional persisted SaaS audit session UUID"},
-						"tool_version": {Type: "string", Description: "Optional Ric0 version tag (default 4.1.0)"},
+						"tool_version": {Type: "string", Description: "Optional Ric0 version tag (default 4.1.2)"},
 						"min_severity": {Type: "string", Description: "Minimum severity filter (info, low, medium, high, critical)"},
 					},
 				},
@@ -529,7 +529,7 @@ func handleWebhookManage(ctx context.Context, s *Server, args map[string]any) (*
 func handleReportSARIFExport(ctx context.Context, s *Server, args map[string]any) (*CallToolResult, error) {
 	toolVersion := strArg(args, "tool_version")
 	if toolVersion == "" {
-		toolVersion = "4.1.0"
+		toolVersion = "4.1.2"
 	}
 	sessID := strArg(args, "session_id")
 	results := make([]map[string]any, 0)

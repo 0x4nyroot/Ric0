@@ -379,3 +379,56 @@ func TestPlanAndExecuteCRUDIsolation_SecureAndVulnerableWithZeroResidue(t *testi
 		t.Fatalf("expected cleanup verified even on vulnerable backend, verified=%v remaining=%d", vulnRep.AllCleanupsVerified, vulnLeft)
 	}
 }
+
+func TestAuthProfile_UnmarshalJSONAliases_And_AuthzDiffBearer(t *testing.T) {
+	raw := `[
+		{"name":"anon","role":"anonymous"},
+		{"name":"user_a","auth_type":"bearer","secret_value":"Bearer tok-a-123","role_label":"member","tenant_label":"tenant_a"}
+	]`
+	var profiles []AuthProfile
+	if err := json.Unmarshal([]byte(raw), &profiles); err != nil {
+		t.Fatalf("unmarshal aliases failed: %v", err)
+	}
+	if len(profiles) != 2 || profiles[1].AuthBearer != "tok-a-123" || profiles[1].Role != "member" || profiles[1].TenantID != "tenant_a" {
+		t.Fatalf("unexpected unmarshaled profile: %+v", profiles)
+	}
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/private" {
+			if r.Header.Get("Authorization") != "Bearer tok-a-123" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"owner":"tenant_a","secret":"canary-ok"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+
+	host, port := parseHostPortFromURL(t, ts.URL)
+	rep, err := ExecuteAuthzDiff(context.Background(), AuthzDiffOptions{
+		TargetHost: host,
+		TargetPort: port,
+		Profiles:   profiles,
+		Targets: []AuthzDiffTarget{
+			{
+				Path:         "/api/private",
+				OwnerProfile: "user_a",
+				AllowedRoles: []string{"member"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ExecuteAuthzDiff: %v", err)
+	}
+	if !rep.Profiles[1].HasBearer {
+		t.Fatalf("expected HasBearer=true on user_a profile summary, got %+v", rep.Profiles[1])
+	}
+	if rep.Results[0].Baseline.HTTPStatus != 200 || rep.Results[0].Observations[0].HTTPStatus != 401 {
+		t.Fatalf("expected owner 200 and anon 401, got baseline=%d obs=%d", rep.Results[0].Baseline.HTTPStatus, rep.Results[0].Observations[0].HTTPStatus)
+	}
+}

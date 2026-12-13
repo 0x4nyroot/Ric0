@@ -14,6 +14,7 @@ import (
 const (
 	DefaultDBHost         = "127.0.0.1"
 	DefaultDBPort         = 5099 // Strictly mandatory port 5099
+	ProhibitedDBPort      = 5432 // Legacy PostgreSQL port strictly forbidden
 	DefaultDBName         = "rric00_evidence_db"
 	DefaultDBUser         = "rric00_admin"
 	DefaultDBPassword     = "rric00_secure_pass"

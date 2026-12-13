@@ -105,6 +105,13 @@ jobs:
         run: |
           pytest skills/tests skills/rric00-claude-red-bridge/tests skills/rric00-plugin-developer/tests -v
 
+      - name: Run DOM Sidecar & Non-Mock Pentest Benchmark Subprocess E2E
+        run: |
+          if command -v node >/dev/null 2>&1; then
+            node services/dom-sidecar/test_sidecar.js
+          fi
+          pytest tests/e2e/test_realworld_benchmark.py -v
+
       - name: Apply Database Migrations on Port 5099
         env:
           RICO_DB_PORT: 5099

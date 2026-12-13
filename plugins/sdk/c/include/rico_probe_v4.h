@@ -81,6 +81,19 @@ bool rico_v4_body_contains_any(
     size_t count
 );
 
+/** Case-insensitive substring search restricted to HTTP response body. */
+bool rico_v4_body_contains_any_ci(
+    const char *resp_buf,
+    const char *const needles[],
+    size_t count
+);
+
+/** True if response body is a diagnostic echo-mirror backend (Hostname + RemoteAddr). */
+bool rico_v4_is_echo_mirror(const char *resp_buf);
+
+/** True if response Content-Type is HTML or body begins with an HTML/SPA shell. */
+bool rico_v4_is_html_shell(const char *resp_buf);
+
 /** Returns pointer to HTTP response body (after header CRLFCRLF) or start if headers absent. */
 const char *rico_v4_http_body(const char *resp_buf);
 
@@ -151,6 +164,9 @@ typedef struct {
     char csrf_header_name[64];
     char csrf_token[RICO_V4_CSRF_MAX];
     char auth_bearer[512];
+    bool follow_redirects;
+    uint8_t max_redirects;
+    bool enable_http2;
 } rico_http_session_t;
 
 int rico_session_init(
@@ -165,6 +181,15 @@ int rico_session_set_cookie(
     rico_http_session_t *sess,
     const char *name,
     const char *value
+);
+
+/**
+ * Parses a raw Cookie header string ("k1=v1; k2=v2" or single value) into the session jar.
+ * If no '=' is present, falls back to setting cookie "rico_session".
+ */
+int rico_session_set_cookie_header(
+    rico_http_session_t *sess,
+    const char *raw_cookie_header
 );
 
 int rico_session_extract_csrf(
@@ -183,7 +208,140 @@ int rico_session_request(
     rico_probe_http_response_t *out_resp
 );
 
+/**
+ * Performs smart LIFO canary rollback when an HTTP 2xx mutation succeeded:
+ * extracts a created resource id/uuid/Location from orig_resp and sends DELETE <base_path>/<id>
+ * if present, falling back to POST <target_path> with X-Rico-Canary-Rollback: true ONLY when
+ * the target response explicitly indicates canary-rollback awareness.
+ */
+int rico_session_rollback_canary(
+    rico_http_session_t *sess,
+    const char *target_path,
+    const rico_probe_http_response_t *orig_resp,
+    const char *canary_id
+);
+
 void rico_session_clear(rico_http_session_t *sess);
+
+typedef struct {
+    int base_status;
+    int probe_status;
+    bool base_connected;
+    bool probe_connected;
+    bool is_echo;
+    bool fail_closed;
+    bool new_marker_matched;
+    bool status_5xx_regression;
+    bool body_diverged;
+    uint64_t base_hash;
+    uint64_t probe_hash;
+    size_t base_body_len;
+    size_t probe_body_len;
+    char verdict[64];
+} rico_v4_diff_outcome_t;
+
+/**
+ * Performs a 2-phase baseline vs probe differential HTTP check using an initialized
+ * rico_http_session_t. Checks fail-closed 404/429/422, isolates headers vs body,
+ * and ensures markers only trigger when absent from the baseline response.
+ */
+int rico_v4_baseline_diff_check(
+    rico_http_session_t *sess,
+    const char *base_method,
+    const char *base_path,
+    const char *probe_method,
+    const char *probe_path,
+    const char *extra_headers,
+    const char *probe_body,
+    size_t probe_body_len,
+    const char *const markers[],
+    size_t marker_count,
+    bool is_rate_limit_probe,
+    bool requires_auth_context,
+    rico_v4_diff_outcome_t *out
+);
+
+/**
+ * Differential baseline verification for injection/bypass probes:
+ * requests clean baseline path (stripping query string) and confirms that neither
+ * HTTP 5xx nor the matched signature markers appear in the baseline body.
+ */
+bool rico_v4_confirm_baseline_absent(
+    const char *host,
+    int port,
+    uint32_t timeout_sec,
+    const char *orig_path,
+    const char *m1,
+    const char *m2,
+    int probe_status
+);
+
+/**
+ * Soft-404 catch-all verification for resource exposure probes:
+ * requests a random non-existent sibling path and confirms it does not
+ * return HTTP 200 with an identical body.
+ */
+bool rico_v4_is_not_soft404(
+    const char *host,
+    int port,
+    uint32_t timeout_sec,
+    const char *probe_body
+);
+
+/**
+ * Multi-signal confirmation for HTTP probes: rejects diagnostic echo mirrors,
+ * HTML SPA catch-alls (unless allow_html), Soft-404 catch-all responders, and
+ * baseline-present error/query signatures via a secondary differential request.
+ */
+bool rico_v4_confirm_http_finding(
+    const char *host,
+    int port,
+    uint32_t timeout_sec,
+    const char *orig_path,
+    int probe_status,
+    const char *resp_buf,
+    const char *const markers[],
+    size_t marker_count,
+    bool allow_html
+);
+
+/**
+ * Maps heterogeneous probe verdict strings onto the canonical RICO_VERDICT_*
+ * taxonomy so every probe can emit standardized canonical_verdict telemetry.
+ */
+const char *rico_v4_canonical_verdict(const char *verdict);
+
+/**
+ * Checks whether the HTTP response body contains a structural JSON object key ("key": ...),
+ * ignoring HTTP headers and escaped string literals.
+ */
+bool rico_v4_json_has_key(const char *resp_buf, const char *key);
+
+/**
+ * Evaluates multi-marker structural match against HTTP response body: returns true if
+ * any structural JSON key in json_keys[] OR any case-insensitive body marker in text_markers[] matches.
+ */
+bool rico_v4_match_body_or_json_key(
+    const char *resp_buf,
+    const char *const json_keys[],
+    size_t key_count,
+    const char *const text_markers[],
+    size_t marker_count
+);
+
+/**
+ * Checks whether an HTML/JS body exhibits an actual DOM sink assignment (e.g.,
+ * innerHTML/outerHTML/insertAdjacentHTML) in close proximity (<=120 bytes) to a
+ * user-controlled DOM source (location., URLSearchParams, document.URL, window.name).
+ */
+bool rico_v4_has_dom_sink_dataflow(const char *resp_buf);
+
+/* Pure C11 HTTP/1.1 chunked, gzip/deflate, and HPACK codecs (v4/rico_http_codec.c) */
+int rico_codec_dechunk(const char *in, size_t in_len, char *out, size_t out_cap, size_t *out_len);
+int rico_codec_inflate(const uint8_t *src, size_t src_len, bool is_gzip, uint8_t *dst, size_t dst_cap, size_t *dst_len);
+int rico_codec_normalize_http1(char *resp_buf, size_t *resp_len_io, size_t buf_cap, bool do_dechunk, bool do_gunzip);
+int rico_hpack_decode_huffman(const uint8_t *in, size_t in_len, char *out, size_t out_cap, size_t *out_len);
+int rico_hpack_decode_headers_to_http1(const uint8_t *blk, size_t blk_len, int *http_status_out, char *hdrs_out, size_t hdrs_cap, size_t *hdrs_len_out);
 
 /* ============================================================================
  * MODULE 2: MULTI-ROLE / MULTI-TENANT MATRIX ENGINE (v4/rico_authz_matrix.c)

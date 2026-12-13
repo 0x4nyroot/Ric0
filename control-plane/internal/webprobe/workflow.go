@@ -3,7 +3,6 @@ package webprobe
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,19 +28,26 @@ type WorkflowStepSpec struct {
 	ExtractCookie map[string]string `json:"extract_cookie,omitempty"`
 	Concurrency   int               `json:"concurrency,omitempty"`
 	AssertStatus  []int             `json:"assert_status,omitempty"`
+	ProfileName   string            `json:"profile_name,omitempty"`
+	UseETag       bool              `json:"use_etag,omitempty"`
 }
 
 // WorkflowOptions configures a stateful HTTP/TLS workflow execution.
 type WorkflowOptions struct {
-	TargetHost       string                                                            `json:"target_host"`
-	TargetPort       int                                                               `json:"target_port"`
-	UseTLS           bool                                                              `json:"use_tls"`
-	TimeoutSec       int                                                               `json:"timeout_seconds"`
-	DefaultAuthToken string                                                            `json:"auth_token,omitempty"`
-	DefaultCookie    string                                                            `json:"cookie,omitempty"`
-	Vars             map[string]string                                                 `json:"vars,omitempty"`
-	Steps            []WorkflowStepSpec                                                `json:"steps"`
-	DialContext      func(ctx context.Context, network, addr string) (net.Conn, error) `json:"-"`
+	TargetHost        string                                                            `json:"target_host"`
+	TargetPort        int                                                               `json:"target_port"`
+	UseTLS            bool                                                              `json:"use_tls"`
+	StrictTLS         bool                                                              `json:"strict_tls,omitempty"`
+	CACertPEM         string                                                            `json:"ca_cert_pem,omitempty"`
+	TimeoutSec        int                                                               `json:"timeout_seconds"`
+	DefaultAuthToken  string                                                            `json:"auth_token,omitempty"`
+	DefaultCookie     string                                                            `json:"cookie,omitempty"`
+	Profiles          []AuthProfile                                                     `json:"profiles,omitempty"`
+	DefaultProfile    string                                                            `json:"default_profile,omitempty"`
+	DegradationPolicy *DegradationPolicy                                                `json:"degradation_policy,omitempty"`
+	Vars              map[string]string                                                 `json:"vars,omitempty"`
+	Steps             []WorkflowStepSpec                                                `json:"steps"`
+	DialContext       func(ctx context.Context, network, addr string) (net.Conn, error) `json:"-"`
 }
 
 // ResolveWorkflowVars interpolates {{var}} placeholders using vars.
@@ -225,32 +231,44 @@ func ExecuteWorkflow(ctx context.Context, opts WorkflowOptions) (map[string]any,
 		scheme = "https"
 	}
 
-	dialFn := opts.DialContext
-	if dialFn == nil {
-		dialFn = (&net.Dialer{Timeout: time.Duration(opts.TimeoutSec) * time.Second}).DialContext
-	}
-	// #nosec G402 - validation workflow targets self-signed / staging TLS endpoints
-	tlsCfg := &tls.Config{
-		ServerName:         opts.TargetHost,
-		InsecureSkipVerify: true,
-	}
-	tr := &http.Transport{
-		DialContext:     dialFn,
-		TLSClientConfig: tlsCfg,
-	}
-	defer tr.CloseIdleConnections()
-	client := &http.Client{
-		Timeout:   time.Duration(opts.TimeoutSec) * time.Second,
-		Transport: tr,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
+	client, err := NewWebProbeHTTPClientWithTLS(
+		time.Duration(opts.TimeoutSec)*time.Second,
+		true,
+		opts.DialContext,
+		&TLSClientOptions{
+			ServerName: opts.TargetHost,
+			StrictTLS:  opts.StrictTLS,
+			CACertPEM:  opts.CACertPEM,
 		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	if tr, ok := client.Transport.(*http.Transport); ok && tr != nil {
+		defer tr.CloseIdleConnections()
 	}
 
 	startedAt := time.Now()
 	stepResults := make([]map[string]any, 0, len(opts.Steps))
 	workflowPassed := true
 	raceDetected := false
+
+	var profileMgr *AuthProfileManager
+	if len(opts.Profiles) > 0 {
+		var pmErr error
+		profileMgr, pmErr = NewAuthProfileManager(opts.Profiles)
+		if pmErr != nil {
+			return nil, fmt.Errorf("workflow_run: %w", pmErr)
+		}
+		defer profileMgr.Zeroize()
+	}
+	baseURL := fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(opts.TargetHost, strconv.Itoa(opts.TargetPort)))
+
+	var degGuard *DegradationGuard
+	if opts.DegradationPolicy != nil && opts.DegradationPolicy.Enabled {
+		degGuard = NewDegradationGuard(opts.DegradationPolicy)
+	}
+	degradationTriggered := false
 
 	for idx, step := range opts.Steps {
 		if err := ctx.Err(); err != nil {
@@ -308,17 +326,40 @@ func ExecuteWorkflow(ctx context.Context, opts WorkflowOptions) (map[string]any,
 			hdrs      http.Header
 			body      []byte
 			elapsedMs int64
+			refreshed bool
 			err       error
 		}
 
-		outcomes := make([]callOutcome, conc)
-		if conc == 1 {
+		activeProfile := strings.TrimSpace(step.ProfileName)
+		if activeProfile == "" {
+			activeProfile = strings.TrimSpace(opts.DefaultProfile)
+		}
+		runOnce := func() callOutcome {
+			if profileMgr != nil && activeProfile != "" {
+				t0 := time.Now()
+				resp, refreshed, dErr := profileMgr.DoWithProfile(
+					ctx, activeProfile, client, baseURL,
+					method, reqPath, resolvedHeaders, resolvedBody, step.UseETag,
+				)
+				ems := time.Since(t0).Milliseconds()
+				if dErr != nil {
+					return callOutcome{elapsedMs: ems, refreshed: refreshed, err: dErr}
+				}
+				defer func() { _ = resp.Body.Close() }()
+				b, rErr := io.ReadAll(io.LimitReader(resp.Body, MaxDiscoveryBodyBytes))
+				return callOutcome{status: resp.StatusCode, hdrs: resp.Header, body: b, elapsedMs: ems, refreshed: refreshed, err: rErr}
+			}
 			st, hdrs, body, ems, err := executeSingleWorkflowHTTP(
 				ctx, client, scheme, opts.TargetHost, opts.TargetPort,
 				method, reqPath, resolvedHeaders, resolvedBody,
 				opts.DefaultAuthToken, opts.DefaultCookie,
 			)
-			outcomes[0] = callOutcome{status: st, hdrs: hdrs, body: body, elapsedMs: ems, err: err}
+			return callOutcome{status: st, hdrs: hdrs, body: body, elapsedMs: ems, err: err}
+		}
+
+		outcomes := make([]callOutcome, conc)
+		if conc == 1 {
+			outcomes[0] = runOnce()
 		} else {
 			startGate := make(chan struct{})
 			var readyWG sync.WaitGroup
@@ -331,12 +372,7 @@ func ExecuteWorkflow(ctx context.Context, opts WorkflowOptions) (map[string]any,
 					defer doneWG.Done()
 					readyWG.Done()
 					<-startGate
-					st, hdrs, body, ems, err := executeSingleWorkflowHTTP(
-						ctx, client, scheme, opts.TargetHost, opts.TargetPort,
-						method, reqPath, resolvedHeaders, resolvedBody,
-						opts.DefaultAuthToken, opts.DefaultCookie,
-					)
-					outcomes[slot] = callOutcome{status: st, hdrs: hdrs, body: body, elapsedMs: ems, err: err}
+					outcomes[slot] = runOnce()
 				}()
 			}
 			readyWG.Wait()
@@ -456,12 +492,30 @@ func ExecuteWorkflow(ctx context.Context, opts WorkflowOptions) (map[string]any,
 		if primary.err != nil {
 			entry["error"] = primary.err.Error()
 		}
+		if primary.refreshed {
+			entry["session_refreshed"] = true
+		}
 		stepResults = append(stepResults, entry)
+
+		if degGuard != nil {
+			for _, oc := range outcomes {
+				if degGuard.Observe(oc.status, oc.elapsedMs, oc.err) {
+					degradationTriggered = true
+				}
+			}
+			if degradationTriggered {
+				workflowPassed = false
+				break
+			}
+		}
 	}
 
 	verdict := "WORKFLOW_VALIDATION_PASSED"
 	status := "SUCCESS"
-	if raceDetected {
+	if degradationTriggered {
+		verdict = "OPERATIONAL_DEGRADATION_DETECTED"
+		status = "DEGRADED"
+	} else if raceDetected {
 		verdict = "RACE_CONDITION_MULTIPLE_SUCCESS"
 	} else if !workflowPassed {
 		verdict = "WORKFLOW_ASSERTION_OR_TRANSPORT_FAILED"
@@ -478,7 +532,7 @@ func ExecuteWorkflow(ctx context.Context, opts WorkflowOptions) (map[string]any,
 	}
 
 	durMs := float64(time.Since(startedAt).Milliseconds())
-	return map[string]any{
+	out := map[string]any{
 		"plugin_id":               "mcp-workflow-run",
 		"target_host":             opts.TargetHost,
 		"target_port":             opts.TargetPort,
@@ -511,5 +565,9 @@ func ExecuteWorkflow(ctx context.Context, opts WorkflowOptions) (map[string]any,
 				},
 			},
 		},
-	}, nil
+	}
+	if degGuard != nil {
+		out["degradation_report"] = degGuard.Report()
+	}
+	return out, nil
 }

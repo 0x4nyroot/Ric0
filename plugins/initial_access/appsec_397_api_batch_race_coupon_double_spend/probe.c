@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rico_probe.h"
+#include "rico_probe_v4.h"
 
 static int probe_appsec_397_api_batch_race_coupon_double_spend_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
@@ -81,8 +81,8 @@ static int probe_appsec_397_api_batch_race_coupon_double_spend_execute(rico_prob
 
     int http_status = bres.last_status;
     const char *verdict = bres.verdict;
-    if (http_status == 404 && bres.count_2xx == 0) verdict = "ENDPOINT_NOT_FOUND_404";
-    else if (http_status == 429 && bres.count_2xx == 0) verdict = "RATE_LIMITED_429";
+    if (http_status == 404 && bres.count_2xx == 0) verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
+    else if (http_status == 429 && bres.count_2xx == 0) verdict = RICO_VERDICT_RATE_LIMITED_429;
     else if (http_status == 422 && bres.count_2xx == 0) verdict = "INVALID_ID_FORMAT_REJECTED_422";
     else if (http_status == 401 && bres.count_2xx == 0 && !rico_probe_has_auth_context(ctx->params_json, false)) verdict = "AUTH_CONTEXT_REQUIRED_401";
 
@@ -91,15 +91,15 @@ static int probe_appsec_397_api_batch_race_coupon_double_spend_execute(rico_prob
     rico_probe_json_escape(target_host, strlen(target_host), esc_host, sizeof(esc_host));
     rico_probe_json_escape(target_path, strlen(target_path), esc_path, sizeof(esc_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
              "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\","
              "\"http_status\":%d,\"concurrency\":%d,\"count_2xx\":%d,"
              "\"count_409_429\":%d,\"burst_elapsed_ms\":%llu,\"verdict\":\"%s\","
-             "\"probe_id\":\"plugin-appsec-397-api_batch_race_coupon_double_spend\",\"status\":\"EVALUATED\"}",
+             "\"probe_id\":\"plugin-appsec-397-api_batch_race_coupon_double_spend\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
              esc_host, target_port, esc_path, http_status,
              bres.concurrency, bres.count_2xx, bres.count_409_429,
-             (unsigned long long)bres.burst_elapsed_ms, verdict);
+             (unsigned long long)bres.burst_elapsed_ms, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "Parallel Pre-Connected Socket Burst Coupon/Balance Double-Spend TOCTOU Audit evaluated: %s", verdict);

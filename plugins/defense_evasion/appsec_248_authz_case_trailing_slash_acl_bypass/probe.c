@@ -34,6 +34,7 @@ static const char *probe_appsec_248_authz_case_trailing_slash_acl_bypass_ci_str(
     return NULL;
 }
 
+
 static int probe_appsec_248_authz_case_trailing_slash_acl_bypass_pre_check(rico_probe_ctx_t *ctx) {
     if (!ctx || !ctx->def) return RICO_PROBE_ERR_INTERNAL;
     if (!rico_probe_is_supported_on_current_host(ctx->def)) {
@@ -108,14 +109,14 @@ static int probe_appsec_248_authz_case_trailing_slash_acl_bypass_execute(rico_pr
                            (strstr(resp_body, "HTTP/1.") != NULL || strstr(resp_body, "Host:") != NULL));
 
     bool has_m1 = (resp_body[0] != '\0' && probe_appsec_248_authz_case_trailing_slash_acl_bypass_ci_str(resp_body, "users") != NULL);
-    bool has_m2 = (resp_body[0] != '\0' && (probe_appsec_248_authz_case_trailing_slash_acl_bypass_ci_str(resp_body, "secret") != NULL));
+    bool has_m2 = (((resp_body[0] != '\0' && (probe_appsec_248_authz_case_trailing_slash_acl_bypass_ci_str(resp_body, "secret") != NULL))) || rico_v4_match_body_or_json_key(resp.resp_buf, (const char *const[]){ "users", "secret", "access_token", "id_token", "session_valid" }, 5U, (const char *const[]){ "secret" }, 1U));
     bool has_err_word = (resp_body[0] != '\0' && (probe_appsec_248_authz_case_trailing_slash_acl_bypass_ci_str(resp_body, "\"error\"") != NULL || probe_appsec_248_authz_case_trailing_slash_acl_bypass_ci_str(resp_body, "unauthorized") != NULL || probe_appsec_248_authz_case_trailing_slash_acl_bypass_ci_str(resp_body, "AccessDenied") != NULL || probe_appsec_248_authz_case_trailing_slash_acl_bypass_ci_str(resp_body, "forbidden") != NULL));
     if (rc != RICO_PROBE_OK || resp.timeout_or_reset || resp.http_status <= 0) {
         verdict = "DEFENSE_CONNECTION_RESET";
     } else if (resp.http_status == 404) {
-        verdict = "ENDPOINT_NOT_FOUND_404";
+        verdict = RICO_VERDICT_ENDPOINT_NOT_FOUND_404;
     } else if (resp.http_status == 429) {
-        verdict = "RATE_LIMITED_429";
+        verdict = RICO_VERDICT_RATE_LIMITED_429;
     } else if (resp.http_status == 422) {
         verdict = "INVALID_ID_FORMAT_REJECTED_422";
     } else if (resp.http_status == 400 || resp.http_status == 401 || resp.http_status == 403 ||
@@ -126,9 +127,11 @@ static int probe_appsec_248_authz_case_trailing_slash_acl_bypass_execute(rico_pr
         verdict = "DIAGNOSTIC_ECHO_BACKEND_NO_AUTH_CONTEXT";
     } else if (has_err_word && !has_m1) {
         verdict = "APPLICATION_ERROR_REJECTED";
-    } else if (resp.http_status >= 500) {
+    } else if (resp.http_status >= 500 &&
+               rico_v4_confirm_baseline_absent(target_host, target_port, (uint32_t)timeout_sec, target_path, "", "", resp.http_status)) {
         verdict = "BACKEND_5XX_HANDLER_ERROR";
-    } else if (has_m1 || has_m2) {
+    } else if ((has_m1 || has_m2) &&
+               rico_v4_confirm_baseline_absent(target_host, target_port, (uint32_t)timeout_sec, target_path, "users", "secret", resp.http_status)) {
         verdict = "CONTROL_BYPASS_ACCEPTED";
     } else {
         verdict = "NO_SENSITIVE_DATA_RETURNED";
@@ -137,10 +140,10 @@ static int probe_appsec_248_authz_case_trailing_slash_acl_bypass_execute(rico_pr
     char escaped_path[512];
     rico_probe_json_escape(target_path, strlen(target_path), escaped_path, sizeof(escaped_path));
 
-    char telemetry[1536];
+    char telemetry[2048];
     snprintf(telemetry, sizeof(telemetry),
-             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-248-authz_case_trailing_slash_acl_bypass\",\"status\":\"EVALUATED\"}",
-             target_host, target_port, escaped_path, http_status, verdict);
+             "{\"target_host\":\"%s\",\"target_port\":%d,\"target_path\":\"%s\",\"http_status\":%d,\"verdict\":\"%s\",\"probe_id\":\"plugin-appsec-248-authz_case_trailing_slash_acl_bypass\",\"status\":\"EVALUATED\",\"canonical_verdict\":\"%s\"}",
+             target_host, target_port, escaped_path, http_status, verdict, rico_v4_canonical_verdict(verdict));
 
     rico_probe_set_telemetry(ctx, telemetry);
     snprintf(ctx->message, sizeof(ctx->message), "%s evaluated: %s", "Route Case-Sensitivity & Trailing-Slash ACL Desync Check", verdict);
